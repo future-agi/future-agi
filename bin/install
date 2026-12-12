@@ -285,7 +285,7 @@ if [[ -t 1 ]]; then
   printf "${BOLD}${BLUE}  ╭───────────────────────────────────────────╮${RESET}\n"
   printf "${BOLD}${BLUE}  │${RESET}   ${BOLD}Future AGI${RESET} ${DIM}·${RESET} ${DIM}self-hosted installer${RESET}      ${BOLD}${BLUE}│${RESET}\n"
   printf "${BOLD}${BLUE}  ╰───────────────────────────────────────────╯${RESET}\n"
-  if [[ "$DISTRIBUTED" -eq 1 ]] || grep -Eqs '^COMPOSE_FILE=.*docker-compose\.distributed\.yml' .env; then
+  if [[ "$DISTRIBUTED" -eq 1 || "$(env_value COMPOSE_FILE "")" == *docker-compose.distributed.yml* ]]; then
     printf "  ${DIM}mode: Distributed · one container per service${RESET}\n"
   else
     printf "  ${DIM}mode: Standalone · pass --distributed for one container per service${RESET}\n"
@@ -337,13 +337,14 @@ if [[ ! -f .env ]]; then
   ok "Created .env from .env.example"
 else
   # Merge any new keys added to .env.example since the user's last install,
-  # without overwriting existing values. awk pattern from Coolify install.sh.
+  # without overwriting existing values. A key counts as present when Compose
+  # would read it from .env (an indented or `export KEY=` line too), so the
+  # example's line never lands after it and wins.
   before=$(wc -l <.env | tr -d ' ')
   # Keep secrets private during merging and after atomic replacement. mktemp
   # also avoids following a pre-existing .env.tmp symlink.
   env_tmp=$(mktemp .env.tmp.XXXXXX)
-  if ! awk -F= 'NR==FNR{seen[$1]=1; print; next} !($1 in seen) && /^[A-Z]/ {print}' \
-    .env .env.example > "$env_tmp"; then
+  if ! env_with_example_keys > "$env_tmp"; then
     rm -f -- "$env_tmp"
     die "Could not merge .env.example; existing .env preserved"
   fi
@@ -368,10 +369,15 @@ if [[ "$(env_value OSS_RETURN_PASSWORD_RESET_LINK "" | tr '[:upper:]' '[:lower:]
   warn "OSS_RETURN_PASSWORD_RESET_LINK=true hands password-reset links to anyone who can reach the API, so anyone can take over any account. Delete it from .env unless every user of this host is trusted (INSTALLATION.md › Reset a password)."
 fi
 
+# Any off switch wins, as in the app (tfc/deployment_telemetry/config.py).
 telemetry_is_off() {
-  local value
-  value=$(compose_env_value FUTURE_AGI_TELEMETRY_DISABLED)
-  [[ "$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')" =~ ^(1|true|yes|on)$ ]]
+  local dnt analytics disabled
+  dnt=$(compose_env_value DO_NOT_TRACK | tr -d '[:space:]')
+  analytics=$(compose_env_value FUTURE_AGI_ANALYTICS | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  disabled=$(compose_env_value FUTURE_AGI_TELEMETRY_DISABLED | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  [[ -n "$dnt" && "$dnt" != 0 ]] && return 0
+  [[ -n "$analytics" && ! "$analytics" =~ ^(1|true|yes|on)$ ]] && return 0
+  [[ "$disabled" =~ ^(1|true|yes|on)$ ]]
 }
 
 # What deployment telemetry sends, before any account (and so any admin
@@ -464,7 +470,7 @@ done
 WIPE_VOLS=0
 if (( WIPE_VOLUMES_FLAG == 1 && ${#STALE_VOLS[@]} > 0 )); then
   WIPE_VOLS=1
-elif (( ${#STALE_VOLS[@]} > 0 )) && grep -Eq "^(PG_PASSWORD|MINIO_ROOT_PASSWORD)=CHANGEME-" .env; then
+elif (( ${#STALE_VOLS[@]} > 0 )) && [[ "$(env_value PG_PASSWORD "")" == CHANGEME-* || "$(env_value MINIO_ROOT_PASSWORD "")" == CHANGEME-* ]]; then
   warn "Detected ${#STALE_VOLS[@]} existing project volume(s) — likely from a prior install:"
   for v in "${STALE_VOLS[@]}"; do say "    • $v"; done
   say ""
@@ -1128,6 +1134,57 @@ count_applied_migrations() {
   $DC logs --tail 2000 "$APP_SVC" 2>/dev/null | grep -ac 'Applying ' || true
 }
 
+last_bootstrap_failure() {
+  # Fail fast on the first `[bootstrap] FAILED:` line (or the concrete exception
+  # line of an unhandled Python traceback in bootstrap, never a bare `Traceback`
+  # line); clear if a later retry finished bootstrap.
+  local logs
+  logs=$($DC logs --tail 60 "${APP_SVC}" 2>/dev/null | LC_ALL=C tr -d '\r' || true)
+  printf '%s\n' "$logs" | LC_ALL=C awk '
+    {
+      # Strip optional ANSI escape sequences and `service-1 | ` compose prefix.
+      line = $0
+      gsub(/\033\[[0-9;]*[A-Za-z]/, "", line)
+      sub(/^[^|]*\|[ \t]*/, "", line)
+    }
+    index(line, "[bootstrap] FAILED:") {
+      fail = substr(line, index(line, "[bootstrap] FAILED:"))
+      in_tb = 0
+      tb_cause = ""
+      next
+    }
+    index(line, "[bootstrap] bootstrap done") {
+      fail = ""
+      in_tb = 0
+      tb_cause = ""
+      next
+    }
+    line ~ /^Traceback \(most recent call last\):/ {
+      in_tb = 1
+      tb_cause = ""
+      next
+    }
+    in_tb {
+      if (line ~ /^\[bootstrap\] retrying in /) {
+        if (fail == "" && tb_cause != "") {
+          fail = "[bootstrap] FAILED: " tb_cause
+        }
+        in_tb = 0
+        next
+      }
+      if (line ~ /^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception|Exit):/) {
+        tb_cause = line
+      }
+    }
+    END {
+      if (fail == "" && tb_cause != "") {
+        fail = "[bootstrap] FAILED: " tb_cause
+      }
+      if (fail != "") print fail
+    }
+  '
+}
+
 save_readiness_diagnostics() {
   $DC ps -a >&3 2>&1 || true
   if (( DISTRIBUTED == 1 )); then
@@ -1255,12 +1312,20 @@ while true; do
   # Extend only while the backend is itself the unmet gate and its migration
   # count is still climbing, so a stuck peer service can never hide behind it.
   if (( backend_healthy == 0 )); then
-    migrations_applied=$(count_applied_migrations)
-    if (( migrations_applied > last_migrations_applied )); then
-      last_migrations_applied="$migrations_applied"
-      say "  ${DIM}migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window${RESET}"
-      deadline=$(( now + ready_timeout ))
-      (( deadline > hard_deadline )) && deadline=$hard_deadline
+    if [[ -z "$fatal_reason" ]]; then
+      bootstrap_failure=$(last_bootstrap_failure)
+      if [[ -n "$bootstrap_failure" ]]; then
+        fatal_reason="$bootstrap_failure"
+      fi
+    fi
+    if [[ -z "$fatal_reason" ]]; then
+      migrations_applied=$(count_applied_migrations)
+      if (( migrations_applied > last_migrations_applied )); then
+        last_migrations_applied="$migrations_applied"
+        say "  ${DIM}migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window${RESET}"
+        deadline=$(( now + ready_timeout ))
+        (( deadline > hard_deadline )) && deadline=$hard_deadline
+      fi
     fi
   fi
 
@@ -1290,10 +1355,55 @@ while true; do
 
   if (( now >= deadline )); then
     save_readiness_diagnostics
-    die "Stack did not become fully ready, still waiting on ${pending_gate:-$GATE_CONTAINERS}. Relevant service logs were appended to $LOG_FILE. The stack keeps starting: on a slow host, check '$DC logs -f ${APP_SVC}', or raise INSTALL_READY_MAX_SECONDS (up to 7200) in .env and run ./bin/install again."
+    if (( last_migrations_applied > 0 )); then
+      die "Stack did not become fully ready, still waiting on ${pending_gate:-$GATE_CONTAINERS}. Relevant service logs were appended to $LOG_FILE. The stack keeps starting: on a slow host, check '$DC logs -f ${APP_SVC}', or raise INSTALL_READY_MAX_SECONDS (up to 7200) in .env and run ./bin/install again."
+    else
+      die "Stack did not become fully ready, still waiting on ${pending_gate:-$GATE_CONTAINERS}. No migration progress was observed before the timeout; inspect '$DC logs --tail 100 ${APP_SVC}' and $LOG_FILE for startup errors."
+    fi
   fi
   sleep 5
 done
+
+# ---------------- provision SQL Workbench principal ----------------
+sql_wb_user=$(env_value SQL_WORKBENCH_CH_USER "")
+sql_wb_pass=$(env_value SQL_WORKBENCH_CH_PASSWORD "")
+if [[ -n "$sql_wb_user" && -n "$sql_wb_pass" ]]; then
+  step "Provisioning SQL Workbench ClickHouse principal"
+  set +eE
+  trap - ERR
+  sql_client_cidr=""
+  sql_net=$(docker network inspect "${project_name}_default" --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}' 2>/dev/null | head -n1 || true)
+  if [[ -n "$sql_net" && "$sql_net" != "0.0.0.0/0" && "$sql_net" != "::/0" ]]; then
+    sql_client_cidr="$sql_net"
+  else
+    sql_client_cidr="172.16.0.0/12"
+  fi
+  ch_pass=$(env_value CH_PASSWORD "")
+  ch_base_args=(clickhouse-client)
+  [[ -n "$ch_pass" ]] && ch_base_args+=(--password "$ch_pass")
+  existing_count=$($DC exec -T clickhouse "${ch_base_args[@]}" \
+    --param_u "$sql_wb_user" \
+    --query "SELECT count() FROM system.users WHERE name = {u:String}" 2>/dev/null | tr -d '[:space:]' || true)
+  if [[ "$existing_count" =~ ^[1-9][0-9]*$ ]]; then
+    ok "ClickHouse SQL Workbench principal ($sql_wb_user) already provisioned"
+  else
+    sql_ddl=$($DC exec -T -e "SQL_WORKBENCH_CH_USER=${sql_wb_user}" -e "SQL_WORKBENCH_CH_PASSWORD=${sql_wb_pass}" \
+      "$APP_SVC" python manage.py provision_sql_service \
+      --principal "$sql_wb_user" --client-cidr "$sql_client_cidr" 2>&1)
+    sql_ddl_rc=$?
+    if (( sql_ddl_rc == 0 )) && [[ -n "$sql_ddl" ]]; then
+      if sql_apply_out=$(printf '%s\n' "$sql_ddl" | $DC exec -T clickhouse "${ch_base_args[@]}" --multiquery 2>&1); then
+        ok "Provisioned ClickHouse SQL Workbench principal ($sql_wb_user)"
+      else
+        warn "SQL Workbench ClickHouse provisioning returned non-zero (continuing): $(printf '%s' "$sql_apply_out" | tail -3)"
+      fi
+    else
+      warn "Could not generate SQL Workbench DDL (exit $sql_ddl_rc); SQL Workbench queries may require manual provisioning."
+    fi
+  fi
+  trap 'on_err $LINENO' ERR
+  set -eE
+fi
 
 # ---------------- create captured user ----------------
 if [[ -n "$USER_EMAIL" ]]; then

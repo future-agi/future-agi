@@ -91,7 +91,11 @@ const EditPersonaForm = ({
               }}
               multiple={false}
             />
-            <PersonaBehavioralSetting type={simulationType} multiple={false} />
+            <PersonaBehavioralSetting
+              type={simulationType}
+              multiple={false}
+              personalityRequired={false}
+            />
 
             <ShowComponent condition={simulationType === AGENT_TYPES.VOICE}>
               <PersonaConversationSetting multiple={false} />

@@ -105,6 +105,6 @@ describe('ContextReleaseReview publish', () => {
 
   it('describes protected labels only from the rules it is given', () => {
     renderPage({ draftReview: review({ protectedLabelNames: ['production'] }), onPublish: vi.fn() });
-    expect(screen.getByTestId('release-rule-note')).toHaveTextContent("Production is a protected label: only workspace admins can move it, and automation can't.");
+    expect(screen.getByTestId('release-rule-note')).toHaveTextContent("Production is a protected label: only workspace or organization admins can move it, and automation can't.");
   });
 });

@@ -96,8 +96,9 @@ it('refreshes the skill move comparison after executing a skill release request'
   }
   expect(invalidate).toHaveBeenCalledWith({ queryKey: skillsKeys.v11(scope, 'release-request') });
 });
-it('keeps the context refresh and reads no skill comparison after executing a context release request', async () => {
+it('refreshes the context comparison and no skill comparison after executing a context release request', async () => {
   const invalidate = await execute('agent_context');
   expect(invalidate).toHaveBeenCalledWith({ queryKey: skillsKeys.v11(scope, 'agent_context') });
-  expect(invalidate.mock.calls.some(([filters]) => filters.queryKey.includes('runtimeComparison'))).toBe(false);
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: skillsKeys.v11(scope, 'contexts', 'subject', 'runtimeComparison') });
+  expect(invalidate).not.toHaveBeenCalledWith({ queryKey: skillsKeys.v11(scope, 'subject', 'runtimeComparison') });
 });

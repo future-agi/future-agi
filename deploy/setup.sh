@@ -16,8 +16,11 @@ if [[ "${1:-}" == --host-status-help || "${1:-}" == --prepare-host-status ]]; th
   exec bash "${REPO_ROOT}/bin/install" "$@"
 fi
 ENV_FILE="${SCRIPT_DIR}/.env.production"
-SECRET_NAMES=(SECRET_KEY AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN PG_PASSWORD
-  MINIO_ROOT_PASSWORD PROPERTY_CATALOG_API_PASSWORD
+SECRET_NAMES=(SECRET_KEY AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN
+  AGENTCC_WEBHOOK_SECRET PG_PASSWORD CH_PASSWORD REDIS_PASSWORD
+  MINIO_ROOT_PASSWORD PEERDB_CATALOG_PASSWORD PEERDB_MINIO_ROOT_PASSWORD
+  PEERDB_SERVER_PASSWORD PEERDB_UI_PASSWORD PEERDB_UI_NEXTAUTH_SECRET
+  PROPERTY_CATALOG_API_PASSWORD
   PROPERTY_CATALOG_CONSUMER_PASSWORD OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY
   INTEGRATION_ENCRYPTION_KEY EE_LICENSE_KEY RECAPTCHA_SECRET_KEY MAILGUN_API_KEY
   AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY FUTURE_AGI_CLOUD_API_KEY
@@ -117,7 +120,8 @@ else
   say ""
   say "${BOLD}== Public URLs ==${RESET}"
   FRONTEND_URL=$(prompt_required FRONTEND_URL "Frontend URL (e.g. https://app.example.com)")
-  VITE_HOST_API=$(prompt_required VITE_HOST_API "Backend URL (e.g. https://api.example.com)")
+  BASE_URL=$(prompt_required BASE_URL "Public HTTPS address of the API (e.g. https://api.example.com)")
+  VITE_HOST_API=$(prompt_required VITE_HOST_API "API address used by the browser (e.g. https://api.example.com or /api)")
 
   say ""
   say "${BOLD}== Release pins (one per image) ==${RESET}"
@@ -143,8 +147,17 @@ else
   SECRET_KEY=${SECRET_KEY:-$(openssl rand -hex 32)}
   AGENTCC_INTERNAL_API_KEY=${AGENTCC_INTERNAL_API_KEY:-$(openssl rand -hex 32)}
   AGENTCC_ADMIN_TOKEN=${AGENTCC_ADMIN_TOKEN:-$(openssl rand -hex 32)}
+  # Shared by the gateway and the backend for request-log delivery.
+  AGENTCC_WEBHOOK_SECRET=${AGENTCC_WEBHOOK_SECRET:-$(openssl rand -hex 32)}
   PG_PASSWORD=${PG_PASSWORD:-$(openssl rand -hex 24)}
+  CH_PASSWORD=${CH_PASSWORD:-$(openssl rand -hex 24)}
+  REDIS_PASSWORD=${REDIS_PASSWORD:-$(openssl rand -hex 24)}
   MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-$(openssl rand -hex 24)}
+  PEERDB_CATALOG_PASSWORD=${PEERDB_CATALOG_PASSWORD:-$(openssl rand -hex 24)}
+  PEERDB_MINIO_ROOT_PASSWORD=${PEERDB_MINIO_ROOT_PASSWORD:-$(openssl rand -hex 24)}
+  PEERDB_SERVER_PASSWORD=${PEERDB_SERVER_PASSWORD:-$(openssl rand -hex 24)}
+  PEERDB_UI_PASSWORD=${PEERDB_UI_PASSWORD:-$(openssl rand -hex 24)}
+  PEERDB_UI_NEXTAUTH_SECRET=${PEERDB_UI_NEXTAUTH_SECRET:-$(openssl rand -hex 32)}
   ok "Prepared application secrets (explicit values preserved; missing values generated)"
 
   say ""
@@ -171,7 +184,10 @@ CODE_EXECUTOR_VERSION=${CODE_EXECUTOR_VERSION}
 SIMULATION_RUNNER_VERSION=${SIMULATION_RUNNER_VERSION}
 
 FRONTEND_URL=${FRONTEND_URL}
+BASE_URL=${BASE_URL}
 VITE_HOST_API=${VITE_HOST_API}
+APP_URL=${APP_URL:-${FRONTEND_URL}}
+FUTURE_AGI_TELEMETRY_DISABLED=true
 
 EOF
   for name in "${SECRET_NAMES[@]}"; do
@@ -191,7 +207,7 @@ unset "${SECRET_NAMES[@]}"
 COMPOSE=(docker compose --env-file "$ENV_FILE" -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml)
 # Do not print rendered environment/secrets, or execute/shell-source the env file.
 if ! "${COMPOSE[@]}" config --quiet >/dev/null 2>&1; then
-  err "Invalid production configuration: check required credentials and every production image version. Existing credentials must be reused; see deploy/README.md."
+  err "Invalid production configuration: check required public URLs (including BASE_URL), credentials and every production image version. Existing credentials must be reused; see deploy/README.md."
   exit 1
 fi
 images=$("${COMPOSE[@]}" config --images 2>/dev/null) || { err "Cannot validate production image selection"; exit 1; }

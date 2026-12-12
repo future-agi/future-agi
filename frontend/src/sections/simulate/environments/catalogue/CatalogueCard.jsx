@@ -1,0 +1,277 @@
+import PropTypes from "prop-types";
+import { forwardRef } from "react";
+import { alpha } from "@mui/material/styles";
+import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
+import {
+  BTN_SX,
+  PANEL_SX,
+  T12,
+  T13,
+  focusRing,
+} from "../buildDrawer/drawerStyles";
+import InterestAction from "./InterestAction";
+import { formatCardMetaLine, labelForFilterValue } from "./catalogueParams";
+
+// The card follows the Build environment drawer's ReadyEnvironmentCard: name and
+// agent type, one line of description, a divider, one meta line, then compact
+// outlined actions on the left.
+const CLAMP_SX = {
+  ...T12,
+  color: "text.secondary",
+  mt: 0.75,
+  minHeight: "1.4em",
+  display: "-webkit-box",
+  WebkitLineClamp: 1,
+  WebkitBoxOrient: "vertical",
+  overflow: "hidden",
+};
+
+const TYPE_CHIP_SX = {
+  ...T12,
+  color: "text.secondary",
+  bgcolor: "action.hover",
+  px: 0.75,
+  py: 0.25,
+  borderRadius: 0.75,
+  flexShrink: 0,
+  whiteSpace: "nowrap",
+};
+
+const ACTION_BTN_SX = {
+  ...BTN_SX,
+  borderColor: "divider",
+  whiteSpace: "nowrap",
+};
+
+/**
+ * Single environment card in the T29 Catalogue, in the drawer's ready-environment
+ * card style. The support status leads the meta line rather than sitting in a
+ * coloured badge; the source line (never fabricated for unread external links)
+ * stays under the name, and actions stay status-honest.
+ */
+const CatalogueCard = forwardRef(function CatalogueCard(
+  {
+    entry,
+    highlighted = false,
+    canEdit = true,
+    isRequesting = false,
+    onOpen,
+    onRequestInterest,
+  },
+  ref,
+) {
+  const showSourceLine =
+    entry.source_kind !== "futureagi" || entry.is_user_added;
+  const sourceSubtitle = showSourceLine
+    ? [entry.source_host || entry.source_label, entry.release_version]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  const typeLabel =
+    entry.agent_type_label ||
+    labelForFilterValue("agent_type", entry.agent_type);
+  const metaLine = formatCardMetaLine(entry);
+  const isLockedBenchmark =
+    entry.source_kind === "public_benchmark" ||
+    Boolean(entry.release?.benchmark_release?.is_locked);
+
+  return (
+    <Box
+      ref={ref}
+      component="li"
+      aria-label={entry.name}
+      data-entry-key={entry.entry_key}
+      data-highlighted={highlighted ? "true" : undefined}
+      sx={{
+        ...PANEL_SX,
+        minWidth: 0,
+        display: "flex",
+        flexDirection: "column",
+        transition: "border-color .12s ease, box-shadow .12s ease",
+        ...(highlighted && {
+          borderColor: "primary.main",
+          boxShadow: (t) => `0 0 0 1px ${alpha(t.palette.primary.main, 0.35)}`,
+        }),
+        "&:hover": {
+          borderColor: (t) =>
+            highlighted
+              ? t.palette.primary.main
+              : alpha(t.palette.text.primary, 0.3),
+        },
+      }}
+    >
+      <ButtonBase
+        onClick={() => onOpen(entry, "world")}
+        aria-label={`Open ${entry.name}`}
+        sx={{
+          p: 1.5,
+          pb: 1.25,
+          display: "block",
+          textAlign: "left",
+          flex: 1,
+          borderRadius: "inherit",
+          "&.Mui-focusVisible": focusRing,
+        }}
+      >
+        <Stack
+          component="span"
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          minWidth={0}
+        >
+          <Typography
+            component="span"
+            noWrap
+            sx={{
+              ...T13,
+              display: "block",
+              fontWeight: 600,
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {entry.name}
+          </Typography>
+          {typeLabel && (
+            <Typography component="span" sx={TYPE_CHIP_SX}>
+              {typeLabel}
+            </Typography>
+          )}
+        </Stack>
+
+        {sourceSubtitle && (
+          <Typography
+            component="span"
+            noWrap
+            sx={{ ...T12, display: "block", color: "text.tertiary", mt: 0.25 }}
+          >
+            {sourceSubtitle}
+          </Typography>
+        )}
+
+        <Typography component="span" sx={CLAMP_SX}>
+          {entry.tagline}
+        </Typography>
+      </ButtonBase>
+
+      <Box
+        sx={{
+          mx: 1.5,
+          pt: 1.25,
+          pb: 1,
+          borderTop: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <Typography
+          sx={{
+            ...T12,
+            color: "text.secondary",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          <Box component="span" data-support-status={entry.support_status}>
+            {entry.support_label}
+          </Box>
+          {metaLine && (
+            <>
+              {" · "}
+              <Box component="span">{metaLine}</Box>
+            </>
+          )}
+        </Typography>
+      </Box>
+
+      <Stack
+        direction="row"
+        sx={{ px: 1.5, pb: 1.5, flexWrap: "wrap", gap: 0.75 }}
+      >
+        {entry.can_run ? (
+          <>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => onOpen(entry, "start")}
+              sx={ACTION_BTN_SX}
+            >
+              Use with my agent
+            </Button>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => onOpen(entry, "customize")}
+              sx={ACTION_BTN_SX}
+            >
+              {isLockedBenchmark ? "Copy to edit" : "Customize"}
+            </Button>
+          </>
+        ) : (
+          <>
+            {entry.source_url && (
+              <Button
+                component="a"
+                href={entry.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                size="small"
+                variant="outlined"
+                color="inherit"
+                endIcon={
+                  <Iconify icon="solar:arrow-right-up-linear" width={13} />
+                }
+                sx={ACTION_BTN_SX}
+              >
+                View on source
+              </Button>
+            )}
+            <InterestAction
+              entryKey={entry.entry_key}
+              userRequested={Boolean(entry.user_requested)}
+              interestCount={entry.interest_count || 0}
+              canEdit={canEdit}
+              isRequesting={isRequesting}
+              onRequestInterest={onRequestInterest}
+            />
+          </>
+        )}
+      </Stack>
+    </Box>
+  );
+});
+
+CatalogueCard.propTypes = {
+  entry: PropTypes.shape({
+    entry_key: PropTypes.string.isRequired,
+    name: PropTypes.string.isRequired,
+    tagline: PropTypes.string,
+    source_kind: PropTypes.string,
+    source_label: PropTypes.string,
+    source_host: PropTypes.string,
+    source_url: PropTypes.string,
+    agent_type: PropTypes.string,
+    agent_type_label: PropTypes.string,
+    support_status: PropTypes.string,
+    support_label: PropTypes.string.isRequired,
+    can_run: PropTypes.bool,
+    tasks_count: PropTypes.number,
+    splits: PropTypes.arrayOf(PropTypes.string),
+    rl_access: PropTypes.string,
+    rl_access_label: PropTypes.string,
+    release_version: PropTypes.string,
+    interest_count: PropTypes.number,
+    user_requested: PropTypes.bool,
+    is_user_added: PropTypes.bool,
+    release: PropTypes.object,
+  }).isRequired,
+  highlighted: PropTypes.bool,
+  canEdit: PropTypes.bool,
+  isRequesting: PropTypes.bool,
+  onOpen: PropTypes.func.isRequired,
+  onRequestInterest: PropTypes.func.isRequired,
+};
+
+export default CatalogueCard;

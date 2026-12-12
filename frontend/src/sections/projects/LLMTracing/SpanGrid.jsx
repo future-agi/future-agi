@@ -40,6 +40,7 @@ import IPOPTooltipComponent from "./Renderers/IPOPTooltipComponent";
 import { RENDERER_CONFIG } from "./Renderers/common";
 import { NameCell } from "./Renderers";
 import IPOPCell from "./Renderers/IPOPCell";
+import { getLlmCellText } from "./formatters";
 import { isCellValueEmpty } from "src/components/table/utils";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { useShallowToggleAnnotationsStore } from "../../agents/store";
@@ -218,6 +219,8 @@ const getSpanListColumnDefs = (col) => {
               if (isCellValueEmpty(value)) {
                 return null;
               }
+              const llmText = getLlmCellText(colId, value);
+              if (llmText) return llmText;
               if (typeof value === "object") {
                 return JSON.stringify(value);
               }
@@ -514,11 +517,14 @@ const SpanGrid = React.forwardRef(
         if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
         refreshGrid(false);
       };
+      // A manual "Reload rows" reloads on any page; the timer defers.
+      const listRefresh = (event) =>
+        event?.detail?.manual ? manualRefresh() : autoRefresh();
       window.addEventListener("observe-refresh", manualRefresh);
-      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       return () => {
         window.removeEventListener("observe-refresh", manualRefresh);
-        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       };
     }, [enabled, hasHeldRequests, page, refreshGrid]);
 
@@ -1012,9 +1018,6 @@ const SpanGrid = React.forwardRef(
         }
         // A regular click must not inherit a previous eval-cell focus.
         removeEvalFocus();
-        if (event?.column?.colId === "status") {
-          return;
-        }
         if (RENDERER_CONFIG.tagColumns.includes(event?.column?.getColId())) {
           return;
         }

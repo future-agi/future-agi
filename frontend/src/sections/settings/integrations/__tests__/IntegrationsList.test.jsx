@@ -10,6 +10,10 @@ import {
 } from "../useGitHubInstallWindow";
 
 const mockCompleteInstall = vi.fn();
+const mockStartGitHubInstall = vi.fn();
+const mockStartSlackInstall = vi.fn();
+const mockCancelGitHubRequest = vi.fn();
+let mockGitHubRequest = null;
 
 vi.mock("src/api/integrations", () => ({
   integrationKeys: {
@@ -25,13 +29,27 @@ vi.mock("src/api/integrations", () => ({
     mutate: mockCompleteInstall,
     isPending: false,
   }),
-  useStartGitHubInstall: () => ({ mutate: vi.fn(), isPending: false }),
-  useStartSlackInstall: () => ({ mutate: vi.fn(), isPending: false }),
+  useGitHubInstallRequest: () => ({ data: mockGitHubRequest }),
+  useCancelGitHubInstallRequest: () => ({
+    mutate: mockCancelGitHubRequest,
+    isPending: false,
+  }),
+  useStartGitHubInstall: () => ({
+    mutate: mockStartGitHubInstall,
+    isPending: false,
+  }),
+  useStartSlackInstall: () => ({
+    mutate: mockStartSlackInstall,
+    isPending: false,
+  }),
 }));
 
 vi.mock("src/auth/hooks", async (importOriginal) => ({
   ...(await importOriginal()),
-  useAuthContext: () => ({ role: "Owner" }),
+  useAuthContext: () => ({
+    role: "Owner",
+    user: { organization_role: "Owner" },
+  }),
 }));
 
 vi.mock("../AddIntegrationWizard", () => ({ default: () => null }));
@@ -55,6 +73,10 @@ beforeEach(() => {
   window.sessionStorage.clear();
   window.name = "";
   mockCompleteInstall.mockReset();
+  mockStartGitHubInstall.mockReset();
+  mockStartSlackInstall.mockReset();
+  mockCancelGitHubRequest.mockReset();
+  mockGitHubRequest = null;
   closeWindow = vi.spyOn(window, "close").mockImplementation(() => {});
 });
 
@@ -169,5 +191,188 @@ describe("IntegrationsList GitHub return", () => {
         outcome: "connected",
       },
     ]);
+  });
+});
+
+const INTEGRATIONS_PATH = "/dashboard/settings/integrations";
+
+// Values that are not plain in-app paths; the page must stay put for these.
+const NOT_IN_APP_PATHS = [
+  "/\\example.invalid",
+  "/%09/example.invalid",
+  "/%5Cexample.invalid",
+  "//example.invalid",
+  "https://example.invalid/dashboard",
+];
+
+const renderIntegrations = (route) =>
+  renderWithRouter(
+    <QueryClientProvider client={new QueryClient()}>
+      <Routes>
+        <Route path={INTEGRATIONS_PATH} element={<IntegrationsList />} />
+        <Route
+          path="/dashboard/error-feed/alerts"
+          element={<div data-testid="return-target">Alerts</div>}
+        />
+        <Route
+          path="/dashboard/agents/connect"
+          element={<div data-testid="return-target">Connect</div>}
+        />
+        <Route path="*" element={<div data-testid="other-page">Other</div>} />
+      </Routes>
+    </QueryClientProvider>,
+    { route },
+  );
+
+describe("IntegrationsList return path after an install", () => {
+  it("returns to a stored in-app path after Slack connects", async () => {
+    window.sessionStorage.setItem(
+      "slack-integration-return-to",
+      "/dashboard/error-feed/alerts",
+    );
+
+    renderIntegrations(`${INTEGRATIONS_PATH}?slack=connected`);
+
+    expect(await screen.findByTestId("return-target")).toBeInTheDocument();
+    expect(window.location.pathname + window.location.search).toBe(
+      "/dashboard/error-feed/alerts?resume_alert=1",
+    );
+    expect(
+      window.sessionStorage.getItem("slack-integration-return-to"),
+    ).toBeNull();
+  });
+
+  it.each(NOT_IN_APP_PATHS)(
+    "stays on the page and shows the Slack message for %j",
+    async (stored) => {
+      window.sessionStorage.setItem("slack-integration-return-to", stored);
+
+      renderIntegrations(`${INTEGRATIONS_PATH}?slack=connected`);
+
+      expect(
+        await screen.findByText("Slack workspace connected successfully."),
+      ).toBeInTheDocument();
+      expect(window.location.pathname).toBe(INTEGRATIONS_PATH);
+      expect(screen.queryByTestId("return-target")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("other-page")).not.toBeInTheDocument();
+      expect(
+        window.sessionStorage.getItem("slack-integration-return-to"),
+      ).toBeNull();
+    },
+  );
+
+  it.each(NOT_IN_APP_PATHS)(
+    "stays on the page and shows the GitHub message for %j",
+    async (stored) => {
+      window.sessionStorage.setItem("github-integration-return-to", stored);
+      mockCompleteInstall.mockImplementation((handoff, { onSuccess }) =>
+        onSuccess({ data: { result: { outcome: "connected" } } }),
+      );
+
+      renderIntegrations(
+        `${INTEGRATIONS_PATH}?github=complete&state=s&installation_id=1`,
+      );
+
+      await waitFor(() => expect(mockCompleteInstall).toHaveBeenCalled());
+      expect(
+        await screen.findByText("GitHub connected successfully."),
+      ).toBeInTheDocument();
+      expect(window.location.pathname).toBe(INTEGRATIONS_PATH);
+      expect(screen.queryByTestId("return-target")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("other-page")).not.toBeInTheDocument();
+      expect(
+        window.sessionStorage.getItem("github-integration-return-to"),
+      ).toBeNull();
+    },
+  );
+
+  it("stores an in-app return_to when Slack starts", async () => {
+    const query = new URLSearchParams({
+      platform: "slack",
+      return_to: "/dashboard/error-feed/alerts",
+    });
+
+    renderIntegrations(`${INTEGRATIONS_PATH}?${query}`);
+
+    await waitFor(() => expect(mockStartSlackInstall).toHaveBeenCalled());
+    expect(window.sessionStorage.getItem("slack-integration-return-to")).toBe(
+      "/dashboard/error-feed/alerts",
+    );
+  });
+
+  it("stores an in-app return_to and its query when GitHub starts", async () => {
+    const target = "/dashboard/agents/connect?step=2&connectReady=github";
+    const query = new URLSearchParams({
+      platform: "github",
+      return_to: target,
+    });
+
+    renderIntegrations(`${INTEGRATIONS_PATH}?${query}`);
+
+    await waitFor(() => expect(mockStartGitHubInstall).toHaveBeenCalled());
+    expect(window.sessionStorage.getItem("github-integration-return-to")).toBe(
+      target,
+    );
+  });
+
+  it.each(
+    NOT_IN_APP_PATHS.flatMap((raw) => [
+      ["slack", raw],
+      ["github", raw],
+    ]),
+  )("does not store a %s return_to of %j", async (platform, raw) => {
+    const query = new URLSearchParams({ platform, return_to: raw });
+
+    renderIntegrations(`${INTEGRATIONS_PATH}?${query}`);
+
+    const start =
+      platform === "github" ? mockStartGitHubInstall : mockStartSlackInstall;
+    await waitFor(() => expect(start).toHaveBeenCalled());
+    expect(
+      window.sessionStorage.getItem(`${platform}-integration-return-to`),
+    ).toBeNull();
+  });
+});
+
+describe("IntegrationsList GitHub install request", () => {
+  const renderList = () =>
+    renderWithRouter(
+      <QueryClientProvider client={new QueryClient()}>
+        <Routes>
+          <Route
+            path="/dashboard/settings/integrations"
+            element={<IntegrationsList />}
+          />
+        </Routes>
+      </QueryClientProvider>,
+      { route: "/dashboard/settings/integrations" },
+    );
+
+  it("shows a pending request on the GitHub card and lets an admin cancel it", async () => {
+    mockGitHubRequest = {
+      requested: true,
+      requested_at: new Date().toISOString(),
+    };
+
+    renderList();
+
+    expect(screen.getByText("Connection requested")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Waiting for a GitHub organization owner to approve/),
+    ).toBeInTheDocument();
+    screen.getByRole("button", { name: "Cancel request" }).click();
+    await waitFor(() => expect(mockCancelGitHubRequest).toHaveBeenCalled());
+    expect(mockStartGitHubInstall).not.toHaveBeenCalled();
+  });
+
+  it("shows the plain GitHub card when nothing is requested", () => {
+    mockGitHubRequest = { requested: false, requested_at: null };
+
+    renderList();
+
+    expect(screen.queryByText("Connection requested")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Cancel request" }),
+    ).not.toBeInTheDocument();
   });
 });

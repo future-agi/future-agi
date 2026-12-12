@@ -3,12 +3,16 @@ import json
 import structlog
 from django.core.cache import cache
 from rest_framework import status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.webauthn_credential import WebAuthnCredential
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import (
+    RequiresIndependentAuth,
+    RequiresPersonalSignIn,
+    RequiresUserSignIn,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -26,6 +30,7 @@ from accounts.serializers.two_factor import (
 from accounts.services.token_service import issue_tokens
 from accounts.services.webauthn_service import (
     get_authentication_options,
+    get_configured_origin,
     get_registration_options,
     verify_authentication,
     verify_registration,
@@ -39,7 +44,12 @@ logger = structlog.get_logger(__name__)
 class PasskeyRegisterOptionsView(APIView):
     """POST /accounts/passkey/register/options/ - Get registration options."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresPersonalSignIn,
+        RequiresUserSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -59,7 +69,12 @@ class PasskeyRegisterOptionsView(APIView):
 class PasskeyRegisterVerifyView(APIView):
     """POST /accounts/passkey/register/verify/ - Verify registration."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresPersonalSignIn,
+        RequiresUserSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -112,13 +127,20 @@ class PasskeyRegisterVerifyView(APIView):
 
         except Exception as e:
             logger.exception("passkey_registration_failed", error=str(e))
+            if "origin" in str(e).lower():
+                configured_origin = get_configured_origin()
+                return self._gm.bad_request(
+                    f"Passkey registration failed because the browser origin does not match "
+                    f"the configured app URL ({configured_origin}). Update FRONTEND_URL or "
+                    f"WEBAUTHN_ALLOWED_ORIGINS if accessing behind a proxy."
+                )
             return self._gm.bad_request("Failed to register passkey.")
 
 
 class PasskeyListView(APIView):
     """GET /accounts/passkeys/ - List user's passkeys."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresPersonalSignIn]
 
     @validated_request(
         responses={
@@ -139,9 +161,11 @@ class PasskeyDetailView(APIView):
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = [IsAuthenticated]
+        permission_classes: list[type[BasePermission]] = [IsAuthenticated]
         if self.request.method in {"PATCH", "DELETE"}:
             permission_classes.append(RequiresIndependentAuth)
+            permission_classes.append(RequiresPersonalSignIn)
+            permission_classes.append(RequiresUserSignIn)
         return [permission() for permission in permission_classes]
 
     @validated_request(

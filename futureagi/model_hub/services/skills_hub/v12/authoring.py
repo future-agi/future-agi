@@ -41,6 +41,7 @@ from model_hub.services.skills_hub.v11.types import SkillPrincipal
 from model_hub.services.skills_hub.v12.compiler import (
     check_context_files,
     compile_context,
+    validate_context_purpose,
     validate_links,
     with_configured_bounds,
 )
@@ -299,6 +300,7 @@ def create_context(
         )
         return replay
     _validate_identity(name, description, tags)
+    validate_context_purpose(description)
     files = (
         files
         if files is not None

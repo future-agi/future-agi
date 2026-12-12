@@ -485,6 +485,7 @@ def test_scoring_keys_reset_and_reserved(auth_client, run_test, dispatch):
     ``eval_completed``."""
     from simulate.services.alk_simulate_ingestion import (
         _RESERVED_CALL_METADATA_KEYS,
+        SDK_RESULT_SINK,
         create_alk_sim_test_execution,
     )
 
@@ -507,7 +508,8 @@ def test_scoring_keys_reset_and_reserved(auth_client, run_test, dispatch):
         "eval_completed": "yes",
     }
     assert set(forged) <= _RESERVED_CALL_METADATA_KEYS
-    execution = create_alk_sim_test_execution(run_test)
+    # Started as the SDK start route starts it, so the SDK caller allocates.
+    execution = create_alk_sim_test_execution(run_test, result_sink=SDK_RESULT_SINK)
     batch = auth_client.post(
         f"{ALK_BASE}/test-executions/{execution.id}/batch/", {}, format="json"
     )
@@ -557,7 +559,10 @@ def test_second_add_eval_while_first_in_flight(run_test, eval_template):
         },
     )
 
-    assert queue_eval_for_finished_calls(execution, first)["queued"] == 1
+    assert (
+        queue_eval_for_finished_calls(execution, first, keep_replaced=True)["queued"]
+        == 1
+    )
     graded.refresh_from_db()
     receipt_job.refresh_from_db()
     before = {
@@ -565,7 +570,7 @@ def test_second_add_eval_while_first_in_flight(run_test, eval_template):
         for call in (graded, receipt_job)
     }
 
-    counts = queue_eval_for_finished_calls(execution, second)
+    counts = queue_eval_for_finished_calls(execution, second, keep_replaced=True)
 
     assert counts == {
         "queued": 0,
@@ -621,14 +626,14 @@ def test_add_eval_requeues_a_lost_job_once_its_clock_is_due(
     clock = "simulate.services.harness_run_evals.timezone.now"
 
     with patch(clock, return_value=due_at - timedelta(seconds=1)):
-        early = queue_eval_for_finished_calls(execution, config)
+        early = queue_eval_for_finished_calls(execution, config, keep_replaced=True)
 
     assert (early["queued"], early["skipped_pending"]) == (0, 1)
     call.refresh_from_db()
     assert call.call_metadata == metadata
 
     with patch(clock, return_value=due_at):
-        due = queue_eval_for_finished_calls(execution, config)
+        due = queue_eval_for_finished_calls(execution, config, keep_replaced=True)
 
     assert (due["queued"], due["skipped_pending"]) == (1, 0)
     call.refresh_from_db()
@@ -849,7 +854,8 @@ def test_native_settle_arms_and_hooks(
             assert stopping.completed_at == earlier
 
     # A regraded run still holds its previous summary; completing it again
-    # must mark that summary stale.
+    # marks that summary as not current. Nothing is queued to rebuild it: the
+    # summary is made only when a person asks for it.
     done = _run(
         run_test,
         Status.EVALUATING,
@@ -857,8 +863,8 @@ def test_native_settle_arms_and_hooks(
     )
     _call(done, metadata=dict(CLOSED))
     _call(done, status=CallExecution.CallStatus.FAILED)
-    # The summary task reads the run on its own connection, so it must not be
-    # queued before the completed run is committed.
+    # The live update reads the run on its own connection, so it must not be
+    # sent before the completed run is committed.
     with django_capture_on_commit_callbacks() as callbacks:
         settle(done.id)
         settle(done.id)
@@ -871,7 +877,7 @@ def test_native_settle_arms_and_hooks(
     assert done.completed_at is not None
     assert (done.total_calls, done.completed_calls, done.failed_calls) == (2, 1, 1)
     assert done.eval_explanation_summary_status == EvalExplanationSummaryStatus.PENDING
-    dispatch.summary.assert_called_once_with(args=(str(done.id),))
+    dispatch.summary.assert_not_called()
     dispatch.notify.assert_called_once_with(
         organization_id=run_test.organization_id,
         run_test_id=str(run_test.id),
@@ -880,18 +886,18 @@ def test_native_settle_arms_and_hooks(
 
 
 @pytest.mark.django_db
-def test_settle_hook_failure_is_logged_and_the_other_hook_runs(
+def test_settle_hook_failure_is_logged_and_queues_no_summary(
     run_test, django_capture_on_commit_callbacks, dispatch
 ):
-    """A summary that cannot be queued still completes the run, still sends
-    the live update, and leaves a log line naming the hook."""
+    """A live update that cannot be sent still completes the run and leaves a
+    log line naming the hook. No summary is queued either way."""
     from structlog.testing import capture_logs
 
     from simulate.services.test_executor import TestExecutor
 
     run = _run(run_test, TestExecution.ExecutionStatus.EVALUATING)
     _call(run, metadata=dict(CLOSED))
-    dispatch.summary.side_effect = RuntimeError("broker down")
+    dispatch.notify.side_effect = RuntimeError("websocket down")
 
     with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
         TestExecutor(
@@ -904,8 +910,9 @@ def test_settle_hook_failure_is_logged_and_the_other_hook_runs(
         (entry["test_execution_id"], entry["hook"])
         for entry in logs
         if entry["event"] == "simulate_run_completed_hooks_failed"
-    ] == [(str(run.id), "summary")]
+    ] == [(str(run.id), "notify")]
     dispatch.notify.assert_called_once()
+    dispatch.summary.assert_not_called()
 
 
 @pytest.mark.django_db
@@ -1196,7 +1203,7 @@ def test_chat_monitor_delegates_to_settle(
 ):
     """The chat monitor leaves a run being stopped alone, moves a
     finished-transport run to ``evaluating``, and lets only the settle
-    complete it."""
+    complete it. No summary is queued at any step."""
     from simulate.tasks.alk_sim import _set_csat_state
     from simulate.tasks.chat_sim import monitor_test_execution_for_chat
 
@@ -1219,7 +1226,7 @@ def test_chat_monitor_delegates_to_settle(
         monitor_test_execution_for_chat._original_func(str(run.id))
     run.refresh_from_db()
     assert run.status == Status.COMPLETED
-    dispatch.summary.assert_called_once_with(args=(str(run.id),))
+    dispatch.summary.assert_not_called()
 
 
 @pytest.mark.django_db
@@ -3075,7 +3082,7 @@ def test_add_eval_counts_a_placeholder_with_no_mapping(
     )
 
     with patch("simulate.services.harness_run_evals.timezone.now", return_value=NOW):
-        counts = queue_eval_for_finished_calls(execution, added)
+        counts = queue_eval_for_finished_calls(execution, added, keep_replaced=True)
 
     assert (counts["queued"], counts["skipped_pending"]) == (queued, 1 - queued)
 
@@ -3195,8 +3202,8 @@ def test_finalizer_completes_a_run_still_open(
     run_test, dispatch, monkeypatch, finalizer, open_status
 ):
     """A run still in transport or scoring is completed by its workflow's
-    finalizer: counts, ``completed_at``, a pending summary queued once, and
-    the executor's claim (and the rerun's marker) released."""
+    finalizer: counts, ``completed_at``, the summary marked not current but
+    not queued, and the executor's claim (and the rerun's marker) released."""
     from simulate.models.test_execution import EvalExplanationSummaryStatus
 
     run = _run(
@@ -3217,9 +3224,33 @@ def test_finalizer_completes_a_run_still_open(
     assert run.completed_at is not None
     assert run.picked_up_by_executor is False
     assert run.eval_explanation_summary_status == EvalExplanationSummaryStatus.PENDING
-    dispatch.summary.assert_called_once_with(args=(str(run.id),))
+    dispatch.summary.assert_not_called()
     if finalizer == "rerun":
         assert run.execution_metadata == {"kept": True}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("finalizer", ["native", "rerun"])
+def test_finalizer_leaves_a_summary_a_person_is_waiting_for_running(
+    run_test, dispatch, monkeypatch, finalizer
+):
+    from simulate.models.test_execution import EvalExplanationSummaryStatus
+
+    run = _run(
+        run_test,
+        "evaluating",
+        execution_metadata=dict(_RERUN_MARKER),
+        eval_explanation_summary_status=EvalExplanationSummaryStatus.RUNNING,
+        # Asked for just now: its job is alive.
+        eval_explanation_summary_last_updated=timezone.now(),
+    )
+    _call(run, metadata=dict(CLOSED))
+
+    _finalize(finalizer, run, monkeypatch, completed_calls=1, failed_calls=0)
+
+    run.refresh_from_db()
+    assert run.status == TestExecution.ExecutionStatus.COMPLETED
+    assert run.eval_explanation_summary_status == EvalExplanationSummaryStatus.RUNNING
 
 
 @pytest.mark.django_db(transaction=True)
@@ -3264,12 +3295,12 @@ def test_finalizer_leaves_a_run_something_else_ended(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("finalizer", ["native", "rerun"])
-def test_finalize_after_backstop_settle_queues_summary_once(
+def test_finalize_after_backstop_settle_queues_no_summary(
     run_test, dispatch, monkeypatch, finalizer
 ):
     """The sweeper's backstop can settle a run in the seconds before its
-    workflow's own finalizer runs. The run's summary is still queued once,
-    and its ``completed_at`` stays the settle's."""
+    workflow's own finalizer runs. Neither queues a summary, and the run's
+    ``completed_at`` stays the settle's."""
     from simulate.tasks.chat_sim import _sweep_stuck_scoring_pass
 
     run = _run(
@@ -3281,7 +3312,7 @@ def test_finalize_after_backstop_settle_queues_summary_once(
     run.refresh_from_db()
     assert run.status == TestExecution.ExecutionStatus.COMPLETED
     settled_at = run.completed_at
-    dispatch.summary.assert_called_once_with(args=(str(run.id),))
+    dispatch.summary.assert_not_called()
 
     _finalize(finalizer, run, monkeypatch, completed_calls=1, failed_calls=0)
 
@@ -3289,18 +3320,18 @@ def test_finalize_after_backstop_settle_queues_summary_once(
     assert run.status == TestExecution.ExecutionStatus.COMPLETED
     assert run.completed_at == settled_at
     assert run.picked_up_by_executor is False
-    assert dispatch.summary.call_count == 1
+    dispatch.summary.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)
-def test_rerun_finalize_retried_after_a_failed_release_queues_summary_once(
+def test_rerun_finalize_retried_after_a_failed_release_queues_no_summary(
     run_test, dispatch, monkeypatch
 ):
-    """Completing the run and releasing the rerun's claim are two writes. If
-    the release fails, Temporal runs the activity again, and that attempt
-    finds the run already completed and moves no row. The summary must not
-    depend on it: it is queued once, by the attempt that completed the run,
-    and the retry only repeats the release."""
+    """Completing the run and releasing the rerun's claim land in one atomic
+    update. If that update fails, nothing commits; the Temporal retry applies
+    the full completion and release atomically. Neither attempt queues a summary."""
+    from simulate.temporal.activities import rerun as rerun_activities
+
     Status = TestExecution.ExecutionStatus
     run = _run(
         run_test,
@@ -3309,21 +3340,24 @@ def test_rerun_finalize_retried_after_a_failed_release_queues_summary_once(
         execution_metadata=dict(_RERUN_MARKER),
     )
     _call(run, metadata=dict(CLOSED))
-    real_asave = TestExecution.asave
+    real_apply = rerun_activities._apply_finalize_rerun_updates
     failed_once = []
 
-    async def _release_fails_once(self, *args, **kwargs):
+    def _apply_fails_once(test_execution_id, updates):
         if not failed_once:
             failed_once.append(True)
             raise RuntimeError("connection lost")
-        return await real_asave(self, *args, **kwargs)
+        return real_apply(test_execution_id, updates)
 
-    with patch.object(TestExecution, "asave", _release_fails_once):
+    with patch.object(
+        rerun_activities, "_apply_finalize_rerun_updates", _apply_fails_once
+    ):
         with pytest.raises(RuntimeError, match="connection lost"):
             _finalize("rerun", run, monkeypatch)
         run.refresh_from_db()
-        assert run.status == Status.COMPLETED
+        assert run.status == Status.EVALUATING
         assert run.picked_up_by_executor is True
+        assert run.execution_metadata == dict(_RERUN_MARKER)
 
         _finalize("rerun", run, monkeypatch)
 
@@ -3331,7 +3365,506 @@ def test_rerun_finalize_retried_after_a_failed_release_queues_summary_once(
     assert run.status == Status.COMPLETED
     assert run.picked_up_by_executor is False
     assert run.execution_metadata == {"kept": True}
-    dispatch.summary.assert_called_once_with(args=(str(run.id),))
+    dispatch.summary.assert_not_called()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "summary_status, expected",
+    [("completed", "pending"), ("running", "running"), ("failed", "pending")],
+)
+def test_a_rerun_that_ends_failed_marks_a_finished_summary_out_of_date(
+    run_test, dispatch, monkeypatch, summary_status, expected
+):
+    """A rerun that ends with every call failed changed the verdicts: a
+    finished summary is from before them and is marked pending, as when the
+    rerun completes. A summary a person is waiting for keeps running."""
+    Status = TestExecution.ExecutionStatus
+    run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+        eval_explanation_summary_status=summary_status,
+        eval_explanation_summary_last_updated=timezone.now(),
+    )
+    _call(run, status="failed", metadata=dict(CLOSED))
+
+    _finalize("rerun", run, monkeypatch)
+
+    run.refresh_from_db()
+    assert run.status == Status.FAILED
+    assert run.eval_explanation_summary_status == expected
+    dispatch.summary.assert_not_called()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_finalize_rerun_execution_skips_when_marker_names_other_workflow(
+    run_test, dispatch, monkeypatch
+):
+    import asyncio
+
+    from simulate.temporal.activities.rerun import finalize_rerun_execution
+    from simulate.temporal.types.rerun import FinalizeRerunInput
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    Status = TestExecution.ExecutionStatus
+    run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+        execution_metadata={"active_rerun_workflow_id": "rerun-coord-w2"},
+    )
+    _call(run, metadata=dict(CLOSED))
+
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id="rerun-coord-w1", attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    run.refresh_from_db()
+    assert run.status == Status.EVALUATING
+    assert run.picked_up_by_executor is True
+    assert run.execution_metadata == {"active_rerun_workflow_id": "rerun-coord-w2"}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "scenario_kind",
+    ["r2_claim_active", "w2_owns_run", "r2_already_completed"],
+)
+def test_stale_w1_cancel_activities_do_not_clobber_r2_calls_or_run_while_normal_w1_cancel_completes(
+    run_test, dispatch, monkeypatch, scenario_kind
+):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from simulate.models.run_test import CreateCallExecution
+    from simulate.temporal.activities.rerun import cancel_rerun_calls
+    from simulate.temporal.activities.test_execution import finalize_test_execution
+    from simulate.temporal.types.activities import FinalizeInput
+    from simulate.temporal.types.rerun import CancelRerunCallsInput
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    Status = TestExecution.ExecutionStatus
+    if scenario_kind == "r2_claim_active":
+        initial_status = Status.EVALUATING
+        initial_meta = {
+            "eval_only_rerun_claim": {
+                "token": "r2-tok",
+                "claimed_at": timezone.now().isoformat(),
+            }
+        }
+    elif scenario_kind == "w2_owns_run":
+        initial_status = Status.EVALUATING
+        initial_meta = {"active_rerun_workflow_id": "rerun-coord-w2"}
+    else:
+        initial_status = Status.COMPLETED
+        initial_meta = {}
+
+    run = _run(
+        run_test,
+        initial_status,
+        picked_up_by_executor=initial_status != Status.COMPLETED,
+        execution_metadata=dict(initial_meta),
+    )
+    call = _call(run, status=CallExecution.CallStatus.ANALYZING)
+    create_call = CreateCallExecution.objects.create(
+        call_execution=call,
+        phone_number_id="pn-1",
+        to_number="+1234567890",
+        system_prompt="prompt",
+        metadata={},
+        voice_settings={},
+        status=CreateCallExecution.CallStatus.ONGOING,
+    )
+
+    fake_client = AsyncMock()
+    fake_client.get_workflow_handle = lambda _wf_id: AsyncMock()
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id="rerun-coord-w1", attempt=1),
+        ),
+        patch(
+            "tfc.temporal.common.client.get_client",
+            new=AsyncMock(return_value=fake_client),
+        ),
+        patch(
+            "simulate.services.harness_usage.finalize_native_run_cost"
+        ) as mock_finalize_cost,
+    ):
+        asyncio.run(
+            cancel_rerun_calls(
+                CancelRerunCallsInput(
+                    test_execution_id=str(run.id),
+                    call_execution_ids=[str(call.id)],
+                    rerun_id="r1",
+                    reason="stale cancel",
+                )
+            )
+        )
+        asyncio.run(
+            finalize_test_execution(
+                FinalizeInput(
+                    test_execution_id=str(run.id),
+                    status=Status.CANCELLED,
+                    completed_calls=0,
+                    failed_calls=1,
+                )
+            )
+        )
+
+    run.refresh_from_db()
+    call.refresh_from_db()
+    create_call.refresh_from_db()
+    assert run.status == initial_status
+    assert run.execution_metadata == initial_meta
+    assert call.status == CallExecution.CallStatus.ANALYZING
+    assert create_call.status == CreateCallExecution.CallStatus.ONGOING
+    mock_finalize_cost.assert_not_called()
+
+    # Normal W1 cancellation marks calls and run CANCELLED and clears active marker.
+    owned_run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+        execution_metadata={"active_rerun_workflow_id": "rerun-coord-w1"},
+    )
+    owned_call = _call(owned_run, status=CallExecution.CallStatus.ANALYZING)
+    owned_create = CreateCallExecution.objects.create(
+        call_execution=owned_call,
+        phone_number_id="pn-1",
+        to_number="+1234567890",
+        system_prompt="prompt",
+        metadata={},
+        voice_settings={},
+        status=CreateCallExecution.CallStatus.ONGOING,
+    )
+
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id="rerun-coord-w1", attempt=1),
+        ),
+        patch(
+            "tfc.temporal.common.client.get_client",
+            new=AsyncMock(return_value=fake_client),
+        ),
+        patch("simulate.services.harness_usage.finalize_native_run_cost"),
+    ):
+        asyncio.run(
+            cancel_rerun_calls(
+                CancelRerunCallsInput(
+                    test_execution_id=str(owned_run.id),
+                    call_execution_ids=[str(owned_call.id)],
+                    rerun_id="r1",
+                    reason="user cancel",
+                )
+            )
+        )
+        asyncio.run(
+            finalize_test_execution(
+                FinalizeInput(
+                    test_execution_id=str(owned_run.id),
+                    status=Status.CANCELLED,
+                    completed_calls=0,
+                    failed_calls=1,
+                )
+            )
+        )
+
+    owned_run.refresh_from_db()
+    owned_call.refresh_from_db()
+    owned_create.refresh_from_db()
+    assert owned_run.status == Status.CANCELLED
+    assert owned_run.picked_up_by_executor is False
+    assert owned_run.completed_at is not None
+    assert (owned_run.completed_calls, owned_run.failed_calls) == (0, 1)
+    assert "active_rerun_workflow_id" not in (owned_run.execution_metadata or {})
+    assert owned_call.status == CallExecution.CallStatus.CANCELLED
+    assert owned_create.status == CreateCallExecution.CallStatus.CANCELLED
+
+
+@pytest.mark.django_db(transaction=True)
+def test_finalize_rerun_execution_retries_when_claim_active_before_tx2_then_finalizes(
+    run_test, dispatch, monkeypatch
+):
+    import asyncio
+
+    from simulate.temporal.activities.rerun import finalize_rerun_execution
+    from simulate.temporal.retry_policies import DB_RETRY_POLICY
+    from simulate.temporal.types.rerun import FinalizeRerunInput
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    Status = TestExecution.ExecutionStatus
+    claim_meta = {
+        "eval_only_rerun_claim": {
+            "token": "tok-1",
+            "claimed_at": timezone.now().isoformat(),
+        }
+    }
+    run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+        execution_metadata=dict(claim_meta),
+    )
+    _call(run, metadata=dict(CLOSED))
+
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id="rerun-coord-eval-w1", attempt=1),
+        ),
+        patch("simulate.temporal.activities.rerun.logger.error") as mock_log_error,
+        patch(
+            "simulate.temporal.activities.rerun.logger.exception"
+        ) as mock_log_exception,
+        pytest.raises(RuntimeError, match="eval_only_rerun_claim_in_flight"),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    mock_log_error.assert_not_called()
+    mock_log_exception.assert_not_called()
+
+    run.refresh_from_db()
+    assert run.status == Status.EVALUATING
+
+    # Final attempt with claim still active skips cleanly instead of raising.
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(
+            workflow_id="rerun-coord-w1",
+            attempt=DB_RETRY_POLICY.maximum_attempts,
+        ),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    run.refresh_from_db()
+    assert run.status == Status.EVALUATING
+    assert run.picked_up_by_executor is True
+
+    # Once Tx2 records W1 and pops claim, attempt 2 finalizes cleanly.
+    TestExecution.objects.filter(id=run.id).update(
+        execution_metadata={"active_rerun_workflow_id": "rerun-coord-w1"}
+    )
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id="rerun-coord-w1", attempt=2),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    run.refresh_from_db()
+    assert run.status == Status.COMPLETED
+    assert run.picked_up_by_executor is False
+    assert "active_rerun_workflow_id" not in (run.execution_metadata or {})
+
+
+@pytest.mark.django_db(transaction=True)
+def test_finalize_rerun_execution_clears_active_workflow_id_on_running_run_allowing_next_eval_only(
+    auth_client, run_test, dispatch, monkeypatch
+):
+    import asyncio
+
+    from simulate.temporal.activities.rerun import finalize_rerun_execution
+    from simulate.temporal.types.rerun import FinalizeRerunInput
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    Status = TestExecution.ExecutionStatus
+    run = _run(
+        run_test,
+        Status.RUNNING,
+        picked_up_by_executor=True,
+        execution_metadata={"active_rerun_workflow_id": "rerun-coord-w1"},
+    )
+    _call(run, status=CallExecution.CallStatus.ONGOING)
+    finished = _call(run, metadata=dict(CLOSED))
+
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id="rerun-coord-w1", attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    run.refresh_from_db()
+    assert run.status == Status.RUNNING
+    assert "active_rerun_workflow_id" not in (run.execution_metadata or {})
+
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        return_value={"workflow_id": "rerun-coord-w2", "merged": False},
+    ):
+        response = auth_client.post(
+            f"/simulate/test-executions/{run.id}/rerun-calls/",
+            {"rerun_type": "eval_only", "call_execution_ids": [str(finished.id)]},
+            format="json",
+        )
+    assert response.status_code == 200, response.content
+
+    # Already-CANCELLED run is never moved back to RUNNING or EVALUATING.
+    cancelled_run = _run(
+        run_test,
+        Status.CANCELLED,
+        picked_up_by_executor=False,
+        execution_metadata={"active_rerun_workflow_id": "rerun-coord-w3"},
+    )
+    _call(cancelled_run, status=CallExecution.CallStatus.ONGOING)
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id="rerun-coord-w3", attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(
+                FinalizeRerunInput(test_execution_id=str(cancelled_run.id))
+            )
+        )
+
+    cancelled_run.refresh_from_db()
+    assert cancelled_run.status == Status.CANCELLED
+    assert "active_rerun_workflow_id" not in (cancelled_run.execution_metadata or {})
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_coexisting_call_and_eval_coordinators_do_not_strand_run_in_running(
+    run_test, dispatch, monkeypatch
+):
+    import asyncio
+
+    from simulate.temporal.activities.rerun import finalize_rerun_execution
+    from simulate.temporal.types.rerun import FinalizeRerunInput
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    Status = TestExecution.ExecutionStatus
+
+    # Two call_and_eval coordinators coexist; only W_b is stored in execution_metadata.
+    run = _run(
+        run_test,
+        Status.RUNNING,
+        picked_up_by_executor=True,
+        execution_metadata={"active_rerun_workflow_id": "rerun-coord-run1-2000"},
+    )
+    _call(run, status=CallExecution.CallStatus.COMPLETED, metadata=dict(CLOSED))
+    call_a = _call(run, status=CallExecution.CallStatus.ONGOING)
+
+    # W_b finishes first while W_a's call is still ONGOING: keeps RUNNING and clears the marker.
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id="rerun-coord-run1-2000", attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    run.refresh_from_db()
+    assert run.status == Status.RUNNING
+    assert "active_rerun_workflow_id" not in (run.execution_metadata or {})
+
+    # W_a's call completes, then W_a finalizes with no marker and no claim: must settle to COMPLETED.
+    CallExecution.objects.filter(id=call_a.id).update(
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata=dict(CLOSED),
+    )
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id="rerun-coord-run1-1000", attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(FinalizeRerunInput(test_execution_id=str(run.id)))
+        )
+
+    run.refresh_from_db()
+    assert run.status == Status.COMPLETED
+    assert run.picked_up_by_executor is False
+    assert (run.completed_calls, run.failed_calls) == (2, 0)
+    assert run.completed_at is not None
+
+    # An unowned eval-only workflow with no marker and no claim must still skip.
+    eval_only_run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+        execution_metadata={},
+    )
+    _call(eval_only_run, metadata=dict(CLOSED))
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(
+            workflow_id="rerun-coord-eval-run2-1000", attempt=1
+        ),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(
+                FinalizeRerunInput(test_execution_id=str(eval_only_run.id))
+            )
+        )
+
+    eval_only_run.refresh_from_db()
+    assert eval_only_run.status == Status.EVALUATING
+    assert eval_only_run.picked_up_by_executor is True
+
+    # Already-cancelled run with no marker is still protected by SETTLE_FROM_STATUSES.
+    cancelled_run = _run(
+        run_test,
+        Status.CANCELLED,
+        picked_up_by_executor=False,
+        execution_metadata={},
+    )
+    _call(cancelled_run, metadata=dict(CLOSED))
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(workflow_id="rerun-coord-run3-1000", attempt=1),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(
+                FinalizeRerunInput(test_execution_id=str(cancelled_run.id))
+            )
+        )
+
+    cancelled_run.refresh_from_db()
+    assert cancelled_run.status == Status.CANCELLED
+
+    # Live eval-only claim still prevents a call_and_eval coordinator with no marker from finalizing.
+    claimed_run = _run(
+        run_test,
+        Status.EVALUATING,
+        picked_up_by_executor=True,
+        execution_metadata={
+            "eval_only_rerun_claim": {
+                "token": "live-tok",
+                "claimed_at": timezone.now().isoformat(),
+            }
+        },
+    )
+    _call(claimed_run, metadata=dict(CLOSED))
+    from simulate.temporal.retry_policies import DB_RETRY_POLICY
+
+    with patch(
+        "temporalio.activity.info",
+        return_value=SimpleNamespace(
+            workflow_id="rerun-coord-run4-1000",
+            attempt=DB_RETRY_POLICY.maximum_attempts,
+        ),
+    ):
+        asyncio.run(
+            finalize_rerun_execution(
+                FinalizeRerunInput(test_execution_id=str(claimed_run.id))
+            )
+        )
+
+    claimed_run.refresh_from_db()
+    assert claimed_run.status == Status.EVALUATING
+    assert claimed_run.picked_up_by_executor is True
 
 
 # --- the tool loop, the tool-only close and a late verdict --------------------
@@ -3516,23 +4049,17 @@ def test_tool_only_close_is_not_kept_when_the_call_cannot_be_completed(run_test)
 
 
 @pytest.mark.django_db
-def test_late_verdicts_in_one_window_schedule_one_delayed_rebuild(
-    run_test, eval_template, django_capture_on_commit_callbacks, dispatch
+@pytest.mark.parametrize("path", ["locked", "unlocked"])
+def test_late_verdict_on_a_completed_run_marks_the_summary_out_of_date(
+    run_test, eval_template, django_capture_on_commit_callbacks, dispatch, path
 ):
-    """A job the sweeper gave up on can still land its verdict, after the run
-    completed and its summary was built without it. The first such verdict
-    schedules one summary job, to start after a delay and only once the
-    transaction commits. Every further late verdict of the run inside that
-    window schedules nothing. The run, its ``completed_at`` and its stored
-    summary are not touched. Once the window is over the next late verdict
-    schedules one more job."""
-    from django.core.cache import cache
-
+    """A job the sweeper gave up on can still land its verdict after the run
+    completed. Nothing is queued for it: no summary job, now or later, on the
+    row-locked path and on the path that re-reads the call without a lock.
+    The run and its ``completed_at`` are not touched. The stored summary is
+    kept, but marked pending: it was made without this verdict, and the page
+    says so until a person presses Refresh."""
     from simulate.models.test_execution import EvalExplanationSummaryStatus
-    from simulate.services.scoring_status import (
-        SUMMARY_REBUILD_DELAY_SECONDS,
-        summary_rebuild_marker_key,
-    )
     from simulate.services.test_executor import TestExecutor
 
     Status = TestExecution.ExecutionStatus
@@ -3540,9 +4067,6 @@ def test_late_verdicts_in_one_window_schedule_one_delayed_rebuild(
     config_id = str(_config(run_test, eval_template).id)
     verdict = {config_id: {"status": "Completed", "output": "Passed"}}
     earlier = timezone.now() - timedelta(hours=1)
-    check = TestExecutor(
-        initialize_voice_service=False
-    )._check_and_update_eval_completion
     done = _run(
         run_test,
         Status.COMPLETED,
@@ -3550,316 +4074,188 @@ def test_late_verdicts_in_one_window_schedule_one_delayed_rebuild(
         eval_explanation_summary={"build": 0},
         eval_explanation_summary_status=Summary.COMPLETED,
     )
-    late = [_call(done, metadata=dict(CLOSED), eval_outputs=verdict) for _ in range(4)]
-    key = summary_rebuild_marker_key(done.id)
-    cache.delete(key)
-    assert SUMMARY_REBUILD_DELAY_SECONDS == 300
-    delayed = {"args": (str(done.id),), "start_delay": timedelta(seconds=300)}
+    late = [_call(done, metadata=dict(CLOSED), eval_outputs=verdict) for _ in range(2)]
+    check = TestExecutor(
+        initialize_voice_service=False
+    )._check_and_update_eval_completion
 
-    with patch("django.core.cache.cache.add", wraps=cache.add) as marker:
-        with django_capture_on_commit_callbacks() as callbacks:
-            check(late[0], eval_config_ids=[config_id])
-            dispatch.summary.assert_not_called()
-        assert len(callbacks) == 1
-        callbacks[0]()
-    marker.assert_called_once_with(key, "1", timeout=270)
-    dispatch.summary.assert_called_once_with(**delayed)
-    assert cache.get(key) == "1"
-
-    for call in late[1:]:
+    lock_refused = patch.object(
+        CallExecution.objects,
+        "select_for_update",
+        side_effect=RuntimeError("lock not available"),
+    )
+    for call in late:
         with django_capture_on_commit_callbacks(execute=True) as callbacks:
-            check(call, eval_config_ids=[config_id])
-        assert callbacks == [], "one job covers every verdict of the window"
-    assert dispatch.summary.call_count == 1, "four late verdicts, one job"
+            if path == "unlocked":
+                with lock_refused:
+                    check(call, eval_config_ids=[config_id])
+            else:
+                check(call, eval_config_ids=[config_id])
+        assert len(callbacks) == 1, "the mark waits for the verdict's commit"
+    dispatch.summary.assert_not_called()
     done.refresh_from_db()
     assert (done.status, done.completed_at) == (Status.COMPLETED, earlier)
     assert done.eval_explanation_summary == {"build": 0}
-    assert done.eval_explanation_summary_status == Summary.COMPLETED
-
-    # The window is over: the marker has expired.
-    cache.delete(key)
-    with django_capture_on_commit_callbacks(execute=True):
-        check(late[0], eval_config_ids=[config_id])
-    assert dispatch.summary.call_count == 2
-    dispatch.summary.assert_called_with(**delayed)
-    with django_capture_on_commit_callbacks(execute=True):
-        check(late[1], eval_config_ids=[config_id])
-    assert dispatch.summary.call_count == 2, "the new window has its one job"
+    assert done.eval_explanation_summary_status == Summary.PENDING
 
 
 @pytest.mark.django_db
-def test_late_verdict_on_another_run_schedules_that_runs_own_rebuild(
-    run_test, eval_template, django_capture_on_commit_callbacks, dispatch
+@pytest.mark.parametrize("summary_status", ["running", "failed", "pending"])
+def test_late_verdict_leaves_a_summary_that_is_not_finished_alone(
+    run_test,
+    eval_template,
+    django_capture_on_commit_callbacks,
+    dispatch,
+    summary_status,
 ):
-    """The marker belongs to one run. While one completed run's window is
-    open, a late verdict on another completed run still schedules that run's
-    own summary job and sets that run's own marker: one run's rebuild never
-    stands in for another's."""
-    from unittest.mock import call as called_with
-
-    from django.core.cache import cache
-
-    from simulate.services.scoring_status import summary_rebuild_marker_key
+    """Only a finished summary goes out of date. One a person asked for and
+    that is still running, one that failed, or none at all keep their state,
+    and nothing is queued."""
     from simulate.services.test_executor import TestExecutor
 
     Status = TestExecution.ExecutionStatus
     config_id = str(_config(run_test, eval_template).id)
     verdict = {config_id: {"status": "Completed", "output": "Passed"}}
-    check = TestExecutor(
-        initialize_voice_service=False
-    )._check_and_update_eval_completion
-    runs = [
-        _run(run_test, Status.COMPLETED, completed_at=timezone.now()) for _ in range(2)
-    ]
-    late = [_call(run, metadata=dict(CLOSED), eval_outputs=verdict) for run in runs]
-    keys = [summary_rebuild_marker_key(run.id) for run in runs]
-    assert keys[0] != keys[1]
-    for key in keys:
-        cache.delete(key)
-    delay = timedelta(seconds=300)
-
-    with patch("django.core.cache.cache.add", wraps=cache.add) as marker:
-        with django_capture_on_commit_callbacks(execute=True):
-            check(late[0], eval_config_ids=[config_id])
-        dispatch.summary.assert_called_once_with(
-            args=(str(runs[0].id),), start_delay=delay
-        )
-        assert cache.get(keys[0]) == "1"
-        assert cache.get(keys[1]) is None
-
-        # Inside the first run's window: its marker is still set.
-        with django_capture_on_commit_callbacks(execute=True) as callbacks:
-            check(late[1], eval_config_ids=[config_id])
-        assert len(callbacks) == 1, "the other run schedules its own job"
-
-    assert dispatch.summary.call_args_list == [
-        called_with(args=(str(runs[0].id),), start_delay=delay),
-        called_with(args=(str(runs[1].id),), start_delay=delay),
-    ]
-    assert marker.call_args_list == [
-        called_with(keys[0], "1", timeout=270),
-        called_with(keys[1], "1", timeout=270),
-    ]
-    assert [cache.get(key) for key in keys] == ["1", "1"]
-
-
-@pytest.mark.django_db
-def test_late_verdict_schedules_the_rebuild_on_the_unlocked_path(
-    run_test, eval_template, django_capture_on_commit_callbacks, dispatch
-):
-    """When the completion check cannot take its row lock it re-reads the call
-    without one. A late verdict on a completed run schedules the rebuild
-    there too."""
-    from django.core.cache import cache
-
-    from simulate.services.scoring_status import summary_rebuild_marker_key
-    from simulate.services.test_executor import TestExecutor
-
-    config_id = str(_config(run_test, eval_template).id)
     done = _run(
-        run_test, TestExecution.ExecutionStatus.COMPLETED, completed_at=timezone.now()
+        run_test,
+        Status.COMPLETED,
+        completed_at=timezone.now() - timedelta(hours=1),
+        eval_explanation_summary_status=summary_status,
     )
-    late = _call(
-        done,
-        metadata=dict(CLOSED),
-        eval_outputs={config_id: {"status": "Completed", "output": "Passed"}},
-    )
-    key = summary_rebuild_marker_key(done.id)
-    cache.delete(key)
+    call = _call(done, metadata=dict(CLOSED), eval_outputs=verdict)
 
-    with (
-        patch.object(
-            CallExecution.objects,
-            "select_for_update",
-            side_effect=RuntimeError("lock not available"),
-        ),
-        django_capture_on_commit_callbacks(execute=True),
-    ):
+    with django_capture_on_commit_callbacks(execute=True):
         TestExecutor(initialize_voice_service=False)._check_and_update_eval_completion(
-            late, eval_config_ids=[config_id]
+            call, eval_config_ids=[config_id]
         )
 
-    dispatch.summary.assert_called_once_with(
-        args=(str(done.id),), start_delay=timedelta(seconds=300)
-    )
-    assert cache.get(key) == "1"
+    dispatch.summary.assert_not_called()
+    done.refresh_from_db()
+    assert done.eval_explanation_summary_status == summary_status
 
 
 @pytest.mark.django_db
-def test_only_a_late_verdict_on_a_completed_run_schedules_a_rebuild(
+def test_the_out_of_date_mark_waits_for_the_verdicts_commit(
     run_test, eval_template, django_capture_on_commit_callbacks, dispatch
 ):
-    """The delayed rebuild belongs to one case. A job that closes its call in
-    time completes the run through the settle, whose own summary job starts
-    at once: nothing is scheduled with a delay and no marker is set. A late
-    verdict on a run that is not completed schedules nothing either: a run
-    still scoring gets its summary from the settle, and a failed or stopped
-    run has none to rebuild."""
-    from django.core.cache import cache
-
-    from simulate.services.scoring_status import summary_rebuild_marker_key
+    """The mark is made once the verdict is committed, so a summary job that
+    looks at the grading after it sees the verdict too."""
+    from simulate.models.test_execution import EvalExplanationSummaryStatus
     from simulate.services.test_executor import TestExecutor
 
-    Status = TestExecution.ExecutionStatus
-    config_id = str(_config(run_test, eval_template).id)
-    verdict = {config_id: {"status": "Completed", "output": "Passed"}}
-    earlier = timezone.now() - timedelta(hours=1)
-    check = TestExecutor(
-        initialize_voice_service=False
-    )._check_and_update_eval_completion
-
-    first = _run(run_test, Status.EVALUATING)
-    in_time = _call(
-        first,
-        metadata={"eval_started": True, "eval_completed": False},
-        eval_outputs=verdict,
+    Summary = EvalExplanationSummaryStatus
+    done = _run(
+        run_test,
+        TestExecution.ExecutionStatus.COMPLETED,
+        eval_explanation_summary_status=Summary.COMPLETED,
     )
-    cache.delete(summary_rebuild_marker_key(first.id))
-    with django_capture_on_commit_callbacks(execute=True):
-        check(in_time, eval_config_ids=[config_id])
-    first.refresh_from_db()
-    assert first.status == Status.COMPLETED
-    dispatch.summary.assert_called_once_with(args=(str(first.id),))
-    assert cache.get(summary_rebuild_marker_key(first.id)) is None
 
-    dispatch.summary.reset_mock()
-    for status in (
-        Status.RUNNING,
-        Status.EVALUATING,
-        Status.FAILED,
-        Status.CANCELLING,
-        Status.CANCELLED,
-    ):
-        other = _run(run_test, status, completed_at=earlier)
-        late = _call(other, metadata=dict(CLOSED), eval_outputs=verdict)
-        cache.delete(summary_rebuild_marker_key(other.id))
-        with django_capture_on_commit_callbacks(execute=True) as callbacks:
-            check(late, eval_config_ids=[config_id])
-        other.refresh_from_db()
-        assert callbacks == [], status
-        assert (other.status, other.completed_at) == (status, earlier)
-        assert cache.get(summary_rebuild_marker_key(other.id)) is None, status
-    dispatch.summary.assert_not_called()
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        TestExecutor(initialize_voice_service=False)._mark_summary_out_of_date(done.id)
+        done.refresh_from_db()
+        assert done.eval_explanation_summary_status == Summary.COMPLETED
+
+    assert len(callbacks) == 1
+    callbacks[0]()
+    done.refresh_from_db()
+    assert done.eval_explanation_summary_status == Summary.PENDING
 
 
 @pytest.mark.django_db
-def test_rebuild_handoff_that_fails_clears_the_marker(
-    run_test, eval_template, django_capture_on_commit_callbacks, dispatch
+@pytest.mark.parametrize(
+    "run_status", ["running", "evaluating", "failed", "cancelling", "cancelled"]
+)
+def test_a_late_verdict_marks_the_summary_out_of_date_whatever_the_runs_status(
+    run_test, eval_template, django_capture_on_commit_callbacks, dispatch, run_status
 ):
-    """The marker says a summary job is on its way. If the hand-off of that
-    job fails, the marker is removed, so the next late verdict schedules
-    again instead of waiting out a window with no job in it. The stored
-    summary is left as it was: nothing reads as pending."""
-    from django.core.cache import cache
-    from structlog.testing import capture_logs
-
+    """A finished summary goes out of date on a late verdict on any run: a
+    failed or stopped run can be summarised too, and its summary was made
+    without the verdict. The run's status and ``completed_at`` are not
+    touched, and nothing is queued."""
     from simulate.models.test_execution import EvalExplanationSummaryStatus
-    from simulate.services.scoring_status import summary_rebuild_marker_key
     from simulate.services.test_executor import TestExecutor
 
     Summary = EvalExplanationSummaryStatus
     config_id = str(_config(run_test, eval_template).id)
-    check = TestExecutor(
-        initialize_voice_service=False
-    )._check_and_update_eval_completion
-    done = _run(
+    verdict = {config_id: {"status": "Completed", "output": "Passed"}}
+    earlier = timezone.now() - timedelta(hours=1)
+    other = _run(
         run_test,
-        TestExecution.ExecutionStatus.COMPLETED,
-        completed_at=timezone.now(),
+        run_status,
+        completed_at=earlier,
+        eval_explanation_summary={"build": 0},
         eval_explanation_summary_status=Summary.COMPLETED,
     )
-    late = _call(
-        done,
-        metadata=dict(CLOSED),
-        eval_outputs={config_id: {"status": "Completed", "output": "Passed"}},
-    )
-    key = summary_rebuild_marker_key(done.id)
-    cache.delete(key)
+    late = _call(other, metadata=dict(CLOSED), eval_outputs=verdict)
 
-    dispatch.summary.side_effect = RuntimeError("broker unreachable")
-    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
-        check(late, eval_config_ids=[config_id])
-    assert dispatch.summary.call_count == 1
-    assert cache.get(key) is None
-    assert [
-        line["test_execution_id"]
-        for line in logs
-        if line["event"] == "simulate_summary_rebuild_handoff_failed"
-    ] == [str(done.id)]
-    done.refresh_from_db()
-    assert done.eval_explanation_summary_status == Summary.COMPLETED
-
-    dispatch.summary.side_effect = None
     with django_capture_on_commit_callbacks(execute=True):
-        check(late, eval_config_ids=[config_id])
-    assert dispatch.summary.call_count == 2, "the next late verdict schedules again"
-    assert cache.get(key) == "1"
+        TestExecutor(initialize_voice_service=False)._check_and_update_eval_completion(
+            late, eval_config_ids=[config_id]
+        )
+
+    other.refresh_from_db()
+    assert (other.status, other.completed_at) == (run_status, earlier)
+    assert other.eval_explanation_summary_status == Summary.PENDING
+    dispatch.summary.assert_not_called()
 
 
 @pytest.mark.django_db
-def test_rebuild_is_scheduled_when_the_cache_is_down(
+def test_settle_leaves_a_summary_a_person_is_waiting_for_running(
     run_test, eval_template, django_capture_on_commit_callbacks, dispatch
 ):
-    """Without the cache nothing can say whether a rebuild is already
-    scheduled. The job is scheduled anyway: one summary job too many costs
-    less than a summary left without the verdict. A hand-off that fails as
-    well is logged and nothing escapes."""
-    from structlog.testing import capture_logs
-
+    """A summary already running when the run settles keeps running, so the
+    pane keeps polling; the job itself sees whether grading changed."""
+    from simulate.models.test_execution import EvalExplanationSummaryStatus
     from simulate.services.test_executor import TestExecutor
 
+    Summary = EvalExplanationSummaryStatus
     config_id = str(_config(run_test, eval_template).id)
-    check = TestExecutor(
-        initialize_voice_service=False
-    )._check_and_update_eval_completion
-    done = _run(
-        run_test, TestExecution.ExecutionStatus.COMPLETED, completed_at=timezone.now()
+    first = _run(
+        run_test,
+        TestExecution.ExecutionStatus.EVALUATING,
+        eval_explanation_summary_status=Summary.RUNNING,
+        # Asked for just now: its job is alive.
+        eval_explanation_summary_last_updated=timezone.now(),
     )
-    late = _call(
-        done,
-        metadata=dict(CLOSED),
+    in_time = _call(
+        first,
+        metadata={"eval_started": True, "eval_completed": False},
         eval_outputs={config_id: {"status": "Completed", "output": "Passed"}},
     )
-    cache_down = ConnectionError("cache unreachable")
+    with django_capture_on_commit_callbacks(execute=True):
+        TestExecutor(initialize_voice_service=False)._check_and_update_eval_completion(
+            in_time, eval_config_ids=[config_id]
+        )
 
-    def _rebuild_events(logs):
-        return [
-            (line["event"], line.get("step"))
-            for line in logs
-            if line["event"].startswith("simulate_summary_rebuild_")
-        ]
+    first.refresh_from_db()
+    assert first.status == TestExecution.ExecutionStatus.COMPLETED
+    assert first.eval_explanation_summary_status == Summary.RUNNING
 
-    with (
-        patch("django.core.cache.cache.add", side_effect=cache_down),
-        capture_logs() as logs,
-    ):
-        for _ in range(2):
-            with django_capture_on_commit_callbacks(execute=True):
-                check(late, eval_config_ids=[config_id])
-    assert dispatch.summary.call_count == 2, "no marker, so every verdict schedules"
-    dispatch.summary.assert_called_with(
-        args=(str(done.id),), start_delay=timedelta(seconds=300)
+
+@pytest.mark.django_db
+def test_verdict_in_time_completes_the_run_and_queues_no_summary(
+    run_test, eval_template, django_capture_on_commit_callbacks, dispatch
+):
+    """A job that closes its call in time completes the run through the
+    settle. The run is told to the page, and no summary is queued."""
+    from simulate.services.test_executor import TestExecutor
+
+    Status = TestExecution.ExecutionStatus
+    config_id = str(_config(run_test, eval_template).id)
+    first = _run(run_test, Status.EVALUATING)
+    in_time = _call(
+        first,
+        metadata={"eval_started": True, "eval_completed": False},
+        eval_outputs={config_id: {"status": "Completed", "output": "Passed"}},
     )
-    each_verdict = [
-        ("simulate_summary_rebuild_marker_failed", "set"),
-        ("simulate_summary_rebuild_scheduled", None),
-    ]
-    assert _rebuild_events(logs) == each_verdict * 2
-
-    dispatch.summary.side_effect = RuntimeError("broker unreachable")
-    with (
-        patch("django.core.cache.cache.add", side_effect=cache_down),
-        patch("django.core.cache.cache.delete", side_effect=cache_down),
-        capture_logs() as logs,
-        django_capture_on_commit_callbacks(execute=True),
-    ):
-        check(late, eval_config_ids=[config_id])
-    assert dispatch.summary.call_count == 3
-    assert _rebuild_events(logs) == [
-        ("simulate_summary_rebuild_marker_failed", "set"),
-        ("simulate_summary_rebuild_handoff_failed", None),
-        ("simulate_summary_rebuild_marker_failed", "clear"),
-    ]
+    with django_capture_on_commit_callbacks(execute=True):
+        TestExecutor(initialize_voice_service=False)._check_and_update_eval_completion(
+            in_time, eval_config_ids=[config_id]
+        )
+    first.refresh_from_db()
+    assert first.status == Status.COMPLETED
+    dispatch.notify.assert_called_once()
+    dispatch.summary.assert_not_called()
 
 
 # --- CSAT attempts ------------------------------------------------------------
@@ -3910,6 +4306,142 @@ def test_csat_failure_ends_scoring_only_on_the_last_attempt(
     assert run.status == run_status
 
 
+def _alk_text_call_with_a_transcript(run_test):
+    """A completed hosted chat call with no recording, scored from its transcript."""
+    from simulate.models.test_execution import CallTranscript
+
+    run = _run(run_test, TestExecution.ExecutionStatus.EVALUATING)
+    call = _call(
+        run,
+        metadata={**CLOSED, "csat_status": "pending"},
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+    )
+    CallTranscript.objects.create(
+        call_execution=call,
+        speaker_role=CallTranscript.SpeakerRole.USER,
+        content="Here is my whole order history.",
+        start_time_ms=0,
+        end_time_ms=1000,
+    )
+    return run, call
+
+
+def _derived_csat(call):
+    from simulate.services.scoring_status import (
+        derive_call_scoring,
+        scoring_input_from_call,
+    )
+
+    scoring = derive_call_scoring(
+        scoring_input_from_call(call),
+        visible_ids=(),
+        runnable_ids=(),
+        run_status=str(call.test_execution.status),
+        now=timezone.now(),
+    )
+    return (scoring.csat_status, scoring.csat_reason)
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_a_transcript_too_large_to_grade_shows_its_own_reason(run_test):
+    """The evaluator refuses a transcript over its first-message limit before
+    any model call. That refusal repeats on every attempt, so the CSAT task
+    records it as a skip with its own reason on the first attempt, settles
+    the run and returns: no retry, no generic failure."""
+    from ee.evals.llm.agent_evaluator.evaluator import (
+        AgentEvaluator,
+        InputTooLargeNotSent,
+    )
+    from simulate.tasks import alk_sim
+
+    run, call = _alk_text_call_with_a_transcript(run_test)
+    # The first of three attempts: any error it raised would be retried.
+    info = SimpleNamespace(attempt=1, retry_policy=SimpleNamespace(maximum_attempts=3))
+
+    with (
+        patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "try_activity_info", return_value=info),
+        patch.object(
+            AgentEvaluator, "run", side_effect=InputTooLargeNotSent()
+        ) as evaluate,
+    ):
+        alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+
+    from simulate.services.scoring_status import REASON_CSAT_INPUT_TOO_LARGE
+
+    evaluate.assert_called_once()
+    call.refresh_from_db()
+    run.refresh_from_db()
+    assert call.call_metadata["csat_status"] == "skipped"
+    assert call.call_metadata["csat_error"] == REASON_CSAT_INPUT_TOO_LARGE
+    assert (call.conversation_metrics_data or {}).get("csat_score") is None
+    assert run.status == TestExecution.ExecutionStatus.COMPLETED
+    assert _derived_csat(call) == ("skipped", REASON_CSAT_INPUT_TOO_LARGE)
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_a_csat_evaluator_error_that_is_not_the_refusal_still_fails_and_retries(
+    run_test,
+):
+    """Any other evaluator error keeps today's path: no score, a retry while
+    attempts remain, and the generic failure on the last one."""
+    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+    from simulate.services.scoring_status import REASON_CSAT_FAILED
+    from simulate.tasks import alk_sim
+
+    run, call = _alk_text_call_with_a_transcript(run_test)
+    first = SimpleNamespace(attempt=1, retry_policy=SimpleNamespace(maximum_attempts=3))
+    last = SimpleNamespace(attempt=3, retry_policy=SimpleNamespace(maximum_attempts=3))
+
+    with (
+        patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "try_activity_info", side_effect=[first, last]),
+        patch.object(AgentEvaluator, "run", side_effect=ValueError("parse failed")),
+    ):
+        with pytest.raises(RuntimeError, match="returned no result"):
+            alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+        call.refresh_from_db()
+        assert call.call_metadata["csat_status"] == "running"
+
+        with pytest.raises(RuntimeError, match="returned no result"):
+            alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+
+    call.refresh_from_db()
+    run.refresh_from_db()
+    assert call.call_metadata["csat_status"] == "failed"
+    assert "returned no result" in call.call_metadata["csat_error"]
+    assert run.status == TestExecution.ExecutionStatus.COMPLETED
+    assert _derived_csat(call) == ("failed", REASON_CSAT_FAILED)
+
+
+def test_csat_skipped_because_the_transcript_is_too_large_shows_its_own_reason():
+    """The too-large reason is on the shown list: a call skipped for it reads
+    as that reason, not the generic "CSAT was not scored"."""
+    from simulate.services import scoring_status as ss
+
+    scoring = ss.derive_call_scoring(
+        _inp(
+            meta={
+                **CLOSED,
+                "csat_status": "skipped",
+                "csat_error": getattr(ss, "REASON_CSAT_INPUT_TOO_LARGE", None),
+            }
+        ),
+        visible_ids=(),
+        runnable_ids=(),
+        run_status="completed",
+        now=NOW,
+    )
+
+    assert scoring.csat_status == "skipped"
+    assert scoring.csat_reason == (
+        "Not scored: the transcript is too large to grade, so nothing was sent "
+        "to the model."
+    )
+
+
 # --- an add-eval whose jobs never reach the broker ----------------------------
 
 
@@ -3953,7 +4485,7 @@ def test_add_eval_dispatch_failure_restores_what_each_call_held(
     dispatch.evals.side_effect = RuntimeError("broker unreachable")
 
     with django_capture_on_commit_callbacks(execute=True):
-        counts = queue_eval_for_finished_calls(run, config)
+        counts = queue_eval_for_finished_calls(run, config, keep_replaced=True)
 
     assert counts["queued"] == 2
     assert dispatch.evals.call_count == 1, "the batch stops at the first failure"
@@ -4011,7 +4543,7 @@ def test_add_eval_dispatch_failure_completes_a_run_that_holds_an_ungraded_call(
     dispatch.evals.side_effect = _broker_unreachable
 
     with django_capture_on_commit_callbacks(execute=True):
-        counts = queue_eval_for_finished_calls(run, config)
+        counts = queue_eval_for_finished_calls(run, config, keep_replaced=True)
 
     assert counts["queued"] == 1, "only the completed call is queued"
     assert run_at_hand_off == [Status.EVALUATING], "the add did reopen the run"
@@ -4053,7 +4585,7 @@ def test_add_eval_dispatch_failure_keeps_a_verdict_that_landed_anyway(
     dispatch.evals.side_effect = _taken_then_errored
 
     with django_capture_on_commit_callbacks(execute=True):
-        queue_eval_for_finished_calls(run, config)
+        queue_eval_for_finished_calls(run, config, keep_replaced=True)
 
     call.refresh_from_db()
     run.refresh_from_db()
@@ -4104,7 +4636,7 @@ def test_add_eval_dispatch_failure_leaves_a_run_something_else_holds(
     dispatch.evals.side_effect = _something_else_takes_the_run
 
     with django_capture_on_commit_callbacks(execute=True):
-        queue_eval_for_finished_calls(run, config)
+        queue_eval_for_finished_calls(run, config, keep_replaced=True)
 
     call.refresh_from_db()
     run.refresh_from_db()
@@ -4133,7 +4665,7 @@ def test_add_eval_dispatch_failure_leaves_a_run_it_did_not_reopen(
     dispatch.evals.side_effect = RuntimeError("broker unreachable")
 
     with django_capture_on_commit_callbacks(execute=True):
-        counts = queue_eval_for_finished_calls(run, config)
+        counts = queue_eval_for_finished_calls(run, config, keep_replaced=True)
 
     assert counts["queued"] == 1
     assert dispatch.evals.call_count == 1
@@ -4175,7 +4707,7 @@ def test_add_eval_dispatch_failure_ignores_a_deleted_call_still_open(
     dispatch.evals.side_effect = RuntimeError("broker unreachable")
 
     with django_capture_on_commit_callbacks(execute=True):
-        counts = queue_eval_for_finished_calls(run, config)
+        counts = queue_eval_for_finished_calls(run, config, keep_replaced=True)
 
     assert counts["queued"] == 1, "the deleted call is not queued"
     call.refresh_from_db()
@@ -4220,7 +4752,7 @@ def test_add_eval_undo_that_fails_is_logged_with_its_run(
     dispatch.evals.side_effect = RuntimeError("broker unreachable")
 
     with django_capture_on_commit_callbacks() as callbacks:
-        queue_eval_for_finished_calls(run, config)
+        queue_eval_for_finished_calls(run, config, keep_replaced=True)
     assert len(callbacks) == 1
 
     # Called as the commit would call it, without Django's robust wrapper,
@@ -4481,3 +5013,112 @@ def test_sweeper_puts_back_a_harness_result_a_lost_regrade_held(
         for line in logs
         if line["event"] == "simulate_scoring_harness_result_restored"
     ] == [1]
+
+
+@pytest.mark.django_db
+def test_mark_eval_started_preserves_concurrent_csat_and_fails_open(
+    run_test, eval_template
+):
+    from structlog.testing import capture_logs
+
+    from simulate.services import scoring_status
+    from simulate.services.test_executor import TestExecutor
+
+    run = _run(run_test, TestExecution.ExecutionStatus.EVALUATING)
+    call = _call(run, metadata={})
+    stale = CallExecution.objects.get(id=call.id)
+
+    # A sibling worker stamps CSAT on the call after stale was loaded.
+    call.call_metadata = {"csat_status": "completed", EVAL_QUEUED_KEY: {"k": "t"}}
+    call.save(update_fields=["call_metadata"])
+
+    mark_eval_started = getattr(scoring_status, "mark_eval_started", None)
+    assert mark_eval_started is not None
+    mark_eval_started(stale)
+
+    stored = CallExecution.objects.get(id=call.id).call_metadata
+    assert stored["eval_started"] is True
+    assert stored["csat_status"] == "completed"
+    assert stored[EVAL_QUEUED_KEY] == {"k": "t"}
+    assert stale.call_metadata["csat_status"] == "completed"
+
+    # Already marked started -> short-circuits with zero DB lock call.
+    with patch(
+        "simulate.services.scoring_status.locked_call_metadata_update"
+    ) as locked:
+        mark_eval_started(stale)
+    locked.assert_not_called()
+
+    # Transient lock error logs a distinct warning and never aborts grading.
+    fresh = _call(run, metadata={})
+    steps = []
+    with (
+        patch("simulate.services.test_executor.close_old_connections"),
+        patch(
+            "simulate.services.scoring_status.locked_call_metadata_update",
+            side_effect=RuntimeError("database gone"),
+        ),
+        patch.object(
+            TestExecutor,
+            "_run_tool_evaluation",
+            side_effect=lambda *_: steps.append("tool"),
+        ),
+        patch.object(TestExecutor, "_check_and_update_eval_completion"),
+        capture_logs() as logs,
+    ):
+        run_test.enable_tool_evaluation = True
+        run_test.save(update_fields=["enable_tool_evaluation"])
+        TestExecutor(initialize_voice_service=False)._run_simulate_evaluations(
+            fresh, eval_config_ids=[]
+        )
+
+    assert steps == ["tool"]
+    assert any(line["event"] == "simulate_eval_started_stamp_failed" for line in logs)
+
+
+@pytest.mark.django_db
+def test_locked_store_eval_row_guards_unsaved_and_none_stubs_and_rebinds_on_protected_row(
+    run_test, eval_template
+):
+    import uuid as _uuid
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from simulate.services import scoring_status
+
+    locked_store_eval_row = getattr(scoring_status, "locked_store_eval_row", None)
+    assert locked_store_eval_row is not None
+
+    # 1. Unsaved CallExecution (_state.adding=True) never queries DB.
+    unsaved = CallExecution(id=_uuid.uuid4(), eval_outputs=None)
+    assert unsaved._state.adding is True
+    assert locked_store_eval_row(unsaved, "cfg-1", {"output": "Pass"}) is True
+    assert unsaved.eval_outputs == {"cfg-1": {"output": "Pass"}}
+
+    # 2. Non-DB stub with eval_outputs=None initializes dict and calls save once.
+    stub = SimpleNamespace(eval_outputs=None, save=MagicMock())
+    assert locked_store_eval_row(stub, "cfg-2", {"output": "Pass"}) is True
+    assert stub.eval_outputs == {"cfg-2": {"output": "Pass"}}
+    stub.save.assert_called_once_with(update_fields=["eval_outputs"])
+
+    # 3. Saved CallExecution with protected harness row: returns False, preserves
+    # DB harness verdict, and unconditionally rebinds stale in-memory eval_outputs.
+    harness_row = {
+        "name": "suite",
+        "output": "Passed",
+        "status": "completed",
+        "source": "harness",
+    }
+    run = _run(run_test, TestExecution.ExecutionStatus.EVALUATING)
+    call = _call(run, eval_outputs={})
+    stale = CallExecution.objects.get(id=call.id)
+    call.eval_outputs = {"cfg-3": harness_row, "sibling": {"output": "Pass"}}
+    call.save(update_fields=["eval_outputs"])
+
+    written = locked_store_eval_row(
+        stale, "cfg-3", {"status": "Failed", "error": "error", "reason": "boom"}
+    )
+    assert written is False
+    assert stale.eval_outputs == {"cfg-3": harness_row, "sibling": {"output": "Pass"}}
+    call.refresh_from_db()
+    assert call.eval_outputs["cfg-3"] == harness_row

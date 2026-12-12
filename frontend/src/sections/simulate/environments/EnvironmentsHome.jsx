@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import PropTypes from "prop-types";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { Box, Button, Stack, Tab, Tabs } from "@mui/material";
 import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
@@ -13,7 +14,26 @@ import { useMyEnvironments } from "src/api/simulate-environments/environments";
 import { DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
 import PersonasTab from "./PersonasTab";
 import BuildEnvironmentDrawer from "./buildDrawer/BuildEnvironmentDrawer";
-import { BUILD_PARAM } from "./buildDrawer/buildDraft";
+import {
+  BUILD_PARAM,
+  buildDraftKey,
+  clearBuildDrafts,
+} from "./buildDrawer/buildDraft";
+import DraftStrip from "src/sections/agent-playground/connect/DraftStrip";
+import DiscardChangesDialog from "src/sections/agent-playground/connect/DiscardChangesDialog";
+import {
+  connectDraftRow,
+  readConnectDraft,
+  useDraftsVersion,
+} from "src/sections/agent-playground/connect/connectDraft";
+import {
+  GITHUB_SOURCE,
+  UPLOAD_SOURCE,
+} from "src/sections/agent-playground/connect/connectSources";
+import {
+  CATALOGUE_VIEW_VALUE,
+  exitCatalogueParams,
+} from "./catalogue/catalogueParams";
 import { ENTRY_TAB, ENVIRONMENTS_HEADER } from "./environmentOptions";
 import ImportBenchmarkDialog from "./benchmarks/ImportBenchmarkDialog";
 import { BENCHMARK_COPY } from "./benchmarks/benchmarkCopy";
@@ -21,6 +41,16 @@ import {
   readReturnToIssue,
   saveReturnToIssue,
 } from "./workspace/returnToIssue";
+
+// The build drawer's code ways keep the connect flow's draft; the open one is
+// in the drawer, not the strip.
+const buildDraftRows = (openWay) =>
+  [UPLOAD_SOURCE, GITHUB_SOURCE]
+    .filter((way) => way !== openWay)
+    .map((way) =>
+      connectDraftRow(way, readConnectDraft(way, buildDraftKey(way, "flow"))),
+    )
+    .filter(Boolean);
 
 const TAB_SX = {
   minWidth: 0,
@@ -35,15 +65,7 @@ const TAB_PANELS = {
   [ENTRY_TAB.PERSONAS]: PersonasTab,
 };
 
-// "My Environments 37": how many there are in all, from the unfiltered first
-// page. It shares the list's query while the list shows that page; on a
-// filtered or later page, or on Personas, it is its own request and polls
-// like the list while anything is building.
-function MyEnvironmentsLabel() {
-  const { data, isSuccess } = useMyEnvironments({
-    page: 0,
-    pageSize: DEFAULT_PAGE_SIZE,
-  });
+function MyEnvironmentsLabel({ total, isSuccess }) {
   return (
     <Stack direction="row" alignItems="center" spacing={0.75} component="span">
       <span>My environments</span>
@@ -55,12 +77,16 @@ function MyEnvironmentsLabel() {
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {data?.total ?? 0}
+          {total}
         </Box>
       )}
     </Stack>
   );
 }
+MyEnvironmentsLabel.propTypes = {
+  total: PropTypes.number,
+  isSuccess: PropTypes.bool,
+};
 
 export default function EnvironmentsHome() {
   const { tab, setTab, opensBuild } = useEnvironmentsTab();
@@ -68,7 +94,38 @@ export default function EnvironmentsHome() {
   const [importOpen, setImportOpen] = useState(false);
   const TabPanel = TAB_PANELS[tab];
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const buildWay = params.get(BUILD_PARAM);
+  const isCatalogueView = params.get("view") === CATALOGUE_VIEW_VALUE;
+  const drawerOpen = buildWay !== null || isCatalogueView;
+  // "My Environments 37": how many there are in all, from the unfiltered first
+  // page. It shares the list's query while the list shows that page; on a
+  // filtered or later page, or on Personas, it is its own request and polls
+  // like the list while anything is building.
+  const myEnvironments = useMyEnvironments({
+    page: 0,
+    pageSize: DEFAULT_PAGE_SIZE,
+  });
+  const totalEnvironments = myEnvironments.data?.total ?? 0;
+  // When My environments is empty, the build catalog renders directly inside the
+  // tab so the top-right Build environment CTA is hidden until the first
+  // environment exists.
+  const hideHeaderBuildButton =
+    tab === ENTRY_TAB.MY &&
+    (myEnvironments.data !== undefined
+      ? totalEnvironments === 0
+      : !myEnvironments.isError);
+  useDraftsVersion();
+  const [discardWay, setDiscardWay] = useState(null);
+  const [initialContainerImage, setInitialContainerImage] = useState(
+    () => location.state?.initialContainerImage || null,
+  );
+
+  useEffect(() => {
+    if (location.state?.initialContainerImage) {
+      setInitialContainerImage(location.state.initialContainerImage);
+    }
+  }, [location.key, location.state]);
 
   const setBuildWay = useCallback(
     (next) =>
@@ -78,6 +135,47 @@ export default function EnvironmentsHome() {
           if (next === null) q.delete(BUILD_PARAM);
           else q.set(BUILD_PARAM, next);
           return q;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  const openCatalogue = useCallback(
+    () =>
+      setParams(
+        (current) => {
+          const q = new URLSearchParams(current);
+          q.delete(BUILD_PARAM);
+          q.set("view", CATALOGUE_VIEW_VALUE);
+          q.set("from", "build");
+          return q;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  const backToBuild = useCallback(
+    () =>
+      setParams(
+        (current) => {
+          const next = exitCatalogueParams(current);
+          next.set(BUILD_PARAM, "");
+          return next;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+
+  const closeDrawer = useCallback(
+    () =>
+      setParams(
+        (current) => {
+          const next = exitCatalogueParams(current);
+          next.delete(BUILD_PARAM);
+          return next;
         },
         { replace: true },
       ),
@@ -176,19 +274,31 @@ export default function EnvironmentsHome() {
                 {BENCHMARK_COPY.importButton}
               </Button>
             </ViewerLock>
-            <Button
-              size="small"
-              variant="contained"
-              color="primary"
-              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
-              onClick={() => setBuildWay("")}
-            >
-              Build environment
-            </Button>
+            {!hideHeaderBuildButton && (
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                startIcon={
+                  <Iconify icon="solar:add-circle-linear" width={14} />
+                }
+                onClick={() => setBuildWay("")}
+              >
+                Build environment
+              </Button>
+            )}
           </Stack>
         }
       />
 
+      <DraftStrip
+        sx={{ px: 3, mb: 1.5 }}
+        rows={buildDraftRows(drawerOpen ? buildWay : null).map((row) => ({
+          ...row,
+          onOpen: () => setBuildWay(row.key),
+          onDiscard: () => setDiscardWay(row.key),
+        }))}
+      />
       <Box
         sx={{
           px: 3,
@@ -205,7 +315,12 @@ export default function EnvironmentsHome() {
           <Tab
             value={ENTRY_TAB.MY}
             disableRipple
-            label={<MyEnvironmentsLabel />}
+            label={
+              <MyEnvironmentsLabel
+                total={totalEnvironments}
+                isSuccess={myEnvironments.isSuccess}
+              />
+            }
             sx={TAB_SX}
           />
           <Tab
@@ -217,12 +332,32 @@ export default function EnvironmentsHome() {
         </Tabs>
       </Box>
 
-      <TabPanel onBuild={() => setBuildWay("")} />
+      <TabPanel
+        onBuild={() => setBuildWay("")}
+        onPickWay={setBuildWay}
+        onBrowseCatalogue={openCatalogue}
+        drawerOpen={drawerOpen}
+      />
       <BuildEnvironmentDrawer
-        open={buildWay !== null}
+        open={drawerOpen}
         way={buildWay}
+        catalogueOpen={isCatalogueView}
         onWayChange={setBuildWay}
-        onClose={() => setBuildWay(null)}
+        onBrowseCatalogue={openCatalogue}
+        onBackFromCatalogue={backToBuild}
+        initialContainerImage={buildWay !== null ? initialContainerImage : null}
+        onClose={() => {
+          setInitialContainerImage(null);
+          closeDrawer();
+        }}
+      />
+      <DiscardChangesDialog
+        open={!!discardWay}
+        onCancel={() => setDiscardWay(null)}
+        onDiscard={() => {
+          clearBuildDrafts(discardWay);
+          setDiscardWay(null);
+        }}
       />
       {importOpen && (
         <ImportBenchmarkDialog

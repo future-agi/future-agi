@@ -15,11 +15,12 @@ export default function PlatformLogo({ id, name }) {
     const isMark = spec.type === "mark";
     return (
       <Box
+        component="span"
         aria-label={name}
         dangerouslySetInnerHTML={{ __html: spec.svg }}
         sx={{
           flexShrink: 0,
-          display: "flex",
+          display: "inline-flex",
           alignItems: "center",
           ...(spec.keepColor ? {} : { color: "text.primary" }),
           "& svg": {
@@ -35,13 +36,17 @@ export default function PlatformLogo({ id, name }) {
   }
   return (
     <Box
+      component="span"
       sx={{
         width: 15, height: 15, borderRadius: 0.5, flexShrink: 0,
         bgcolor: "action.selected",
-        display: "flex", alignItems: "center", justifyContent: "center",
+        display: "inline-flex", alignItems: "center", justifyContent: "center",
       }}
     >
-      <Typography sx={{ fontSize: 11, fontWeight: 600, color: "text.secondary", lineHeight: 1 }}>
+      <Typography
+        component="span"
+        sx={{ typography: "s3", fontWeight: 600, color: "text.secondary", lineHeight: 1 }}
+      >
         {(name || "?").trim()[0]?.toUpperCase()}
       </Typography>
     </Box>

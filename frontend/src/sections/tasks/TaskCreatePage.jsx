@@ -13,6 +13,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { formatDate } from "src/utils/report-utils";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { isUUID } from "src/utils/utils";
+import { safeInAppPath } from "src/utils/safeInAppPath";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import TaskPanels from "./components/task_panels";
@@ -44,11 +45,7 @@ const TaskCreatePage = () => {
   // `returnTo` — path to go back to when the user cancels or clicks the
   // back arrow (set by entrypoints like the tracing "Add Evals" button).
   // Restricted to same-origin paths to avoid open-redirect risks.
-  const returnTo = (() => {
-    const raw = searchParams.get("returnTo");
-    if (!raw) return null;
-    return raw.startsWith("/") && !raw.startsWith("//") ? raw : null;
-  })();
+  const returnTo = safeInAppPath(searchParams.get("returnTo"));
   const cancelDestination = returnTo || "/dashboard/tasks";
 
   // Draft persistence — `useTaskDraft` ensures the URL has a stable

@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
 from agent_playground.models.choices import GraphVersionStatus
+from agent_playground.models.graph import Graph
 from agent_playground.models.graph_dataset import GraphDataset
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.serializers.contracts import AGENT_PLAYGROUND_ERROR_RESPONSES
@@ -20,8 +21,13 @@ from agent_playground.services.dataset_bridge import (
     _get_exposed_input_display_names,
     execute_rows,
 )
+from agent_playground.utils.graph import (
+    get_linked_only_input_names,
+    get_usable_input_names,
+)
 from common.utils.pagination import paginate_queryset
 from model_hub.models.develop_dataset import Cell, Column, Row
+from tfc.routers import primary_required
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -111,7 +117,11 @@ class GraphDatasetViewSet(GenericViewSet):
             # Compute visible column names from the version's exposed input ports
             visible_names: set[str] | None = None
             if version:
-                visible_names = _get_exposed_input_display_names(version.id)
+                exposed_names = _get_exposed_input_display_names(version.id)
+                # Ports that mirror a graph this graph may not use are not
+                # shown as columns.
+                hidden_names = get_linked_only_input_names([version.id])
+                visible_names = exposed_names - hidden_names
 
             all_columns = Column.no_workspace_objects.filter(dataset=dataset).order_by(
                 "created_at"
@@ -169,26 +179,40 @@ class GraphDatasetViewSet(GenericViewSet):
                 get_error_message("FAILED_TO_GET_GRAPH_DATASET")
             )
 
+    @primary_required
     def create_row(self, request, graph_id=None):
         """
         Create a single row with empty cells pre-created for every column.
         """
         try:
-            graph_dataset = self.get_object()
-            dataset = graph_dataset.dataset
-
-            columns = Column.no_workspace_objects.filter(dataset=dataset)
-            if not columns.exists():
-                return self._gm.bad_request(get_error_message("NO_COLUMNS_EXIST"))
-
-            max_order = (
-                Row.no_workspace_objects.filter(dataset=dataset)
-                .order_by("-order")
-                .values_list("order", flat=True)
-                .first()
-            ) or 0
-
             with transaction.atomic():
+                graph = Graph.no_workspace_objects.select_for_update().get(
+                    pk=graph_id,
+                    organization=request.organization,
+                    workspace=request.workspace,
+                    is_template=False,
+                )
+                link = (
+                    self.get_queryset()
+                    .select_for_update(of=("self",))
+                    .get(
+                        graph=graph,
+                        dataset__deleted=False,
+                        dataset__organization=request.organization,
+                        dataset__workspace=request.workspace,
+                    )
+                )
+                dataset = link.dataset
+                columns = Column.no_workspace_objects.filter(dataset=dataset)
+                if not columns.exists():
+                    return self._gm.bad_request(get_error_message("NO_COLUMNS_EXIST"))
+
+                max_order = (
+                    Row.no_workspace_objects.filter(dataset=dataset)
+                    .order_by("-order")
+                    .values_list("order", flat=True)
+                    .first()
+                ) or 0
                 row = Row.no_workspace_objects.create(
                     dataset=dataset,
                     order=max_order + 1,
@@ -217,7 +241,7 @@ class GraphDatasetViewSet(GenericViewSet):
                     "cells": cells_data,
                 }
             )
-        except GraphDataset.DoesNotExist:
+        except (Graph.DoesNotExist, GraphDataset.DoesNotExist):
             return self._gm.not_found(get_error_message("GRAPH_DATASET_NOT_FOUND"))
         except Exception as e:
             logger.exception("Error creating dataset row", error=str(e))
@@ -297,10 +321,21 @@ class GraphDatasetViewSet(GenericViewSet):
             cell.value = serializer.validated_data["value"]
             cell.save()
 
+            column_name: str | None = cell.column.name
+            graph = graph_dataset.graph
+            versions = GraphVersion.no_workspace_objects.filter(graph=graph)
+            version_ids = list(versions.values_list("id", flat=True))
+            if column_name not in get_usable_input_names(version_ids):
+                # The name is shown only while a usable exposed port of some
+                # version carries it, as the dataset detail decides. A column
+                # left from a port that mirrors a graph this graph may not use
+                # keeps no name here after that port is renamed or deleted.
+                column_name = None
+
             return self._gm.success_response(
                 {
                     "column_id": cell.column_id,
-                    "column_name": cell.column.name,
+                    "column_name": column_name,
                     "value": cell.value,
                 }
             )

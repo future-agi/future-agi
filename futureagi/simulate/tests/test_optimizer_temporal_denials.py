@@ -242,6 +242,7 @@ def test_denial_blocks_baseline_and_candidate_generation(
             use_synthetic=False,
             optimization_model="gpt-4o-mini",
             api_key="synthetic-not-a-real-key",
+            api_key_provider="openai",
             use_temporal_evaluation=True,
             organization=case.organization,
             workspace=case.workspace,
@@ -360,7 +361,9 @@ def test_simulation_optimizer_activity_denial_is_terminal(
 
     monkeypatch.setattr(activities, "get_full_test_execution_data", lambda _: {})
     monkeypatch.setattr(
-        activities, "get_api_key_for_model", lambda **_: "synthetic-key"
+        activities,
+        "get_credentials_for_model",
+        lambda **_: ("synthetic-key", "openai"),
     )
     monkeypatch.setattr(activities, "fetch_agent_level_issues_from_run", lambda _: [])
     monkeypatch.setattr(activities.FixYourAgent, "optimize_from_execution", refuse)
@@ -500,6 +503,7 @@ def test_trial_denial_escapes_every_optimizer(
             use_synthetic=False,
             optimization_model="gpt-4o-mini",
             api_key="synthetic-not-a-real-key",
+            api_key_provider="openai",
             use_temporal_evaluation=True,
             organization=case.organization,
             workspace=case.workspace,

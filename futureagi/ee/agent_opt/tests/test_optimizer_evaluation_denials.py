@@ -195,6 +195,7 @@ def test_trial_denial_escapes_optimizer(
             initial_prompts=[BASE_PROMPT],
             on_trial_callback=on_trial,
             api_key="synthetic-not-a-real-key",
+            api_key_provider="openai",
             **config,
         )
 

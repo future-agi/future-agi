@@ -102,7 +102,7 @@ config:
   extraCsrfOrigins: ""
   # -- Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains).
   telemetry: true
-  # -- [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail).
+  # -- [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail).
   recaptcha: false
   # -- [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`).
   otel: false
@@ -640,14 +640,18 @@ worker:
   preStopSleepSeconds: 15
   # -- PriorityClass of every worker pod. Empty: the top-level `priorityClassName`. A `queues` entry can set its own.
   priorityClassName: ""
+  # -- Optional port (for example `9091`) exposing Temporal SDK Prometheus `/metrics` [TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS]. `0`: disabled.
+  metricsPort: 0
   allQueues:
     # -- One Deployment polling every generic queue (default, tasks_s, tasks_l, tasks_xl, trace_ingestion, agent_compass). This worker also drains the outbox CDC.
     enabled: true
     # -- Replicas when autoscaling is off.
     replicas: 1
-    # -- [TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner needs the separate simulation-runner image (a `queues` entry with its own image).
+    # -- [TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner, simulation_runner_launch and simulation_runner_poll need the separate simulation-runner image (`queues` entries with their own image).
     excludedQueues:
       - simulation_runner
+      - simulation_runner_launch
+      - simulation_runner_poll
     # -- Also exclude every `queues` entry [TEMPORAL_EXCLUDED_QUEUES], so heavy queues run only on their own Deployments. `false`: the all-queues worker polls them too.
     excludeDedicatedQueues: true
     # -- [TEMPORAL_MAX_CONCURRENT_ACTIVITIES] activity slots per queue.
@@ -862,6 +866,17 @@ fiCollector:
   extraVolumes: []
   # -- Extra volume mounts.
   extraVolumeMounts: []
+  persistence:
+    # -- Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts, evictions and `helm uninstall` do not delete them. Each pod writes a directory named after itself; a rollout leaves the previous pod's directory, to replay and then delete (see Backup and restore). Off: a 1Gi emptyDir, deleted with the pod.
+    enabled: false
+    # -- `ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume.
+    accessMode: ReadWriteOnce
+    # -- Size of the volume.
+    size: 1Gi
+    # -- StorageClass of the volume. Empty: `global.storageClass`, else the cluster default.
+    storageClass: ""
+    # -- An existing PersistentVolumeClaim to use instead of the chart's own; `accessMode` must describe it.
+    existingClaim: ""
   # -- Node selector. Empty: the top-level `nodeSelector`.
   nodeSelector: {}
   # -- Tolerations. Empty: the top-level `tolerations`.

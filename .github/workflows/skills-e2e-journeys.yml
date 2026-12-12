@@ -25,7 +25,9 @@ permissions:
 
 jobs:
   worker:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # !cancelled(): the calling job's ancestors include E2E CI's queue-pool job,
+    # skipped on every run without the merge-queue opt-in.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     # The same on both runners: the journeys start after the package producers
     # and must finish inside the merge queue's 240-minute check timeout

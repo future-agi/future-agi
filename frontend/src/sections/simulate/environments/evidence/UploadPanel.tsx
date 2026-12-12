@@ -36,7 +36,7 @@ import { EVIDENCE_COPY, errorText, guessFormat } from "./evidence.constants";
 import DraftSettings from "./DraftSettings";
 import PanelFooter from "./PanelFooter";
 import PanelHeader from "./PanelHeader";
-import { UPLOAD_COPY } from "./importCopy";
+import { SETTINGS_COPY, UPLOAD_COPY } from "./importCopy";
 import type { SourcePanelProps, TranscriptInput } from "./sourcePanel";
 
 type Mode = "transcript" | "file";
@@ -82,6 +82,7 @@ const Upload = UploadJs as unknown as ComponentType<{
 export default function UploadPanel({
   env,
   preselected,
+  allowProductionScenarios = true,
   onCreated,
   onSelectSource,
   footer,
@@ -110,7 +111,12 @@ export default function UploadPanel({
         </ToggleButtonGroup>
       </PanelHeader>
       {mode === "transcript" ? (
-        <TranscriptMode env={env} onCreated={onCreated} footer={footer} />
+        <TranscriptMode
+          env={env}
+          allowProductionScenarios={allowProductionScenarios}
+          onCreated={onCreated}
+          footer={footer}
+        />
       ) : (
         <FileMode
           onDataset={(datasetId) =>
@@ -162,9 +168,13 @@ function FormatSelect({
 // Production is what the person says, for this import.
 function TranscriptMode({
   env,
+  allowProductionScenarios = true,
   onCreated,
   footer,
-}: Pick<SourcePanelProps, "env" | "onCreated" | "footer">) {
+}: Pick<
+  SourcePanelProps,
+  "env" | "allowProductionScenarios" | "onCreated" | "footer"
+>) {
   const [step, setStep] = useState<"pick" | "settings">("pick");
   const [pasted, setPasted] = useState("");
   const [name, setName] = useState(EVIDENCE_COPY.pastedName);
@@ -240,12 +250,13 @@ function TranscriptMode({
     return (
       <DraftSettings
         env={env}
+        allowProductionScenarios={allowProductionScenarios}
         kind="transcript"
         picks={{
           count: transcripts.length,
           transcripts,
           names: transcripts.map((one) => one.name),
-          production,
+          production: allowProductionScenarios ? production : false,
         }}
         onCreated={onCreated}
         onBack={() => setStep("pick")}
@@ -378,14 +389,17 @@ function TranscriptMode({
           <FormControlLabel
             control={
               <Checkbox
-                checked={production}
+                checked={allowProductionScenarios ? production : false}
+                disabled={!allowProductionScenarios}
                 onChange={(event) => setProduction(event.target.checked)}
               />
             }
             label={EVIDENCE_COPY.production}
           />
           <FormHelperText sx={{ mt: 0 }}>
-            {EVIDENCE_COPY.productionHelp}
+            {allowProductionScenarios
+              ? EVIDENCE_COPY.productionHelp
+              : SETTINGS_COPY.productionDisabledHelp}
           </FormHelperText>
         </Box>
         {problem ? <Alert severity="error">{problem}</Alert> : null}

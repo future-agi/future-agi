@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from rest_framework import status as http_status
 from rest_framework.views import APIView
 
@@ -32,6 +33,62 @@ def _result(response):
     """Extract 'result' from GeneralMethods wrapper."""
     data = response.json()
     return data.get("result", data)
+
+
+def _posthog_accepted():
+    """What ``outbound.request`` returns for a 200 from PostHog."""
+    response = requests.Response()
+    response.status_code = 200
+    response._content = b"{}"
+    return response
+
+
+class _FakeTemporal:
+    """Stand-in for ``start_activity`` that applies Temporal's workflow-id rules.
+
+    Starting a workflow whose id is still running raises
+    ``WorkflowAlreadyStartedError`` (the FAIL conflict policy, also Temporal's
+    default) unless the caller asked for USE_EXISTING. Starts without a
+    ``task_id`` get a random id, exactly like the drop-in runner. Nothing ever
+    completes, so every started workflow stays "running" for the test.
+    """
+
+    def __init__(self, on_first_start=None):
+        self.running = set()
+        self.started = []
+        self._on_first_start = on_first_start
+
+    def __call__(
+        self,
+        activity_name,
+        args=(),
+        kwargs=None,
+        queue="default",
+        task_id=None,
+        id_conflict_policy=None,
+        **_options,
+    ):
+        from temporalio.common import WorkflowIDConflictPolicy
+        from temporalio.exceptions import WorkflowAlreadyStartedError
+
+        workflow_id = f"task-{task_id or f'{activity_name}-{uuid.uuid4().hex[:8]}'}"
+        if workflow_id in self.running:
+            if id_conflict_policy == WorkflowIDConflictPolicy.USE_EXISTING:
+                return workflow_id
+            raise WorkflowAlreadyStartedError(workflow_id, "TaskRunnerWorkflow")
+        self.running.add(workflow_id)
+        self.started.append(
+            {
+                "activity_name": activity_name,
+                "args": tuple(args),
+                "task_id": task_id,
+                "id_conflict_policy": id_conflict_policy,
+            }
+        )
+        if self._on_first_start is not None:
+            callback, self._on_first_start = self._on_first_start, None
+            callback()
+        return workflow_id
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +349,227 @@ class TestIntegrationConnectionCreateAPI:
         )
         assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
 
+    @pytest.mark.parametrize(
+        "backfill",
+        [
+            {"backfill_option": "all"},
+            {
+                "backfill_option": "from_date",
+                "backfill_from_date": "2026-01-01T00:00:00Z",
+            },
+        ],
+    )
+    @patch("integrations.temporal.activities.start_backfill_workflow")
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_backfill_start_failure_marks_connection_error(
+        self, mock_get_svc, mock_start_backfill, auth_client, backfill
+    ):
+        """A backfill that never started must not be left BACKFILLING.
+
+        The row (credentials, project mapping) is kept, but it is moved to
+        ERROR with a message the detail page shows, and the backfill stays
+        pending so a retry imports the full history.
+        """
+        mock_svc = MagicMock()
+        mock_svc.validate_credentials.return_value = {
+            "valid": True,
+            "projects": [],
+            "total_traces": 0,
+        }
+        mock_get_svc.return_value = mock_svc
+        mock_start_backfill.side_effect = RuntimeError("Temporal unavailable")
+
+        resp = auth_client.post(
+            self.URL,
+            data=json.dumps(self._payload(**backfill)),
+            content_type="application/json",
+        )
+
+        assert resp.status_code == http_status.HTTP_201_CREATED
+        result = _result(resp)
+        assert result["status"] == ConnectionStatus.ERROR
+        assert result["status_message"]
+        connection = IntegrationConnection.no_workspace_objects.get(id=result["id"])
+        assert connection.deleted is False
+        assert connection.status == ConnectionStatus.ERROR
+        assert connection.status_message == result["status_message"]
+        assert connection.backfill_completed is False
+
+    @patch("integrations.temporal.activities.start_backfill_workflow")
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_backfill_start_failure_is_retried_by_sync_now(
+        self, mock_get_svc, mock_start_backfill, auth_client
+    ):
+        mock_svc = MagicMock()
+        mock_svc.validate_credentials.return_value = {
+            "valid": True,
+            "projects": [],
+            "total_traces": 0,
+        }
+        mock_get_svc.return_value = mock_svc
+        mock_start_backfill.side_effect = RuntimeError("Temporal unavailable")
+        created = auth_client.post(
+            self.URL,
+            data=json.dumps(self._payload(backfill_option="all")),
+            content_type="application/json",
+        )
+        connection_id = _result(created)["id"]
+
+        fake_temporal = _FakeTemporal()
+        with patch("tfc.temporal.drop_in.runner.start_activity", new=fake_temporal):
+            resp = auth_client.post(
+                f"/integrations/connections/{connection_id}/sync_now/"
+            )
+
+        assert resp.status_code == http_status.HTTP_200_OK
+        assert [s["args"] for s in fake_temporal.started] == [(connection_id,)]
+        connection = IntegrationConnection.no_workspace_objects.get(id=connection_id)
+        # SYNCING is a state the worker accepts, so the dispatched run imports
+        # the pending backfill instead of returning "not in syncable state".
+        assert connection.status == ConnectionStatus.SYNCING
+        assert connection.backfill_completed is False
+
+    @patch("integrations.services.posthog_service.outbound.request")
+    def test_posthog_without_host_persists_the_validated_host(
+        self, mock_request, auth_client
+    ):
+        """The host PostHog credentials were validated against is the one saved.
+
+        Export reads ``connection.host_url``, so saving anything else sends
+        events to a host that was never validated.
+        """
+        mock_request.return_value = _posthog_accepted()
+
+        resp = auth_client.post(
+            self.URL,
+            data=json.dumps(
+                {
+                    "platform": "posthog",
+                    "credentials": {"api_key": "phc_test"},
+                    "external_project_name": "posthog",
+                    "backfill_option": "new_only",
+                }
+            ),
+            content_type="application/json",
+        )
+
+        assert resp.status_code == http_status.HTTP_201_CREATED
+        method, validated_url = mock_request.call_args.args
+        assert method == "POST"
+        connection = IntegrationConnection.no_workspace_objects.get(
+            id=_result(resp)["id"]
+        )
+        assert connection.host_url == "https://us.i.posthog.com"
+        assert validated_url == f"{connection.host_url}/decide/?v=3"
+
+    @patch("integrations.services.posthog_service.outbound.request")
+    def test_posthog_placeholder_host_persists_the_validated_host(
+        self, mock_request, auth_client
+    ):
+        """An explicitly submitted placeholder is never saved or returned.
+
+        The placeholder is not a PostHog API host; the saved, returned and
+        validated hosts must all be the one events are actually sent to.
+        """
+        mock_request.return_value = _posthog_accepted()
+
+        resp = auth_client.post(
+            self.URL,
+            data=json.dumps(
+                {
+                    "platform": "posthog",
+                    "host_url": "https://posthog.com",
+                    "credentials": {"api_key": "phc_test"},
+                    "external_project_name": "posthog",
+                    "backfill_option": "new_only",
+                }
+            ),
+            content_type="application/json",
+        )
+
+        assert resp.status_code == http_status.HTTP_201_CREATED
+        method, validated_url = mock_request.call_args.args
+        assert method == "POST"
+        assert validated_url == "https://us.i.posthog.com/decide/?v=3"
+        connection = IntegrationConnection.no_workspace_objects.get(
+            id=_result(resp)["id"]
+        )
+        assert connection.host_url == "https://us.i.posthog.com"
+        assert _result(resp)["host_url"] == connection.host_url
+        assert validated_url == f"{connection.host_url}/decide/?v=3"
+
+    @patch("integrations.temporal.activities.start_backfill_workflow")
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_lost_start_ack_does_not_overwrite_a_finished_backfill(
+        self, mock_get_svc, mock_start_backfill, auth_client
+    ):
+        """The start RPC failed on the client side, but Temporal had accepted
+        the workflow and a short backfill already finished. The row the worker
+        left ACTIVE must not be turned into ERROR.
+        """
+        mock_svc = MagicMock()
+        mock_svc.validate_credentials.return_value = {
+            "valid": True,
+            "projects": [],
+            "total_traces": 0,
+        }
+        mock_get_svc.return_value = mock_svc
+
+        def backfill_finishes_then_ack_is_lost(connection_id):
+            IntegrationConnection.no_workspace_objects.filter(id=connection_id).update(
+                status=ConnectionStatus.ACTIVE,
+                status_message="",
+                backfill_completed=True,
+                last_synced_at=datetime.now(UTC),
+            )
+            raise RuntimeError("transport error after the start was accepted")
+
+        mock_start_backfill.side_effect = backfill_finishes_then_ack_is_lost
+
+        resp = auth_client.post(
+            self.URL,
+            data=json.dumps(self._payload(backfill_option="all")),
+            content_type="application/json",
+        )
+
+        assert resp.status_code == http_status.HTTP_201_CREATED
+        result = _result(resp)
+        assert result["status"] == ConnectionStatus.ACTIVE
+        assert result["status_message"] == ""
+        connection = IntegrationConnection.no_workspace_objects.get(id=result["id"])
+        assert connection.status == ConnectionStatus.ACTIVE
+        assert connection.backfill_completed is True
+
+    @patch("integrations.services.posthog_service.outbound.request")
+    def test_posthog_custom_host_is_validated_and_saved(
+        self, mock_request, auth_client
+    ):
+        mock_request.return_value = _posthog_accepted()
+
+        resp = auth_client.post(
+            self.URL,
+            data=json.dumps(
+                {
+                    "platform": "posthog",
+                    "host_url": "https://eu.i.posthog.com/",
+                    "credentials": {"api_key": "phc_test"},
+                    "external_project_name": "posthog",
+                    "backfill_option": "new_only",
+                }
+            ),
+            content_type="application/json",
+        )
+
+        assert resp.status_code == http_status.HTTP_201_CREATED
+        assert mock_request.call_args.args == (
+            "POST",
+            "https://eu.i.posthog.com/decide/?v=3",
+        )
+        connection = IntegrationConnection.no_workspace_objects.get(
+            id=_result(resp)["id"]
+        )
+        assert connection.host_url.rstrip("/") == "https://eu.i.posthog.com"
+
     @patch("integrations.views.integration_connection.get_integration_service")
     def test_create_nonexistent_project_id_returns_400(self, mock_get_svc, auth_client):
         """Providing a project_id that doesn't exist should return 400."""
@@ -309,6 +587,44 @@ class TestIntegrationConnectionCreateAPI:
             content_type="application/json",
         )
         assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
+
+    @patch("integrations.views.integration_connection.get_integration_service")
+    def test_create_refuses_project_from_another_organization(
+        self, mock_get_svc, auth_client
+    ):
+        """A project_id owned by another organization must be refused."""
+        from accounts.models.organization import Organization
+        from model_hub.models.ai_model import AIModel
+        from tracer.models.project import Project
+
+        mock_svc = MagicMock()
+        mock_svc.validate_credentials.return_value = {
+            "valid": True,
+            "projects": [],
+            "total_traces": 0,
+        }
+        mock_get_svc.return_value = mock_svc
+        other_org = Organization.objects.create(name="Other Integration Org")
+        other_project = Project.no_workspace_objects.create(
+            name="Other Org Project",
+            organization=other_org,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+
+        resp = auth_client.post(
+            self.URL,
+            data=json.dumps(self._payload(project_id=str(other_project.id))),
+            content_type="application/json",
+        )
+
+        assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
+        body = resp.json()
+        message = (body.get("result") or body.get("detail") or "").lower()
+        assert "project not found" in message
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            project=other_project
+        ).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -825,11 +1141,71 @@ class TestSyncNowAction:
     def _url(self, pk):
         return f"/integrations/connections/{pk}/sync_now/"
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_sync_now_dispatches(self, mock_sync, auth_client, integration_connection):
-        resp = auth_client.post(self._url(integration_connection.id))
+    def test_sync_now_dispatches(self, auth_client, integration_connection):
+        from temporalio.common import WorkflowIDConflictPolicy
+
+        fake_temporal = _FakeTemporal()
+        with patch("tfc.temporal.drop_in.runner.start_activity", new=fake_temporal):
+            resp = auth_client.post(self._url(integration_connection.id))
+
         assert resp.status_code == http_status.HTTP_200_OK
-        mock_sync.delay.assert_called_once()
+        connection_id = str(integration_connection.id)
+        assert fake_temporal.started == [
+            {
+                "activity_name": "sync_integration_connection",
+                "args": (connection_id,),
+                "task_id": f"integration-sync-{connection_id}",
+                "id_conflict_policy": WorkflowIDConflictPolicy.FAIL,
+            }
+        ]
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.SYNCING
+
+    def test_overlapping_sync_now_dispatches_once(
+        self, auth_client, integration_connection
+    ):
+        """A second request arriving while the first is dispatching gets 409.
+
+        The second request is issued from inside the first one's workflow
+        start, i.e. after the first passed the status check but before the
+        worker has picked anything up.
+        """
+        url = self._url(integration_connection.id)
+        overlapping = {}
+
+        def second_request():
+            overlapping["response"] = auth_client.post(url)
+
+        fake_temporal = _FakeTemporal(on_first_start=second_request)
+        with patch("tfc.temporal.drop_in.runner.start_activity", new=fake_temporal):
+            first = auth_client.post(url)
+
+        assert first.status_code == http_status.HTTP_200_OK
+        assert overlapping["response"].status_code == http_status.HTTP_409_CONFLICT
+        assert len(fake_temporal.started) == 1
+
+    def test_sync_now_rejected_while_scheduled_sync_in_flight(
+        self, auth_client, integration_connection
+    ):
+        """Manual and scheduled dispatch share one workflow id per connection.
+
+        The poller has started a sync that the worker has not picked up yet
+        (the row is still ACTIVE), so the manual request must be refused and
+        must not leave the row claimed as SYNCING.
+        """
+        from integrations.temporal.activities import poll_active_integrations
+
+        fake_temporal = _FakeTemporal()
+        with patch("tfc.temporal.drop_in.runner.start_activity", new=fake_temporal):
+            poll_active_integrations._original_func()
+            resp = auth_client.post(self._url(integration_connection.id))
+
+        assert resp.status_code == http_status.HTTP_409_CONFLICT
+        connection_id = str(integration_connection.id)
+        started = [s for s in fake_temporal.started if s["args"] == (connection_id,)]
+        assert len(started) == 1
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.ACTIVE
 
     def test_sync_now_rejects_body_fields(self, auth_client, integration_connection):
         resp = auth_client.post(
@@ -841,15 +1217,113 @@ class TestSyncNowAction:
         assert resp.json()["details"]["unexpected"] == ["Unknown field."]
 
     def test_sync_now_already_syncing(self, auth_client, syncing_connection):
-        resp = auth_client.post(self._url(syncing_connection.id))
+        fake_temporal = _FakeTemporal()
+        fake_temporal.running.add(f"task-integration-sync-{syncing_connection.id}")
+        with patch("tfc.temporal.drop_in.runner.start_activity", new=fake_temporal):
+            resp = auth_client.post(self._url(syncing_connection.id))
         assert resp.status_code == http_status.HTTP_409_CONFLICT
+        assert fake_temporal.started == []
+        syncing_connection.refresh_from_db()
+        assert syncing_connection.status == ConnectionStatus.SYNCING
+
+    @pytest.mark.parametrize("stuck_status", ["syncing", "backfilling"])
+    def test_sync_now_recovers_a_claim_with_no_live_workflow(
+        self, auth_client, integration_connection, stuck_status
+    ):
+        """The row says a sync is under way but its dispatch never ran.
+
+        The API process stopped between the claim and the start, or the
+        workflow timed out in the queue. Temporal has nothing running for the
+        connection, so Sync Now starts the sync instead of refusing forever.
+        """
+        IntegrationConnection.no_workspace_objects.filter(
+            id=integration_connection.id
+        ).update(status=stuck_status)
+
+        fake_temporal = _FakeTemporal()
+        with patch("tfc.temporal.drop_in.runner.start_activity", new=fake_temporal):
+            resp = auth_client.post(self._url(integration_connection.id))
+
+        assert resp.status_code == http_status.HTTP_200_OK
+        assert [s["task_id"] for s in fake_temporal.started] == [
+            f"integration-sync-{integration_connection.id}"
+        ]
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == stuck_status
+
+    def test_conflict_leaves_the_scheduled_workers_status_alone(
+        self, auth_client, integration_connection
+    ):
+        """Sync Now claims the still-ACTIVE row of a queued scheduled sync,
+        whose worker then saves SYNCING before the manual start is refused.
+        The refusal must not hand the row back to ACTIVE under that worker.
+        """
+        from temporalio.exceptions import WorkflowAlreadyStartedError
+
+        def worker_takes_the_row_then_start_is_refused(*_args, task_id=None, **_kw):
+            row = IntegrationConnection.no_workspace_objects.get(
+                id=integration_connection.id
+            )
+            row.status = ConnectionStatus.SYNCING
+            row.save(update_fields=["status", "updated_at"])
+            raise WorkflowAlreadyStartedError(f"task-{task_id}", "TaskRunnerWorkflow")
+
+        with patch(
+            "tfc.temporal.drop_in.runner.start_activity",
+            side_effect=worker_takes_the_row_then_start_is_refused,
+        ):
+            resp = auth_client.post(self._url(integration_connection.id))
+
+        assert resp.status_code == http_status.HTTP_409_CONFLICT
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.SYNCING
+
+    def test_row_claimed_after_lookup_is_not_claimed_again(
+        self, auth_client, integration_connection
+    ):
+        """The row turns SYNCING between the request's read and its claim.
+
+        The request still holds the ACTIVE row it read, so it passes the
+        status checks; the conditional claim then matches nothing, and the
+        request must refuse instead of starting a second workflow.
+        """
+        from integrations.views.integration_connection import (
+            IntegrationConnectionViewSet,
+        )
+
+        read_row = IntegrationConnectionViewSet.get_object
+
+        def read_then_row_is_claimed(view):
+            instance = read_row(view)
+            IntegrationConnection.no_workspace_objects.filter(id=instance.id).update(
+                status=ConnectionStatus.SYNCING
+            )
+            return instance
+
+        fake_temporal = _FakeTemporal()
+        with (
+            patch.object(
+                IntegrationConnectionViewSet,
+                "get_object",
+                new=read_then_row_is_claimed,
+            ),
+            patch("tfc.temporal.drop_in.runner.start_activity", new=fake_temporal),
+        ):
+            resp = auth_client.post(self._url(integration_connection.id))
+
+        assert resp.status_code == http_status.HTTP_409_CONFLICT
+        assert fake_temporal.started == []
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.SYNCING
 
     def test_sync_now_paused(self, auth_client, paused_connection):
         resp = auth_client.post(self._url(paused_connection.id))
         assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_sync_now_cooldown(self, mock_sync, auth_client, integration_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_sync_now_cooldown(
+        self, mock_dispatch, auth_client, integration_connection
+    ):
         integration_connection.last_synced_at = datetime.now(UTC) - timedelta(
             seconds=10
         )
@@ -858,26 +1332,35 @@ class TestSyncNowAction:
         resp = auth_client.post(self._url(integration_connection.id))
         assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
         assert "wait" in _result(resp).lower()
+        mock_dispatch.assert_not_called()
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.ACTIVE
 
     def test_sync_now_backfilling_returns_409(
         self, auth_client, backfilling_connection
     ):
-        """BACKFILLING status should also be rejected with 409."""
-        resp = auth_client.post(self._url(backfilling_connection.id))
+        """BACKFILLING with its workflow still live is rejected with 409."""
+        fake_temporal = _FakeTemporal()
+        fake_temporal.running.add(f"task-integration-sync-{backfilling_connection.id}")
+        with patch("tfc.temporal.drop_in.runner.start_activity", new=fake_temporal):
+            resp = auth_client.post(self._url(backfilling_connection.id))
         assert resp.status_code == http_status.HTTP_409_CONFLICT
+        assert fake_temporal.started == []
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
+    @patch("tfc.temporal.drop_in.runner.start_activity")
     def test_sync_now_dispatch_failure_returns_400(
-        self, mock_sync, auth_client, integration_connection
+        self, mock_start_activity, auth_client, integration_connection
     ):
-        """If dispatch raises, return 400."""
-        mock_sync.delay.side_effect = RuntimeError("Temporal unavailable")
+        """If dispatch raises, return 400 and release the claim."""
+        mock_start_activity.side_effect = RuntimeError("Temporal unavailable")
         resp = auth_client.post(self._url(integration_connection.id))
         assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.ACTIVE
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
     def test_sync_now_after_cooldown_succeeds(
-        self, mock_sync, auth_client, integration_connection
+        self, mock_dispatch, auth_client, integration_connection
     ):
         """Exactly 60 seconds elapsed should allow sync."""
         integration_connection.last_synced_at = datetime.now(UTC) - timedelta(
@@ -887,15 +1370,22 @@ class TestSyncNowAction:
 
         resp = auth_client.post(self._url(integration_connection.id))
         assert resp.status_code == http_status.HTTP_200_OK
+        mock_dispatch.assert_called_once_with(str(integration_connection.id))
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_sync_now_error_connection_dispatches(
-        self, mock_sync, auth_client, error_connection
-    ):
-        """ERROR connections can be manually synced (not blocked)."""
-        resp = auth_client.post(self._url(error_connection.id))
+    def test_sync_now_error_connection_dispatches(self, auth_client, error_connection):
+        """ERROR connections can be manually synced (not blocked).
+
+        The row is claimed as SYNCING before dispatch; the worker skips ERROR
+        rows, so dispatching without the claim would be a silent no-op.
+        """
+        fake_temporal = _FakeTemporal()
+        with patch("tfc.temporal.drop_in.runner.start_activity", new=fake_temporal):
+            resp = auth_client.post(self._url(error_connection.id))
+
         assert resp.status_code == http_status.HTTP_200_OK
-        mock_sync.delay.assert_called_once()
+        assert len(fake_temporal.started) == 1
+        error_connection.refresh_from_db()
+        assert error_connection.status == ConnectionStatus.SYNCING
 
 
 # ---------------------------------------------------------------------------
@@ -1018,6 +1508,17 @@ class TestSyncLogListAPI:
         assert resp.status_code == http_status.HTTP_400_BAD_REQUEST
         assert resp.json()["details"]["connection_id"] == ["Must be a valid UUID."]
 
+    def test_list_without_request_organization_does_not_use_profile_org(
+        self, api_client, user, sync_log
+    ):
+        """No request organization means no logs, not the user's profile org."""
+        api_client.force_authenticate(user=user)
+
+        resp = api_client.get(self.URL)
+
+        assert resp.status_code == http_status.HTTP_200_OK
+        assert _result(resp)["metadata"]["total_count"] == 0
+
     def test_excludes_other_workspace_logs(
         self,
         auth_client,
@@ -1083,6 +1584,15 @@ class TestSyncLogDetailAPI:
 
     def test_read_missing_sync_log_returns_404(self, auth_client):
         resp = auth_client.get(self.detail_url(uuid.uuid4()))
+
+        assert resp.status_code == http_status.HTTP_404_NOT_FOUND
+
+    def test_read_without_request_organization_returns_404(
+        self, api_client, user, sync_log
+    ):
+        api_client.force_authenticate(user=user)
+
+        resp = api_client.get(self.detail_url(sync_log.id))
 
         assert resp.status_code == http_status.HTTP_404_NOT_FOUND
 

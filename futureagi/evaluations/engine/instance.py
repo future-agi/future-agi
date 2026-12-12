@@ -7,10 +7,13 @@ _prepare_futureagi_config(), _resolve_version(), _apply_version_overrides().
 These functions take explicit parameters instead of reading from `self`.
 """
 
+from typing import Any
+
 import structlog
 
 logger = structlog.get_logger(__name__)
 _DEFAULT_MODEL = object()
+_UNSET_VERSION = object()
 
 
 # Per-evaluator allow-list for per-binding ``run_config`` overrides. Caps
@@ -77,55 +80,44 @@ _RUNTIME_ALLOWED_KEYS = {
 
 def resolve_version(eval_template, version_number=None, organization=None):
     """
-    Resolve the eval template version to use.
+    Resolve the eval template version to use without writing to the database.
 
-    Returns the EvalTemplateVersion instance or None.
-    Increments usage_count on the resolved version.
-
-    Extracted from EvaluationRunner._resolve_version (eval_runner.py:1630).
+    Returns the EvalTemplateVersion instance, or None when the template has
+    no live version (or is an unsaved/non-model stub). A soft-deleted pin
+    falls back to the template's default version. Any other error propagates.
     """
-    try:
-        from django.db import models
-        from django.db.utils import DatabaseError, ProgrammingError
+    from django.db import models
 
-        from model_hub.models.evals_metric import EvalTemplateVersion
+    from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
-        if organization is None:
-            organization = getattr(eval_template, "organization", None)
-
-        if version_number is not None:
-            resolved = (
-                EvalTemplateVersion.all_objects.filter(
-                    eval_template=eval_template,
-                    version_number=version_number,
-                    deleted=False,
-                )
-                .filter(
-                    models.Q(organization__isnull=True)
-                    | models.Q(organization=organization)
-                )
-                .first()
-            )
-        else:
-            resolved = EvalTemplateVersion.objects.get_default(eval_template)
-
-        if resolved:
-            try:
-                EvalTemplateVersion.all_objects.filter(id=resolved.id).update(
-                    usage_count=models.F("usage_count") + 1
-                )
-            except (DatabaseError, ProgrammingError):
-                logger.warning(
-                    "usage_count_update_failed",
-                    version_id=str(resolved.id),
-                    exc_info=True,
-                )
-
-        return resolved
-
-    except Exception:
-        logger.debug("version_resolution_skipped")
+    if not isinstance(eval_template, EvalTemplate) or eval_template.pk is None:
         return None
+
+    if organization is None:
+        organization = getattr(eval_template, "organization", None)
+
+    if version_number is not None:
+        candidate = (
+            EvalTemplateVersion.all_objects.filter(
+                eval_template_id=eval_template.pk,
+                version_number=version_number,
+            )
+            .filter(
+                models.Q(organization__isnull=True)
+                | models.Q(organization=organization)
+            )
+            .order_by("deleted")
+            .first()
+        )
+        if candidate is None:
+            raise EvalTemplateVersion.DoesNotExist(
+                f"EvalTemplateVersion {version_number} not found for template {eval_template.pk}"
+            )
+        if candidate.deleted:
+            return EvalTemplateVersion.objects.get_default(eval_template)
+        return candidate
+
+    return EvalTemplateVersion.objects.get_default(eval_template)
 
 
 def apply_version_overrides(config, resolved_version, criteria=None):
@@ -326,6 +318,44 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
     return config, criteria
 
 
+def _resolve_eval_tenant_ids(
+    eval_template: Any,
+    organization_id: Any,
+    workspace_id: Any,
+) -> tuple[str | None, str | None]:
+    template_org_id = getattr(eval_template, "organization_id", None)
+    if template_org_id is None:
+        template_org = getattr(eval_template, "organization", None)
+        template_org_id = (
+            getattr(template_org, "id", None) if template_org is not None else None
+        )
+    resolved_org_id = (
+        str(organization_id)
+        if organization_id
+        else (str(template_org_id) if template_org_id is not None else None)
+    )
+
+    template_ws_id = getattr(eval_template, "workspace_id", None)
+    if template_ws_id is None:
+        template_ws = getattr(eval_template, "workspace", None)
+        template_ws_id = (
+            getattr(template_ws, "id", None) if template_ws is not None else None
+        )
+    same_org_as_template = not organization_id or (
+        template_org_id is not None and str(template_org_id) == str(organization_id)
+    )
+    resolved_ws_id = (
+        str(workspace_id)
+        if workspace_id
+        else (
+            str(template_ws_id)
+            if template_ws_id is not None and same_org_as_template
+            else None
+        )
+    )
+    return resolved_org_id, resolved_ws_id
+
+
 def prepare_eval_config(
     eval_template,
     config,
@@ -390,14 +420,9 @@ def prepare_eval_config(
         config["data_injection"] = eval_template.config.get("data_injection", {})
         config["summary"] = eval_template.config.get("summary", {"type": "concise"})
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
-        # Pass org/workspace context for tool resolution
-        config["organization_id"] = (
-            str(eval_template.organization.id) if eval_template.organization else None
-        )
-        config["workspace_id"] = (
-            str(eval_template.workspace.id)
-            if getattr(eval_template, "workspace", None)
-            else None
+        # Pass org/workspace context for tool and provider-key resolution
+        config["organization_id"], config["workspace_id"] = _resolve_eval_tenant_ids(
+            eval_template, organization_id, workspace_id
         )
 
     # CustomPromptEvaluator — LLM-as-judge
@@ -450,15 +475,8 @@ def prepare_eval_config(
             config["api_key"] = None
             config["provider"] = "turing"
         else:
-            org_id = organization_id or (
-                str(eval_template.organization.id)
-                if eval_template.organization
-                else None
-            )
-            ws_id = workspace_id or (
-                str(eval_template.workspace.id)
-                if getattr(eval_template, "workspace", None)
-                else None
+            org_id, ws_id = _resolve_eval_tenant_ids(
+                eval_template, organization_id, workspace_id
             )
             config["api_key"], credential_provider = _get_credentials(
                 raw_model, org_id, ws_id
@@ -647,30 +665,37 @@ def create_eval_instance(
     workspace_id=None,
     version_number=None,
     is_futureagi=False,
+    use_working_copy=False,
+    resolved_version=_UNSET_VERSION,
 ):
     """
     Create an evaluator instance ready to call .run().
 
     This is the single entry point for evaluator instantiation. It:
-    1. Resolves the template version
+    1. Resolves the template version and applies the rollout switch
     2. Prepares the eval config based on eval_type_id
-    3. Applies version overrides
+    3. Applies binding runtime overrides
     4. Handles function eval params normalization
     5. Instantiates the evaluator class
 
-    Extracted from EvaluationRunner._create_eval_instance (eval_runner.py:1711).
-
-    Returns: (eval_instance, criteria) where criteria may be set by version or config.
+    Returns: (eval_instance, criteria) where criteria may be set by config.
     """
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import (
+        is_template_version_copy,
+        template_as_of_version,
+    )
     from model_hub.utils.function_eval_params import (
         has_function_params_schema,
         normalize_eval_runtime_config,
     )
 
+    if use_working_copy and version_number is not None:
+        raise ValueError("Cannot specify version_number when use_working_copy=True.")
+
     if config is None:
         config = {}
 
-    # Resolve version
     org = None
     if organization_id:
         from accounts.models.organization import Organization
@@ -679,21 +704,35 @@ def create_eval_instance(
     elif eval_template.organization:
         org = eval_template.organization
 
-    resolved_version = resolve_version(eval_template, version_number, org)
+    if use_working_copy or not build_from_version_enabled():
+        resolved_version = None
+    elif resolved_version is _UNSET_VERSION:
+        if is_template_version_copy(eval_template):
+            resolved_version = None
+        else:
+            resolved_version = resolve_version(eval_template, version_number, org)
+
+    if build_from_version_enabled() and not use_working_copy:
+        effective_template = (
+            eval_template
+            if is_template_version_copy(eval_template)
+            else template_as_of_version(eval_template, resolved_version)
+        )
+    else:
+        effective_template = eval_template
 
     from tfc.ee_gates import is_jev_model
 
-    template_model = (eval_template.config or {}).get("model")
-    version_model = getattr(resolved_version, "model", None)
+    template_model = (effective_template.config or {}).get("model")
     binding = runtime_config or {}
     binding_model = (binding.get("run_config") or {}).get("model") or binding.get(
         "model"
     )
     supplied_model = None if model is _DEFAULT_MODEL else model
-    effective_model = binding_model or supplied_model or version_model or template_model
+    effective_model = binding_model or supplied_model or template_model
     # An unsupported jev-* ID fails closed before any chat, Turing or BYOK logic:
     # the direct engine path (SDK and other callers) never reaches the view-level
-    # validate_jev_binding guard, so the rejection has to live here (R-06).
+    # validate_jev_binding guard, so the rejection has to live here.
     from evaluations.decision_models import (
         has_decision_prefix,
         is_decision_model,
@@ -720,22 +759,17 @@ def create_eval_instance(
 
         if kb_id:
             config = {**config, "knowledge_base_id": str(kb_id)}
-        org_id = organization_id or (
-            str(eval_template.organization.id) if eval_template.organization else None
-        )
-        ws_id = workspace_id or (
-            str(eval_template.workspace.id)
-            if getattr(eval_template, "workspace", None)
-            else None
+        org_id, ws_id = _resolve_eval_tenant_ids(
+            effective_template, organization_id, workspace_id
         )
         # Validated first; the key is looked up only then and goes straight
         # to the evaluator.
         try:
             jev_config = prepare_jev_config(
-                eval_template,
+                effective_template,
                 config,
                 effective_model,
-                resolved_version,
+                None,
                 runtime_config,
             )
         except ValueError as exc:
@@ -756,17 +790,18 @@ def create_eval_instance(
         ), None
 
     jev_selection = any(
-        has_decision_prefix(value)
-        for value in (template_model, version_model, effective_model)
+        has_decision_prefix(value) for value in (template_model, effective_model)
     )
     if jev_selection:
         model = effective_model
+    elif binding_model and not has_decision_prefix(supplied_model):
+        model = binding_model
     elif model is _DEFAULT_MODEL:
         model = "turing_large"
 
     # Prepare config based on eval type
     config, criteria = prepare_eval_config(
-        eval_template=eval_template,
+        eval_template=effective_template,
         config=config,
         model=model,
         organization_id=organization_id,
@@ -775,19 +810,17 @@ def create_eval_instance(
         is_futureagi=is_futureagi,
     )
 
-    # Apply version overrides
-    config, criteria = apply_version_overrides(config, resolved_version, criteria)
     if jev_selection:
         config["model"] = effective_model
 
     from agentic_eval.core_evals.fi_evals.eval_type import is_function_eval
 
-    _template_config = eval_template.config or {}
+    _template_config = effective_template.config or {}
     if not _template_config.get("function_eval") and not is_function_eval(
         _template_config.get("eval_type_id", "")
     ):
         config["pass_threshold"] = resolve_pass_threshold(
-            eval_template, runtime_config, resolved_version
+            effective_template, runtime_config
         )
 
     # Runtime override merge.
@@ -805,7 +838,7 @@ def create_eval_instance(
     # We use an explicit `is not None` check rather than truthy `or` so that
     # explicit False / 0 / "" overrides survive (e.g. check_internet=False on
     # a binding when the template default is True).
-    eval_type_id_for_overrides = eval_template.config.get("eval_type_id", "")
+    eval_type_id_for_overrides = _template_config.get("eval_type_id", "")
     _allowed = _RUNTIME_ALLOWED_KEYS.get(eval_type_id_for_overrides)
     if _allowed and runtime_config:
         _overrides = (runtime_config or {}).get("run_config") or {}
@@ -817,26 +850,26 @@ def create_eval_instance(
     # which already got its config ({"code": ...}) from prepare_eval_config.
     # Overwriting it with function_params_schema defaults would lose the code
     # and pass unexpected kwargs to the constructor.
-    eval_type_id_check = eval_template.config.get("eval_type_id", "")
+    eval_type_id_check = _template_config.get("eval_type_id", "")
     if (
-        has_function_params_schema(eval_template.config)
+        has_function_params_schema(_template_config)
         and eval_type_id_check != "CustomCodeEval"
     ):
-        normalized = normalize_eval_runtime_config(eval_template.config, runtime_config)
+        normalized = normalize_eval_runtime_config(_template_config, runtime_config)
         config = normalized.get("params", {})
     if (
-        eval_template.config.get("function_eval")
-        and not has_function_params_schema(eval_template.config)
+        _template_config.get("function_eval")
+        and not has_function_params_schema(_template_config)
         and eval_type_id_check != "CustomCodeEval"
     ):
-        config = eval_template.config.get("config")
+        config = _template_config.get("config")
 
     # Add knowledge base if provided
     if kb_id and config:
         config["knowledge_base_id"] = str(kb_id) if kb_id else None
 
     # Remove org/workspace for evaluators that don't accept them
-    eval_type_id = eval_template.config.get("eval_type_id", "")
+    eval_type_id = _template_config.get("eval_type_id", "")
     if config and eval_type_id != "AgentEvaluator":
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
@@ -845,11 +878,17 @@ def create_eval_instance(
     # Pass template_format only to evaluators that support it (via **kwargs)
     if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
         if "template_format" not in config:
-            config["template_format"] = eval_template.config.get(
+            config["template_format"] = _template_config.get(
                 "template_format", "mustache"
             )
     elif config:
         config.pop("template_format", None)
+
+    # CustomCodeEval takes only its code. A model or prompt stored on the
+    # template version (or a knowledge base) is for LLM evaluators and would
+    # fail the constructor before the user's code runs.
+    if eval_type_id == "CustomCodeEval":
+        config = {"code": (config or {}).get("code", "")}
 
     if isinstance(config, dict):
         refuse_decision_model(config.get("model"))

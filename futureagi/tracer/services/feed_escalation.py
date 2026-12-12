@@ -1,10 +1,12 @@
 """Durable issue evaluator shared by publication wakes and the five-minute sweep."""
 
 import copy
-from datetime import timedelta
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from uuid import UUID
 
+import psycopg
 import structlog
 from django.conf import settings
 from django.db import DatabaseError, transaction
@@ -12,7 +14,9 @@ from django.db.models import BigIntegerField, F, Q, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
+from temporalio import activity
 
+from tfc.temporal.common.db_limits import local_limits
 from tfc.temporal.drop_in import temporal_activity
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.models.trace_grouping import TraceGroupingIssueState, TraceGroupingScope
@@ -35,6 +39,14 @@ logger = structlog.get_logger(__name__)
 # ownership. Open ones join automation and become system-owned on the first
 # enabled write; resolved and acknowledged values stay out of it.
 AUTOMATIC_ORIGINS = ("system", "legacy_unknown")
+
+# The occurrence count ran past its statement limit or waited past its lock
+# limit. Recorded apart from other failures so a limit that is too tight can be
+# told from a broken count.
+COUNT_TIMED_OUT = "CountTimedOut"
+# A count at least this slow is logged with its duration, so the read limit can
+# be set from real latencies.
+_SLOW_COUNT_MS = 5_000
 
 
 def _eligible():
@@ -59,6 +71,35 @@ def _eligible():
     if "*" not in workspaces and (mode == "enabled" or workspaces):
         qs = qs.filter(project__workspace_id__in=workspaces)
     return qs
+
+
+@contextmanager
+def _bounded_transaction(*, read: bool = False):
+    """A transaction whose statements and lock waits are bounded, so a slow
+    query or a held row lock fails this issue with a DatabaseError instead of
+    holding a worker thread. Reads get a longer statement budget."""
+    statement_ms = (
+        getattr(settings, "ERROR_FEED_ESCALATION_READ_TIMEOUT_MS", 60_000)
+        if read
+        else getattr(settings, "ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS", 10_000)
+    )
+    lock_ms = getattr(settings, "ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS", 3_000)
+    with transaction.atomic(), local_limits(statement_ms=statement_ms, lock_ms=lock_ms):
+        yield
+
+
+def _limit_reached(exc: BaseException | None) -> bool:
+    """A statement cancelled by ``statement_timeout`` or a lock wait ended by
+    ``lock_timeout``, under the DatabaseError Django raises for it."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(
+            exc, psycopg.errors.QueryCanceled | psycopg.errors.LockNotAvailable
+        ):
+            return True
+        exc = exc.__cause__
+    return False
 
 
 def _input_revision(cluster):
@@ -155,7 +196,7 @@ def evaluate_issue(cluster_id, *, now=None):
         != policy.revision
         and boundary <= settled_boundary(policy_saved_at)
     ):
-        with transaction.atomic():
+        with _bounded_transaction():
             locked_policy = lock_policy(workspace_id)
             cluster, _grouping = _locked_issue(cluster_id, workspace_id)
             if (
@@ -221,8 +262,19 @@ def evaluate_issue(cluster_id, *, now=None):
         # changes F6 protection, and new volume requires fresh confirmation.
         status, progress = ("reopened" if status == "reopened" else "for_review"), {}
     error = None
+    count_started = monotonic()
     try:
-        counts = count_occurrences(snapshot, boundary, now=now)
+        # Mostly PostgreSQL aggregates; a session-target eval issue also reads
+        # ClickHouse once, with this read transaction open.
+        with _bounded_transaction(read=True):
+            counts = count_occurrences(snapshot, boundary, now=now)
+        count_ms = int((monotonic() - count_started) * 1000)
+        if count_ms >= _SLOW_COUNT_MS:
+            logger.info(
+                "feed_escalation_count_slow",
+                cluster_id=str(cluster_id),
+                count_ms=count_ms,
+            )
         decision = evaluate(
             status=status,
             origin="system",  # _eligible() admits only automatic ownership.
@@ -233,14 +285,15 @@ def evaluate_issue(cluster_id, *, now=None):
             input_revision=input_revision,
         )
     except (CountUnavailable, ValueError, DatabaseError) as exc:
-        error = type(exc).__name__
+        error = COUNT_TIMED_OUT if _limit_reached(exc) else type(exc).__name__
         logger.warning(
             "feed_escalation_calculation_failed",
             cluster_id=str(cluster_id),
             error=error,
+            elapsed_ms=int((monotonic() - count_started) * 1000),
         )
 
-    with transaction.atomic():
+    with _bounded_transaction():
         locked_policy = lock_policy(workspace_id)
         cluster, grouping = _locked_issue(cluster_id, workspace_id)
         if cluster is None:
@@ -445,27 +498,69 @@ def evaluate_feed_issue(cluster_id: str):
     return evaluate_issue(cluster_id)
 
 
-@temporal_activity(time_limit=300, queue="tasks_s")
+SWEEP_BUDGET_SECONDS = 240
+# Room left before start-to-close to finish the issue in hand and report.
+SWEEP_TIMEOUT_MARGIN_SECONDS = 45
+
+
+def _activity_seconds_left(default: float) -> float:
+    """Seconds left of this attempt's start-to-close, counted from when the
+    activity started, not from when its thread did; ``default`` outside one.
+
+    Temporal enforces the timeout on the wall clock, so elapsed time is read
+    from the system clock, not from ``timezone.now``, which callers may pin
+    to a fixed evaluation boundary."""
+    if not activity.in_activity():
+        return default
+    info = activity.info()
+    if info.start_to_close_timeout is None:
+        return default
+    elapsed = (datetime.now(UTC) - info.started_time).total_seconds()
+    return info.start_to_close_timeout.total_seconds() - elapsed
+
+
+def _activity_cancelled() -> bool:
+    return activity.in_activity() and activity.is_cancelled()
+
+
+# A periodic sweep: never retried, and it never re-enqueues itself. Retries and
+# random-id continuations multiplied into a chain that filled the worker's
+# threads; the five-minute schedule resumes whatever is still due.
+@temporal_activity(time_limit=300, queue="tasks_s", max_retries=0)
 def sweep_feed_escalations(workspace_id: str | None = None):
-    # Drain batches within one settled boundary instead of delaying every 501st
-    # issue by five minutes. Leave time to enqueue a continuation before timeout.
     now, started = timezone.now(), monotonic()
     attempted: set[UUID] = set()
     result = {"evaluated": 0, "error": 0, "stale": 0, "skipped": 0}
-    while monotonic() - started < 240:
-        ids = list(
-            _due_issues(now, workspace_id)
-            .exclude(pk__in=attempted)
-            .order_by("escalation_next_evaluation_at", "id")
-            .values_list("id", flat=True)[:500]
-        )
+    # An attempt that waited for a thread has less than its full time left.
+    budget = min(
+        SWEEP_BUDGET_SECONDS,
+        _activity_seconds_left(300) - SWEEP_TIMEOUT_MARGIN_SECONDS,
+    )
+    if budget <= 0:
+        return result
+    while monotonic() - started < budget:
+        with _bounded_transaction(read=True):
+            ids = list(
+                _due_issues(now, workspace_id)
+                .exclude(pk__in=attempted)
+                .order_by("escalation_next_evaluation_at", "id")
+                .values_list("id", flat=True)[:500]
+            )
         if not ids:
             return result
         for cluster_id in ids:
-            result[evaluate_issue(cluster_id, now=now)] += 1
+            if _activity_cancelled():
+                return result
+            try:
+                outcome = evaluate_issue(cluster_id, now=now)
+            except DatabaseError:
+                # A lock or statement failure ends this issue, not the sweep.
+                logger.exception(
+                    "feed_escalation_sweep_issue_failed", cluster_id=str(cluster_id)
+                )
+                outcome = "error"
+            result[outcome] += 1
             attempted.add(cluster_id)
-            if monotonic() - started >= 240:
+            if monotonic() - started >= budget:
                 break
-    if _due_issues(now, workspace_id).exclude(pk__in=attempted).exists():
-        sweep_feed_escalations.delay(workspace_id=workspace_id)
     return result

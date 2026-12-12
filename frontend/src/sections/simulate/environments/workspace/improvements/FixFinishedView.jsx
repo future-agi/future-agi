@@ -7,6 +7,9 @@ import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
+import { OUR_FAILURES } from "src/api/simulate-environments/fixRuns";
+import { useFixRunSandboxLogs } from "src/api/simulate-environments/sandboxLogs";
+import { LogViewer } from "src/sections/simulate/components/logs";
 import {
   isOutsideAttempt,
   useCodingAgentAttemptsEnabled,
@@ -26,14 +29,16 @@ import FixVerdict from "./FixVerdict";
 import FixDecisionDrawer from "./FixDecisionDrawer";
 import KeepAsMustPassBar from "./KeepAsMustPassBar";
 import LaunchFixDialog from "./LaunchFixDialog";
-import RaiseBudgetBar from "./RaiseBudgetBar";
+import ExtendEpochBar from "./ExtendEpochBar";
 import RetryButton from "./RetryButton";
 import ShipButton from "./ShipButton";
 import StaleRecheckBanner from "./StaleRecheckBanner";
 import TrialChart from "./TrialChart";
 import VerifyChangeDrawer from "./VerifyChangeDrawer";
 import {
+  candidateNumber,
   endingBroke,
+  checkRunHref,
   endingLabel,
   endingSentence,
   endingSpent,
@@ -41,6 +46,7 @@ import {
   isReadyToShip,
   isStaleForShip,
   noSafeNumbers,
+  ranVariations,
   winnerOf,
 } from "./fixRunView";
 
@@ -69,7 +75,7 @@ export function FinishedActions({ fix, onReview }) {
           endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
           onClick={() => onReview(winner.id)}
         >
-          {`Review Candidate ${winner.attempt}`}
+          {`Review Candidate ${candidateNumber(winner, fix.candidates)}`}
         </Button>
       )}
       <ShipButton fix={fix} />
@@ -86,11 +92,16 @@ FinishedActions.propTypes = {
   onReview: PropTypes.func.isRequired,
 };
 
-// The run page's tab strip (RunDetail), so a fix's tabs read the same.
+// The run page's tab strip (RunDetail), so a fix's tabs read the same. It stays
+// pinned while a long tab scrolls, so the open tab is always in view.
 const TABS_SX = {
   borderBottom: "1px solid",
   borderColor: "divider",
-  mb: 2,
+  mb: 1.5,
+  position: "sticky",
+  top: 0,
+  zIndex: 2,
+  bgcolor: "background.paper",
 };
 
 const TABS = [
@@ -98,6 +109,7 @@ const TABS = [
   { id: "changes", label: "Changes" },
   { id: "scenarios", label: "Scenarios" },
   { id: "cost", label: "Cost" },
+  { id: "logs", label: "Logs" },
 ];
 
 // What the no-safe headline rests on, behind a toggle: each trial's rejecting check in
@@ -133,10 +145,10 @@ function WhatToTryNext({ fix, onTab, onLaunch }) {
   const [deciding, setDeciding] = useState(false);
   const { canRun } = useSimulationAccess();
   const tried = (fix.candidates || []).length > 0;
-  const line = { typography: "s2", color: "text.secondary" };
+  const line = { typography: "s1", color: "text.secondary" };
   return (
     <Box data-testid="what-to-try-next">
-      <Typography sx={{ typography: "s2", fontWeight: 600, mb: 0.5 }}>
+      <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.5 }}>
         What to try next
       </Typography>
       <Stack spacing={0.5}>
@@ -232,8 +244,13 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
   if (isOutsideAttempt(fix)) return <AttemptPrimary fix={fix} />;
   // Retry lives here, never in the header: the ending's one primary.
   if (fix.state === "failed" && fix.retryable) return <RetryButton fix={fix} />;
-  // Raise budget and continue lives in RaiseBudgetBar below the ending.
-  if (fix.state === "out_of_budget" && fix.continuable) return null;
+  // Extending budget or time to continue lives in ExtendEpochBar.
+  if (
+    (fix.state === "out_of_budget" || fix.state === "out_of_time") &&
+    fix.continuable
+  ) {
+    return null;
+  }
   const again = {
     size: "small",
     variant: "contained",
@@ -269,23 +286,28 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
 
 function variationEvidence(fix, backTo) {
   if (fix.state !== "too_few_cases") return null;
+  const showGuidance = ranVariations(fix) && Boolean(fix.failure?.message);
   const kept = Object.entries(fix.request?.variation_parents || {});
   const names = fix.scenario_names;
-  const run = fix.check_runs?.find((check) => check.label === "variations");
-  const href =
-    fix.environment_id && run?.run_id && run.test_execution_id
-      ? paths.dashboard.simulate.environments.execution(
-          fix.environment_id,
-          run.run_id,
-          run.test_execution_id,
-        )
-      : null;
-  if (!kept.length && !href) return null;
+  const href = checkRunHref(fix, "variations");
+  if (!showGuidance && !kept.length && !href) return null;
   return (
     <>
+      {showGuidance && (
+        <Typography
+          sx={{
+            typography: "s1",
+            color: "text.secondary",
+            mb: kept.length || href ? 1 : 0,
+          }}
+          data-testid="too-few-variations-guidance"
+        >
+          Add more failing scenarios to the environment or run again.
+        </Typography>
+      )}
       {kept.length > 0 && (
         <>
-          <Typography component="h3" sx={{ typography: "s2", fontWeight: 600 }}>
+          <Typography component="h3" sx={{ typography: "s1", fontWeight: 500 }}>
             Kept variations
           </Typography>
           <Box
@@ -293,7 +315,7 @@ function variationEvidence(fix, backTo) {
             sx={{
               my: 0.5,
               pl: 2.5,
-              typography: "s2",
+              typography: "s1",
               overflowWrap: "anywhere",
             }}
           >
@@ -310,7 +332,7 @@ function variationEvidence(fix, backTo) {
           component={RouterLink}
           href={href}
           state={{ backTo }}
-          sx={{ typography: "s2" }}
+          sx={{ typography: "s1" }}
         >
           Open variations run
         </Link>
@@ -321,7 +343,14 @@ function variationEvidence(fix, backTo) {
 
 // Screen 3: a finished fix. A ready fix leads with its verdict; any other
 // ending reads in the one ending layout, says why it ended, and ships nothing.
-export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
+export default function FixFinishedView({
+  fix,
+  tab,
+  onTab,
+  renderTab,
+  fixLog = null,
+  onOpenLogs,
+}) {
   const location = useLocation();
   const [launching, setLaunching] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -334,12 +363,28 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
   const noSafe =
     fix.state === "no_improvement" && !isOutsideAttempt(fix) && !verify;
   const ending = !ready && headline(fix);
+  const hasDiagnosis = Boolean(
+    fix.diagnosis &&
+      ((fix.diagnosis.causes?.length ?? 0) > 0 || fix.state !== "failed"),
+  );
+  const infraEnded =
+    fix.state === "failed" &&
+    (!fix.failure?.code || OUR_FAILURES.has(fix.failure.code));
   const tabs = verify
     ? TABS.filter((t) => t.id !== "changes")
     : ready
       ? TABS
-      : TABS.filter((t) => t.id === "trials" || t.id === "cost");
+      : TABS.filter(
+          (t) => t.id === "trials" || t.id === "cost" || t.id === "logs",
+        );
   const current = tabs.find((t) => t.id === tab) ? tab : "trials";
+  const fixLogQuery = useFixRunSandboxLogs(fix?.id, {
+    enabled: Boolean(
+      fix?.id && (current === "logs" || (infraEnded && !fixLog)),
+    ),
+    live: false,
+  });
+  const resolvedLog = fixLogQuery.data ?? fixLog ?? null;
   // The server's sentences, as the pull request says them.
   const flaky = fix.flaky_protected_text || [];
   const launch = () => setLaunching(true);
@@ -349,9 +394,8 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
       {isStaleForShip(fix) && <StaleRecheckBanner fix={fix} />}
       {ready && <FixVerdict fix={fix} />}
       {ready && <KeepAsMustPassBar fix={fix} />}
-      {fix.state === "out_of_budget" && fix.continuable && (
-        <RaiseBudgetBar fix={fix} />
-      )}
+      {(fix.state === "out_of_budget" || fix.state === "out_of_time") &&
+        fix.continuable && <ExtendEpochBar fix={fix} />}
       {ending && (
         <EpochEnding
           label={endingLabel(fix)}
@@ -359,6 +403,11 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
           sentence={endingSentence(fix)}
           spent={endingSpent(fix)}
           primary={endingPrimary(fix, launch, openVerify, canRun)}
+          fixLog={infraEnded ? resolvedLog : null}
+          onOpenLogs={onOpenLogs ?? (() => onTab?.("logs"))}
+          diagnosis={
+            hasDiagnosis ? <FinishedDiagnosis fix={fix} embedded /> : null
+          }
         >
           {noSafe ? (
             <>
@@ -370,13 +419,13 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
           )}
         </EpochEnding>
       )}
-      <FinishedDiagnosis fix={fix} />
+      {!ending && <FinishedDiagnosis fix={fix} />}
       {flaky.length > 0 && (
         <Box data-testid="flaky-protected" sx={{ mb: 2 }}>
           {flaky.map((line) => (
             <Typography
               key={line}
-              sx={{ typography: "s2", color: "text.secondary" }}
+              sx={{ typography: "s1", color: "text.secondary" }}
             >
               {line}
             </Typography>
@@ -406,10 +455,22 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
             </Box>
           </>
         ) : (
-          <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
+          <Typography sx={{ typography: "s1", color: "text.subtitle" }}>
             No candidates ran.
           </Typography>
         )
+      ) : current === "logs" ? (
+        <LogViewer
+          log={resolvedLog}
+          loading={!resolvedLog && fixLogQuery.isLoading}
+          error={fixLogQuery.error ?? null}
+          onRetry={fixLogQuery.refetch}
+          retrying={Boolean(fixLogQuery.isFetching)}
+          emptyText="No sandbox log for this Epoch yet."
+          onDownload={resolvedLog ? fixLogQuery?.download : undefined}
+          onLoadMore={fixLogQuery?.hasMore ? fixLogQuery.loadMore : undefined}
+          loadingMore={Boolean(fixLogQuery?.loadingMore)}
+        />
       ) : (
         renderTab?.(current)
       )}
@@ -440,4 +501,6 @@ FixFinishedView.propTypes = {
   tab: PropTypes.string,
   onTab: PropTypes.func,
   renderTab: PropTypes.func,
+  fixLog: PropTypes.object,
+  onOpenLogs: PropTypes.func,
 };

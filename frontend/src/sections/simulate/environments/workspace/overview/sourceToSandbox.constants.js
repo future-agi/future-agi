@@ -8,7 +8,7 @@ export const MAP_COPY = {
   subtitle:
     "Every derived fact carries where it was read from and what it became in the sandbox. A tool whose effect you set on the Contract tab shows here as confirmed.",
   backedSubtitle:
-    "Where each tool, rule and store came from. The details are on World & tools and Contract.",
+    "Where each tool, rule and store came from. The details are under World, in Tools & data and Contract.",
   toolTarget: {
     simulated: (writes) =>
       writes

@@ -257,6 +257,20 @@ describe("skill editor", () => {
     await screen.findByText("Skill detail");
   });
 
+  it("opens and closes AI assistance over unsaved edits without asking to leave", async () => {
+    // A save that never lands keeps the guard armed (dirty, then saving) for the whole test.
+    api.save.mockImplementation(() => new Promise(() => {}));
+    mount();
+    fireEvent.change(await screen.findByLabelText("File content"), { target: { value: "Unsaved" } });
+    fireEvent.click(screen.getByRole("button", { name: "Draft with AI" }));
+    await screen.findByText("Draft assistance: draft");
+    expect(screen.queryByText("Leave with unsaved changes?")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close assistance" }));
+    await waitFor(() => expect(screen.queryByText("Draft assistance: draft")).not.toBeInTheDocument());
+    expect(screen.queryByText("Leave with unsaved changes?")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("File content")).toHaveValue("Unsaved");
+  });
+
   it("discards only after confirmation and cancels a pending autosave", async () => {
     mount();
     const editor = await screen.findByLabelText("File content");
@@ -268,8 +282,25 @@ describe("skill editor", () => {
     expect(api.discard).not.toHaveBeenCalled();
     const buttons = screen.getAllByRole("button", { name: "Discard draft", exact: true });
     await act(async () => fireEvent.click(buttons[buttons.length - 1]));
-    expect(api.discard).toHaveBeenCalledOnce();
+    expect(api.discard).toHaveBeenCalledExactlyOnceWith({ revision: 4 });
     expect(screen.getByText("Skill detail")).toBeInTheDocument();
+  });
+
+  it("keeps the draft and opens conflict recovery when another tab saved first", async () => {
+    api.discard.mockRejectedValueOnce({ code: "draft_conflict", detail: { revision: 9 } });
+    mount();
+    await screen.findByLabelText("File content");
+    fireEvent.click(screen.getByRole("button", { name: "Discard draft", exact: true }));
+    const buttons = screen.getAllByRole("button", { name: "Discard draft", exact: true });
+    await act(async () => fireEvent.click(buttons[buttons.length - 1]));
+    expect(api.discard).toHaveBeenCalledExactlyOnceWith({ revision: 4 });
+    expect(await screen.findByText("Another tab saved a newer draft, so nothing was discarded. Reload the server draft, or replace it with your files using its current revision.")).toBeInTheDocument();
+    expect(screen.queryByText("Skill detail")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("File content")).toHaveValue("Saved instructions");
+    fireEvent.click(screen.getByRole("button", { name: "Reload theirs" }));
+    await waitFor(() => expect(screen.getByLabelText("File content")).toHaveValue("Other tab"));
+    expect(api.refetch).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Skill detail")).not.toBeInTheDocument();
   });
 
   it("saves an unsaved stale draft before navigating to compare", async () => {
@@ -358,6 +389,18 @@ vi.mock("src/api/skills/testing", () => ({ useSkillV11Scope: () => ({ identity: 
    expect(api.assist.kind).toBe('description');
    expect(api.assist.sourceRunId).toBe('failed-run');
    expect(api.save).not.toHaveBeenCalled();
+ });
+
+ it('opens assistance from a failed run over unsaved edits without asking to leave', async () => {
+   // A save that never lands keeps the guard armed while assist, run and case change in one step.
+   api.save.mockImplementation(() => new Promise(() => {}));
+   mount('/dashboard/skills/skill-id/edit?tab=tests');
+   fireEvent.change(await screen.findByLabelText('File content'), { target: { value: 'Unsaved' } });
+   fireEvent.click(screen.getByRole('button', { name: 'Improve selection' }));
+   await screen.findByText('Draft assistance: description');
+   expect(api.assist.sourceRunId).toBe('failed-run');
+   expect(screen.queryByText('Leave with unsaved changes?')).not.toBeInTheDocument();
+   expect(screen.getByLabelText('File content')).toHaveValue('Unsaved');
  });
 
  it('reinitializes the session rather than retaining private local files across a scope switch', async () => {

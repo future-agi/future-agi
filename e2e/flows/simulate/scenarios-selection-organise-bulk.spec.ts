@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "../../lib/fixtures";
 import { flowAnnotation } from "../../lib/flow-meta";
 import { seedHarnessEnvironment } from "../../lib/simulate-seed";
@@ -16,6 +17,20 @@ const jobsScenariosPath = (envId: string) => `/simulate/api/harness-jobs/${envId
 // Copy pinned from SelectionBar.jsx, OrganiseMenu.tsx, BulkTagMenu.jsx, BulkActionConfirmDialog.tsx, ScenariosStep.jsx.
 const openRow = (name: string) => `Open ${name}`;
 const ORGANISE = "Organise";
+
+// The list can refresh after a bulk action and re-render a row between the click and
+// the checked state, so each try finds the row again; then the bar's exact count.
+async function selectRows(page: Page, keys: string[]) {
+  for (const key of keys) {
+    await expect(async () => {
+      const box = page.getByRole("row", { name: openRow(key) }).getByRole("checkbox");
+      await box.check({ timeout: 5_000 });
+      await expect(box).toBeChecked({ timeout: 2_000 });
+    }).toPass({ timeout: UI_READY });
+  }
+  const selected = `${keys.length} scenarios selected`;
+  await expect(page.getByText(selected, { exact: true })).toBeVisible({ timeout: UI_READY });
+}
 const NEW_TAG = "Type a new tag and press Enter";
 // Tables pinned from futureagi/simulate/models/harness_scenario_tags.py, harness_versioning.py, and hosted_harness.py.
 const TAGS_TABLE = "simulate_harness_scenario_tags";
@@ -92,10 +107,7 @@ test(
       await page.goto(`/dashboard/simulate/environments/${seed.environmentId}?tab=scenarios`);
       await expect(page.getByRole("row", { name: openRow(refundA) })).toBeVisible({ timeout: UI_READY });
       await collapseBuilderRailForEvidence(page);
-      for (const key of [refundA, refundB]) {
-        await page.getByRole("row", { name: openRow(key) }).getByRole("checkbox").check({ timeout: UI_READY });
-      }
-      await expect(page.getByText("2 scenarios selected", { exact: true })).toBeVisible({ timeout: UI_READY });
+      await selectRows(page, [refundA, refundB]);
       await page.getByRole("button", { name: ORGANISE, exact: true }).click({ timeout: UI_READY });
       await expect(page.getByRole("menuitem", { name: "Tag…", exact: true })).toBeVisible({ timeout: UI_READY });
       await expect(page.getByRole("menuitem", { name: "Add to suite…", exact: true })).toBeVisible({ timeout: UI_READY });
@@ -128,9 +140,7 @@ test(
 
     await test.step("ui: bulk Mark as must-pass via Organise confirm dialog with Copy as command", async () => {
       // BulkTagMenu clears selection on completion (ScenariosStep onDone), so re-select both refund rows.
-      for (const key of [refundA, refundB]) {
-        await page.getByRole("row", { name: openRow(key) }).getByRole("checkbox").check({ timeout: UI_READY });
-      }
+      await selectRows(page, [refundA, refundB]);
       await page.getByRole("button", { name: "Must pass", exact: true }).click({ timeout: UI_READY });
       const dialog = page.getByRole("dialog");
       await expect(dialog.getByText("Mark 2 scenarios as must-pass?", { exact: true })).toBeVisible({ timeout: UI_READY });
@@ -146,9 +156,7 @@ test(
     let validateStatus = 0;
     let validateBody: ValidateResponseApi | null = null;
     await test.step("ui: bulk Validate via Organise confirm dialog", async () => {
-      for (const key of [refundA, refundB]) {
-        await page.getByRole("row", { name: openRow(key) }).getByRole("checkbox").check({ timeout: UI_READY });
-      }
+      await selectRows(page, [refundA, refundB]);
       await page.getByRole("button", { name: ORGANISE, exact: true }).click({ timeout: UI_READY });
       await page.getByRole("menuitem", { name: "Validate", exact: true }).click({ timeout: UI_READY });
       const dialog = page.getByRole("dialog");
@@ -164,9 +172,7 @@ test(
     }, { timeout: UI_READY });
 
     await test.step("ui: bulk Archive both lookup scenarios via Organise → Archive…", async () => {
-      for (const key of [lookupA, lookupB]) {
-        await page.getByRole("row", { name: openRow(key) }).getByRole("checkbox").check({ timeout: UI_READY });
-      }
+      await selectRows(page, [lookupA, lookupB]);
       await page.getByRole("button", { name: ORGANISE, exact: true }).click({ timeout: UI_READY });
       await page.getByRole("menuitem", { name: "Archive", exact: true }).click({ timeout: UI_READY });
       const dialog = page.getByRole("dialog");

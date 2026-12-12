@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import re
+import weakref
 from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
@@ -28,6 +29,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import unquote
+
+from .ws_privacy import install_websocket_redaction, sanitize_websocket_text
 
 if TYPE_CHECKING:
     from sentry_sdk.types import Event, Hint
@@ -80,6 +83,22 @@ EXPECTED_OUTCOME_LOGGERS = frozenset(
         "django.security.DisallowedHost",
     }
 )
+
+# The PostHog SDK logs a batch it drops after its own retries on its "posthog"
+# logger at ERROR ("error uploading: %s"), from a background consumer thread.
+# The client's on_error callback (analytics.posthog_util) logs each drop as a
+# structured warning, so before_send drops only this record and backoff's
+# give-up record for the same batch (below); both stay breadcrumbs. Other records on the "posthog" logger (e.g. feature-flag errors,
+# should flags be adopted) and its child loggers remain issues.
+_POSTHOG_SDK_LOGGER = "posthog"
+_POSTHOG_UPLOAD_MESSAGE = "error uploading"
+# The SDK sends each batch through a backoff-wrapped "send_request" function.
+# When backoff gives up (retries exhausted or a fatal 4xx) it logs "Giving up
+# send_request(...)" at ERROR on the "backoff" logger, just before the record
+# above. Only that target is dropped; other libraries' give-ups stay issues.
+_BACKOFF_LOGGER = "backoff"
+_BACKOFF_GIVEUP_MESSAGE = "Giving up "
+_POSTHOG_SEND_TARGET = "send_request"
 
 # Exact logger names handed to sentry_sdk.integrations.logging.ignore_logger.
 # Children are covered by the before_send prefix check as a backstop.
@@ -178,6 +197,7 @@ PROFILES_SAMPLE_RATE = float(
 )
 
 _initialized_components: set = set()
+_feed_django_client_ref = None
 
 
 # The SDK caps serialized strings at this size too. Hooks may also be called
@@ -272,12 +292,14 @@ def _scrub_text(value: Any) -> str:
     decoded = probe
     for _ in range(_MAX_DECODE_ROUNDS):
         if "%" not in decoded or (step := unquote(decoded).lower()) == decoded:
-            return value
+            return sanitize_websocket_text(value)
         decoded = step
         if _has_bearer_value(decoded):
             return _REDACTED
     # Still escaped after the bounded rounds, so it was never fully inspected.
-    return value if "%" not in decoded or unquote(decoded) == decoded else _REDACTED
+    if "%" in decoded and unquote(decoded) != decoded:
+        return _REDACTED
+    return sanitize_websocket_text(value)
 
 
 def _scrub(value: Any) -> Any:
@@ -466,7 +488,7 @@ def _bounded_frame(frame: dict) -> dict:
     for key in ("filename", "abs_path", "module", "function"):
         value = frame.get(key)
         if type(value) is str and len(value) <= text_limit:
-            clean[key] = value
+            clean[key] = sanitize_websocket_text(value)
     for key in ("lineno", "colno"):
         value = frame.get(key)
         if type(value) is int and 0 <= value < 2**31:
@@ -554,7 +576,16 @@ def _scrub_frames(event: dict) -> str | None:
         kept = [item for item in items if type(item) is dict]
         container["values"] = kept
         complete &= whole and len(kept) == len(items)
+        labels = ("type", "module", "thread_id") if is_exception else ("name", "id")
         for item in reversed(kept) if is_exception else kept:
+            for key in labels:
+                label = item.get(key)
+                if type(label) is str:
+                    item[key] = (
+                        sanitize_websocket_text(label)
+                        if len(label) <= _MAX_TEXT
+                        else _REDACTED
+                    )
             inspect_stack(item)
 
     inspect_values("exception")
@@ -648,7 +679,33 @@ def _has_span_ids(clean: dict) -> bool:
     return "trace_id" in clean and "span_id" in clean
 
 
-def _scrub_trace_and_tags(event: dict) -> None:
+def _feed_root_fields(event: dict, trace: dict, clean: dict, *, early: bool) -> dict:
+    from tfc.logging import feed_stages as feed
+
+    if not (
+        feed.exact(event.get("type"), "transaction")
+        and feed.exact(event.get("transaction"), feed.ROUTE)
+        and type(event.get("transaction_info")) is dict
+        and clean.get("op") == "http.server"
+        and _has_span_ids(clean)
+        and (trace.get("parent_span_id") is None or "parent_span_id" in clean)
+    ):
+        return {}
+    # PayloadBounds runs before WSGI supplies the request. Inspect the original
+    # field here: the generic request projection omits malformed method values.
+    request = event.get("request", {})
+    if type(request) is not dict or not (
+        (early and "method" not in request) or feed.exact(request.get("method"), "GET")
+    ):
+        return {}
+    if feed.active_client() is None or not feed.route_source(
+        event["transaction_info"].get("source")
+    ):
+        return {}
+    return feed.project_tuple(trace.get("data"))
+
+
+def _scrub_trace_and_tags(event: dict, *, feed_pass: str | None = None) -> None:
     if "spans" in event:
         spans, _ = _window(event["spans"], _MAX_ITEMS, tail=False)
         children = (_span_structure(span) for span in spans if type(span) is dict)
@@ -671,7 +728,14 @@ def _scrub_trace_and_tags(event: dict) -> None:
         if type(contexts) is dict:
             trace = contexts.get("trace")
             if type(trace) is dict:
-                event["contexts"]["trace"] = _span_structure(trace)
+                clean = _span_structure(trace)
+                if feed_pass is not None:
+                    fields = _feed_root_fields(
+                        event, trace, clean, early=feed_pass == "early"
+                    )
+                    if fields:
+                        clean.setdefault("data", {}).update(fields)
+                event["contexts"]["trace"] = clean
             response = contexts.get("response")
             if type(response) is dict:
                 status = _http_status_code(response)
@@ -743,6 +807,16 @@ def _parameterized_logentry(entry: dict, log_record: object) -> dict:
     if type(formatted) is str and template == formatted:
         return {"message": _REDACTED}  # No distinct template to retain.
     message = _scrub_text(template)
+    if sanitize_websocket_text(template) != template:
+        return {"message": message}  # The remaining slots no longer match the args.
+    if (
+        type(formatted) is str
+        and len(formatted) <= _MAX_TEXT
+        and sanitize_websocket_text(formatted) != formatted
+    ):
+        # The path and query may be assembled from both the template and the
+        # arguments. Neither half alone is a reliable diagnostic.
+        return {"message": _REDACTED}
     if message == _REDACTED:
         counts = _usage_log_params(template, entry["params"])
         if counts is not None:
@@ -774,6 +848,13 @@ def _scrub_request(event: dict) -> None:
         # A profiled transaction requires a name, even without a matched route.
         event["transaction"] = "unresolved request"
         event["transaction_info"] = {"source": "url"}
+    elif name is not None and not route:
+        # A socket transaction need not have an HTTP request attached.
+        event["transaction"] = (
+            sanitize_websocket_text(name)
+            if type(name) is str and len(name) <= _MAX_TEXT
+            else _REDACTED
+        )
     if type(request) is not dict:
         event.pop("request", None)
         return
@@ -787,7 +868,9 @@ def _scrub_request(event: dict) -> None:
     for key in ("cookies", "query_string"):
         if key in request:
             clean[key] = _REDACTED
-    if "data" in request and not _is_telemetry_url(request.get("url")):
+    # The validated method only: an unknown one counts as sensitive.
+    url, verb = request.get("url"), clean.get("method")
+    if "data" in request and not _is_telemetry_url(url, verb):
         clean["data"] = _REDACTED
     headers = request.get("headers")
     if type(headers) is dict and len(headers) <= _MAX_ITEMS:
@@ -831,7 +914,19 @@ def _scrub_extra(event: dict, grpc_logger: bool) -> None:
 
 
 _REQUEST_EVENTS = ("request_started", "request_finished", "request_failed")
-_STRUCTURED_EVENTS = ("vapi_api_error", "insight_stage_failed", "model_check_failed")
+_STRUCTURED_EVENTS = (
+    "vapi_api_error",
+    "insight_stage_failed",
+    "model_check_failed",
+    # Sign-in callback failures (saml2_auth.views), titled by stage.
+    "oauth_callback_failed",
+    "oauth_token_exchange_failed",
+    "oauth_identity_rejected",
+    "oauth_profile_exchange_failed",
+    "oauth_id_token_missing",
+    "oauth_authorize_failed",
+    "oauth_marketplace_onboarding_check_failed",
+)
 _WORKER_LOG_FIELDS = "_tfc_sentry_log_fields"
 
 
@@ -982,11 +1077,12 @@ def _scrub_event(
     vertex_log: bool = False,
     log_record: object = None,
     final_error: bool = False,
+    feed_pass: str | None = None,
 ) -> dict:
     grpc_logger = _is_grpc_framework_logger(event.get("logger"))
     _scrub_breadcrumbs(event)
     event.pop("user", None)  # Also omit explicit scope users and late framework users.
-    _scrub_trace_and_tags(event)
+    _scrub_trace_and_tags(event, feed_pass=feed_pass)
     for key in ("logger", "level"):
         if key in event:
             event[key] = _scrub_text(event[key])
@@ -1192,19 +1288,19 @@ def _expected_log_outcome(event: dict, hint: dict) -> bool:
     return False
 
 
-def _is_telemetry_url(url: object) -> bool:
-    """True when ``url`` names a path whose body must never reach Sentry.
+def _is_telemetry_url(url: object, method: str | None = None) -> bool:
+    """True when a ``method`` request to ``url`` has a body that must never reach
+    Sentry. Without a method, a path that is sensitive for any method counts.
 
-    Reuses ``SENSITIVE_BODY_PATH_PREFIXES`` (as its patterns) so the OTel
-    middleware and the Sentry scrubber agree on which paths are sensitive;
-    previously the prefix was hardcoded here and could silently drift from the
-    middleware copy.
+    Reads the middleware's ``sensitive_body_patterns`` (every prefix, exact and
+    method-bound detail path, as patterns), so the OTel middleware and the
+    Sentry scrubber agree on which requests are sensitive.
     """
     if type(url) is not str or len(url) > _MAX_TEXT:
         return True  # Unknown target: discard its body.
-    from tfc.telemetry.middleware import SENSITIVE_BODY_PATHS
+    from tfc.telemetry.middleware import sensitive_body_patterns
 
-    return any(pattern.search(url) for pattern in SENSITIVE_BODY_PATHS)
+    return any(pattern.search(url) for pattern in sensitive_body_patterns(method))
 
 
 def _scrub_breadcrumbs(event: dict) -> None:
@@ -1226,7 +1322,7 @@ def _scrub_breadcrumbs(event: dict) -> None:
 
 def _before_send_transaction(event: "Event", hint: "Hint") -> "Event | None":
     try:
-        clean = _scrub_event(cast(dict, event))
+        clean = _scrub_event(cast(dict, event), feed_pass="final")
         if clean.get("type") == "transaction":
             trace = clean.get("contexts", {}).get("trace", {})
             if not _has_span_ids(trace):
@@ -1287,7 +1383,8 @@ def _get_before_send() -> Callable:
 
     Responsibilities, in order:
     1. Drop pure-infrastructure logger noise (OTel exporter, etc.) and records
-       of the third-party loggers in EXPECTED_OUTCOME_LOGGERS.
+       of the third-party loggers in EXPECTED_OUTCOME_LOGGERS, plus the PostHog
+       SDK's dropped-batch records (its own and backoff's give-up).
     2. Drop typed feature refusals and explicitly classified log-only outcomes.
     3. Scrub secrets/PII from whatever remains.
     """
@@ -1314,6 +1411,21 @@ def _get_before_send() -> Callable:
             and record_name in EXPECTED_OUTCOME_LOGGERS
         ):
             return None
+        if record_name == _POSTHOG_SDK_LOGGER:
+            msg = getattr(record, "msg", None)
+            if isinstance(msg, str) and msg.startswith(_POSTHOG_UPLOAD_MESSAGE):
+                return None
+        if record_name == _BACKOFF_LOGGER:
+            msg = getattr(record, "msg", None)
+            args = getattr(record, "args", None)
+            if (
+                isinstance(msg, str)
+                and msg.startswith(_BACKOFF_GIVEUP_MESSAGE)
+                and isinstance(args, tuple)
+                and args
+                and args[0] == _POSTHOG_SEND_TARGET
+            ):
+                return None
         # VertexBase.get_access_token logs and re-raises *all* load_auth
         # failures. Only malformed credentials and known refusals are expected.
         if record_name == "LiteLLM":
@@ -1360,7 +1472,11 @@ def _get_traces_sampler() -> Callable:
     This allows different sample rates for different transaction types.
     """
 
+    from tfc.logging.feed_stages import forced_request
+
     def traces_sampler(sampling_context: dict) -> float:
+        if forced_request(sampling_context):
+            return 1.0
         # Get the transaction context
         transaction_context = sampling_context.get("transaction_context", {})
         transaction_name = transaction_context.get("name", "")
@@ -1391,6 +1507,12 @@ def _get_traces_sampler() -> Callable:
     return traces_sampler
 
 
+def _profiles_sampler(sampling_context: dict) -> float:
+    from tfc.logging.feed_stages import forced_request
+
+    return 0.0 if forced_request(sampling_context) else PROFILES_SAMPLE_RATE
+
+
 def init_sentry(
     component: str = "django",
     tags: dict | None = None,
@@ -1405,7 +1527,10 @@ def init_sentry(
     Returns:
         True if Sentry was initialized, False otherwise
     """
-    global _initialized_components
+    # Process-approved client identity, not request state.
+    global _feed_django_client_ref  # noqa: PLW0603
+
+    install_websocket_redaction()
 
     # Prevent double initialization
     if component in _initialized_components:
@@ -1499,6 +1624,12 @@ def init_sentry(
             traces_sampler=_get_traces_sampler(),
             # Profiling configuration
             profiles_sample_rate=PROFILES_SAMPLE_RATE,
+            # A callable enables the SDK profiler even when the ordinary rate is zero.
+            profiles_sampler=(
+                _profiles_sampler
+                if component == "django" and PROFILES_SAMPLE_RATE > 0
+                else None
+            ),
             # Neither framework identities nor explicit scope users belong on issues.
             send_default_pii=False,
             event_scrubber=event_scrubber,
@@ -1540,6 +1671,8 @@ def init_sentry(
             "cloud_deployment", os.getenv("CLOUD_DEPLOYMENT", "") or "self-hosted"
         )
 
+        if component == "django":
+            _feed_django_client_ref = weakref.ref(sentry_sdk.get_global_scope().client)
         _initialized_components.add(component)
         return True
 
@@ -1591,6 +1724,8 @@ def capture_message(
     level: str = "info",
     context: dict | None = None,
     tags: dict | None = None,
+    fingerprint: list[str] | None = None,
+    extra: dict | None = None,
 ) -> str | None:
     """
     Capture a message to Sentry.
@@ -1600,6 +1735,8 @@ def capture_message(
         level: Log level ("debug", "info", "warning", "error", "fatal")
         context: Additional context data
         tags: Additional tags for filtering
+        fingerprint: Optional custom Sentry issue grouping fingerprint
+        extra: Optional additional key/value metadata attached to the scope
 
     Returns:
         The Sentry event ID if captured, None otherwise
@@ -1617,6 +1754,11 @@ def capture_message(
             if tags:
                 for key, value in tags.items():
                     scope.set_tag(key, value)
+            if fingerprint is not None:
+                scope.fingerprint = list(fingerprint)
+            if extra:
+                for key, value in extra.items():
+                    scope.set_extra(key, value)
             return sentry_sdk.capture_message(message, level=level)
     except Exception:
         return None

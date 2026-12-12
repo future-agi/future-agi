@@ -310,7 +310,10 @@ def capture_kb(request, selection: dict) -> tuple[CapturedKnowledgeBaseSource, .
         )
     except KnowledgeBaseSnapshotError as exc:
         raise HostedHarnessError(
-            exc.code, str(exc), status_code=exc.status_code
+            exc.code,
+            str(exc),
+            status_code=exc.status_code,
+            details={"details": exc.details} if exc.details else None,
         ) from exc
 
 
@@ -426,6 +429,9 @@ def capture_documents(
     purposes = purposes or {}
     captured = []
     for document in staged:
+        # Audio is not parsed here: it is handed to the sandbox as uploaded.
+        if document.content_type.startswith("audio/"):
+            continue
         try:
             original = raw = read_private(document.object_key)
             if (

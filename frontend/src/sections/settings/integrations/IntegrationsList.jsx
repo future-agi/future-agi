@@ -18,25 +18,33 @@ import { LoadingScreen } from "src/components/loading-screen";
 import {
   integrationKeys,
   useIntegrationConnections,
+  useCancelGitHubInstallRequest,
   useCompleteGitHubInstall,
+  useGitHubInstallRequest,
   useStartGitHubInstall,
   useStartSlackInstall,
 } from "src/api/integrations";
 import IntegrationCard from "./IntegrationCard";
+import StatusBadge from "./StatusBadge";
 import PlatformLogo from "./PlatformLogo";
 import AddIntegrationWizard from "./AddIntegrationWizard";
 import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS, PLATFORMS } from "./constants";
 import { useAuthContext } from "src/auth/hooks";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import {
+  PERMISSIONS,
+  ROLES,
+  RolePermission,
+} from "src/utils/rolePermissionMapping";
+import { safeInAppPath } from "src/utils/safeInAppPath";
+import { fToNow } from "src/utils/format-time";
 import { getErrorMessage } from "./utils";
 import { reportInstallOutcome } from "./useGitHubInstallWindow";
 
 const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
 const GITHUB_RETURN_TO_KEY = "github-integration-return-to";
-const isAppPath = (path) => path?.startsWith("/") && !path.startsWith("//");
 
 export default function IntegrationsList() {
-  const { role } = useAuthContext();
+  const { role, user } = useAuthContext();
   const theme = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -48,6 +56,11 @@ export default function IntegrationsList() {
     useStartGitHubInstall();
   const { mutate: completeGitHubInstall, isPending: finishingGitHub } =
     useCompleteGitHubInstall();
+  const { data: githubRequest } = useGitHubInstallRequest();
+  const { mutate: cancelGitHubRequest, isPending: cancelingGitHubRequest } =
+    useCancelGitHubInstallRequest();
+  const githubRequested = Boolean(githubRequest?.requested);
+  const wasGitHubRequested = useRef(false);
   const completingGitHub = useRef(false);
   const autoStartedInstall = useRef(false);
   const [installMessage, setInstallMessage] = useState(null);
@@ -58,14 +71,25 @@ export default function IntegrationsList() {
   const connections = Array.isArray(data) ? data : [];
 
   useEffect(() => {
+    if (wasGitHubRequested.current && !githubRequested) {
+      queryClient.invalidateQueries({
+        queryKey: integrationKeys.connections(),
+      });
+    }
+    wasGitHubRequested.current = githubRequested;
+  }, [githubRequested, queryClient]);
+
+  useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (params.get("slack") === "connected") {
       queryClient.invalidateQueries({
         queryKey: integrationKeys.connections(),
       });
-      const returnTo = sessionStorage.getItem(SLACK_RETURN_TO_KEY);
+      const returnTo = safeInAppPath(
+        sessionStorage.getItem(SLACK_RETURN_TO_KEY),
+      );
       sessionStorage.removeItem(SLACK_RETURN_TO_KEY);
-      if (returnTo?.startsWith("/") && !returnTo.startsWith("//")) {
+      if (returnTo) {
         navigate(
           `${returnTo}${returnTo.includes("?") ? "&" : "?"}resume_alert=1`,
           { replace: true },
@@ -91,9 +115,11 @@ export default function IntegrationsList() {
         setInstallMessage(GITHUB_INSTALL_OUTCOMES[outcome]);
         return;
       }
-      const returnTo = sessionStorage.getItem(GITHUB_RETURN_TO_KEY);
+      const returnTo = safeInAppPath(
+        sessionStorage.getItem(GITHUB_RETURN_TO_KEY),
+      );
       sessionStorage.removeItem(GITHUB_RETURN_TO_KEY);
-      if (isAppPath(returnTo)) {
+      if (returnTo) {
         navigate(
           `${returnTo}${returnTo.includes("?") ? "&" : "?"}github=${outcome}`,
           { replace: true },
@@ -146,8 +172,10 @@ export default function IntegrationsList() {
     (platformId) => {
       const flow = INSTALL_FLOWS[platformId];
       setInstallMessage(null);
-      const returnTo = new URLSearchParams(location.search).get("return_to");
-      if (isAppPath(returnTo)) {
+      const returnTo = safeInAppPath(
+        new URLSearchParams(location.search).get("return_to"),
+      );
+      if (returnTo) {
         sessionStorage.setItem(
           platformId === "github" ? GITHUB_RETURN_TO_KEY : SLACK_RETURN_TO_KEY,
           returnTo,
@@ -363,10 +391,33 @@ export default function IntegrationsList() {
                         variant="outlined"
                       />
                     )}
+                    {platform.id === "github" && githubRequested && (
+                      <StatusBadge status="requested" />
+                    )}
                   </Box>
                   <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-                    {platform.description}
+                    {platform.id === "github" && githubRequested
+                      ? `Waiting for a GitHub organization owner to approve. Requested ${fToNow(githubRequest.requested_at)}.`
+                      : platform.description}
                   </Typography>
+                  {platform.id === "github" &&
+                    githubRequested &&
+                    [ROLES.OWNER, ROLES.ADMIN].includes(
+                      user?.organization_role,
+                    ) && (
+                      <Button
+                        variant="text"
+                        size="small"
+                        disabled={cancelingGitHubRequest}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          cancelGitHubRequest();
+                        }}
+                        sx={{ mt: 0.5, ml: -1 }}
+                      >
+                        Cancel request
+                      </Button>
+                    )}
                 </Box>
                 {platform.available && (
                   <Iconify

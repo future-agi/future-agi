@@ -221,6 +221,7 @@ providers:
   # Speech vendors, relayed over their own streaming WebSocket APIs at /deepgram/... and
   # /cartesia/... (point the vendor SDK's base URL there and use a gateway key as its key).
   # Only internal keys may use them, since they run on the platform's vendor credentials.
+  # Deepgram also serves pre-recorded /v1/audio/transcriptions and /v1/audio/speech.
   # deepgram:
   #   base_url: "https://api.deepgram.com"
   #   api_key: "${DEEPGRAM_API_KEY}"
@@ -658,6 +659,7 @@ logging:
 #   headers:                           # hosted collectors authenticate here;
 #     X-Api-Key: "${FI_API_KEY}"       # keep credentials in the environment,
 #     X-Secret-Key: "${FI_SECRET_KEY}" # not in this file
+#     X-Project-Name: "${FI_PROJECT_NAME:-ai-gateway}" # required by the Future AGI collector
 #   include_bodies: false              # attach prompt + completion to each span
 #                                      # (input.value / output.value). Off by
 #                                      # default: it sends user content to the
@@ -721,12 +723,14 @@ logging:
 #   attributes:                        # emitted as OTLP resource attributes
 #     environment: "production"
 #     region: "us-east-1"
+#     project_name: "${FI_PROJECT_NAME:-ai-gateway}"
+#     project_type: "observe"
 #
 # Exporting to the FutureAGI platform: point endpoint at
 # https://api.futureagi.com/v1/traces, authenticate with X-Api-Key/X-Secret-Key,
-# and set project_name (plus project_type: "observe") under attributes — the
-# platform reads those resource attributes to decide which project the spans
-# land in, and creates it on first use.
+# and set X-Project-Name in headers (and/or project_name plus
+# project_type: "observe" under attributes) — the collector rejects batches that
+# carry no project_name with HTTP 400, and creates the project on first use.
 #
 # Spans are queued and flushed in the background, so an unreachable collector
 # never adds latency to a request. The gateway's own x-agentcc-trace-id travels
@@ -851,6 +855,13 @@ logging:
 #   drain_timeout: 30s
 
 # Shared state across replicas. Fallback to in-memory on Redis outage.
+# Required to run more than one replica: batches (/-/batches) are then kept in
+# Redis so any replica can read and cancel them; without it a batch exists only
+# on the replica that accepted it. The batch keys must not be evicted: a batch
+# records which items were already sent, and that record is what stops a takeover
+# sending an item twice. Run Redis with maxmemory-policy noeviction (as the video
+# store also requires); the gateway logs a warning at startup when it can see
+# that eviction is enabled.
 # redis:
 #   enabled: true
 #   address: "localhost:6379"
@@ -891,7 +902,7 @@ logging:
 # Providers orgs add through the control plane (Gateway > Providers).
 # org_providers:
 #   # Let an org provider's base_url point at private/LAN addresses (RFC 1918,
-#   # 100.64.0.0/10, fc00::/7, Docker service names): a local Ollama or vLLM.
+#   # 100.64.0.0/10, fc00::/7, fec0::/10, Docker service names): a local Ollama or vLLM.
 #   # Off by default; enable only when every org on this gateway is trusted.
 #   # Loopback, link-local, cloud metadata, multicast and unspecified addresses
 #   # are refused regardless. Env: AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS=true

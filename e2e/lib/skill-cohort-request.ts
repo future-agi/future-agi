@@ -58,9 +58,11 @@ export function stepObservationLine(step: string, elapsedMs: number): string {
 // The trace list request (TraceGrid). It sends `filters` as a JSON string in the query (GET) or
 // body (POST).
 export const TRACE_LIST_PATH = '/tracer/trace/list_traces_of_session/';
+// The span list request (SpanGrid). It sends `filters` the same way.
+export const SPAN_LIST_PATH = '/tracer/observation-span/list_spans_observe/';
 const MAX_LISTED_FILTERS = 16;
 
-/** The `filters` a trace-list request carried, or null when they can't be read. Never throws. */
+/** The `filters` a trace- or span-list request carried, or null when they can't be read. Never throws. */
 export function traceListFilters(method: string, url: string, postJson: () => unknown): unknown[] | null {
   try {
     let raw: unknown;
@@ -101,12 +103,13 @@ function filterTriple(entry: unknown): string {
 
 export type ListOutcome = { status: number } | { failure: string } | null;
 
-// One non-secret line per trace-list request seen after a navigation: its method, each filter's
-// column/operator/group (no values), whether it carried the filters the test waits for, its HTTP
-// status, failure text or `pending`, and when it was sent (ms since the navigation started). No
-// ids, bodies or headers. skills-coverage.py prints only this exact shape.
+// One non-secret line per trace- or span-list request seen after a navigation: its method, each
+// filter's column/operator/group (no values), whether it carried the filters the test waits for,
+// its HTTP status, failure text or `pending`, and when it was sent (ms since the navigation
+// started). Span-list lines say `endpoint=spans`; trace-list lines name no endpoint. No ids,
+// bodies or headers. skills-coverage.py prints only this exact shape.
 export function listObservationLine(method: string, items: unknown[] | null, matched: boolean,
-  outcome: ListOutcome, elapsedMs: number): string {
+  outcome: ListOutcome, elapsedMs: number, endpoint: 'traces' | 'spans' = 'traces'): string {
   const safeMethod = /^[A-Z]{1,7}$/.test(method) ? method : 'OTHER';
   const filters = items === null ? 'unreadable' : items.length === 0 ? 'none'
     : items.length > MAX_LISTED_FILTERS ? 'many' : items.map(filterTriple).join('+');
@@ -119,5 +122,5 @@ export function listObservationLine(method: string, items: unknown[] | null, mat
     safeOutcome = `failed-${text && !ID_LIKE.test(text) ? text : 'other'}`;
   }
   const ms = Number.isFinite(elapsedMs) && elapsedMs >= 0 ? Math.min(Math.round(elapsedMs), 9_999_999) : 0;
-  return `list method=${safeMethod} filters=${filters} matched=${matched} outcome=${safeOutcome} elapsed_ms=${ms}`;
+  return `list ${endpoint === 'spans' ? 'endpoint=spans ' : ''}method=${safeMethod} filters=${filters} matched=${matched} outcome=${safeOutcome} elapsed_ms=${ms}`;
 }

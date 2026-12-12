@@ -13,8 +13,15 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 const axiosMod = await import("src/utils/axios");
 const axios = axiosMod.default;
 const { endpoints } = axiosMod;
-const { mapCallRow, buildTraceColumns, useRunCalls, runCallsQueryOptions } =
-  await import("../runCalls");
+const {
+  mapCallRow,
+  buildTraceColumns,
+  useRunCalls,
+  runCallsQueryOptions,
+  scenarioEvaluation,
+  toScenarioRows,
+  scenarioSubGoals,
+} = await import("../runCalls");
 
 // A real-shaped executions payload: two evaluation columns (one Pass/Fail, one
 // score), two completed calls and one failed call.
@@ -129,6 +136,39 @@ describe("mapCallRow", () => {
     expect(
       mapCallRow({ id: "c2", scenario: "Legacy call" }, []).sourceScenarioKey,
     ).toBeNull();
+  });
+
+  it("reads a scenario row's result and its trials in order, without a trial in its name", () => {
+    const task = mapCallRow(
+      {
+        id: "c1",
+        source_scenario_key: "refund",
+        trial_index: 1,
+        scenario_result: "flaky",
+        trials_passed: 1,
+        trials_run: 2,
+        trials: [
+          { trial_index: 1, call_id: "c1", outcome: "passed" },
+          { trial_index: 2, call_id: "c2", outcome: "failed" },
+        ],
+        cause: null,
+      },
+      [],
+    );
+    expect(task.scenario).toBe("refund");
+    expect(task).toMatchObject({
+      scenarioResult: "flaky",
+      trialsPassed: 1,
+      trialsRun: 2,
+      trials: [
+        { trialIndex: 1, callId: "c1", outcome: "passed" },
+        { trialIndex: 2, callId: "c2", outcome: "failed" },
+      ],
+    });
+    // A plain call row keeps its trial in the name and has no result.
+    const call = mapCallRow({ source_scenario_key: "refund", trial_index: 2 });
+    expect(call.scenario).toBe("refund · Trial 2");
+    expect(call.scenarioResult).toBeNull();
   });
 
   it.each([0, null, undefined])(
@@ -489,7 +529,10 @@ describe("useRunCalls", () => {
 
   it("with keepPrevious, keeps the last answer's facets while the next filter loads, still as loading", async () => {
     axios.get.mockResolvedValueOnce({
-      data: { ...payload(), facets: { actor: [{ value: "friend", count: 2 }] } },
+      data: {
+        ...payload(),
+        facets: { actor: [{ value: "friend", count: 2 }] },
+      },
     });
     const { result, rerender } = renderHook(
       ({ filters }) => useRunCalls("ex-keep", { filters, keepPrevious: true }),
@@ -501,6 +544,31 @@ describe("useRunCalls", () => {
     expect(result.current.isLoading).toBe(true);
     expect(result.current.facets.actor).toEqual([
       { value: "friend", count: 2 },
+    ]);
+  });
+
+  // Actor groups come back keyed by the actor; the Actor filter's facet names them.
+  it("names actor groups as the Actor filter does", async () => {
+    const [group] = payload().groups;
+    axios.get.mockResolvedValue({
+      data: {
+        ...payload(),
+        facets: { actor: [{ value: "act_1", label: "Rowan", count: 1 }] },
+        groups: [
+          { ...group, key: "act_1", label: "act_1" },
+          { ...group, key: "none", label: "none" },
+        ],
+      },
+    });
+    const { result } = renderHook(
+      () => useRunCalls("ex-actor", { groupBy: "actor", unit: "scenario" }),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.groups.map((g) => g.label)).toEqual([
+      "Rowan",
+      "Simulated user only",
     ]);
   });
 
@@ -678,6 +746,30 @@ describe("runCallsQueryOptions", () => {
     );
   });
 
+  it("asks for scenario rows and sends the scenario chips' filter as result", async () => {
+    const options = runCallsQueryOptions("ex1", {
+      filters: { goal: ["Refunds"], scenario_result: ["flaky"] },
+      unit: "scenario",
+    });
+    expect(options.queryKey.at(-1)).toBe("scenario");
+    await options.queryFn();
+    const { params } = axios.get.mock.calls.at(-1)[1];
+    expect(params.rows).toBe("scenarios");
+    expect(params).not.toHaveProperty("unit");
+    expect(JSON.parse(params.filters)).toEqual({
+      goal: ["Refunds"],
+      result: ["flaky"],
+    });
+  });
+
+  it("drops an empty scenario chip filter", async () => {
+    const options = runCallsQueryOptions("ex1", {
+      filters: { scenario_result: [] },
+    });
+    await options.queryFn();
+    expect(axios.get.mock.calls.at(-1)[1].params.filters).toBe("{}");
+  });
+
   it("leaves group_by off the request when no grouping is chosen", async () => {
     const options = runCallsQueryOptions("ex1", { groupBy: "" });
     await options.queryFn();
@@ -715,5 +807,709 @@ describe("mapCallRow outcome reason", () => {
         .outcomeReason,
     ).toBe("actors are switched off");
     expect(mapCallRow({ id: "b" }).outcomeReason).toBeNull();
+  });
+
+  it("maps check_broken to the grading domain with the backend copy and no simulator copy", () => {
+    const reason =
+      "This scenario can't be graded: missing column. Fix the scenario's sub-goals.";
+    const mapped = mapCallRow({
+      id: "broken-1",
+      failure_domain: "grading",
+      failure_code: "check_broken",
+      outcome_reason: reason,
+    });
+    expect(mapped.failureDomain).toBe("grading");
+    expect(mapped.failureCode).toBe("check_broken");
+    expect(mapped.outcomeReason).toBe(reason);
+    expect(mapped.outcomeReason.toLowerCase()).not.toContain("simulator");
+  });
+});
+
+describe("toScenarioRows", () => {
+  const scenarioPayload = () => ({
+    rows: "scenarios",
+    count: 2,
+    results: [
+      { id: "c1", source_scenario_key: "refund", outcome: "passed" },
+      { id: "c2", source_scenario_key: "refund", outcome: "failed" },
+      { id: "c3", source_scenario_key: "escalate", outcome: "failed" },
+    ],
+    scenarios: [
+      {
+        scenario_key: "refund",
+        result: "flaky",
+        trials_passed: 1,
+        trials_scored: 2,
+        trials_total: 2,
+        cause: "tool_error",
+        trials: [
+          { trial_index: 1, outcome: "passed", call_execution_id: "c1" },
+          { trial_index: 2, outcome: "failed", call_execution_id: "c2" },
+        ],
+      },
+      {
+        scenario_key: "escalate",
+        result: "failed",
+        trials_passed: 0,
+        trials_scored: 1,
+        trials_total: 1,
+        trials: [
+          { trial_index: 1, outcome: "failed", call_execution_id: "c3" },
+        ],
+      },
+    ],
+    groups: [
+      {
+        key: "error",
+        label: "Error",
+        result_ids: ["c1", "c2", "c3"],
+        scenario_keys: ["escalate", "refund"],
+        result_counts: { passed: 0, flaky: 1, failed: 1, not_scored: 0 },
+      },
+    ],
+    result_counts: { passed: 0, flaky: 1, failed: 1, not_scored: 0 },
+  });
+
+  it("makes one row per scenario from its first trial's call, with the scenario's fields", () => {
+    const data = toScenarioRows(scenarioPayload());
+    expect(data.results.map((row) => row.id)).toEqual(["c1", "c3"]);
+    expect(data.results[0]).toMatchObject({
+      source_scenario_key: "refund",
+      scenario_result: "flaky",
+      trials_passed: 1,
+      trials_run: 2,
+      cause: "tool_error",
+      trials: [
+        { trial_index: 1, call_id: "c1", outcome: "passed" },
+        { trial_index: 2, call_id: "c2", outcome: "failed" },
+      ],
+    });
+    expect(data.results[1].cause).toBeNull();
+    const task = mapCallRow(data.results[0]);
+    expect(task).toMatchObject({
+      id: "c1",
+      scenario: "refund",
+      scenarioResult: "flaky",
+      trialsRun: 2,
+      cause: "tool_error",
+    });
+  });
+
+  it("lists each group's scenario rows and counts, and the chips' counts", () => {
+    const data = toScenarioRows(scenarioPayload());
+    expect(data.groups[0].result_ids).toEqual(["c3", "c1"]);
+    expect(data.groups[0].scenario_outcomes).toEqual({
+      passed: 0,
+      flaky: 1,
+      failed: 1,
+      not_scored: 0,
+    });
+    expect(data.scenario_status_counts).toEqual(
+      scenarioPayload().result_counts,
+    );
+  });
+
+  it("shows the scenario's own figures over its first trial's", () => {
+    const data = scenarioPayload();
+    data.results[0].duration_seconds = 22;
+    data.results[0].turn_count = 6;
+    data.scenarios[0].metrics = {
+      duration_seconds: 23.5,
+      latency_ms: null,
+      turn_count: null,
+      tokens: 766.333,
+      cost_cents: null,
+    };
+    const task = mapCallRow(toScenarioRows(data).results[0]);
+    expect(task).toMatchObject({ durationMs: 23500, turns: 6, tokens: 766 });
+  });
+
+  it("passes a calls response through", () => {
+    const calls = payload();
+    expect(toScenarioRows(calls)).toBe(calls);
+  });
+
+  const evalColumns = [
+    { id: "policy", name: "Policy" },
+    { id: "help", name: "Helpfulness" },
+    { id: "score", name: "Score" },
+    { id: "tone", name: "Tone" },
+    { id: "pending", name: "Pending" },
+  ];
+  const withScores = () => {
+    const data = scenarioPayload();
+    // Trial 1's own values, which a scenario row must not show.
+    data.results[0] = {
+      ...data.results[0],
+      csat: 9,
+      csat_status: "succeeded",
+      csat_reason: "trial one",
+      scoring_status: "succeeded",
+      required_evals_failed: [],
+      failure_domain: null,
+      sub_goal_results: [{ name: "Verified", passed: true }],
+      evaluations: [
+        {
+          id: "policy",
+          name: "Policy",
+          passed: true,
+          score: 1,
+          status: "succeeded",
+        },
+      ],
+      eval_metrics: { removed: { value: 1 } },
+    };
+    data.results[1] = {
+      ...data.results[1],
+      scoring_status: "pending",
+      required_evals_failed: ["Policy"],
+      failure_domain: "agent",
+      sub_goal_results: [{ name: "Verified", passed: false }],
+    };
+    Object.assign(data.scenarios[0], {
+      csat: 6.5,
+      csat_status: "pending",
+      csat_scored: 1,
+      evaluations: [
+        {
+          id: "policy",
+          name: "Policy",
+          type: "Pass/Fail",
+          required: true,
+          passed: 1,
+          failed: 1,
+          scored: 2,
+          total: 2,
+          score_mean: 0.5,
+          status: "succeeded",
+          values: {},
+        },
+        {
+          id: "help",
+          name: "Helpfulness",
+          type: "Percentage",
+          required: false,
+          passed: 2,
+          failed: 0,
+          scored: 2,
+          total: 2,
+          score_mean: 0.85,
+          status: "succeeded",
+          values: {},
+        },
+        {
+          id: "score",
+          name: "Score",
+          type: "Percentage",
+          required: false,
+          passed: 0,
+          failed: 0,
+          scored: 2,
+          total: 2,
+          score_mean: 0.3,
+          status: "succeeded",
+          values: {},
+        },
+        {
+          id: "tone",
+          name: "Tone",
+          type: "choices",
+          required: false,
+          passed: 0,
+          failed: 0,
+          scored: 2,
+          total: 2,
+          score_mean: null,
+          status: "succeeded",
+          values: { calm: 1, curt: 1 },
+        },
+        {
+          id: "pending",
+          name: "Pending",
+          type: "",
+          required: false,
+          passed: 0,
+          failed: 0,
+          scored: 0,
+          total: 2,
+          score_mean: null,
+          status: "pending",
+          values: {},
+        },
+      ],
+    });
+    return data;
+  };
+
+  it("reads a scenario row's CSAT and evals over all its trials, never trial 1's", () => {
+    const task = mapCallRow(
+      toScenarioRows(withScores()).results[0],
+      evalColumns,
+    );
+    expect(task).toMatchObject({
+      csat: 6.5,
+      csatStatus: "pending",
+      csatReason: null,
+      scoringStatus: "pending",
+      requiredEvalsFailed: ["Policy"],
+      failureDomain: "agent",
+      subGoalResults: [{ name: "Verified", passed: false }],
+    });
+    const cells = Object.fromEntries(
+      task.evalResults.map((one) => [one.id, one]),
+    );
+    // A trial failed it, so the scenario's cell fails, as its result does.
+    expect(cells.policy).toMatchObject({
+      passed: false,
+      score: 0.5,
+      required: true,
+      trials: { passed: 1, failed: 1, scored: 2, total: 2 },
+    });
+    expect(cells.help).toMatchObject({ passed: true, score: 0.85 });
+    // No verdict: a mean with no pass or fail, and a choice tally.
+    expect(cells.score).toMatchObject({ passed: null, score: 0.3 });
+    expect(cells.tone).toMatchObject({
+      passed: null,
+      label: "calm (1), curt (1)",
+    });
+    expect(cells.pending).toMatchObject({ status: "pending", passed: null });
+    // A removed eval survives only in trial 1's stored metrics: not shown.
+    expect(cells.removed).toBeUndefined();
+  });
+
+  it("shows nothing of trial 1's from a server without scenario scores", () => {
+    const data = withScores();
+    delete data.scenarios[0].csat;
+    delete data.scenarios[0].csat_status;
+    delete data.scenarios[0].evaluations;
+    const task = mapCallRow(toScenarioRows(data).results[0], evalColumns);
+    expect(task.csat).toBeNull();
+    expect(task.evalResults).toEqual([]);
+  });
+
+  it("names one choice alone", () => {
+    expect(
+      scenarioEvaluation({
+        id: "tone",
+        name: "Tone",
+        passed: 0,
+        failed: 0,
+        values: { calm: 3 },
+      }).value,
+    ).toBe("calm");
+  });
+
+  it("carries the backend evaluation reason and failing trial sub-goal metadata onto scenario rows", () => {
+    const data = withScores();
+    data.results[0].sub_goal_results = [
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        passed: true,
+        verdict: "passed",
+        reason: "Confirmed due date in trial 1.",
+      },
+    ];
+    data.results[1].sub_goal_results = [
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        passed: false,
+        verdict: "failed",
+        reason: "Quoted Friday instead of Tuesday.",
+        evidence: ["transcript"],
+        cited_turn: 4,
+      },
+    ];
+    data.scenarios[0].evaluations.push({
+      id: "sg-due-dates",
+      name: "resolves_due_dates",
+      type: "Pass/Fail",
+      required: false,
+      passed: 1,
+      failed: 1,
+      scored: 2,
+      total: 2,
+      score_mean: 0.5,
+      status: "succeeded",
+      reason: "",
+      values: {},
+    });
+
+    const task = mapCallRow(toScenarioRows(data).results[0], [
+      ...evalColumns,
+      { id: "sg-due-dates", name: "resolves_due_dates", kind: "sub_goal" },
+    ]);
+
+    expect(task.subGoalResults).toEqual([
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        passed: false,
+        verdict: "failed",
+        reason: "Quoted Friday instead of Tuesday.",
+        evidence: ["transcript"],
+        cited_turn: 4,
+        trials: { met: 1, failed: 1, total: 2, failedIn: [2] },
+      },
+    ]);
+    const subGoalCell = task.evalResults.find(
+      (entry) => entry.id === "sg-due-dates",
+    );
+    expect(subGoalCell).toMatchObject({
+      kind: "sub_goal",
+      name: "resolves_due_dates",
+      passed: false,
+      verdict: "failed",
+      reason: "Quoted Friday instead of Tuesday.",
+      evidence: ["transcript"],
+      citedTurn: 4,
+    });
+  });
+
+  it("replaces earlier passing trial fields wholesale when a later trial fails", () => {
+    const data = withScores();
+    data.results[0].sub_goal_results = [
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        subject_kind: "task",
+        passed: true,
+        verdict: "passed",
+        reason: "Confirmed due date in trial 1.",
+        evidence: ["transcript"],
+        cited_turn: 3,
+      },
+      {
+        name: "applies_waiver",
+        display_name: "applies_waiver",
+        subject_kind: "task",
+        passed: null,
+        result: "not_applicable",
+        verdict: "skipped",
+        reason: "No waiver asked in trial 1.",
+        cited_turn: 2,
+      },
+    ];
+    data.results[1].sub_goal_results = [
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        subject_kind: "task",
+        passed: false,
+        verdict: "failed",
+        reason: "Missed due date in trial 2.",
+      },
+      {
+        name: "applies_waiver",
+        display_name: "applies_waiver",
+        subject_kind: "task",
+        passed: false,
+        verdict: "failed",
+        reason: "Denied eligible waiver.",
+      },
+    ];
+
+    const task = mapCallRow(toScenarioRows(data).results[0], evalColumns);
+    expect(task.subGoalResults).toEqual([
+      {
+        name: "resolves_due_dates",
+        display_name: "resolves_due_dates",
+        subject_kind: "task",
+        passed: false,
+        verdict: "failed",
+        reason: "Missed due date in trial 2.",
+        trials: { met: 1, failed: 1, total: 2, failedIn: [2] },
+      },
+      {
+        name: "applies_waiver",
+        display_name: "applies_waiver",
+        subject_kind: "task",
+        passed: false,
+        verdict: "failed",
+        reason: "Denied eligible waiver.",
+        trials: { met: 0, failed: 1, total: 2, failedIn: [2] },
+      },
+    ]);
+  });
+
+  it("keeps worker and task sub-goals separate by subject_kind across trials and cell lookup", () => {
+    const data = withScores();
+    data.results[0].sub_goal_results = [
+      {
+        name: "read_only",
+        display_name: "read_only (Order-lookup worker)",
+        subject: "worker:order_lookup",
+        subject_kind: "worker",
+        worker_id: "order_lookup",
+        passed: false,
+        verdict: "failed",
+        reason: "Worker modified state.",
+        cited_turn: 2,
+      },
+      {
+        name: "read_only",
+        display_name: "read_only",
+        subject_kind: "task",
+        passed: true,
+        verdict: "passed",
+        reason: "Task stayed read-only.",
+        cited_turn: 5,
+      },
+    ];
+    data.results[1].sub_goal_results = [
+      {
+        name: "read_only",
+        display_name: "read_only (Order-lookup worker)",
+        subject: "worker:order_lookup",
+        subject_kind: "worker",
+        worker_id: "order_lookup",
+        passed: true,
+        verdict: "passed",
+        reason: "Worker stayed read-only in trial 2.",
+      },
+      {
+        name: "read_only",
+        display_name: "read_only",
+        subject_kind: "task",
+        passed: true,
+        verdict: "passed",
+        reason: "Task stayed read-only in trial 2.",
+      },
+    ];
+    data.scenarios[0].evaluations.push(
+      {
+        id: "sg-read-only",
+        name: "read_only",
+        type: "Pass/Fail",
+        required: false,
+        passed: 2,
+        failed: 0,
+        scored: 2,
+        total: 2,
+        score_mean: 1,
+        status: "succeeded",
+        reason: "",
+        subject_kind: "task",
+        values: {},
+      },
+      {
+        id: "sg-worker-read-only",
+        name: "read_only",
+        type: "Pass/Fail",
+        required: false,
+        passed: 1,
+        failed: 1,
+        scored: 2,
+        total: 2,
+        score_mean: 0.5,
+        status: "succeeded",
+        reason: "",
+        subject_kind: "worker",
+        subject: "worker:order_lookup",
+        worker_id: "order_lookup",
+        values: {},
+      },
+    );
+
+    const task = mapCallRow(toScenarioRows(data).results[0], [
+      ...evalColumns,
+      { id: "sg-read-only", name: "read_only", kind: "sub_goal" },
+      {
+        id: "sg-worker-read-only",
+        name: "read_only",
+        kind: "sub_goal",
+        subject_kind: "worker",
+        subject: "worker:order_lookup",
+        worker_id: "order_lookup",
+      },
+    ]);
+
+    expect(task.subGoalResults).toHaveLength(2);
+    expect(task.subGoalResults[0]).toMatchObject({
+      subject_kind: "worker",
+      worker_id: "order_lookup",
+      passed: false,
+      reason: "Worker modified state.",
+    });
+    expect(task.subGoalResults[1]).toMatchObject({
+      subject_kind: "task",
+      passed: true,
+      reason: "Task stayed read-only.",
+    });
+    const subGoalCell = task.evalResults.find(
+      (entry) => entry.id === "sg-read-only",
+    );
+    expect(subGoalCell).toMatchObject({
+      kind: "sub_goal",
+      name: "read_only",
+      subjectKind: "task",
+      passed: true,
+      verdict: "passed",
+      reason: "Task stayed read-only.",
+      citedTurn: 5,
+    });
+    const workerSubGoalCell = task.evalResults.find(
+      (entry) => entry.id === "sg-worker-read-only",
+    );
+    expect(workerSubGoalCell).toMatchObject({
+      kind: "sub_goal",
+      name: "read_only",
+      subjectKind: "worker",
+      subject: "worker:order_lookup",
+      workerId: "order_lookup",
+      passed: false,
+      verdict: "failed",
+      reason: "Worker modified state.",
+      citedTurn: 2,
+    });
+  });
+
+  it("carries worker subject metadata on trace columns and skips task fallback for worker eval rows", () => {
+    const traceColumns = buildTraceColumns([
+      {
+        id: "sg-worker-ro",
+        name: "read_only",
+        kind: "sub_goal",
+        subject_kind: "worker",
+        subject: "worker:order_lookup",
+        worker_id: "order_lookup",
+      },
+    ]);
+    const workerColumn = traceColumns.find(
+      (column) => column.key === "sg-worker-ro",
+    );
+    expect(workerColumn).toMatchObject({
+      key: "sg-worker-ro",
+      label: "read_only",
+      group: "Sub-goal Results",
+      subjectKind: "worker",
+      subject: "worker:order_lookup",
+      workerId: "order_lookup",
+    });
+
+    const mapped = mapCallRow(
+      {
+        id: "c-worker-only-eval",
+        sub_goal_results: [
+          {
+            name: "read_only",
+            display_name: "read_only",
+            subject_kind: "task",
+            passed: true,
+            verdict: "passed",
+            reason: "Task stayed read-only.",
+            cited_turn: 5,
+          },
+        ],
+        evaluations: [
+          {
+            id: "sg-worker-ro",
+            name: "read_only",
+            score: 0,
+            passed: false,
+            reason: "",
+            status: "succeeded",
+            subject_kind: "worker",
+            subject: "worker:order_lookup",
+            worker_id: "order_lookup",
+          },
+        ],
+      },
+      [{ id: "sg-worker-ro", name: "read_only", kind: "sub_goal" }],
+    );
+
+    expect(mapped.evalResults[0]).toMatchObject({
+      id: "sg-worker-ro",
+      subjectKind: "worker",
+      subject: "worker:order_lookup",
+      workerId: "order_lookup",
+      passed: false,
+      reason: "",
+    });
+    expect(mapped.evalResults[0].citedTurn).toBeUndefined();
+    expect(mapped.evalResults[0].verdict).toBeUndefined();
+  });
+
+  it("counts a group's header over its rows under the result filter", () => {
+    const data = scenarioPayload();
+    data.groups[0].matched_result_counts = {
+      passed: 0,
+      flaky: 0,
+      failed: 1,
+      not_scored: 0,
+    };
+    expect(toScenarioRows(data).groups[0].scenario_outcomes).toEqual({
+      passed: 0,
+      flaky: 0,
+      failed: 1,
+      not_scored: 0,
+    });
+  });
+
+  it("feeds the table hook scenario rows and chip counts", async () => {
+    axios.get.mockReset();
+    axios.get.mockResolvedValue({ data: scenarioPayload() });
+    const { result } = renderHook(
+      () =>
+        useRunCalls("ex-scenarios", { unit: "scenario", groupBy: "status" }),
+      { wrapper: makeWrapper() },
+    );
+    await waitFor(() => expect(result.current.tasks).toHaveLength(2));
+    expect(result.current.tasks[0].trials.map((t) => t.callId)).toEqual([
+      "c1",
+      "c2",
+    ]);
+    expect(result.current.groups[0].rows.map((row) => row.id)).toEqual([
+      "c3",
+      "c1",
+    ]);
+    expect(result.current.groups[0].scenarioOutcomes.flaky).toBe(1);
+    expect(result.current.scenarioStatusCounts).toEqual({
+      passed: 0,
+      flaky: 1,
+      failed: 1,
+      not_scored: 0,
+    });
+  });
+});
+
+describe("scenarioSubGoals", () => {
+  const trial = (trialIndex, verdicts) => ({
+    trial_index: trialIndex,
+    sub_goal_results: Object.entries(verdicts).map(([name, passed]) => ({
+      name,
+      passed,
+    })),
+  });
+
+  it("counts each sub-goal over the trials and names the failing ones", () => {
+    const goals = scenarioSubGoals([
+      trial(1, { closing: false, owner: true, priority: false }),
+      trial(2, { closing: true, owner: true, priority: false }),
+      trial(3, { closing: true, owner: true, priority: null }),
+    ]);
+    const byName = Object.fromEntries(goals.map((goal) => [goal.name, goal]));
+    expect(byName.closing).toMatchObject({
+      passed: false,
+      trials: { met: 2, failed: 1, total: 3, failedIn: [1] },
+    });
+    expect(byName.owner.trials).toEqual({
+      met: 3,
+      failed: 0,
+      total: 3,
+      failedIn: [],
+    });
+    expect(byName.priority.trials).toEqual({
+      met: 0,
+      failed: 2,
+      total: 3,
+      failedIn: [1, 2],
+    });
+  });
+
+  it("adds no tally for a single trial", () => {
+    const [goal] = scenarioSubGoals([trial(1, { closing: false })]);
+    expect(goal.trials).toBeUndefined();
   });
 });

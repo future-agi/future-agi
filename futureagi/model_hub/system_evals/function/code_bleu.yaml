@@ -55,6 +55,10 @@ config:
                "var","SELECT","FROM","WHERE","JOIN","INSERT","UPDATE","DELETE","CREATE"}
         rk = set(t for t in rt if t in kws)
         hk = set(t for t in ht if t in kws)
-        kw_score = len(rk & hk) / len(rk) if rk else 1.0
+        if not rk:
+            # No reference keywords to match: score on BLEU alone, no free keyword credit.
+            score = max(0.0, min(1.0, bleu))
+            return {"score": float(score), "reason": f"CodeBLEU: {score:.4f} (BLEU={bleu:.4f}, no reference keywords)"}
+        kw_score = len(rk & hk) / len(rk)
         score = max(0.0, min(1.0, 0.7 * bleu + 0.3 * kw_score))
         return {"score": float(score), "reason": f"CodeBLEU: {score:.4f} (BLEU={bleu:.4f}, kw={kw_score:.4f})"}

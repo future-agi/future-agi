@@ -16,11 +16,22 @@ from typing import Any, Literal
 
 import structlog
 from django.db import transaction
-from django.db.models import Exists, JSONField, OuterRef, Q, QuerySet
+from django.db.models import (
+    Case,
+    CharField,
+    Exists,
+    JSONField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Value,
+    When,
+)
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
+from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.services.harness_run_evals import (
     EVAL_COMPLETED_KEY,
     EVAL_QUEUE_STAMP_SKEW,
@@ -32,6 +43,50 @@ from simulate.utils.processing_outcomes import build_skipped_eval_output_payload
 from simulate.utils.verdicts import is_harness_result, store_eval_row
 
 logger = structlog.get_logger(__name__)
+
+
+# A summary job's longest life. Its own limit is 1800 s, but the Fix My Agent
+# job also makes the summary inline, bounded only by that job's limit
+# (OPTIMISER_RUN_TIME_LIMIT_SECONDS, 5400 s), with room for a wait in the
+# queue. A summary still running this long after its stamp lost its job.
+SUMMARY_JOB_GIVE_UP = timedelta(hours=2)
+
+
+def summary_job_alive(now: datetime | None = None) -> Q:
+    """A summary running with a job still alive: stamped within the give-up."""
+    cutoff = (now or timezone.now()) - SUMMARY_JOB_GIVE_UP
+    return Q(
+        eval_explanation_summary_status=EvalExplanationSummaryStatus.RUNNING,
+        eval_explanation_summary_last_updated__gte=cutoff,
+    )
+
+
+def summary_status_as_read(execution: TestExecution) -> str:
+    """The summary status to show: failed for a summary left running by a
+    job that is gone (killed with its worker; no stamp, or one older than the
+    give-up), else the stored status. Reading changes nothing stored."""
+    status = execution.eval_explanation_summary_status
+    if status != EvalExplanationSummaryStatus.RUNNING:
+        return status
+    stamp = execution.eval_explanation_summary_last_updated
+    if stamp is None or stamp < timezone.now() - SUMMARY_JOB_GIVE_UP:
+        return EvalExplanationSummaryStatus.FAILED
+    return status
+
+
+def summary_status_once_graded():
+    """The summary status a run gets when its grading ends: pending (nobody
+    has asked since the verdicts last changed), except a summary a person is
+    waiting for, which stays running so the page keeps polling. That job
+    sees for itself whether the grading changed while it ran. A summary left
+    running by a job that is gone is pending: nobody is making it."""
+    running = EvalExplanationSummaryStatus.RUNNING
+    return Case(
+        When(summary_job_alive(), then=Value(running)),
+        default=Value(EvalExplanationSummaryStatus.PENDING),
+        output_field=CharField(),
+    )
+
 
 # A started job that makes no progress for this long is stuck.
 SCORING_JOB_TIMEOUT = timedelta(minutes=10)
@@ -85,6 +140,12 @@ REASON_CSAT_NO_EVIDENCE = "Nothing to score: the call has no transcript or recor
 REASON_CSAT_NOT_CONNECTED = "Nothing to score: the call did not connect."
 REASON_CSAT_RUN_CANCELLED = "Not scored: the run was cancelled."
 REASON_CSAT_CALL_ERRORED = "Not scored: the call errored."
+# The evaluator refuses a transcript over its first-message limit before any
+# model call; every retry would be refused the same way.
+REASON_CSAT_INPUT_TOO_LARGE = (
+    "Not scored: the transcript is too large to grade, so nothing was sent "
+    "to the model."
+)
 REASON_CSAT_FAILED = "CSAT could not be scored."
 REASON_CSAT_SKIPPED = "CSAT was not scored."
 CSAT_SKIPPED_REASONS = frozenset(
@@ -93,6 +154,7 @@ CSAT_SKIPPED_REASONS = frozenset(
         REASON_CSAT_NOT_CONNECTED,
         REASON_CSAT_RUN_CANCELLED,
         REASON_CSAT_CALL_ERRORED,
+        REASON_CSAT_INPUT_TOO_LARGE,
     }
 )
 CSAT_TIMED_OUT_REASONS = frozenset(
@@ -112,27 +174,11 @@ CALL_SCORING_OPEN_Q = (
     | Q(call_metadata__csat_status__in=CSAT_OPEN_STATUSES)
 )
 
-# A verdict that lands on a call the sweeper already closed, on a run that has
-# completed, has the run's summary built again by a job that starts this long
-# after the first such verdict: one job then covers every late verdict of the
-# run that lands in between.
-SUMMARY_REBUILD_DELAY_SECONDS = 300
-# How long the marker "a rebuild is scheduled for this run" lives: 30 s less
-# than the delay, so a verdict that lands just before the job starts schedules
-# one more job instead of counting on a job that may already have read the
-# calls.
-SUMMARY_REBUILD_MARKER_SECONDS = SUMMARY_REBUILD_DELAY_SECONDS - 30
-
 
 def call_errored(call: CallExecution) -> bool:
     metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
     outcome = str(metadata.get("harness_outcome_status") or "").strip().lower()
     return outcome in HARNESS_ERROR
-
-
-def summary_rebuild_marker_key(test_execution_id: Any) -> str:
-    """Cache key of the marker that a summary rebuild is scheduled for a run."""
-    return f"simulate:summary_rebuild:{test_execution_id}"
 
 
 def locked_call_metadata_update(
@@ -159,6 +205,42 @@ def locked_call_metadata_update(
         locked.call_metadata = metadata
         locked.save(update_fields=["call_metadata"])
     return metadata
+
+
+def locked_store_eval_row(
+    call_execution: Any, eval_config_id: str, row: dict[str, Any]
+) -> bool:
+    """Merge one eval row into ``call_execution.eval_outputs`` under a row lock."""
+    key = str(eval_config_id)
+    if (
+        isinstance(call_execution, CallExecution)
+        and call_execution.pk is not None
+        and not call_execution._state.adding
+    ):
+        with transaction.atomic():
+            locked = (
+                CallExecution.objects.select_for_update()
+                .only("id", "eval_outputs")
+                .get(id=call_execution.pk)
+            )
+            outputs = (
+                dict(locked.eval_outputs)
+                if isinstance(locked.eval_outputs, dict)
+                else {}
+            )
+            written = bool(store_eval_row(outputs, key, row))
+            if written:
+                locked.eval_outputs = outputs
+                locked.save(update_fields=["eval_outputs"])
+        call_execution.eval_outputs = outputs
+        return written
+
+    if not isinstance(call_execution.eval_outputs, dict):
+        call_execution.eval_outputs = {}
+    written = bool(store_eval_row(call_execution.eval_outputs, key, row))
+    if written and not isinstance(call_execution, CallExecution):
+        call_execution.save(update_fields=["eval_outputs"])
+    return written
 
 
 def pending_eval_ids(
@@ -419,6 +501,46 @@ def mark_eval_progress(call_execution: CallExecution) -> None:
             call_execution_id=str(call_execution.id),
             exc_info=True,
         )
+
+
+def mark_eval_started(call_execution: Any) -> None:
+    """Record ``eval_started=True`` under a row lock without aborting grading."""
+    if (
+        isinstance(call_execution.call_metadata, dict)
+        and call_execution.call_metadata.get("eval_started") is True
+    ):
+        return
+    if (
+        isinstance(call_execution, CallExecution)
+        and call_execution.pk is not None
+        and not call_execution._state.adding
+    ):
+        try:
+
+            def _mark_started(metadata: dict[str, Any]) -> bool | None:
+                if metadata.get("eval_started") is True:
+                    return False
+                metadata["eval_started"] = True
+                return None
+
+            written = locked_call_metadata_update(call_execution.id, _mark_started)
+            if written is not None:
+                call_execution.call_metadata = written
+        except Exception:  # noqa: BLE001 - a missed start stamp must never stop grading
+            logger.warning(
+                "simulate_eval_started_stamp_failed",
+                call_execution_id=str(call_execution.id),
+                exc_info=True,
+            )
+        return
+
+    if not isinstance(call_execution.call_metadata, dict):
+        call_execution.call_metadata = {}
+    call_execution.call_metadata["eval_started"] = True
+    if not isinstance(call_execution, CallExecution) and hasattr(
+        call_execution, "save"
+    ):
+        call_execution.save(update_fields=["call_metadata"])
 
 
 def settle_run(test_execution_id: Any, *, strict: bool = False) -> bool:

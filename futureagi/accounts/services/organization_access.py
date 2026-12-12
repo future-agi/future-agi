@@ -17,5 +17,6 @@ def can_switch_key(user: User, api_key: OrgApiKey, is_admin: bool) -> bool:
         "user": api_key.user_id,
         "mcp": api_key.user_id,
         "coding_agent": api_key.minted_by_id,
+        "rl_trainer": api_key.minted_by_id,
     }.get(api_key.type)
     return is_admin or (creator_id is not None and creator_id == user.id)

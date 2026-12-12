@@ -142,6 +142,28 @@ def allow_agentic_eval_feature():
         yield
 
 
+@pytest.fixture(autouse=True)
+def allow_any_source():
+    """These tests use made-up source ids; the source lookup is covered in
+    test_evaluate_with_agent_scope.py."""
+    with patch(
+        "ai_tools.tools.evaluations.evaluate_with_agent._source_is_visible",
+        return_value=True,
+    ):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def allow_ai_credits():
+    """The credit check and the charge are covered in
+    test_evaluate_with_agent_billing.py."""
+    with patch(
+        "ai_tools.tools.evaluations.evaluate_with_agent._usage_refusal",
+        return_value=None,
+    ):
+        yield
+
+
 # ---------------------------------------------------------------------------
 # 1. Input validation
 # ---------------------------------------------------------------------------

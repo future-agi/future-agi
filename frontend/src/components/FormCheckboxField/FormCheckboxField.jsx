@@ -25,6 +25,8 @@ export const FormCheckboxField = ({
   helperText,
   defaultValue,
   size = "medium",
+  labelProps,
+  checkboxSx,
   ...props
 }) => {
   const theme = useTheme();
@@ -64,7 +66,7 @@ export const FormCheckboxField = ({
               <FormControlLabel
                 sx={{
                   marginLeft: 0,
-                  ...props.labelProps,
+                  ...labelProps,
                   "& .MuiFormControlLabel-label": {
                     color:
                       theme.palette.mode === "light"
@@ -81,7 +83,7 @@ export const FormCheckboxField = ({
                     }}
                     inputProps={{ "aria-label": "controlled" }}
                     size={size}
-                    sx={{ ...props.checkboxSx }}
+                    sx={{ ...checkboxSx }}
                   />
                 }
                 label={isCustom ? "" : label}

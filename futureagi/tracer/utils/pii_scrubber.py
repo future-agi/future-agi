@@ -10,13 +10,21 @@ other reason, the batch is rejected before anything is stored. Trace ingestion
 then retries it a bounded number of times.
 """
 
+import base64
+import binascii
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import structlog
+
+from tracer.utils.skill_attributes import (
+    LANGFUSE_SKILLS,
+    NATIVE_AVAILABILITY,
+    READ_NAME,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -157,12 +165,18 @@ def _get_operator_config() -> dict:
 # Conversion stores the values of the ``fi.llm.*`` and ``raw.*`` keys in
 # ``_CONTENT_KEYS_EXACT`` as a span's input and output; ``query`` and
 # ``response`` are where the adapters copy the last user message and the first
-# output message.  The OTel GenAI adapter keeps ``gen_ai.*`` attributes, and its
-# tool-call arguments and result and its system instructions are model or user
-# text too.  All of them are matched by their whole name in any letter case
-# (the set holds lower-case names), before the other rules, so no structural
-# suffix can exclude them and siblings such as ``fi.llm.input_messages`` keep
-# the handling the rules below give them.
+# output message.  The OTel GenAI adapter keeps ``gen_ai.*`` attributes as sent;
+# the ones listed here hold model or user text or personal data: tool-call
+# arguments and results, tool and agent descriptions and tool definitions,
+# system instructions, model choice text, audio and voice transcripts, call
+# summaries, caller and callee phone numbers, retrieval and reranker queries and
+# documents, computer-use text and results, evaluation explanations and
+# guardrail results and rewritten output.  Ids, counts, costs, token usage,
+# model names, durations, request parameters, URLs and media are left out.
+# Every key in the set is matched by its whole name in any letter case (the set
+# holds lower-case names), before the other rules, so no structural suffix can
+# exclude it and siblings such as ``fi.llm.input_messages`` keep the handling
+# the rules below give them.
 #
 # A tool call's ``.function.arguments`` hold model or user text, so they are
 # content under any prefix, including one with no other content marker, and
@@ -176,9 +190,40 @@ _CONTENT_KEYS_EXACT = frozenset(
         "raw.output",
         "query",
         "response",
+        "gen_ai.choice",
         "gen_ai.tool.call.arguments",
         "gen_ai.tool.call.result",
+        "gen_ai.tool.description",
+        "gen_ai.tool.definitions",
+        "gen_ai.agent.description",
         "gen_ai.system_instructions",
+        "gen_ai.audio.transcript",
+        "gen_ai.voice.transcript",
+        "gen_ai.voice.summary",
+        "gen_ai.voice.from_number",
+        "gen_ai.voice.to_number",
+        "gen_ai.retrieval.query",
+        "gen_ai.retrieval.documents",
+        "gen_ai.reranker.query",
+        "gen_ai.reranker.input_documents",
+        "gen_ai.reranker.output_documents",
+        "gen_ai.computer_use.text",
+        "gen_ai.computer_use.result",
+        "gen_ai.evaluation.explanation",
+        "gen_ai.guardrail.result",
+        "gen_ai.guardrail.modified_output",
+        # A skill name taken from a tool call's arguments, which are content.
+        READ_NAME,
+        # Native skill availability under the key it is sent with, which is how
+        # the single-span path stores it; see ``_scrub_skill_metadata``.
+        NATIVE_AVAILABILITY,
+        # Names other conventions use for the attributes above.
+        "llm.tools",
+        "audio.transcript",
+        "retrieval.documents",
+        "reranker.query",
+        "reranker.input_documents",
+        "reranker.output_documents",
     }
 )
 
@@ -253,7 +298,10 @@ def scrub_pii_in_string(text: str, *, strict: bool = False) -> str:
     if not text or not _ensure_engines():
         return text
     try:
-        results = _analyzer.analyze(
+        # Ready engines (checked above) include the analyzer.
+        analyzer = _analyzer
+        assert analyzer is not None
+        results = analyzer.analyze(
             text=text,
             language="en",
             entities=list(_ENTITY_OPERATORS.keys()),
@@ -284,13 +332,72 @@ def scrub_pii_in_string(text: str, *, strict: bool = False) -> str:
         return text
 
 
+IdSigner = Callable[[str], str]
+
+
+def id_token(name: str, value: str, sign: IdSigner | None) -> str:
+    """Render an id token. Without a signer, it identifies only the entity."""
+    return f"<{name}>" if sign is None else f"<{name}:{sign(value)}>"
+
+
+def scrub_pii_in_id(text: str, sign: IdSigner | None) -> str:
+    """Replace findings in an id with plain or project-keyed entity tokens.
+
+    Strict, like ``scrub_pii_in_string(strict=True)``: text that can never be
+    scanned (too long, undecodable) becomes one token (``<UNSCANNABLE>``
+    in plain mode, ``<UNSCANNABLE:digest>`` when keyed),
+    and any other failure raises ``PIIScrubError``, as do unavailable engines.
+    Neither the log nor the error ever carries the value.
+    """
+    if not text:
+        return text
+    if not _ensure_engines():
+        raise PIIScrubError(
+            "PII redaction is enabled, but its engines are unavailable. "
+            "Rebuild the backend image with EXTRAS=pii."
+        )
+    try:
+        # Ready engines (checked above) include the analyzer.
+        analyzer = _analyzer
+        assert analyzer is not None
+        results = analyzer.analyze(
+            text=text,
+            language="en",
+            entities=list(_ENTITY_OPERATORS.keys()),
+        )
+        hits = [(r.entity_type, r.start, r.end, r.score) for r in results]
+    except Exception as exc:  # noqa: BLE001 - analyzer boundary, the value is refused
+        reason = _unscannable_reason(exc)
+        if reason is None:
+            # `from None`: the original exception's text can quote the value.
+            raise PIIScrubError(
+                f"PII redaction failed ({type(exc).__name__}); the value is not stored."
+            ) from None
+        logger.warning("pii_scrub_value_masked", reason=reason)
+        return id_token("UNSCANNABLE", text, sign)
+    # Replace merged findings from the end so earlier offsets remain valid.
+    for finding in reversed(_without_overlaps(text, hits)):
+        name = finding.replacement.strip("<>")
+        token = id_token(name, finding.value, sign)
+        text = text[: finding.start] + token + text[finding.end :]
+    return text
+
+
 # Names and places are personal data once a conversation becomes test text,
 # though ingestion's opt-in scrubbing leaves them in the trace.
 _FINDABLE_ENTITIES = (*_ENTITY_OPERATORS, "PERSON", "LOCATION")
 
+# Replacement token -> entity type mapping for all entities redaction can emit.
+REDACTION_TOKENS: dict[str, str] = {
+    **{
+        _TOKEN_NAMES.get(entity, f"<{entity}>"): entity for entity in _FINDABLE_ENTITIES
+    },
+    "<ADDRESS>": "ADDRESS",
+}
+
 # What find_pii_basic recognises when Presidio is not installed: values with a
-# fixed shape, earlier patterns winning an overlap. Names and addresses have no
-# fixed shape, so it cannot find them.
+# fixed shape, overlapping matches merged and named for the earlier pattern.
+# Names and addresses have no fixed shape, so it cannot find them.
 _BASIC_PATTERNS = (
     ("EMAIL_ADDRESS", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
     (
@@ -328,10 +435,11 @@ class PiiFinding:
 
 def find_pii(texts: Sequence[str]) -> list[list[PiiFinding]] | None:
     """The personal data Presidio finds in each of *texts*, in order and
-    without overlaps (the likelier reading of a span wins), analysed in one
-    batch. ``None`` when nothing could look: the engines are missing or the
-    analysis failed. Unlike the scrubbers, this does not fail open, so a caller
-    can tell "nothing found" from "not looked at"."""
+    without overlaps (overlapping hits merge into one finding named for the
+    likelier reading), analysed in one batch. ``None`` when nothing could look:
+    the engines are missing or the analysis failed. Unlike the scrubbers, this
+    does not fail open, so a caller can tell "nothing found" from "not looked
+    at"."""
     if not any(texts):
         return [[] for _ in texts]
     if not _ensure_engines():
@@ -413,30 +521,156 @@ def _luhn(number: str) -> bool:
 
 
 def _without_overlaps(text: str, hits) -> list[PiiFinding]:
-    """``(entity, start, end, score)`` hits as findings, the higher score
-    winning where two overlap."""
-    kept: list[PiiFinding] = []
-    for entity, start, end, _ in sorted(hits, key=lambda h: (-h[3], h[1], h[2])):
-        if any(start < f.end and f.start < end for f in kept):
-            continue
-        kept.append(
-            PiiFinding(
-                entity=entity,
-                start=start,
-                end=end,
-                value=text[start:end],
-                replacement=_TOKEN_NAMES.get(entity, f"<{entity}>"),
-            )
+    """``(entity, start, end, score)`` hits as findings, in order. Hits that
+    overlap, directly or through a chain of others, become one finding covering
+    all of them, so no part of any hit is left as it was; it takes the entity of
+    the highest-scoring hit, the earliest one on a tie. Hits that only touch stay
+    apart."""
+    # [start, end, rank of the best hit so far, its entity]; a lower rank is better.
+    groups: list[list] = []
+    for entity, start, end, score in sorted(hits, key=lambda h: (h[1], h[2])):
+        rank = (-score, start, end)
+        if groups and start < groups[-1][1]:
+            group = groups[-1]
+            group[1] = max(group[1], end)
+            if rank < group[2]:
+                group[2], group[3] = rank, entity
+        else:
+            groups.append([start, end, rank, entity])
+    return [
+        PiiFinding(
+            entity=entity,
+            start=start,
+            end=end,
+            value=text[start:end],
+            replacement=_TOKEN_NAMES.get(entity, f"<{entity}>"),
         )
-    return sorted(kept, key=lambda f: f.start)
+        for start, end, _, entity in groups
+    ]
 
 
-_MEDIA_PREFIXES = (
-    "data:image/",
-    "data:audio/",
-    "data:video/",
-    "data:application/octet-stream",
+# Media sent inline: a base64 data URI of image, audio or video media or of
+# application/octet-stream, with optional ``;name=value`` parameters. Names,
+# values and subtypes are MIME tokens, which hold no ";", ",", "=", "@" or
+# whitespace, so a bare ";base64" can never be read as a parameter. The payload
+# is the standard base64 alphabet with at most two "=" of padding; its length
+# and first bytes are checked in ``_media_payload_start``. No run of characters
+# can take the character that ends it, so each run is possessive (giving one
+# back never helps), each parameter ends at a ";" and the match is linear in
+# the length of the text.
+_MIME_TOKEN = r"[A-Za-z0-9!#$%&'*+.^_`|~-]++"
+_MEDIA_DATA_URI = re.compile(
+    rf"data:(?P<mime>(?:image|audio|video)/{_MIME_TOKEN}|application/octet-stream)"
+    rf"(?:;{_MIME_TOKEN}={_MIME_TOKEN})*"
+    r";base64,(?P<payload>[A-Za-z0-9+/]++={0,2})"
 )
+
+
+def _starts_with(*signatures: bytes, offset: int = 0) -> Callable[[bytes], bool]:
+    """A check that bytes hold one of *signatures* at *offset*."""
+
+    def check(head: bytes) -> bool:
+        return head.startswith(signatures, offset)
+
+    return check
+
+
+def _riff(form: bytes) -> Callable[[bytes], bool]:
+    """A check for a RIFF file of *form*: "RIFF" at 0 and *form* at 8."""
+
+    def check(head: bytes) -> bool:
+        return head.startswith(b"RIFF") and head.startswith(form, 8)
+
+    return check
+
+
+def _mpeg_audio(head: bytes) -> bool:
+    """An ID3 tag, or an MPEG audio frame: 0xFF, then a byte whose top three
+    bits are set."""
+    if head.startswith(b"ID3"):
+        return True
+    return len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0
+
+
+# The first bytes of media of each declared type (compared in lower case).
+_MEDIA_SIGNATURES: dict[str, Callable[[bytes], bool]] = {
+    mime: check
+    for mimes, check in (
+        (("image/png",), _starts_with(b"\x89PNG\r\n\x1a\n")),
+        (("image/jpeg", "image/jpg"), _starts_with(b"\xff\xd8\xff")),
+        (("image/gif",), _starts_with(b"GIF87a", b"GIF89a")),
+        (("image/webp",), _riff(b"WEBP")),
+        (("image/bmp",), _starts_with(b"BM")),
+        (("audio/wav", "audio/x-wav", "audio/wave"), _riff(b"WAVE")),
+        (("audio/mpeg", "audio/mp3"), _mpeg_audio),
+        (("audio/ogg", "video/ogg"), _starts_with(b"OggS")),
+        (("audio/flac", "audio/x-flac"), _starts_with(b"fLaC")),
+        (
+            ("audio/mp4", "audio/m4a", "audio/x-m4a", "video/mp4"),
+            _starts_with(b"ftyp", offset=4),
+        ),
+        # A QuickTime movie need not start with ftyp: older files open with
+        # one of these atoms instead.
+        (
+            ("video/quicktime",),
+            _starts_with(
+                b"ftyp", b"wide", b"mdat", b"moov", b"free", b"skip", b"pnot", offset=4
+            ),
+        ),
+        (
+            ("audio/webm", "video/webm", "video/x-matroska"),
+            _starts_with(b"\x1a\x45\xdf\xa3"),
+        ),
+        (("video/x-msvideo", "video/avi"), _riff(b"AVI ")),
+    )
+    for mime in mimes
+}
+# Text sent in base64 (an SVG image is XML): never kept as media.
+_TEXT_MEDIA_TYPES = frozenset({"image/svg+xml"})
+# A declared type with no signature above is kept as media only when its
+# payload has at least this many characters.
+_UNSIGNED_MEDIA_MIN_PAYLOAD = 256
+# Payload characters decoded to check a signature: a multiple of 4, so the
+# prefix decodes on its own, and more than the longest check needs (12 bytes).
+_SIGNATURE_PREFIX_CHARS = 64
+
+
+def _media_payload_start(text: str) -> int | None:
+    """Where the base64 payload starts if *text* is kept as media, else None.
+
+    *text* is kept as media only when the whole of it is one base64 data URI
+    of media and its payload looks like media of the declared type: its first
+    bytes carry that type's signature or, for a type with no signature listed,
+    it has at least ``_UNSIGNED_MEDIA_MIN_PAYLOAD`` characters. An SVG image is
+    text and is never kept as media. Text that merely starts like a data URI
+    can carry anything after its prefix, and a short payload can be text that
+    is also valid base64 (a card or phone number), so both are scanned like any
+    other text. Only the first ``_SIGNATURE_PREFIX_CHARS`` characters of the
+    payload are decoded."""
+    match = _MEDIA_DATA_URI.fullmatch(text)
+    if match is None:
+        return None
+    start, end = match.span("payload")
+    if (end - start) % 4:
+        return None
+    mime = match.group("mime").lower()
+    if mime in _TEXT_MEDIA_TYPES:
+        return None
+    check = _MEDIA_SIGNATURES.get(mime)
+    if check is None:
+        return start if end - start >= _UNSIGNED_MEDIA_MIN_PAYLOAD else None
+    # The payload runs to the end of the text.
+    prefix = text[start : start + _SIGNATURE_PREFIX_CHARS]
+    try:
+        head = base64.b64decode(prefix, validate=True)
+    except binascii.Error:
+        return None
+    return start if check(head) else None
+
+
+def _is_media_data_uri(text: str) -> bool:
+    """True if *text* is kept as media (see ``_media_payload_start``)."""
+    return _media_payload_start(text) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -494,7 +728,8 @@ def _may_be_pii_number(number: int) -> bool:
 
 
 # Scrub results of one batch: (text, strict) to the scrubbed text.
-_ScrubCache = dict[tuple[str, bool], str]
+ScrubCache = dict[tuple[str, bool], str]
+_ScrubCache = ScrubCache
 
 
 def _scrub_text(text: str, strict: bool, cache: _ScrubCache | None) -> str:
@@ -539,9 +774,17 @@ def _dumps_json(value: Any) -> str:
 
 def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
     if isinstance(value, str):
-        # Skip base64-encoded media data
-        if value.startswith(_MEDIA_PREFIXES):
-            return value
+        # Inline media: only a string that is wholly one base64 data URI whose
+        # payload looks like media of its declared type. Its payload is kept
+        # as sent; the part before it (its type and parameters) is scanned like
+        # any other text. Any other string takes the path below.
+        payload_start = _media_payload_start(value)
+        if payload_start is not None:
+            header = value[:payload_start]
+            scrubbed_header = _scrub_value(header, strict, cache)
+            if scrubbed_header == header:
+                return value
+            return scrubbed_header + value[payload_start:]
         # Attempt JSON parse — attribute values are often JSON-encoded.
         try:
             parsed, repeated_keys = _loads_json(value)
@@ -589,39 +832,268 @@ def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
     return value
 
 
-def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
+# Attributes that hold only a phone number. The analyser may not recognise a
+# bare number, so any non-empty string is stored as the token.
+_PHONE_NUMBER_KEYS = frozenset({"gen_ai.voice.from_number", "gen_ai.voice.to_number"})
+# Attributes conversion stores as a span's or an end user's metadata. They hold
+# whatever the sender puts there, so their whole value is scrubbed, as the
+# metadata columns are.
+_METADATA_KEYS = frozenset({"metadata", "user.metadata"})
+# Attributes conversion reads a span's model, provider, operation name, request
+# parameters and tags from (``convert_otel_span_to_observation_span``), and the
+# copies the adapters keep of the provider and the request parameters. Those
+# columns are scrubbed whole, so these values are too, by the same rule: the
+# attribute then holds what its column holds. Matched by the whole name in any
+# letter case, also as the dotted path of nested keys.
+_COLUMN_SOURCE_KEYS = frozenset(
+    {
+        "llm.model_name",
+        "gen_ai.request.model",
+        "gen_ai.response.model",
+        "llm.request.model",
+        "gen_ai.provider.name",
+        "llm.system",
+        "gen_ai.system",
+        "llm.vendor",
+        "llm.provider",
+        "gen_ai.operation.name",
+        "gen_ai.request.parameters",
+        "llm.invocation_parameters",
+        "tag.tags",
+    }
+)
+# The same for the attributes the Langfuse adapter reads a span's model name and
+# request parameters from (``adapters/langfuse.py``), named by this prefix. The
+# paths that run no adapter store them under the key they were sent with.
+_COLUMN_SOURCE_KEY_PREFIXES = ("langfuse.observation.model.",)
+# Attributes whose whole value is scrubbed, with those named by
+# ``_COLUMN_SOURCE_KEY_PREFIXES``.
+_WHOLE_VALUE_KEYS = _METADATA_KEYS | _COLUMN_SOURCE_KEYS
+
+
+def _is_column_source_key(path: str) -> bool:
+    """Whether *path*, a key or the dotted path of nested keys, is one of
+    ``_COLUMN_SOURCE_KEYS`` or starts with ``_COLUMN_SOURCE_KEY_PREFIXES``, in any
+    letter case."""
+    lower = path.lower()
+    return lower in _COLUMN_SOURCE_KEYS or lower.startswith(_COLUMN_SOURCE_KEY_PREFIXES)
+
+
+def scrub_pii_in_value(
+    value: Any, *, strict: bool = False, cache: ScrubCache | None = None
+) -> Any:
     """Recursively scrub PII from *value*.
 
     Handles str (including JSON-encoded strings), dict, list, and integers
     that could be a phone or card number (see ``_may_be_pii_number``).
-    Skips binary/media data (base64 images, audio, video). A JSON-encoded
+    A string that is wholly one base64 data URI of image, audio, video or
+    octet-stream media, with a payload that looks like media of its declared
+    type, keeps its payload as sent; only the part before the payload is
+    scanned (see ``_media_payload_start``). A JSON-encoded
     string with nothing to redact is returned as the same object; one with
     something redacted is encoded again, keeping non-ASCII characters.
-    *strict* is passed to ``scrub_pii_in_string``.
+    *strict* is passed to ``scrub_pii_in_string``. Results are kept in, and
+    taken from, *cache* when one is given (one per project and batch).
     """
-    return _scrub_value(value, strict, None)
+    return _scrub_value(value, strict, cache)
+
+
+# How many dicts and lists below an attribute's value the content-key rule is
+# applied through. A dict or list nested deeper is scrubbed whole.
+NESTED_KEY_MAX_DEPTH = 8
+
+
+def _scrub_nested_text(
+    path: str, text: str, strict: bool, cache: _ScrubCache | None, depth: int
+) -> str:
+    """*text*, sent under *path*, walked by ``_scrub_nested`` when it is the JSON
+    text of a dict or list; any other text, including text that is not JSON, is
+    kept. Text whose walk changed nothing, and that repeats no key, is returned
+    as it came. JSON the parser refuses (an integer past the digit limit,
+    nesting past the recursion limit) cannot be walked, so a strict scrub keeps
+    none of it (``UNSCANNABLE_VALUE``, as ``_scrub_value``). The same holds for
+    JSON the parser reads but that is nested too deep to walk, compare or write
+    back."""
+    if not text.lstrip().startswith(("{", "[")):
+        return text
+    try:
+        parsed, repeated_keys = _loads_json(text)
+    except json.JSONDecodeError:
+        return text
+    except (ValueError, RecursionError):
+        return UNSCANNABLE_VALUE if strict else text
+    if not isinstance(parsed, dict | list):
+        return text
+    try:
+        scrubbed = _scrub_nested(path, parsed, strict, cache, depth)
+        if scrubbed == parsed and not repeated_keys:
+            return text
+        return _dumps_json(scrubbed)
+    except RecursionError:
+        return UNSCANNABLE_VALUE if strict else text
+
+
+def _scrub_nested(
+    path: str, value: Any, strict: bool, cache: _ScrubCache | None, depth: int
+) -> Any:
+    """*value*, sent under *path* (a key that is not a content key, or the dotted
+    path of nested keys), with the value of every nested key that is a content
+    key scrubbed. A nested key matches by its own name or by its dotted path from
+    the attribute, so ``{"data": {"content": ...}}`` matches as
+    ``data.content``. A key whose dotted path is a column's source
+    (``_is_column_source_key``: ``{"gen_ai": {"request": {"model": ...}}}``,
+    which conversion reads as ``gen_ai.request.model``) is scrubbed whole too. Dicts, lists and the JSON
+    text of either are walked; keys, order and every other leaf are kept. A dict
+    or list nested past ``NESTED_KEY_MAX_DEPTH`` levels is scrubbed whole."""
+    if isinstance(value, str):
+        return _scrub_nested_text(path, value, strict, cache, depth)
+    if not isinstance(value, dict | list):
+        return value
+    if depth >= NESTED_KEY_MAX_DEPTH:
+        return _scrub_value(value, strict, cache)
+    if isinstance(value, list):
+        return [_scrub_nested(path, item, strict, cache, depth + 1) for item in value]
+    scrubbed = {}
+    for key, item in value.items():
+        name = str(key)
+        nested = f"{path}.{name}"
+        if (
+            _is_content_key(name)
+            or _is_content_key(nested)
+            or _is_column_source_key(nested)
+        ):
+            scrubbed[key] = _scrub_value(item, strict, cache)
+        else:
+            scrubbed[key] = _scrub_nested(nested, item, strict, cache, depth + 1)
+    return scrubbed
+
+
+# Opaque source ids kept as sent inside the retained skill metadata.
+_SKILL_METADATA_KEPT_KEYS = frozenset(
+    {"langfuse.project.id", "langfuse.trace.id", "langfuse.observation.id"}
+)
+
+
+def _scrub_skill_metadata(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
+    """The retained external skill metadata, scrubbed as ``metadata`` is.
+
+    Native skill availability is content wherever it is stored. Batch ingestion
+    keeps it inside this object, and the single-span path stores the object as
+    sent; both scrub it through ``_scrub_attributes``, so they share this rule.
+    Every retained value is scrubbed whole, as the same values under
+    ``metadata`` are. Only the opaque source ids (``_SKILL_METADATA_KEPT_KEYS``)
+    are kept as sent. A value that is not an object is scanned whole:
+    conversion decodes text into the same stored object.
+    """
+    if not isinstance(value, dict):
+        return _scrub_value(value, strict, cache)
+    kept = {
+        key: item for key, item in value.items() if key in _SKILL_METADATA_KEPT_KEYS
+    }
+    rest = {
+        key: item for key, item in value.items() if key not in _SKILL_METADATA_KEPT_KEYS
+    }
+    # The whole-object scrub covers the keys too, as it does for metadata.
+    return {**_scrub_value(rest, strict, cache), **kept}
 
 
 def _scrub_attributes(
     attributes: dict, strict: bool, cache: _ScrubCache | None
 ) -> dict:
+    """*attributes* with the values of content keys and of ``_WHOLE_VALUE_KEYS``
+    (metadata, and the sources of the model, provider, operation name, request
+    parameters and tags columns, ``_is_column_source_key``) scrubbed, and content
+    keys nested in the value of any other key (``_scrub_nested``)."""
     scrubbed = {}
     for key, value in attributes.items():
-        if _is_content_key(key):
+        if (
+            isinstance(key, str)
+            and key.lower() in _PHONE_NUMBER_KEYS
+            and isinstance(value, str)
+            and value
+        ):
+            scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
+        elif key == LANGFUSE_SKILLS:
+            scrubbed[key] = _scrub_skill_metadata(value, strict, cache)
+        elif (
+            _is_content_key(key)
+            or str(key).lower() in _WHOLE_VALUE_KEYS
+            or _is_column_source_key(str(key))
+        ):
             scrubbed[key] = _scrub_value(value, strict, cache)
         else:
-            scrubbed[key] = value
+            scrubbed[key] = _scrub_nested(str(key), value, strict, cache, 0)
     return scrubbed
 
 
-def scrub_span_attributes(attributes: dict, *, strict: bool = False) -> dict:
-    """Walk *attributes* dict and scrub content-bearing keys."""
-    return _scrub_attributes(attributes, strict, None)
+def scrub_column_source_values(
+    attributes: dict, *, cache: ScrubCache | None = None
+) -> dict:
+    """*attributes* with the value of each key a column is read from
+    (``_is_column_source_key``) scrubbed whole and strictly, as
+    ``scrub_span_attributes`` scrubs it, and every other value kept; the dict is
+    not edited. For attributes conversion may have written such a key into after
+    they were scrubbed. Results are kept in, and taken from, *cache* when one is
+    given."""
+    return {
+        key: (
+            _scrub_value(value, True, cache)
+            if isinstance(key, str) and _is_column_source_key(key)
+            else value
+        )
+        for key, value in attributes.items()
+    }
+
+
+def scrub_span_attributes(
+    attributes: dict, *, strict: bool = False, cache: ScrubCache | None = None
+) -> dict:
+    """Walk *attributes* dict and scrub content-bearing keys, including those
+    nested in the value of another key. Results are kept in, and taken from,
+    *cache* when one is given."""
+    return _scrub_attributes(attributes, strict, cache)
+
+
+def require_engines() -> None:
+    """Raise ``PIIScrubError`` unless the engines are ready. For a caller about to
+    scrub a redacting project's values one by one: without the engines, the
+    single-value scrubbers return a value unchanged."""
+    if not _ensure_engines():
+        raise PIIScrubError(
+            "PII redaction is enabled, but its engines are unavailable. "
+            "Rebuild the backend image with EXTRAS=pii."
+        )
+
+
+def _scrub_events(events: list, cache: _ScrubCache) -> list:
+    """*events* with every attribute value of each event scrubbed, strictly.
+
+    Span events carry prompt and completion text (``gen_ai.*`` message and
+    choice events) and free-text exception messages and stack traces, and their
+    attribute names are not a fixed set, so every value is scanned, not only the
+    values of content keys. Attribute names, the event's name (a label such as
+    ``gen_ai.choice`` or ``exception``, not content) and its other fields (time,
+    dropped count) are kept as sent, as are the list's order, an event that is
+    not a dict and attributes that are not a dict. The OTLP single-span and bulk
+    create paths scrub those other values afterwards
+    (``create_otel_span._scrub_event``).
+    """
+    scrubbed = []
+    for event in events:
+        if isinstance(event, dict) and isinstance(event.get("attributes"), dict):
+            attributes = {
+                key: _scrub_value(value, True, cache)
+                for key, value in event["attributes"].items()
+            }
+            event = {**event, "attributes": attributes}
+        scrubbed.append(event)
+    return scrubbed
 
 
 def scrub_pii_in_span_batch(
     otel_data_list: list[dict],
     project_pii_settings: dict[str, bool],
+    caches: dict[str, ScrubCache] | None = None,
 ) -> None:
     """Scrub PII in-place across a batch of span dicts.
 
@@ -629,7 +1101,8 @@ def scrub_pii_in_span_batch(
     one of their raw values. A value that can never be scanned is replaced with
     ``UNSCANNABLE_VALUE`` and the batch goes on. Unavailable engines and any
     other scrub failure raise ``PIIScrubError``, so the caller stores nothing of
-    the batch and can retry it.
+    the batch and can retry it. *caches*, when given, holds the scrub results
+    of each project name, for the caller's later scrubs of the same batch.
     """
     pii_enabled = any(
         span_data.get("project_name")
@@ -642,10 +1115,11 @@ def scrub_pii_in_span_batch(
             "Rebuild the backend image with EXTRAS=pii."
         )
 
-    # Scrub results for this call only, one table per project: identical text
-    # is scanned once and always gets the same result, and different text never
-    # shares one. Nothing outlives the call.
-    caches: dict[str, _ScrubCache] = {}
+    # Scrub results for this call, or the caller's batch, one table per project:
+    # identical text is scanned once and always gets the same result, and
+    # different text never shares one. Nothing outlives the batch.
+    if caches is None:
+        caches = {}
     for span_data in otel_data_list:
         project_name = span_data.get("project_name")
         if not project_name or not project_pii_settings.get(project_name, False):
@@ -664,3 +1138,7 @@ def scrub_pii_in_span_batch(
         res_attrs = span_data.get("resource_attributes")
         if isinstance(res_attrs, dict):
             span_data["resource_attributes"] = _scrub_attributes(res_attrs, True, cache)
+        # Scrub span events, which conversion stores as the span's events.
+        events = span_data.get("events")
+        if isinstance(events, list):
+            span_data["events"] = _scrub_events(events, cache)

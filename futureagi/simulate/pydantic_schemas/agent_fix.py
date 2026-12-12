@@ -2,10 +2,10 @@
 improvement engine (in its sandbox) say to each other."""
 
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from simulate.pydantic_schemas.evidence_import import ImportKind
 
@@ -18,8 +18,11 @@ MAX_MINUTES_MAX = 24 * 60
 HELD_BACK_VERIFIED_MIN = 4
 # A third of the failing cases are held back, once there are enough for a third to tell.
 HELD_BACK_SHARE = 3
-# A run with too few failing cases gets this many variations of each written first.
+# A run with too few failing cases gets at least this many variations of each written
+# first, oversampling up to VARIATIONS_PER_CASE_MAX when few cases must clear a larger
+# shortfall so typical variation reproduction rates still reach the floor.
 VARIATIONS_PER_CASE = 3
+VARIATIONS_PER_CASE_MAX = 6
 # How much slower a candidate's replies, and how much more its own model calls per
 # conversation, may be than the base version's, in percent, unless the user says.
 MARGIN_PCT_DEFAULT = 25
@@ -29,6 +32,8 @@ ALLOWED_MODELS_MAX = 50
 # counts attempts on the run, however they are linked.
 OUTSIDE_ATTEMPTS_MAX = 4
 OUTSIDE_SUMMARY_MAX = 2000
+DEFAULT_AGENT_BUDGET_CREDITS = 1500
+LOCKED_PATHS_MAX = 200
 
 
 class Surface(StrEnum):
@@ -38,11 +43,115 @@ class Surface(StrEnum):
     CODE = "code"
 
 
+# Safe defaults when an agent has no saved Constraints: missing never means everything.
+DEFAULT_AGENT_SURFACES: tuple[Surface, ...] = (Surface.PROMPT, Surface.TOOLS)
+
+
+def variations_per_case_for(failing_cases: int, floor: int) -> int:
+    """Variations to write per failing case when ``failing_cases`` is below ``floor``.
+
+    Returns 0 when ``failing_cases <= 0`` or ``failing_cases >= floor``. Otherwise
+    targets a 2.5x safety margin over the shortfall (40% reproduction clears ``floor``
+    where uncapped), clamped to ``[VARIATIONS_PER_CASE, VARIATIONS_PER_CASE_MAX]``.
+    """
+    if failing_cases <= 0 or failing_cases >= floor:
+        return 0
+    shortfall = floor - failing_cases
+    needed = -(-(5 * shortfall) // (2 * failing_cases))
+    return max(VARIATIONS_PER_CASE, min(VARIATIONS_PER_CASE_MAX, needed))
+
+
+def model_key(name: str) -> str:
+    """A model's name as the lock compares it, without its provider: the engine counts
+    "vertex_ai/gemini-3.8-flash" as the allowed "gemini-3.8-flash"."""
+    return name.strip().lower().rsplit("/", 1)[-1]
+
+
+class AgentEpochModelConstraint(BaseModel):
+    """Whether an Epoch may switch this agent's model, and which models it may use."""
+
+    mode: Literal["locked", "approved"] = "locked"
+    approved: list[str] = Field(default_factory=list, max_length=ALLOWED_MODELS_MAX)
+
+    @field_validator("approved")
+    @classmethod
+    def _clean_approved(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            trimmed = item.strip()
+            if not trimmed:
+                raise ValueError("approved model names cannot be blank")
+            if len(trimmed) > 200:
+                raise ValueError("approved model name must be at most 200 characters")
+            if trimmed not in cleaned:
+                cleaned.append(trimmed)
+        return cleaned
+
+
+class AgentEpochConstraints(BaseModel):
+    """Per-agent rules every Epoch reads and may only narrow, never widen."""
+
+    surfaces: list[Surface] = Field(
+        default_factory=lambda: list(DEFAULT_AGENT_SURFACES)
+    )
+    locked_paths: list[str] = Field(default_factory=list, max_length=LOCKED_PATHS_MAX)
+    model: AgentEpochModelConstraint = Field(default_factory=AgentEpochModelConstraint)
+    budget_credits: int = Field(
+        default=DEFAULT_AGENT_BUDGET_CREDITS, ge=1, le=BUDGET_CREDITS_MAX
+    )
+    max_minutes: int | None = Field(default=None, ge=1, le=MAX_MINUTES_MAX)
+    cost_margin_pct: int = Field(default=MARGIN_PCT_DEFAULT, ge=0, le=MARGIN_PCT_MAX)
+    reply_latency_margin_pct: int = Field(
+        default=MARGIN_PCT_DEFAULT, ge=0, le=MARGIN_PCT_MAX
+    )
+
+    @field_validator("surfaces")
+    @classmethod
+    def _normalize_surfaces(cls, value: list[Surface]) -> list[Surface]:
+        seen = set(value)
+        return [surface for surface in Surface if surface in seen]
+
+    @field_validator("locked_paths")
+    @classmethod
+    def _clean_locked_paths(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            trimmed = item.strip()
+            if not trimmed:
+                raise ValueError("locked paths cannot be blank")
+            if len(trimmed) > 512:
+                raise ValueError("locked path must be at most 512 characters")
+            if any(ch in trimmed for ch in ("\n", "\r", "\x00")):
+                raise ValueError("locked path contains invalid control characters")
+            if trimmed not in cleaned:
+                cleaned.append(trimmed)
+        return cleaned
+
+
+def default_epoch_constraints() -> AgentEpochConstraints:
+    """Safe defaults when an agent has no saved Constraints: missing never means
+    everything (Prompt and Tools only, model locked, no protected paths)."""
+    return AgentEpochConstraints()
+
+
+def parse_epoch_constraints(raw: object) -> AgentEpochConstraints:
+    """Parse stored Constraints JSON into validated ``AgentEpochConstraints``.
+
+    Missing or null always resolves to safe defaults (Prompt and Tools only).
+    """
+    if raw is None:
+        return default_epoch_constraints()
+    if isinstance(raw, AgentEpochConstraints):
+        return raw
+    return AgentEpochConstraints.model_validate(raw)
+
+
 class Ending(StrEnum):
     READY = "ready"
     NO_IMPROVEMENT = "no_improvement"
     NOT_REPRODUCED = "not_reproduced"
     OUT_OF_BUDGET = "out_of_budget"
+    OUT_OF_TIME = "out_of_time"
     FAILED = "failed"
 
 
@@ -153,10 +262,16 @@ class FixRequest(BaseModel):
     surfaces: list[Surface] = Field(min_length=1)
     locked_paths: list[str] = Field(default_factory=list)
     budget_usd: float = Field(gt=0, le=BUDGET_CREDITS_MAX / 100)
-    max_minutes: int = Field(gt=0, le=MAX_MINUTES_MAX)
+    # Cumulative time limit across in-place extensions; each segment caps at MAX_MINUTES_MAX.
+    max_minutes: int = Field(gt=0)
     # Set at launch on a run with too few failing cases: the fix's first step writes
     # variations of them, and clears it once the variations that failed are targets.
     variations_pending: bool = False
+    # Variations per failing case locked at launch; older runs without this field wrote
+    # VARIATIONS_PER_CASE each.
+    variations_per_case: int = Field(
+        default=VARIATIONS_PER_CASE, ge=1, le=VARIATIONS_PER_CASE_MAX
+    )
     # Each variation that became a target, with the failing case it varies: it is held
     # back with that case, and counts as that case toward verified.
     variation_parents: dict[str, str] = Field(default_factory=dict)
@@ -195,9 +310,16 @@ class FixRequest(BaseModel):
     recheck: RecheckSpec | None = None
     # Optional user-edited diagnosis text carried from an Error Feed issue into the Epoch.
     diagnosis_override: str | None = None
+    # The root cause the Error Feed issue's last root-cause analysis found, carried
+    # beside the diagnosis when the Epoch started from that issue.
+    rca_synthesis: str | None = None
     # When continued after out_of_budget: previous budget and new total lineage budget (USD).
     continued_from_budget_usd: float | None = Field(default=None, gt=0)
     lineage_budget_usd: float | None = Field(default=None, gt=0)
+    # Sub-goals excused by the suite proof per scenario when the fix launched, frozen so
+    # inventory, baseline, and candidate check runs grade against one consistent set.
+    # None on runs created before this field existed (readers fall back to the live proof).
+    excused_sub_goals: dict[str, list[str]] | None = None
 
 
 class InventoryScenario(BaseModel):
@@ -234,6 +356,8 @@ class EngineBrief(BaseModel):
     # The source run's trials that failed a sub-goal on the targets the engine searches:
     # Diagnose reads them while Reproduce runs. Never a held-back target.
     source_failures: list["CheckRecord"] = Field(default_factory=list)
+    checkpoint: dict[str, Any] | None = None
+    launch: int | None = None
 
 
 class CandidateCreated(BaseModel):
@@ -446,8 +570,9 @@ class EngineReport(BaseModel):
     # The user reads last_error in the failure message: the engine sends one of its
     # fixed sentences (lastErrorOf, workers/agent-fix/util.mjs), never its own text.
     last_error: str | None = None
-    # Set when the engine stopped at its budget cap, naming how many candidates ran.
+    # Set when the engine stopped at its budget or time cap, naming how many candidates ran.
     stopped_at_budget: StoppedAtBudget | None = None
+    checkpoint: dict[str, Any] | None = None
 
 
 class EngineModels(BaseModel):
@@ -471,6 +596,7 @@ class EngineCapability(BaseModel):
 class AgentIdentity(BaseModel):
     """The agent version a fix or a run is about, as the user names it."""
 
+    id: str | None = None
     name: str
     # github | archive
     kind: str
@@ -519,6 +645,7 @@ class LaunchSurface(BaseModel):
 
 class LaunchDefaults(BaseModel):
     surfaces: list[Surface]
+    locked_paths: list[str] = Field(default_factory=list)
     budget_credits: int
     max_minutes: int
     # The models the run's spans show the agent called; empty when they named none.
@@ -536,12 +663,13 @@ class LaunchDefaults(BaseModel):
 class LaunchLimits(BaseModel):
     budget_credits_max: int
     max_minutes_max: int
-    # The fewest failing cases a launch takes: fewer could not reach cases_min even if
-    # every variation failed.
+    # The fewest failing cases a launch takes.
     scenarios_min: int
     # The failing cases a fix needs; with fewer, it writes variations of each first.
     cases_min: int
     variations_per_case: int
+    # Upper bound per failing case when few cases must clear a larger shortfall.
+    variations_per_case_max: int = VARIATIONS_PER_CASE_MAX
     # The fewest failing cases a fix that writes variations can still end verified from.
     verified_cases_min: int
     scenarios_max: int
@@ -568,6 +696,20 @@ class ShipReadiness(BaseModel):
     # Set when a pull request could not open now, with what to do; the winner's patch
     # can be downloaded either way.
     blocked: LaunchBlocked | None = None
+
+
+class LaunchOrgQuotas(BaseModel):
+    """Organization-wide Epoch concurrency, monthly quota, and spend cap usage."""
+
+    running: int
+    max_running: int
+    queued: int
+    max_queued: int
+    monthly_runs_used: int
+    monthly_runs_limit: int
+    monthly_spend_credits: float
+    monthly_spend_limit_credits: int
+    remaining_spend_credits: float | None = None
 
 
 class LaunchOptions(BaseModel):
@@ -598,6 +740,13 @@ class LaunchOptions(BaseModel):
     held_back_from: Literal["locked_version", "sample"] = "sample"
     # The label of the run's locked version; None off one.
     locked_version_label: str | None = None
+    # Effective Constraints on this run's agent; None when no agent version is linked.
+    agent_constraints: AgentEpochConstraints | None = None
+    # Scenarios in the source run that failed without any failing sub-goal and so cannot
+    # be targeted by an Epoch.
+    excluded_without_sub_goal_count: int = 0
+    # Organization-wide Epoch concurrency, monthly quota, and spend cap snapshot.
+    quotas: "LaunchOrgQuotas | None" = None
 
 
 class CodingAgentTarget(BaseModel):
@@ -666,3 +815,15 @@ class AttemptVerdict(BaseModel):
     # What the attempt changed, file by file, to compare with `git diff --numstat` on the
     # tree its coding agent tested.
     changed_files: list[OutsideChangedFile] = Field(default_factory=list)
+
+
+class VariationsProgress(BaseModel):
+    """Live progress of a fix's first step while writing or checking variations."""
+
+    phase: Literal["writing", "checking"]
+    target_count: int = Field(ge=0)
+    submitted_count: int = Field(ge=0)
+    written_count: int = Field(ge=0)
+    checked_count: int = Field(ge=0)
+    check_total: int = Field(ge=0)
+    elapsed_seconds: int = Field(ge=0)

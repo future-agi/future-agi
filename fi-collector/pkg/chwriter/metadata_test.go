@@ -160,29 +160,22 @@ func TestInsertTableWithAttemptBudget(t *testing.T) {
 }
 
 func TestInsertTableWithAttemptTimeout(t *testing.T) {
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}))
-	defer srv.Close()
-	defer close(release)
-	cfg := mkConfig(t, srv.URL)
+	cfg := mkConfig(t, "http://offline.invalid")
 	cfg.RequestTimeout = 30 * time.Second
 	w, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer w.Close()
-	start := time.Now()
-	err = w.InsertTableWith(context.Background(), "trajectory_items", []map[string]any{{"a": 1}}, TableInsertOptions{MaxAttempts: 1, AttemptTimeout: 100 * time.Millisecond})
-	if err == nil {
-		t.Fatal("want a timeout")
-	}
-	if time.Since(start) > 10*time.Second {
-		t.Fatal("the per-attempt deadline was not applied")
+	const timeout = 100 * time.Millisecond
+	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
+		observeAttempt(t, r, timeout)
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	err = w.InsertTableWith(context.Background(), "trajectory_items", []map[string]any{{"a": 1}}, TableInsertOptions{MaxAttempts: 1, AttemptTimeout: timeout})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err=%v, want the attempt's deadline", err)
 	}
 }
 

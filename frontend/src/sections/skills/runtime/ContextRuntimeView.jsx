@@ -90,12 +90,12 @@ export default function ContextRuntimeView({ context, versionId, onRollback, onC
           <FailedLoadsLine failedLoads={data.failedLoads} name={context.name} windowValue={windowValue} />
           <ContentsWarningLine mismatch={data.mismatch} />
           {rows.length === 0 ? (
-            <RuntimeDiagnosis empty kind="agent_context" diagnosis={data.diagnosis} subjectId={context.id} onCheckTracing={onCheckTracing} />
+            <RuntimeDiagnosis empty kind="agent_context" diagnosis={data.diagnosis} subjectId={context.id} windowValue={windowValue} onCheckTracing={onCheckTracing} />
           ) : (
             <>
               <Typography variant="s1" data-line="lead">{runtimeLead(context.name, data.summary)}</Typography>
               {data.diagnosis?.state === 'partially_recording' && (
-                <RuntimeDiagnosis kind="agent_context" diagnosis={data.diagnosis} subjectId={context.id} loadsAgents={data.summary?.agents ?? 0} onCheckTracing={onCheckTracing} />
+                <RuntimeDiagnosis kind="agent_context" diagnosis={data.diagnosis} subjectId={context.id} windowValue={windowValue} loadsAgents={data.summary?.agents ?? 0} onCheckTracing={onCheckTracing} />
               )}
               <RuntimeStrip summary={data.summary} />
               {releaseId && <ContextReleaseCard contextId={context.id} eventId={releaseId} projectIds={projectIds} window={params.get('move') ? params.get('window') || '24h' : '24h'} onRollback={onRollback} />}
@@ -162,7 +162,7 @@ export default function ContextRuntimeView({ context, versionId, onRollback, onC
               <Stack component="ul" spacing={1} sx={{ m: 0, pl: 0, listStyle: 'none' }}>
                 {linkedNotLoaded.map((item) => {
                   const state = item.diagnosis || data.diagnosis;
-                  const reason = state?.state === 'recording' ? { text: DIAGNOSIS.linkedNotRead } : diagnosisFor({ diagnosis: state, kind: 'skill' });
+                  const reason = state?.state === 'recording' ? { text: DIAGNOSIS.linkedNotRead } : diagnosisFor({ diagnosis: state, kind: 'skill', windowValue });
                   return (
                     <Stack component="li" key={item.skillId} spacing={0.25}>
                       <Typography variant="s1">

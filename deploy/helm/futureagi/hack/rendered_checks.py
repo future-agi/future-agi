@@ -308,12 +308,95 @@ def check_gateway_redis(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
+def _redis_url_db(url: str) -> str:
+    """Return the integer DB index in a redis:// or rediss:// URL, defaulting to '0'."""
+    no_query = re.sub(r"[?#].*$", "", url or "")
+    match = re.search(r"/([0-9]+)$", no_query)
+    return match.group(1) if match else "0"
+
+
+def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
+    """The collector's usage-stream Redis DB (FI_AUTH_REDIS_DB) must match the
+    Redis DB in the backend/worker REDIS_URL so usage:events reach the billing
+    consumer in every chart mode."""
+    failed = []
+    backend_redis_url = next(
+        (
+            env_values(pod_spec(d)["containers"][0]).get("REDIS_URL")
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "backend"
+        ),
+        None,
+    )
+    if not backend_redis_url:
+        return failed
+    expected_db = _redis_url_db(backend_redis_url)
+    for doc in docs:
+        if doc["kind"] != "Deployment" or component(doc) != "fi-collector":
+            continue
+        values = env_values(pod_spec(doc)["containers"][0])
+        actual_db = values.get("FI_AUTH_REDIS_DB")
+        if actual_db != expected_db:
+            failed.append(
+                f"{name}: fi-collector FI_AUTH_REDIS_DB={actual_db!r} does not match "
+                f"backend REDIS_URL db {expected_db!r} ({backend_redis_url!r})"
+            )
+    return failed
+
+
 def prestop_seconds(container: dict) -> int:
     pre = container.get("lifecycle", {}).get("preStop", {})
     if "sleep" in pre:
         return int(pre["sleep"]["seconds"])
     command = pre.get("exec", {}).get("command", [])
     return int(command[1]) if command[:1] == ["sleep"] else 0
+
+
+def collector_volume_failures(where: str, doc: dict, docs: list[dict]) -> list[str]:
+    """A collector whose data volume is a claim writes one directory per pod,
+    never surges while its claim is ReadWriteOnce (the new pod could not
+    attach it), and the chart's claim survives helm uninstall."""
+    spec = pod_spec(doc)
+    data = next((v for v in spec.get("volumes", []) if v["name"] == "data"), {})
+    claim = data.get("persistentVolumeClaim", {}).get("claimName")
+    if not claim:
+        return []
+    failed = []
+    container = spec["containers"][0]
+    env = container.get("env", [])
+    names = [e["name"] for e in env]
+    values = env_values(container)
+    # The collector creates its own directory (as its user, under fsGroup);
+    # POD_NAME must come first for $(POD_NAME) to expand.
+    per_pod = "/var/lib/fi-collector/$(POD_NAME)/"
+    if (
+        not names
+        or names[0] != "POD_NAME"
+        or env[0].get("valueFrom", {}).get("fieldRef", {}).get("fieldPath")
+        != "metadata.name"
+        or not (values.get("FI_DEAD_LETTER_FILE") or "").startswith(per_pod)
+        or not (values.get("FI_OBSERVED_CATALOG_SPOOL_DIR") or "").startswith(per_pod)
+    ):
+        failed.append(f"{where}: the data claim is not split into per-pod directories")
+    pvc = next(
+        (
+            d
+            for d in docs
+            if d["kind"] == "PersistentVolumeClaim" and d["metadata"]["name"] == claim
+        ),
+        None,
+    )
+    if pvc is None:
+        return failed  # existingClaim: not ours to check
+    rolling = doc["spec"].get("strategy", {}).get("rollingUpdate", {})
+    if "ReadWriteMany" not in pvc["spec"].get("accessModes", []) and rolling.get(
+        "maxSurge"
+    ) != 0:
+        failed.append(f"{where}: a ReadWriteOnce data claim with a surge rollout")
+    annotations = pvc["metadata"].get("annotations") or {}
+    if annotations.get("helm.sh/resource-policy") != "keep":
+        failed.append(f"{where}: helm uninstall would delete the dead-letter claim")
+    return failed
 
 
 def check_scheduling(name: str, docs: list[dict]) -> list[str]:
@@ -340,6 +423,21 @@ def check_scheduling(name: str, docs: list[dict]) -> list[str]:
         grace = spec.get("terminationGracePeriodSeconds", 30)
         if prestop_seconds(container) >= grace:
             failed.append(f"{where}: the preStop sleep uses up the grace period")
+        if own == "fi-collector":
+            # After the drain deadline the collector still writes dead letters
+            # and stops the Error Feed (up to 10 s): the kubelet must not kill
+            # it first.
+            drain = re.fullmatch(
+                r"(\d+)s", env_values(container).get("FI_SHUTDOWN_DRAIN_TIMEOUT", "")
+            )
+            if not drain:
+                failed.append(f"{where}: FI_SHUTDOWN_DRAIN_TIMEOUT is not whole seconds")
+            elif grace - prestop_seconds(container) - int(drain.group(1)) < 10:
+                failed.append(
+                    f"{where}: grace {grace} leaves under 10s after the preStop "
+                    "sleep and the shutdown drain deadline"
+                )
+            failed.extend(collector_volume_failures(where, doc, docs))
         if not own.startswith("worker"):
             continue
         values = env_values(container)
@@ -368,7 +466,7 @@ def check_worker_queues(docs: list[dict]) -> list[str]:
     generic = env_values(pod_spec(deployments["worker"])["containers"][0])
     if (
         generic.get("TEMPORAL_EXCLUDED_QUEUES")
-        != "simulation_runner,tasks_xl,agent_compass"
+        != "simulation_runner,simulation_runner_launch,simulation_runner_poll,tasks_xl,agent_compass"
     ):
         failed.append(
             "worker-queues: the all-queues worker still polls the dedicated queues "
@@ -637,7 +735,11 @@ def check_local(docs: list[dict]) -> list[str]:
 
 
 def check_render(name: str, docs: list[dict]) -> list[str]:
-    failed = check_gateway_redis(name, docs) + check_scheduling(name, docs)
+    failed = (
+        check_gateway_redis(name, docs)
+        + check_collector_redis_db(name, docs)
+        + check_scheduling(name, docs)
+    )
     workloads = [d for d in docs if d["kind"] in WORKLOADS]
     job_hooks = [
         d["metadata"].get("annotations", {}).get("helm.sh/hook", "")
@@ -1332,6 +1434,52 @@ def check_overrides(bundled: list[dict], overrides: list[dict]) -> list[str]:
         p["port"] for p in minio["spec"]["ports"] if p["name"] == "downloads"
     }:
         failed.append("overrides: the MinIO Service does not publish downloadPort 9100")
+
+    # fiCollector.persistence: overrides turns it on, so the collector's data
+    # volume is the chart's own claim and that claim renders; the bundled
+    # render keeps it off, so the data volume is an emptyDir with a surge
+    # rollout. collector_volume_failures checks a claim only when one renders,
+    # so these pin that each render is the shape it should be.
+    for render, docs, persistent in (
+        ("bundled", bundled, False),
+        ("overrides", overrides, True),
+    ):
+        collector = next(
+            (
+                d
+                for d in docs
+                if d["kind"] == "Deployment" and component(d) == "fi-collector"
+            ),
+            None,
+        )
+        if collector is None:
+            failed.append(f"{render}: no fi-collector Deployment rendered")
+            continue
+        data = next(
+            (v for v in pod_spec(collector).get("volumes", []) if v["name"] == "data"),
+            {},
+        )
+        rolling = collector["spec"].get("strategy", {}).get("rollingUpdate", {})
+        claim = f"{collector['metadata']['name']}-data"
+        pvcs = {
+            d["metadata"]["name"] for d in docs if d["kind"] == "PersistentVolumeClaim"
+        }
+        if persistent:
+            if data.get("persistentVolumeClaim", {}).get("claimName") != claim:
+                failed.append(
+                    f"{render}: the collector's data volume is not the claim {claim}"
+                )
+            if claim not in pvcs:
+                failed.append(f"{render}: the collector claim {claim} does not render")
+        else:
+            if "emptyDir" not in data:
+                failed.append(f"{render}: the collector's data volume is not an emptyDir")
+            if claim in pvcs:
+                failed.append(f"{render}: a collector claim renders with persistence off")
+            if (rolling.get("maxSurge"), rolling.get("maxUnavailable")) != (1, 0):
+                failed.append(
+                    f"{render}: the collector without a volume does not roll out with surge 1/0"
+                )
 
     mounts = {
         component(d): {

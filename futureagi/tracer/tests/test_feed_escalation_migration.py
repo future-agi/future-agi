@@ -8,6 +8,7 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
+from tfc.tests.app_rollback import unapply_app_from
 from tracer.tests.test_feed_escalation_policy import T
 
 
@@ -38,7 +39,8 @@ def test_upgrade_keeps_legacy_statuses_and_automation_adopts_open_issues(
         workspace_id=observe_project.workspace_id,
     )
     execution = TestExecution.no_workspace_objects.create(run_test=run)
-    executor.migrate([("tracer", "0116_error_feed_alert_models")])
+    # 0117 and the tracer migrations built on it; no other app depends on them.
+    unapply_app_from(executor, ("tracer", "0117_feed_escalation_policy"))
     try:
         old_apps = executor.loader.project_state(
             [("tracer", "0116_error_feed_alert_models")]

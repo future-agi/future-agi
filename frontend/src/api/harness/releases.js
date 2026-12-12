@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -9,11 +9,23 @@ import { officialBenchmarkScoreFromApi } from "src/api/harness/publicBenchmarks.
 export const listHarnessReleases = async () =>
   (await axios.get(apiPath("/simulate/api/harness-releases/"))).data;
 
-// Takes `{suite_id, agent_version_id, agent, name, idempotency_key}` and answers 202 with the
+// Takes `{suite_id | environment_id, agent_version_id, agent, name, idempotency_key}` and answers 202 with the
 // hosted job it started; a completed adaptation creates the composed environment.
 export const createHarnessAdaptation = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-adaptations/"), payload))
     .data;
+
+// Connects an agent version onto a Build from scratch environment in place: the same adaptation
+// sent with `environment_id`, whose composition, once approved, is that environment.
+export function useConnectAgentInPlace() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: createHarnessAdaptation,
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] }),
+    meta: { errorHandled: true },
+  });
+}
 
 // Takes `{suite_id, name, change, idempotency_key}` (no agent) and answers 202 with the
 // job that builds a private copy of the ready world with the change; the builder starts from it.
@@ -103,6 +115,13 @@ export const fitHarnessRelease = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-releases/fit/"), payload))
     .data;
 
+// A code agent's tools are read from its code a few minutes after it connects; until then the
+// fit refuses with this code, so it's asked again for up to 10 minutes.
+const FIT_READ_POLL_MS = 10000;
+const FIT_READ_POLLS = 60;
+export const fitStillReading = (error, errorCount) =>
+  error?.error === "agent_tools_unavailable" && errorCount < FIT_READ_POLLS;
+
 export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
   return useQuery({
     queryKey: ["harness-release-fit", suiteId, agentVersionId, pairing || null],
@@ -121,6 +140,10 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
         ? previous
         : undefined,
     retry: false,
+    refetchInterval: ({ state }) =>
+      fitStillReading(state.error, state.errorUpdateCount)
+        ? FIT_READ_POLL_MS
+        : false,
     meta: { errorHandled: true },
   });
 }
@@ -169,6 +192,98 @@ export function useHarnessReleases({ enabled = true } = {}) {
     queryFn: listHarnessReleases,
     select: (data) => (Array.isArray(data?.results) ? data.results : []),
     enabled,
+    meta: { errorHandled: true },
+  });
+}
+
+export const HARNESS_CATALOGUE_KEY = ["harness-catalogue"];
+
+const cleanCatalogueParams = (params = {}) => {
+  const cleaned = {};
+  Object.entries(params).forEach(([key, value]) => {
+    if (value == null) return;
+    const trimmed = typeof value === "string" ? value.trim() : value;
+    if (trimmed === "" || trimmed === "all") return;
+    cleaned[key] = trimmed;
+  });
+  return cleaned;
+};
+
+export const listHarnessCatalogue = async (params = {}) =>
+  (
+    await axios.get(apiPath("/simulate/api/harness-releases/catalogue/"), {
+      params: cleanCatalogueParams(params),
+    })
+  ).data;
+
+export function useHarnessCatalogue(params = {}, { enabled = true } = {}) {
+  const cleaned = cleanCatalogueParams(params);
+  return useQuery({
+    queryKey: [...HARNESS_CATALOGUE_KEY, cleaned],
+    queryFn: () => listHarnessCatalogue(cleaned),
+    enabled,
+    placeholderData: (previous) => previous,
+    meta: { errorHandled: true },
+  });
+}
+
+export const addCatalogueOpenEnvironment = async (payload) =>
+  (
+    await axios.post(
+      apiPath("/simulate/api/harness-releases/catalogue/open-environments/"),
+      payload,
+    )
+  ).data;
+
+export const recordCatalogueInterest = async (payload) =>
+  (
+    await axios.post(
+      apiPath("/simulate/api/harness-releases/catalogue/interest/"),
+      payload,
+    )
+  ).data;
+
+export function useAddCatalogueOpenEnvironment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: addCatalogueOpenEnvironment,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
+    },
+    meta: { errorHandled: true },
+  });
+}
+
+export function useRecordCatalogueInterest() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: recordCatalogueInterest,
+    onSuccess: (response) => {
+      if (response?.entry_key) {
+        queryClient.setQueriesData(
+          { queryKey: HARNESS_CATALOGUE_KEY },
+          (existing) => {
+            if (!existing || !Array.isArray(existing.results)) return existing;
+            return {
+              ...existing,
+              results: existing.results.map((entry) =>
+                entry.entry_key === response.entry_key
+                  ? {
+                      ...entry,
+                      user_requested: true,
+                      interest_count:
+                        typeof response.interest_count === "number"
+                          ? response.interest_count
+                          : entry.interest_count,
+                    }
+                  : entry,
+              ),
+            };
+          },
+        );
+      }
+      queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
+    },
     meta: { errorHandled: true },
   });
 }

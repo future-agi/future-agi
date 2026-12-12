@@ -2,10 +2,13 @@ import { Box } from "@mui/material";
 import React, { useCallback, useRef, useState, useEffect } from "react";
 import PropTypes from "prop-types";
 import { AgentGraph } from "src/components/AgentGraph";
+import ErrorState from "src/components/error-state";
 import { START_ID, END_ID } from "src/components/AgentGraph/layoutUtils";
 import useResolvedExecution from "../../hooks/useResolvedExecution";
+import { latestStepId } from "../../hooks/useResolvedExecution";
 import { useWorkflowRunStoreShallow } from "../../store";
 import NodeOutputDetail from "./NodeOutputDetail";
+import NodeOutputListView from "./NodeOutputListView";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import PanelErrorBoundary from "../../components/PanelErrorBoundary";
 
@@ -17,11 +20,18 @@ export default function RunAgentPanel({
   onResize,
   executionId,
   executionData,
+  runRefused = false,
 }) {
   const resizeRef = useRef(null);
   const [isResizing, setIsResizing] = useState(false);
   const isRunning = useWorkflowRunStoreShallow((s) => s.isRunning);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
+  const {
+    nodeExecutionId: selectedNodeExecutionId,
+    resolvedExecutionId,
+    resolvedRunStatus: owningRunStatus,
+    listNodes,
+  } = useResolvedExecution({ selectedNodeId, executionData, executionId });
 
   // Reset selected node when a new execution starts
   useEffect(() => {
@@ -32,35 +42,9 @@ export default function RunAgentPanel({
 
   // Auto-select: first executed node during run, last executed node on completion
   useEffect(() => {
-    if (!executionData?.nodes?.length || selectedNodeId) return;
-
-    const executedNodes = executionData.nodes.filter(
-      (n) => n.nodeExecution || n.node_execution,
-    );
-    if (executedNodes.length === 0) return;
-
-    if (isRunning) {
-      // During running, select the first executed node (once)
-      setSelectedNodeId(executedNodes[0].id);
-    } else {
-      // On completion, select the last executed node
-      const lastNode = executedNodes[executedNodes.length - 1];
-      if (lastNode.subGraph?.nodes?.length) {
-        const executedInner = lastNode.subGraph.nodes.filter(
-          (n) => n.nodeExecution || n.node_execution,
-        );
-        if (executedInner.length > 0) {
-          const lastInner = executedInner[executedInner.length - 1];
-          setSelectedNodeId(`${lastNode.id}__${lastInner.id}`);
-          return;
-        }
-      }
-      setSelectedNodeId(lastNode.id);
-    }
-  }, [executionData, selectedNodeId, isRunning]);
-
-  const { nodeExecutionId: selectedNodeExecutionId, resolvedExecutionId } =
-    useResolvedExecution({ selectedNodeId, executionData, executionId });
+    if (!listNodes.length || selectedNodeId) return;
+    setSelectedNodeId(isRunning ? listNodes[0].id : latestStepId(listNodes));
+  }, [listNodes, selectedNodeId, isRunning]);
 
   // Handle resize
   const handleMouseMove = useCallback(
@@ -110,6 +94,29 @@ export default function RunAgentPanel({
     if (node.id === START_ID || node.id === END_ID) return;
     setSelectedNodeId(node.id);
   }, []);
+
+  // A refused run read keeps the run's last data, which can still read as
+  // running. The step pane then shows the error and leaves the step detail
+  // unmounted, so the selected step is not read on a timer.
+  const stepPane = runRefused ? (
+    <ErrorState title="Failed to load execution details" sx={{ flex: 1 }} />
+  ) : (
+    <Box sx={{ display: "flex", height: "100%" }}>
+      <NodeOutputListView
+        showTitle={false}
+        nodes={listNodes}
+        selectedNodeId={selectedNodeId}
+        onNodeSelect={setSelectedNodeId}
+      />
+      <Box sx={{ flex: 1, minWidth: 0, overflow: "auto" }}>
+        <NodeOutputDetail
+          executionId={resolvedExecutionId}
+          nodeExecutionId={selectedNodeExecutionId}
+          runStatus={owningRunStatus}
+        />
+      </Box>
+    </Box>
+  );
 
   return (
     <Box
@@ -163,10 +170,7 @@ export default function RunAgentPanel({
             name="NodeOutputDetail"
             onRetry={() => setSelectedNodeId(null)}
           >
-            <NodeOutputDetail
-              executionId={resolvedExecutionId}
-              nodeExecutionId={selectedNodeExecutionId}
-            />
+            {stepPane}
           </PanelErrorBoundary>
         }
       />
@@ -179,4 +183,5 @@ RunAgentPanel.propTypes = {
   onResize: PropTypes.func.isRequired,
   executionId: PropTypes.string,
   executionData: PropTypes.object,
+  runRefused: PropTypes.bool,
 };

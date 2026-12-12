@@ -1,51 +1,140 @@
+import { useRef } from "react";
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import Iconify from "src/components/iconify";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import {
+  type EpochSocketEvent,
+  useEpochSocket,
+} from "src/hooks/useEpochSocket";
+import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
+import {
   codingAgentPrompt,
   getCodingAgentBrief,
+  isActiveEpochBlocker,
+  isBriefCopyable,
 } from "src/api/simulate-environments/codingAgent";
+import {
+  CODING_AGENT_BRIEF_GC_MS,
+  CODING_AGENT_BRIEF_STALE_MS,
+  codingAgentBriefKey,
+  invalidateCodingAgentBrief,
+} from "src/api/simulate-environments/codingAgentBriefKey";
+import {
+  FIX_LIVE_STATES,
+  fixRunsKey,
+  listFixRuns,
+} from "src/api/simulate-environments/fixRuns";
 
 import SideDrawer from "../../../../components/SideDrawer";
 import {
+  copyFeedback,
   copyPrompt,
   readFailure,
   setupUrl,
   useCopiedFlash,
 } from "../../../improvements/useCopyForCodingAgent";
-import {
-  FIX_WITH_CODING_AGENT,
-  attemptsLine,
-  codingAgentBriefKey,
-} from "./codingAgentBrief";
+import { FIX_WITH_CODING_AGENT, attemptsLine } from "./codingAgentBrief";
+
+const LIVE_STATES = [...FIX_LIVE_STATES];
+
+const activeEpochBriefNote = (code: string) =>
+  code === "issue_epoch_measuring"
+    ? "An Epoch is starting in this environment. You can copy this brief and start fixing in your coding agent now without affecting it. Submitting your fix as a candidate becomes available after that Epoch finishes."
+    : "An Epoch is running in this environment. You can copy this brief and start fixing in your coding agent now without affecting the running Epoch. Submitting your fix as a candidate becomes available after that Epoch finishes.";
 
 interface BriefBodyProps {
   sourceRunId: string;
 }
 
-// Mounted only while the drawer is open, so each open reads the brief afresh: an
-// attempt sent from the CLI changes how many are left.
+// Mounted only while the drawer is open. Keeps the brief warm so a quick
+// close/reopen renders without a cold wait, while always revalidating on mount
+// (and disabling Copy until fresh) so CLI/MCP attempts and locked-path edits
+// made while closed are never copied stale.
 function BriefBody({ sourceRunId }: BriefBodyProps) {
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: codingAgentBriefKey(sourceRunId),
-    queryFn: () => getCodingAgentBrief(sourceRunId),
-    staleTime: 0,
-    gcTime: 0,
-    // A failed background read would show an error over a brief still copyable.
-    refetchOnWindowFocus: false,
-    meta: { errorHandled: true },
-  });
+  const queryClient = useQueryClient();
+  const seenStatesRef = useRef<Map<string, string>>(new Map());
+  const { data, isLoading, isFetching, isFetchedAfterMount, error, refetch } =
+    useQuery({
+      queryKey: codingAgentBriefKey(sourceRunId),
+      queryFn: () => getCodingAgentBrief(sourceRunId),
+      staleTime: CODING_AGENT_BRIEF_STALE_MS,
+      gcTime: CODING_AGENT_BRIEF_GC_MS,
+      refetchOnMount: "always",
+      // A failed focus refetch would hide an already verified brief.
+      refetchOnWindowFocus: false,
+      meta: { errorHandled: true },
+    });
   const { copied, flash } = useCopiedFlash();
 
-  const blocked = data?.blocked ?? null;
-  // What is shown is exactly what is copied.
-  const prompt = data && !blocked ? codingAgentPrompt(data, setupUrl()) : null;
+  // Never show or copy cached data underneath a failed refetch.
+  const briefData = error ? undefined : data;
+  const blocked = briefData?.blocked ?? null;
+  const copyable = isBriefCopyable(briefData);
+  const activeEpoch = copyable && isActiveEpochBlocker(blocked);
+  const envId = data?.environment?.id ?? "";
+
+  useEpochSocket({
+    enabled: Boolean(envId),
+    onEvent: (msg: EpochSocketEvent) => {
+      if (msg.type === "reconnected") {
+        invalidateCodingAgentBrief(queryClient, { sourceRunId });
+        return;
+      }
+      if (msg.type === "issue_epoch_update") {
+        if (
+          msg.data.environment_id &&
+          String(msg.data.environment_id) !== String(envId)
+        ) {
+          return;
+        }
+        invalidateCodingAgentBrief(queryClient, { sourceRunId });
+        return;
+      }
+      if (msg.type !== "epoch_update") return;
+      if (
+        msg.data.environment_id &&
+        String(msg.data.environment_id) !== String(envId)
+      ) {
+        return;
+      }
+      const fixId = msg.data.fix_run_id ? String(msg.data.fix_run_id) : "";
+      const nextState = msg.data.state ? String(msg.data.state) : "";
+      if (fixId && nextState) {
+        const prevState = seenStatesRef.current.get(fixId);
+        if (prevState === nextState) return;
+        seenStatesRef.current.set(fixId, nextState);
+      }
+      invalidateCodingAgentBrief(queryClient, { sourceRunId });
+    },
+  });
+  const activeFixesQuery = useQuery({
+    queryKey: fixRunsKey(envId, 0, 1, LIVE_STATES),
+    queryFn: () =>
+      listFixRuns(envId, { page: 1, limit: 1, states: LIVE_STATES }),
+    enabled:
+      activeEpoch && blocked?.code === "fix_run_active" && Boolean(envId),
+    meta: { errorHandled: true },
+  });
+  const runningFixId = activeFixesQuery.data?.results?.[0]?.id ?? "";
+  const runningEpochHref =
+    envId && runningFixId
+      ? paths.dashboard.simulate.environments.improvement(envId, runningFixId)
+      : null;
+
+  // What is shown is exactly what is copied. Wait for mount revalidation and
+  // any in-flight refresh to finish so Copy never uses stale attempts or locks.
+  const prompt =
+    copyable && briefData ? codingAgentPrompt(briefData, setupUrl()) : null;
+  const canCopy = Boolean(prompt && isFetchedAfterMount && !isFetching);
 
   const copy = async () => {
-    if (prompt && (await copyPrompt(prompt))) flash();
+    if (canCopy && prompt && (await copyPrompt(prompt, copyFeedback(blocked)))) {
+      flash();
+    }
   };
 
   return (
@@ -69,18 +158,16 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
             {FIX_WITH_CODING_AGENT}
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            The brief for this run. Paste it into your coding agent: it writes
-            the fix in your repo and submits each version via the{" "}
-            <code>submit_epoch_attempt</code> MCP tool (Future AGI MCP server /
-            Claude Code plugin) or <code>fagi</code> CLI. Each version becomes a
-            candidate (up to 4).
+            Paste this run&apos;s brief into your coding agent. It fixes your
+            repo and submits up to 4 candidates via the Future AGI MCP or{" "}
+            <code>fagi</code> CLI.
           </Typography>
         </Box>
         <Button
           size="small"
           variant="contained"
           color="primary"
-          disabled={!prompt}
+          disabled={!canCopy}
           onClick={copy}
           startIcon={
             <Iconify
@@ -108,7 +195,31 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
           flexDirection: "column",
         }}
       >
-        {isLoading && <ContentSkeleton variant="panel" />}
+        {isLoading && (
+          <Stack
+            spacing={1.5}
+            data-testid="coding-agent-brief-loading"
+            sx={{
+              p: 2,
+              flex: 1,
+              minHeight: 0,
+              overflow: "hidden",
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 1,
+              bgcolor: "background.neutral",
+            }}
+          >
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              Preparing brief…
+            </Typography>
+            <ContentSkeleton
+              variant="rows"
+              rows={6}
+              label="Preparing brief"
+            />
+          </Stack>
+        )}
         {error && (
           <ErrorState
             title="Couldn't read the brief"
@@ -119,10 +230,46 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
         )}
         {blocked && (
           <Alert
-            severity="warning"
-            icon={<Iconify icon="solar:danger-triangle-linear" width={16} />}
+            severity={activeEpoch ? "info" : "warning"}
+            icon={
+              <Iconify
+                icon={
+                  activeEpoch
+                    ? "solar:info-circle-linear"
+                    : "solar:danger-triangle-linear"
+                }
+                width={16}
+              />
+            }
+            data-testid={
+              activeEpoch
+                ? "coding-agent-active-epoch-alert"
+                : "coding-agent-blocked-alert"
+            }
+            sx={{ mb: prompt ? 1.5 : 0, flexShrink: 0 }}
           >
-            <Typography sx={{ typography: "s2" }}>{blocked.message}</Typography>
+            <Stack spacing={1} alignItems="flex-start">
+              <Typography sx={{ typography: "s2" }}>
+                {activeEpoch
+                  ? activeEpochBriefNote(blocked.code)
+                  : blocked.message}
+              </Typography>
+              {activeEpoch && runningEpochHref && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  component={RouterLink}
+                  href={runningEpochHref}
+                  endIcon={
+                    <Iconify icon="solar:arrow-right-linear" width={14} />
+                  }
+                  data-testid="open-running-epoch-link"
+                >
+                  Open running epoch
+                </Button>
+              )}
+            </Stack>
           </Alert>
         )}
         {prompt && (
@@ -160,7 +307,7 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
         }}
       >
         <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-          {attemptsLine(data?.attempts)}
+          {attemptsLine(briefData?.attempts)}
         </Typography>
       </Box>
     </Stack>

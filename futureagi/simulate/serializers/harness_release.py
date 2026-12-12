@@ -2,6 +2,14 @@
 
 from rest_framework import serializers
 
+from simulate.constants.harness_environment import (
+    ADAPTATION_STATES,
+    AGENT_TYPE_CHAT,
+    AGENT_TYPE_VOICE,
+)
+from simulate.serializers.harness_image_world import (
+    HarnessReleaseContainerImageSerializer,
+)
 from simulate.serializers.harness_job import (
     CREDENTIAL_VALUE_MAX_CHARS,
     HOSTED_AGENT_MODELS,
@@ -9,6 +17,17 @@ from simulate.serializers.harness_job import (
 )
 from simulate.serializers.harness_source_review import (
     HarnessDesignSourceSelectionSerializer,
+)
+from simulate.services.harness_catalogue import (
+    AGENT_TYPE_LABELS,
+    CATEGORY_LABELS,
+    RELEASE_STATUS_LABELS,
+    RL_ACCESS_LABELS,
+    SORT_OPTIONS,
+    SOURCE_LABELS,
+    SPLIT_LABELS,
+    SUPPORT_LABELS,
+    TASK_TYPE_LABELS,
 )
 
 
@@ -46,6 +65,16 @@ class HarnessSuiteOriginsSerializer(serializers.Serializer):
     custom = serializers.IntegerField()
 
 
+class HarnessReleaseLockSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    digest = serializers.CharField()
+    locked_at = serializers.DateTimeField()
+    train = serializers.IntegerField(min_value=0)
+    test = serializers.IntegerField(min_value=0)
+    scorer_digest = serializers.CharField()
+    rl_access = serializers.BooleanField()
+
+
 class HarnessSuiteSummarySerializer(serializers.Serializer):
     id = serializers.UUIDField()
     digest = serializers.CharField()
@@ -53,6 +82,7 @@ class HarnessSuiteSummarySerializer(serializers.Serializer):
     scenario_count = serializers.IntegerField()
     origins = HarnessSuiteOriginsSerializer()
     policy_profile = serializers.JSONField()
+    lock = HarnessReleaseLockSerializer(allow_null=True)
 
 
 class HarnessReleaseProvenanceSerializer(serializers.Serializer):
@@ -116,6 +146,11 @@ class HarnessReleaseSerializer(serializers.Serializer):
         allow_null=True,
         help_text="For a private copy, the ready environment it was customized from.",
     )
+    container_image = HarnessReleaseContainerImageSerializer(
+        allow_null=True,
+        required=False,
+        help_text="Pinned container image provenance when built from a container image.",
+    )
     benchmark_release = serializers.DictField(
         allow_null=True,
         required=False,
@@ -141,7 +176,18 @@ def _parallelism_field() -> serializers.IntegerField:
 class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
     """Which agent version is bound, and how its hosted agent is reached (as in a hosted job)."""
 
-    suite_id = serializers.UUIDField()
+    suite_id = serializers.UUIDField(
+        required=False,
+        help_text="The ready environment's suite. Optional with environment_id.",
+    )
+    environment_id = serializers.UUIDField(
+        required=False,
+        help_text=(
+            "Connect the agent onto this finished Build from scratch environment instead of "
+            "making a new one; it is adapted to the suite that environment runs, and replaces "
+            "an agent connected before."
+        ),
+    )
     agent_version_id = serializers.UUIDField()
     agent = HarnessAgentSerializer(
         required=False,
@@ -174,6 +220,13 @@ class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
         ),
     )
 
+    def validate(self, attrs):
+        if not attrs.get("suite_id") and not attrs.get("environment_id"):
+            raise serializers.ValidationError(
+                {"suite_id": "suite_id or environment_id is required"}
+            )
+        return attrs
+
 
 class HarnessReleaseCustomizeRequestSerializer(serializers.Serializer):
     """A private copy of a ready environment with the person's change (contract §7.5's
@@ -184,9 +237,23 @@ class HarnessReleaseCustomizeRequestSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
     change = serializers.CharField(
         max_length=4000,
+        required=False,
+        allow_blank=True,
+        default="",
         help_text="What should change in the copy, in the person's words.",
     )
+    source_selection = HarnessDesignSourceSelectionSerializer(required=False)
     idempotency_key = serializers.CharField(max_length=255)
+
+    def validate(self, attrs):
+        selection = attrs.get("source_selection")
+        if selection is not None and not (
+            selection["document_ids"] or selection["knowledge_base"]
+        ):
+            raise serializers.ValidationError("Choose files or organization knowledge.")
+        if not attrs["change"].strip() and not selection:
+            raise serializers.ValidationError("Describe a change or attach sources.")
+        return attrs
 
 
 class HarnessHostedAgentRequestSerializer(serializers.Serializer):
@@ -213,7 +280,12 @@ class HarnessDesignRequestSerializer(serializers.Serializer):
     personal_data_mode = serializers.ChoiceField(
         choices=("none", "synthetic_replace", "keep"), required=False
     )
-    modality = serializers.ChoiceField(choices=("chat", "voice"), default="chat")
+    modality = serializers.ChoiceField(
+        choices=(AGENT_TYPE_CHAT, AGENT_TYPE_VOICE),
+        required=False,
+        allow_null=True,
+        default=None,
+    )
     template_suite_id = serializers.UUIDField(required=False, allow_null=True)
     source_selection = HarnessDesignSourceSelectionSerializer(required=False)
     target_table = serializers.CharField(required=False, max_length=255)
@@ -282,9 +354,20 @@ class HarnessReleaseFitAgentSerializer(serializers.Serializer):
     version = serializers.CharField()
 
 
+class HarnessReleaseSplitCountSerializer(serializers.Serializer):
+    runnable = serializers.IntegerField()
+    total = serializers.IntegerField()
+
+
+class HarnessReleaseSplitCoverageSerializer(serializers.Serializer):
+    train = HarnessReleaseSplitCountSerializer()
+    test = HarnessReleaseSplitCountSerializer()
+
+
 class HarnessReleaseFitResponseSerializer(serializers.Serializer):
     """How the agent fits the release before anything is built."""
 
+    split_coverage = HarnessReleaseSplitCoverageSerializer(allow_null=True)
     agent = HarnessReleaseFitAgentSerializer()
     agent_tools = HarnessReleaseFitToolSerializer(many=True)
     rows = HarnessReleaseFitRowSerializer(many=True)
@@ -329,7 +412,7 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
     """An adaptation's design, as Review the design shows it before anything is built."""
 
     state = serializers.ChoiceField(
-        choices=("checking", "awaiting_approval", "building", "ready", "failed"),
+        choices=ADAPTATION_STATES,
         help_text=(
             "checking: the mapping is still being checked on every case; awaiting_approval: "
             "Approve and build may be pressed; building: approved; ready: the environment exists."
@@ -337,6 +420,15 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
     )
     failure = serializers.JSONField(allow_null=True)
     composition_id = serializers.UUIDField(allow_null=True)
+    recovery = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        help_text="Proof blocker awaiting a user decision; never final approval.",
+    )
+    ready_environment_id = serializers.UUIDField(
+        required=False,
+        help_text="Ready release to use for a fresh adaptation with a revised agent or pairing.",
+    )
     agent = HarnessReleaseFitAgentSerializer()
     world = HarnessAdaptationWorldSerializer()
     suite = serializers.CharField()
@@ -351,3 +443,118 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
 
 class HarnessAdaptationApprovedSerializer(serializers.Serializer):
     id = serializers.UUIDField(help_text="The adaptation that was approved.")
+
+
+class HarnessCatalogueQuerySerializer(serializers.Serializer):
+    """Filter, search and sort parameters for the unified environment catalogue."""
+
+    q = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    agent_type = serializers.ChoiceField(
+        choices=tuple(AGENT_TYPE_LABELS), required=False, allow_blank=True
+    )
+    task_type = serializers.ChoiceField(
+        choices=tuple(TASK_TYPE_LABELS), required=False, allow_blank=True
+    )
+    category = serializers.ChoiceField(
+        choices=tuple(CATEGORY_LABELS), required=False, allow_blank=True
+    )
+    support = serializers.ChoiceField(
+        choices=tuple(SUPPORT_LABELS), required=False, allow_blank=True
+    )
+    split = serializers.ChoiceField(
+        choices=tuple(SPLIT_LABELS), required=False, allow_blank=True
+    )
+    source = serializers.ChoiceField(  # type: ignore[assignment]
+        choices=tuple(SOURCE_LABELS), required=False, allow_blank=True
+    )
+    release = serializers.ChoiceField(
+        choices=tuple(RELEASE_STATUS_LABELS), required=False, allow_blank=True
+    )
+    sort = serializers.ChoiceField(
+        choices=SORT_OPTIONS, required=False, default="most_used"
+    )
+
+
+class HarnessCatalogueFacetOptionSerializer(serializers.Serializer):
+    value = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]
+    count = serializers.IntegerField()
+
+
+class HarnessCatalogueFacetsSerializer(serializers.Serializer):
+    agent_type = HarnessCatalogueFacetOptionSerializer(many=True)
+    task_type = HarnessCatalogueFacetOptionSerializer(many=True)
+    category = HarnessCatalogueFacetOptionSerializer(many=True)
+    support = HarnessCatalogueFacetOptionSerializer(many=True)
+    split = HarnessCatalogueFacetOptionSerializer(many=True)
+    source = HarnessCatalogueFacetOptionSerializer(many=True)  # type: ignore[assignment]
+    release = HarnessCatalogueFacetOptionSerializer(many=True)
+
+
+class HarnessCatalogueEntrySerializer(serializers.Serializer):
+    id = serializers.CharField()
+    entry_key = serializers.CharField()
+    name = serializers.CharField()
+    tagline = serializers.CharField(allow_blank=True)
+    description = serializers.CharField(allow_blank=True)
+    source_kind = serializers.ChoiceField(choices=tuple(SOURCE_LABELS))
+    source_label = serializers.CharField()
+    source_host = serializers.CharField()
+    source_url = serializers.URLField(allow_null=True)
+    agent_type = serializers.ChoiceField(
+        choices=tuple(AGENT_TYPE_LABELS), allow_null=True
+    )
+    agent_type_label = serializers.CharField(allow_null=True)
+    task_type = serializers.ChoiceField(
+        choices=tuple(TASK_TYPE_LABELS), allow_null=True
+    )
+    task_type_label = serializers.CharField(allow_null=True)
+    category = serializers.ChoiceField(choices=tuple(CATEGORY_LABELS), allow_null=True)
+    category_label = serializers.CharField(allow_null=True)
+    support_status = serializers.ChoiceField(choices=tuple(SUPPORT_LABELS))
+    support_label = serializers.CharField()
+    support_note = serializers.CharField(allow_blank=True)
+    can_run = serializers.BooleanField()
+    tasks_count = serializers.IntegerField(allow_null=True)
+    splits = serializers.ListField(
+        child=serializers.ChoiceField(choices=tuple(SPLIT_LABELS))
+    )
+    split_counts = serializers.DictField(child=serializers.IntegerField())
+    rl_access = serializers.ChoiceField(choices=tuple(RL_ACCESS_LABELS))
+    rl_access_label = serializers.CharField()
+    release_version = serializers.CharField(allow_null=True)
+    release_status = serializers.ChoiceField(choices=tuple(RELEASE_STATUS_LABELS))
+    release_status_label = serializers.CharField()
+    usage_count = serializers.IntegerField()
+    interest_count = serializers.IntegerField()
+    user_requested = serializers.BooleanField()
+    is_user_added = serializers.BooleanField()
+    system = serializers.BooleanField()
+    created_at = serializers.DateTimeField(allow_null=True)
+    release = HarnessReleaseSerializer(allow_null=True)
+
+
+class HarnessCatalogueListResponseSerializer(serializers.Serializer):
+    results = HarnessCatalogueEntrySerializer(many=True)
+    total = serializers.IntegerField()
+    filtered_total = serializers.IntegerField()
+    facets = HarnessCatalogueFacetsSerializer()
+
+
+class HarnessCatalogueAddLinkRequestSerializer(serializers.Serializer):
+    url = serializers.CharField(max_length=1024, allow_blank=True)
+
+
+class HarnessCatalogueAddLinkResponseSerializer(serializers.Serializer):
+    entry = HarnessCatalogueEntrySerializer()
+    created = serializers.BooleanField()
+
+
+class HarnessCatalogueInterestRequestSerializer(serializers.Serializer):
+    entry_key = serializers.CharField(max_length=255)
+
+
+class HarnessCatalogueInterestResponseSerializer(serializers.Serializer):
+    entry_key = serializers.CharField()
+    requested = serializers.BooleanField()
+    interest_count = serializers.IntegerField()

@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 
@@ -26,6 +27,10 @@ export const mapScan = (raw) => ({
     confidence: a.confidence,
     evidence: a.evidence ?? [],
     envNames: a.env_names ?? [],
+    requiredEnvNames: a.required_env_names ?? [],
+    requiredEnvChoices: Array.isArray(a.required_env_choices)
+      ? a.required_env_choices
+      : [],
     estimates: a.estimates ?? null,
     connectedAgentId: a.connected_agent_id ?? null,
   })),
@@ -60,6 +65,40 @@ export function useAgentScan(scanId) {
     enabled: !!scanId,
     refetchInterval: scanPollInterval,
   });
+}
+
+export function useStopScan() {
+  const queryClient = useQueryClient();
+  const stop = useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (scanId) =>
+      unwrap(
+        (await axios.post(endpoints.agentDefinitions.scanStop(scanId), {}))
+          .data,
+      ),
+  });
+  const stopRef = useRef(stop.mutate);
+  stopRef.current = stop.mutate;
+  return useCallback(
+    (scanId) => {
+      if (!scanId) return;
+      const known = queryClient.getQueryData(["agents", "scan", scanId]);
+      if (known && !scanOpen(known)) return;
+      stopRef.current(scanId);
+    },
+    [queryClient],
+  );
+}
+
+export function useStopReplacedScan(scanId) {
+  const stopScan = useStopScan();
+  const previous = useRef(scanId);
+  useEffect(() => {
+    const old = previous.current;
+    previous.current = scanId;
+    if (old && old !== scanId) stopScan(old);
+  }, [scanId, stopScan]);
+  return stopScan;
 }
 
 // The connected agent a Vapi, Retell or LiveKit build would run on, with its key
@@ -114,6 +153,7 @@ export function useConnectAgent() {
 export function useFoundCheck(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async () =>
       unwrap(
         (await axios.post(endpoints.agentDefinitions.foundCheck(agentId), {}))

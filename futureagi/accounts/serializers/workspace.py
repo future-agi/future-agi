@@ -6,6 +6,7 @@ from rest_framework import serializers
 from accounts.models import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.roles import OrganizationRoles
+from tfc.utils.email_fields import IDNAEmailField
 
 
 class WorkspaceListSerializer(serializers.ModelSerializer):
@@ -22,6 +23,7 @@ class WorkspaceListSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "display_name",
+            "allow_production_scenarios",
             "admin_names",
             "start_data",
             "last_update_date",
@@ -67,7 +69,7 @@ class WorkspaceListSerializer(serializers.ModelSerializer):
 class WorkspaceInviteSerializer(serializers.Serializer):
     """Serializer for inviting users to workspaces with select_all functionality"""
 
-    emails = serializers.ListField(child=serializers.EmailField(), min_length=1)
+    emails = serializers.ListField(child=IDNAEmailField(), min_length=1)
     role = serializers.ChoiceField(
         choices=[
             OrganizationRoles.WORKSPACE_MEMBER,

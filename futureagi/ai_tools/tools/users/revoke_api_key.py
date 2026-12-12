@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from django.db import transaction
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
@@ -28,6 +29,11 @@ class RevokeApiKeyTool(BaseTool):
             can_switch_key,
             is_organization_admin,
         )
+        from ai_tools.tools.users._membership import refuse_support_session
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         actor = context.user
@@ -44,17 +50,31 @@ class RevokeApiKeyTool(BaseTool):
                 "Only organization admins or the key's creator can revoke this key."
             )
 
-        if not api_key.enabled:
-            return ToolResult.error(
-                f"API key '{api_key.name}' is already revoked/disabled.",
-                error_code="VALIDATION_ERROR",
+        # A REST delete may commit after the lookup above. Re-read the row under
+        # a lock and write only what revoking changes, so a deletion stays.
+        with transaction.atomic():
+            current = (
+                OrgApiKey.no_workspace_objects.select_for_update()
+                .filter(pk=api_key.pk)
+                .first()
             )
+            if current is None:
+                return ToolResult.not_found("API Key", str(params.key_id))
+            api_key = current
+
+            if not api_key.enabled:
+                return ToolResult.error(
+                    f"API key '{api_key.name}' is already revoked/disabled.",
+                    error_code="VALIDATION_ERROR",
+                )
+
+            api_key.enabled = False
+            # Writing expires_at (unchanged under the lock) keeps the model's
+            # post-commit eviction of the key from collector caches.
+            api_key.save(update_fields=["enabled", "expires_at", "updated_at"])
 
         # Mask the key for display
         masked_key = f"{api_key.api_key[:8]}..." if api_key.api_key else "—"
-
-        api_key.enabled = False
-        api_key.save()
 
         info = key_value_block(
             [

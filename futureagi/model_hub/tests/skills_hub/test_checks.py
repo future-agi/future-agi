@@ -1,6 +1,7 @@
 """Pure check contracts, boundaries, and credential-safe diagnostics."""
 
 import json
+import time
 
 import pytest
 
@@ -446,6 +447,53 @@ def test_missing_relative_links(body):
 
 def test_long_unclosed_markdown_labels_do_not_trigger_quadratic_scanning():
     assert "link_broken" not in codes([skill(body="[" * 200000)])
+
+
+def test_long_token_like_run_without_dots_is_scanned_in_linear_time():
+    # ~150 KB of "eyJa-" has a JWT-looking start every five characters and no dots.
+    padding = "eyJa-" * 30000
+    started = time.perf_counter()
+    assert checks._secret_matches(padding) == []
+    assert time.perf_counter() - started < 5
+
+
+def test_many_private_key_headers_without_an_end_are_scanned_in_linear_time():
+    # 5,000 BEGIN headers and no END, followed by 1 MB that each header used to rescan.
+    padding = "-----BEGIN PRIVATE KEY-----\n" * 5000 + "x" * 1_000_000
+    started = time.perf_counter()
+    assert checks._secret_matches(padding) == []
+    assert time.perf_counter() - started < 5
+
+
+def test_each_private_key_header_pairs_with_the_first_end_after_it():
+    block = "-----BEGIN RSA PRIVATE KEY-----\nsynthetic\n-----END RSA PRIVATE KEY-----"
+    text = f"{block}\nmiddle\n{block}\n-----BEGIN PRIVATE KEY-----\nno end"
+    spans = [(start, end) for start, end, _ in checks._secret_matches(text)]
+    second = text.index(block, 1)
+    assert spans == [(0, len(block)), (second, second + len(block))]
+
+
+def test_private_key_headers_that_share_dashes_are_still_paired():
+    # Each header starts in the closing dashes of the one before it.
+    first = "-----BEGIN A PRIVATE KEY-----x-----END A PRIVATE KEY"
+    hidden = "-----BEGIN B PRIVATE KEY-----BEGIN C PRIVATE KEY-----\nkey\n"
+    text = first + hidden + "-----END C PRIVATE KEY-----"
+    spans = [(start, end) for start, end, _ in checks._secret_matches(text)]
+    third = text.index("-----BEGIN C")
+    assert spans == [(0, len(first) + 5), (third, len(text))]
+    head = "-----BEGIN X PRIVATE KEY-----END A PRIVATE KEY"
+    assert secret_kinds(head + "-----END B PRIVATE KEY-----") == ["private key"]
+
+
+def secret_kinds(text):
+    return [kind for *_, kind in checks._secret_matches(text)]
+
+
+def test_jwt_is_found_after_a_separator_but_not_inside_a_longer_token():
+    jwt = "eyJabc.defghi.jklmno"
+    assert secret_kinds(f"Authorization: Bearer {jwt}") == ["JWT"]
+    assert secret_kinds(f"url?token={jwt}&x=1") == ["JWT"]
+    assert secret_kinds(f"build-{jwt}") == []
 
 
 def test_relative_links_and_external_links():

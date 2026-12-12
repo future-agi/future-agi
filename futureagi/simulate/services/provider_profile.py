@@ -311,6 +311,8 @@ def read_profile(
             "end_call_message": assistant.get("endCallMessage"),
             "end_call_phrases": assistant.get("endCallPhrases"),
             "reusable_tools": reusable,
+            "server_url": _mapping(assistant.get("server")).get("url")
+            or assistant.get("serverUrl"),
         }
         return cast(dict[str, Any], _safe(profile))
     path = "get-chat-agent" if modality == "chat" else "get-agent"
@@ -388,7 +390,6 @@ def connect_document(
         return None
     provider = CONNECTOR_PROVIDERS[connector]
     modality = _modality(connector, agent_type)
-    name, noun = _PROVIDER_LABELS[provider]
     try:
         profile = read_profile(
             provider, assistant_id=assistant_id, api_key=api_key, modality=modality
@@ -397,29 +398,40 @@ def connect_document(
         if exc.code in _PROFILE_UNREADABLE:
             logger.info("provider_document_skipped", provider=provider, code=exc.code)
             return None
-        status = (exc.details or {}).get("status")
-        if exc.code == "provider_agent_not_found" or status in _ID_REFUSED_STATUSES:
-            raise HostedHarnessError(
-                "provider_agent_not_found",
-                f"{name} has no {noun} with this ID; check the ID and try again",
-                status_code=422,
-            ) from exc
-        if exc.code == "provider_key_rejected":
-            raise HostedHarnessError(
-                "provider_key_rejected",
-                f"{name} refused this API key; check the key and try again",
-                status_code=422,
-            ) from exc
-        raise
+        refused = _refused(provider, exc)
+        if refused is None:
+            raise
+        raise refused from exc
     return profile_document(provider, assistant_id, profile, modality=modality)
 
 
-def profile_for_version(version, *, at_build: bool = False) -> dict[str, Any] | None:
+def _refused(provider: str, exc: HostedHarnessError) -> HostedHarnessError | None:
+    name, noun = _PROVIDER_LABELS[provider]
+    status = (exc.details or {}).get("status")
+    if exc.code == "provider_agent_not_found" or status in _ID_REFUSED_STATUSES:
+        return HostedHarnessError(
+            "provider_agent_not_found",
+            f"{name} has no {noun} with this ID; check the ID and try again",
+            status_code=422,
+        )
+    if exc.code == "provider_key_rejected":
+        return HostedHarnessError(
+            "provider_key_rejected",
+            f"{name} refused this API key; check the key and try again",
+            status_code=422,
+        )
+    return None
+
+
+def profile_for_version(
+    version, *, at_build: bool = False, raise_unreadable: bool = False
+) -> dict[str, Any] | None:
     """The provider's definition of the agent as a version holds it: the profile its
     stored document carries, else one read now with the version's key. A document
     only connect stored is read again, and at a build the new read takes its place.
     None for a version of anything but a Vapi or Retell agent, or when it can't be
-    read."""
+    read and nothing is stored; with ``raise_unreadable`` that failed read raises
+    instead."""
     from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
     from simulate.models.agent_setup import AgentVersionSetup
     from simulate.services.agent_definition import resolve_api_key_for_version
@@ -468,7 +480,12 @@ def profile_for_version(version, *, at_build: bool = False) -> dict[str, Any] | 
             agent_version_id=str(version.id),
             code=exc.code,
         )
-        return stored
+        if not raise_unreadable or stored is not None:
+            return stored
+        refused = _refused(provider, exc)
+        if refused is None:
+            raise
+        raise refused from exc
     if connect_only and at_build:
         _replace_connect_document(
             version,
@@ -578,13 +595,15 @@ def _vapi_tools(profile: Mapping[str, Any]) -> list[dict[str, Any]]:
         if not name or name in seen:
             continue
         seen.add(name)
-        server = _mapping(raw.get("server"))
-        url = server.get("url")
+        url = _mapping(raw.get("server")).get("url")
+        if kind == "function":
+            # Vapi calls a function tool without a server of its own at the assistant's.
+            url = url or profile.get("server_url")
         found.append(
             _tool(
                 name,
                 function.get("description") or raw.get("description"),
-                "http" if url else "builtin",
+                "http" if url or kind == "function" else "builtin",
                 function.get("parameters"),
                 url,
             )

@@ -98,17 +98,13 @@ def test_a_check_run_counts_what_its_evals_bill_and_localizes_nothing(
     config.error_localizer = True
     with (
         patch(f"{module}.eval_source", return_value=source),
-        patch(f"{module}.accrue_check_run_eval_cost") as accrue,
+        patch(f"{module}.accrue_run_eval_cost") as accrue,
         patch(run_eval, return_value=_SUCCESS_STUB) as ran,
     ):
         runner(config, call_execution, transcript_data)
         on_billed = ran.call_args.kwargs["on_billed"]
-        if on_billed is not None:
-            on_billed(250)
+        assert on_billed is not None
+        on_billed(250)
 
     assert ran.call_args.kwargs["error_localizer"] is (not check_run)
-    if check_run:
-        accrue.assert_called_once_with(call_execution.test_execution_id, 250)
-    else:
-        assert on_billed is None
-        accrue.assert_not_called()
+    accrue.assert_called_once_with(call_execution.test_execution_id, 250)

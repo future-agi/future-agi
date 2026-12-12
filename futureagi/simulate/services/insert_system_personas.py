@@ -1,205 +1,183 @@
 """
-Script to insert or update system personas in the database.
-Provides a create-or-update function similar to insert_evals_template.
+Seed the built-in (system) personas defined in system_personas.py.
+
+The seeder only adds rows: it inserts each template persona that has no live
+system row. It never deletes or rewrites a row. A system persona the template
+does not define, and a template persona whose row differs from the template,
+are logged and left as they are for an operator to review.
 """
 
-from django.db import IntegrityError, transaction
+from dataclasses import dataclass, field
+
+import structlog
+from django.db import DatabaseError, connection, transaction
 
 from simulate.models import Persona
 from simulate.services.system_personas import SYSTEM_PERSONAS
 
-# Global flag to control whether to rebuild system personas
-build_system_personas = True
+logger = structlog.get_logger(__name__)
+
+# Serialises concurrent seeders (e.g. two bootstrap pods). persona_id has no
+# unique constraint, so this lock is what keeps a persona from being added twice.
+_SEED_PERSONAS_LOCK_KEY = 0x5EED_9E25
+
+
+@dataclass
+class SeedReport:
+    expected: list = field(default_factory=list)  # template persona_ids
+    created: list = field(default_factory=list)  # persona_ids inserted
+    extra: list = field(default_factory=list)  # (persona_id, pk) not in template
+    modified: list = field(default_factory=list)  # (persona_id, pk, fields)
+    duplicate: list = field(default_factory=list)  # (persona_id, [pks]) live rows
+    readded: list = field(default_factory=list)  # (persona_id, [soft-deleted pks])
+    failed: dict = field(default_factory=dict)  # persona_id -> error
+    missing: list = field(default_factory=list)  # template ids with no live row
+
+
+def _template_fields(data):
+    """The model field values a template entry defines."""
+    return {
+        "name": data["name"],
+        "description": data.get("description", ""),
+        "gender": data.get("gender", []),
+        "age_group": data.get("age_group", []),
+        "location": data.get("location", []),
+        "occupation": data.get("occupation", []),
+        "personality": data.get("personality", []),
+        "communication_style": data.get("communication_style", []),
+        "accent": data.get("accent", []),
+        "multilingual": data.get("multilingual", False),
+        "languages": data.get("languages", []),
+        "conversation_speed": data.get("conversation_speed", []),
+        "background_sound": _parse_boolean(data.get("background_sound", False)),
+        "finished_speaking_sensitivity": data.get("finished_speaking_sensitivity", []),
+        "interrupt_sensitivity": data.get("interrupt_sensitivity", []),
+        "keywords": data.get("keywords", []),
+        "metadata": data.get("custom_properties", {}),
+        "additional_instruction": data.get("additional_instruction", ""),
+    }
 
 
 def insert_system_personas(personas_data=None):
     """
-    Sync system personas in the database (create/update/delete).
+    Insert the template personas that are missing; never delete or overwrite.
 
     Args:
-        personas_data: List of persona dictionaries. If None, uses SYSTEM_PERSONAS from system_personas.py
+        personas_data: List of persona dictionaries. If None, uses SYSTEM_PERSONAS.
 
-    The function will:
-    - Create new personas if persona_id doesn't exist in DB
-    - Update existing personas if persona_id matches (matched by persona_id)
-    - Delete personas that exist in DB but not in template
-    - All personas are created as system-level (persona_type='system')
+    Returns a SeedReport. Idempotent: a second run inserts nothing.
     """
-    global build_system_personas
-
-    if not build_system_personas:
-        return
-
-    build_system_personas = False
-
-    # Use provided data or default to SYSTEM_PERSONAS
     if personas_data is None:
         personas_data = SYSTEM_PERSONAS
-
-    # Get all existing system persona_ids in the database
-    existing_persona_ids = set(
-        Persona.objects.filter(persona_type=Persona.PersonaType.SYSTEM).values_list(
-            "persona_id", flat=True
-        )
+    report = SeedReport(expected=[data.get("persona_id") for data in personas_data])
+    # The primary, where the lock is held, even if reads go to a replica.
+    system = Persona.no_workspace_objects.using("default").filter(
+        persona_type=Persona.PersonaType.SYSTEM
     )
 
-    # Get all persona_ids from the template
-    template_persona_ids = set(persona["persona_id"] for persona in personas_data)
-
-    # Fetch all existing system personas in one query and create a dictionary with persona_id as key
-    existing_personas = {
-        persona.persona_id: persona
-        for persona in Persona.objects.filter(
-            persona_type=Persona.PersonaType.SYSTEM, persona_id__in=template_persona_ids
-        )
-    }
-
-    # Separate personas into updates, creates, and deletes
-    to_update = []
-    to_create = []
-    to_delete = []
-
-    # Find personas to delete (exist in DB but not in template)
-    personas_to_delete = existing_persona_ids - template_persona_ids
-    if personas_to_delete:
-        to_delete = list(
-            Persona.objects.filter(
+    with transaction.atomic():
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_xact_lock(%s)", [_SEED_PERSONAS_LOCK_KEY]
+                )
+        # Read after taking the lock: a concurrent seeder's rows are committed.
+        rows: dict[int, list[Persona]] = {}
+        for row in system.order_by("persona_id", "created_at"):
+            rows.setdefault(row.persona_id, []).append(row)
+        # Soft-deleted template rows: re-adding one must be visible in the log.
+        deleted: dict[int, list[str]] = {}
+        for persona_id, pk in (
+            Persona.all_objects.using("default")
+            .filter(
                 persona_type=Persona.PersonaType.SYSTEM,
-                persona_id__in=personas_to_delete,
+                deleted=True,
+                persona_id__in=report.expected,
+            )
+            .order_by("persona_id", "created_at")
+            .values_list("persona_id", "pk")
+        ):
+            deleted.setdefault(persona_id, []).append(str(pk))
+
+        for persona_id, found in rows.items():
+            if persona_id in report.expected:
+                continue
+            for row in found:
+                report.extra.append((persona_id, str(row.pk)))
+                logger.warning(
+                    "system_persona_not_in_template_kept",
+                    persona_id=persona_id,
+                    pk=str(row.pk),
+                )
+
+        for data in personas_data:
+            persona_id = data.get("persona_id")
+            try:
+                values = _template_fields(data)
+                if persona_id in rows:
+                    if len(rows[persona_id]) > 1:
+                        pks = [str(row.pk) for row in rows[persona_id]]
+                        report.duplicate.append((persona_id, pks))
+                        logger.warning(
+                            "system_persona_duplicate_kept",
+                            persona_id=persona_id,
+                            pks=pks,
+                        )
+                    for row in rows[persona_id]:
+                        fields = sorted(
+                            name
+                            for name, value in values.items()
+                            if getattr(row, name) != value
+                        )
+                        if fields:
+                            report.modified.append((persona_id, str(row.pk), fields))
+                            logger.warning(
+                                "system_persona_differs_from_template_kept",
+                                persona_id=persona_id,
+                                pk=str(row.pk),
+                                fields=fields,
+                            )
+                    continue
+                # A savepoint, so one failed insert does not abort the others.
+                with transaction.atomic():
+                    created = Persona.no_workspace_objects.bulk_create(
+                        [
+                            Persona(
+                                persona_type=Persona.PersonaType.SYSTEM,
+                                persona_id=persona_id,
+                                organization=None,
+                                workspace=None,
+                                is_default=True,
+                                **values,
+                            )
+                        ]
+                    )
+                rows[persona_id] = created
+                report.created.append(persona_id)
+                if persona_id in deleted:
+                    report.readded.append((persona_id, deleted[persona_id]))
+                    logger.warning(
+                        "system_persona_added_beside_soft_deleted",
+                        persona_id=persona_id,
+                        deleted_pks=deleted[persona_id],
+                    )
+            # A row the database refuses, or a template entry it cannot be built
+            # from: report it and go on with the other personas.
+            except (DatabaseError, KeyError, TypeError, ValueError) as exc:
+                report.failed[persona_id] = f"{type(exc).__name__}: {exc}"
+                logger.error(
+                    "system_persona_insert_failed",
+                    persona_id=persona_id,
+                    error=report.failed[persona_id],
+                )
+
+        present = set(
+            system.filter(persona_id__in=report.expected).values_list(
+                "persona_id", flat=True
             )
         )
-
-    for persona_data in personas_data:
-        try:
-            if persona_data["persona_id"] in existing_persona_ids:
-                # Update existing persona
-                existing_persona = existing_personas[persona_data["persona_id"]]
-                existing_persona.name = persona_data["name"]
-                existing_persona.description = persona_data.get("description", "")
-                existing_persona.gender = persona_data.get("gender", [])
-                existing_persona.age_group = persona_data.get("age_group", [])
-                existing_persona.location = persona_data.get("location", [])
-                existing_persona.occupation = persona_data.get("occupation", [])
-                existing_persona.personality = persona_data.get("personality", [])
-                existing_persona.communication_style = persona_data.get(
-                    "communication_style", []
-                )
-                existing_persona.accent = persona_data.get("accent", [])
-                existing_persona.multilingual = persona_data.get("multilingual", False)
-                existing_persona.languages = persona_data.get("languages", [])
-                existing_persona.conversation_speed = persona_data.get(
-                    "conversation_speed", []
-                )
-                existing_persona.background_sound = _parse_boolean(
-                    persona_data.get("background_sound", "false")
-                )
-                existing_persona.finished_speaking_sensitivity = persona_data.get(
-                    "finished_speaking_sensitivity", []
-                )
-                existing_persona.interrupt_sensitivity = persona_data.get(
-                    "interrupt_sensitivity", []
-                )
-                existing_persona.keywords = persona_data.get("keywords", [])
-                existing_persona.metadata = persona_data.get("custom_properties", {})
-                existing_persona.additional_instruction = persona_data.get(
-                    "additional_instruction", ""
-                )
-                existing_persona.persona_type = Persona.PersonaType.SYSTEM
-                existing_persona.organization = None
-                existing_persona.workspace = None
-                to_update.append(existing_persona)
-            else:
-                # Prepare for bulk create
-                to_create.append(
-                    Persona(
-                        persona_type=Persona.PersonaType.SYSTEM,
-                        persona_id=persona_data["persona_id"],
-                        name=persona_data["name"],
-                        description=persona_data.get("description", ""),
-                        gender=persona_data.get("gender", []),
-                        age_group=persona_data.get("age_group", []),
-                        location=persona_data.get("location", []),
-                        occupation=persona_data.get("occupation", []),
-                        personality=persona_data.get("personality", []),
-                        communication_style=persona_data.get("communication_style", []),
-                        accent=persona_data.get("accent", []),
-                        multilingual=persona_data.get("multilingual", False),
-                        languages=persona_data.get("languages", []),
-                        conversation_speed=persona_data.get("conversation_speed", []),
-                        background_sound=_parse_boolean(
-                            persona_data.get("background_sound", False)
-                        ),
-                        finished_speaking_sensitivity=persona_data.get(
-                            "finished_speaking_sensitivity", []
-                        ),
-                        interrupt_sensitivity=persona_data.get(
-                            "interrupt_sensitivity", []
-                        ),
-                        keywords=persona_data.get("keywords", []),
-                        metadata=persona_data.get("custom_properties", {}),
-                        additional_instruction=persona_data.get(
-                            "additional_instruction", ""
-                        ),
-                        organization=None,
-                        workspace=None,
-                        is_default=True,  # Mark system personas as default
-                    )
-                )
-        except Exception as e:
-            continue
-
-    # Perform bulk operations within a transaction
-    with transaction.atomic():
-        # Bulk delete (remove personas not in template)
-        if to_delete:
-            try:
-                deleted_ids = [p.persona_id for p in to_delete]
-                deleted_count = len(to_delete)
-                Persona.objects.filter(
-                    persona_type=Persona.PersonaType.SYSTEM, persona_id__in=deleted_ids
-                ).delete()
-            except Exception as e:
-                pass
-
-        # Bulk update
-        if to_update:
-            try:
-                Persona.objects.bulk_update(
-                    to_update,
-                    [
-                        "name",
-                        "description",
-                        "gender",
-                        "age_group",
-                        "location",
-                        "occupation",
-                        "personality",
-                        "communication_style",
-                        "accent",
-                        "multilingual",
-                        "languages",
-                        "conversation_speed",
-                        "background_sound",
-                        "finished_speaking_sensitivity",
-                        "interrupt_sensitivity",
-                        "keywords",
-                        "metadata",
-                        "additional_instruction",
-                        "persona_type",
-                        "organization",
-                        "workspace",
-                    ],
-                )
-
-            except Exception as e:
-                pass
-
-        # Bulk create
-        if to_create:
-            try:
-                Persona.objects.bulk_create(to_create, ignore_conflicts=True)
-            except Exception as e:
-                pass
+        report.missing = [i for i in report.expected if i not in present]
+    return report
 
 
 def _parse_boolean(value):

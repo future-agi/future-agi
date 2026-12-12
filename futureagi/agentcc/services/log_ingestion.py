@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 import structlog
+from django.db import DataError, transaction
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
 
@@ -101,7 +102,9 @@ def _dispatch_webhook_events(org, logs):
             # says separately whether the match was Monitor-only.
             "guardrail_triggered": bool(entry.get("guardrail_triggered", False)),
             "guardrail_monitored": _monitor_only(entry),
-            "cost": float(entry.get("cost", 0) or 0),
+            "cost": 0.0
+            if bool(entry.get("cache_hit", False))
+            else float(entry.get("cost", 0) or 0),
         }
 
         for event_type in _event_types(entry):
@@ -255,6 +258,14 @@ def _compute_cost(entry):
     if not isinstance(metadata, dict):
         metadata = {}
 
+    # Gateway cache hits made no upstream call, so incurred cost is always 0
+    # and must never be re-priced from the cached response's token usage.
+    if (
+        bool(entry.get("cache_hit", False))
+        or metadata.get("cost_source") == "cache_hit"
+    ):
+        return 0
+
     # The gateway recorded what the provider itself said the request cost.
     # That is the cost even when it is 0 (free tiers exist), so it is never
     # re-priced from the catalogue below.
@@ -365,11 +376,66 @@ def ingest_request_logs(logs):
     return sum(_ingest_org_logs(org, entries) for org, entries in batches)
 
 
+def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
+    """Save a batch of request logs; a row the database refuses drops alone.
+
+    The batch is saved in one insert. If the database refuses a value in it
+    (a field longer than its column, a number out of range, an unsupported
+    character in JSON), the rows are saved one at a time instead, and only the
+    refused rows are left out. The log names the database error by its class
+    and SQLSTATE code, never the values. Callers read back which rows were
+    saved.
+    """
+    try:
+        with transaction.atomic():
+            AgentccRequestLog.no_workspace_objects.bulk_create(
+                objects, ignore_conflicts=True
+            )
+        return
+    except DataError as exc:
+        logger.warning(
+            "request_log_batch_refused_saving_rows_one_by_one",
+            org_id=str(org.id),
+            rows=len(objects),
+            **_database_error_fields(exc),
+        )
+
+    for obj in objects:
+        try:
+            with transaction.atomic():
+                AgentccRequestLog.no_workspace_objects.bulk_create(
+                    [obj], ignore_conflicts=True
+                )
+        except DataError as exc:
+            logger.warning(
+                "request_log_row_refused",
+                org_id=str(org.id),
+                **_database_error_fields(exc),
+            )
+
+
+def _database_error_fields(exc: Exception) -> dict[str, str | None]:
+    """The driver's error class and SQLSTATE code (for example
+    StringDataRightTruncation and 22001). The error text is left out: for some
+    types Postgres quotes the refused value in it."""
+    cause = exc.__cause__ or exc
+    return {
+        "error_class": type(cause).__name__,
+        "sqlstate": getattr(cause, "sqlstate", None),
+    }
+
+
 def _ingest_org_logs(org, logs):
     objects = []
     entries = []
     for entry in logs:
         try:
+            is_cache_hit = bool(entry.get("cache_hit", False))
+            raw_metadata = entry.get("metadata")
+            metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+            if is_cache_hit and not metadata.get("cost_source"):
+                metadata["cost_source"] = "cache_hit"
+
             obj = AgentccRequestLog(
                 organization=org,
                 request_id=entry.get("request_id", ""),
@@ -393,14 +459,14 @@ def _ingest_org_logs(org, logs):
                 is_error=bool(entry.get("is_error", False))
                 or int(entry.get("status_code", 0)) >= 400,
                 error_message=entry.get("error_message", ""),
-                cache_hit=bool(entry.get("cache_hit", False)),
+                cache_hit=is_cache_hit,
                 fallback_used=bool(entry.get("fallback_used", False)),
                 guardrail_triggered=bool(entry.get("guardrail_triggered", False)),
                 api_key_id=entry.get("auth_key_id") or entry.get("api_key_id") or "",
                 user_id=entry.get("user_id", ""),
                 session_id=_sanitize_session_id(entry.get("session_id", "")),
                 routing_strategy=entry.get("routing_strategy", ""),
-                metadata=entry.get("metadata") or {},
+                metadata=metadata,
                 request_body=_truncate_json(entry.get("request_body")),
                 response_body=_truncate_json(entry.get("response_body")),
                 request_headers=_sanitize_headers(entry.get("request_headers")),
@@ -419,9 +485,7 @@ def _ingest_org_logs(org, logs):
             )
 
     if objects:
-        AgentccRequestLog.no_workspace_objects.bulk_create(
-            objects, ignore_conflicts=True
-        )
+        _save_request_logs(org, objects)
         # The gateway resends a batch whose response it did not get in time, so a
         # batch can hold rows saved already. The unique request ID skips those;
         # only the rows saved now go on to webhooks and metering.

@@ -27,12 +27,14 @@ from django.views.static import serve
 from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 
+from tfc.admin_site import install_default_site
 from tfc.capabilities.views import CapabilitiesView
 from tfc.ee_loader import has_ee
 from tfc.utils.api_schema_access import APISchemaAccess
 from tfc.views.deployment import DeploymentInfoView
 from tfc.views.health import (
     AuthenticatedHealthView,
+    AuthStackHealthView,
     HealthCheckView,
     LangfuseCompatTracesView,
 )
@@ -84,6 +86,11 @@ def _cache_public_schema(view_factory, *args):
     return serve_schema
 
 
+# TfcConfig.ready() has made admin.site a TfcAdminSite already; repeating it
+# here (then a no-op) builds the admin URLs below from that site even if this
+# module is imported before that ready() runs.
+install_default_site()
+
 urlpatterns = [
     path("", RedirectView.as_view(url="/docs/", permanent=False), name="root"),
     # ===========================================
@@ -96,11 +103,17 @@ urlpatterns = [
     # ===========================================
     # Application Routes
     # ===========================================
-    path("admin/", admin.site.urls),
+    # ADMIN_ENABLED=false leaves the admin unregistered: admin/ answers 404.
+    *(
+        [path("admin/", admin.site.urls)]
+        if getattr(settings, "ADMIN_ENABLED", True)
+        else []
+    ),
     path("accounts/", include("accounts.urls")),
     path("model-hub/", include("model_hub.urls")),
     path("simulate/", include("simulate.urls")),
     path("agent-playground/", include("agent_playground.urls")),
+    path("workspace-config/", include("workspace_config.urls")),
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",
         _cache_public_schema(schema_view.without_ui),
@@ -145,6 +158,7 @@ urlpatterns = [
     path("saml2_auth/", include("saml2_auth.urls")),
     path("call-websocket/", CallWebsocketView.as_view(), name="call-websocket"),
     path("health/", HealthCheckView.as_view(), name="health-check"),
+    path("health/auth/", AuthStackHealthView.as_view(), name="health-auth"),
     path(
         "api/health/clickhouse/",
         ClickHouseHealthView.as_view(),

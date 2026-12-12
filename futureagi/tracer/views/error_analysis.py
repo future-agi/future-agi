@@ -14,6 +14,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis_task import TraceErrorTaskStatus
 from tracer.queries.error_analysis import TraceErrorAnalysisDB
+from tracer.queries.projects import projects_for_config_request
 
 logger = structlog.get_logger(__name__)
 
@@ -571,11 +572,7 @@ class TraceErrorTaskView(APIView):
         """
         try:
             try:
-                project = Project.objects.get(
-                    id=project_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                )
+                project = projects_for_config_request(request).get(id=project_id)
             except Project.DoesNotExist:
                 return self._gm.not_found("Project not found")
 
@@ -619,11 +616,7 @@ class TraceErrorTaskView(APIView):
             sampling_rate = data.get("sampling_rate")
             status = data.get("status")
             try:
-                project = Project.objects.get(
-                    id=project_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                )
+                project = projects_for_config_request(request).get(id=project_id)
             except Project.DoesNotExist:
                 return self._gm.not_found("Project not found")
 

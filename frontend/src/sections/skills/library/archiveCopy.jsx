@@ -20,8 +20,8 @@ export function protectedArchiveSentence(labels, protectedLabelNames) {
     .map((label) => labelDisplayName(label.name));
   if (!names.length) return "";
   return names.length === 1
-    ? `${names[0]} is a protected label (only admins can move it), so only workspace admins can archive this skill.`
-    : `${joinNames(names)} are protected labels (only admins can move them), so only workspace admins can archive this skill.`;
+    ? `${names[0]} is a protected label (only admins can move it), so only workspace or organization admins can archive this skill.`
+    : `${joinNames(names)} are protected labels (only admins can move them), so only workspace or organization admins can archive this skill.`;
 }
 
 export default function ArchiveConfirmContent({ labels, protectedLabelNames, restoreGate = false, canRestore = false }) {

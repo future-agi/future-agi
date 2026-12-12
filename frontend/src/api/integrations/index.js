@@ -29,6 +29,11 @@ export const integrationKeys = {
 // invalidations without taking an import cycle on those packages.
 const CROSS_FEATURE_INTEGRATION_KEYS = [["errorFeed", "linearTeams"]];
 
+const SOURCE_QUERY_NAMES = ["source-repositories", "source-branches"];
+
+const retryUnlessGone = (failureCount, error) =>
+  error?.response?.status !== 404 && failureCount < 3;
+
 const invalidateCrossFeatureIntegrationCaches = (queryClient) => {
   for (const queryKey of CROSS_FEATURE_INTEGRATION_KEYS) {
     queryClient.invalidateQueries({ queryKey });
@@ -86,6 +91,7 @@ export const useStartSlackInstall = () =>
       axios.post(
         endpoints.integrations.slack.install,
         connectionId ? { connection_id: connectionId } : {},
+        { withCredentials: true },
       ),
   });
 
@@ -102,6 +108,33 @@ export const useCompleteGitHubInstall = () =>
       axios.post(endpoints.integrations.github.installComplete, handoff),
   });
 
+export const useGitHubInstallRequest = (options = {}) =>
+  useQuery({
+    queryKey: [...integrationKeys.connections(), "github-install-request"],
+    queryFn: () => axios.get(endpoints.integrations.github.installRequest),
+    select: (response) => response.data?.result ?? null,
+    refetchInterval: (query) =>
+      query.state.data?.data?.result?.requested ? 30_000 : false,
+    ...options,
+  });
+
+export const useCancelGitHubInstallRequest = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      axios.delete(endpoints.integrations.github.installRequest),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: integrationKeys.connections(),
+      }),
+    onError: (error) =>
+      enqueueSnackbar(
+        getErrorMessage(error, "Could not cancel the GitHub request."),
+        { variant: "error" },
+      ),
+  });
+};
+
 export const useGitHubConnection = (options = {}) =>
   useQuery({
     queryKey: [...integrationKeys.connections(), "github"],
@@ -114,7 +147,11 @@ export const useGitHubConnection = (options = {}) =>
     ...options,
   });
 
-export const useSourceRepositories = (connectionId, query, options = {}) =>
+export const useSourceRepositories = (
+  connectionId,
+  query,
+  { enabled = true, ...options } = {},
+) =>
   useQuery({
     queryKey: [
       ...integrationKeys.all,
@@ -127,12 +164,18 @@ export const useSourceRepositories = (connectionId, query, options = {}) =>
         params: { q: query },
       }),
     select: (response) => response.data?.result?.repositories ?? [],
-    enabled: !!connectionId && (options.enabled ?? true),
+    enabled: !!connectionId && enabled,
     staleTime: 1000 * 60,
+    retry: retryUnlessGone,
+    refetchOnWindowFocus: false,
     ...options,
   });
 
-export const useSourceBranches = (connectionId, repositoryId, options = {}) =>
+export const useSourceBranches = (
+  connectionId,
+  repositoryId,
+  { enabled = true, ...options } = {},
+) =>
   useQuery({
     queryKey: [
       ...integrationKeys.all,
@@ -145,8 +188,10 @@ export const useSourceBranches = (connectionId, repositoryId, options = {}) =>
         endpoints.integrations.connections.branches(connectionId, repositoryId),
       ),
     select: (response) => response.data?.result?.branches ?? [],
-    enabled: !!connectionId && !!repositoryId && (options.enabled ?? true),
+    enabled: !!connectionId && !!repositoryId && enabled,
     staleTime: 1000 * 60,
+    retry: retryUnlessGone,
+    refetchOnWindowFocus: false,
     ...options,
   });
 
@@ -248,8 +293,14 @@ export const useDeleteConnection = () => {
   return useMutation({
     mutationFn: (id) =>
       axios.delete(endpoints.integrations.connections.delete(id)),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
       enqueueSnackbar("Integration deleted", { variant: "success" });
+      queryClient.removeQueries({
+        predicate: ({ queryKey }) =>
+          queryKey[0] === integrationKeys.all[0] &&
+          SOURCE_QUERY_NAMES.includes(queryKey[1]) &&
+          queryKey[2] === id,
+      });
       queryClient.invalidateQueries({
         queryKey: integrationKeys.connections(),
       });

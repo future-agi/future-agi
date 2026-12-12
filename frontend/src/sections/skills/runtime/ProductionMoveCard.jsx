@@ -16,9 +16,9 @@ import { moveTiming } from './MoveStateChip';
 import { RuntimeQueryState, TraceNumber } from './RuntimeParts';
 import {
   ADOPTION, AFTER, ALL_AGENTS, BEFORE, BY_AGENT, CANT_OPEN_PROJECT, COPY_FAILED, COPY_LINK, LINK_COPIED,
-  MOVE_CARD_ERROR, MOVE_MARKER, OPEN_CONTEXT, SAME_AGENTS, SERIES_TITLE, VERDICT_TEXT, beforeCut, collecting,
+  MOVE_CARD_ERROR, MOVE_MARKER, OPEN_CONTEXT, SAME_AGENTS, SAME_AGENTS_NO_MOVED_TO_VERSION, SERIES_TITLE, VERDICT_TEXT, beforeCut, collecting, verdictText,
   controlLine, deltaText, formatCost, formatCount, formatMs, formatPercent, lowSampleCount, metricPhrase,
-  moveTitle, notMovedText, reviewFailed, rollBackTo, sameAgentsLead, soFar,
+  moveTitle, notMovedText, reviewFailed, rollBackTo, sameAgentsEmpty, sameAgentsLead, soFar,
 } from './runtimeCopy';
 
 // The move card (SKILL-TRACES §7.3, §6.6 endpoint 3, UX-05): what happened
@@ -195,7 +195,7 @@ export function MoveCardBody({ data, subjectKind = 'skill', subjectId, title, on
         <Typography variant="m3" component="h3">{title || moveTitle({ label: data.label || 'production', fromVersion: data.fromVersion, toVersion: data.toVersion, windowHours: hours })}</Typography>
         {data.beforeCutAt && <Typography variant="s3" color="text.secondary">{beforeCut({ toVersion: data.fromVersion, date: new Date(data.beforeCutAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) })}</Typography>}
         <Stack direction="row" spacing={1} alignItems="center" useFlexGap sx={{ flexWrap: 'wrap' }}>
-          <StatusBadge status={data.verdict} role={worse ? 'warning' : data.verdict === 'better' ? 'success' : 'neutral'} variant="badge" label={VERDICT_TEXT[data.verdict] || VERDICT_TEXT.watching} />
+          <StatusBadge status={data.verdict} role={worse ? 'warning' : data.verdict === 'better' ? 'success' : 'neutral'} variant="badge" label={verdictText(data.verdict, data) || VERDICT_TEXT.watching} />
           {isCollecting && <Typography variant="s3" color="text.secondary" data-line="collecting">{collecting({ ...timing, traces: data.collecting?.tracesSoFar })}</Typography>}
           {soFarText && <Typography variant="s3" color="text.secondary" data-line="so-far">{soFarText}</Typography>}
         </Stack>
@@ -219,9 +219,9 @@ export function MoveCardBody({ data, subjectKind = 'skill', subjectId, title, on
         <Stack spacing={0.5} data-section="same-agents">
           <Typography variant="s1" sx={{ fontWeight: 500 }}>{SAME_AGENTS}</Typography>
           {data.sameAgents.agents > 0 ? <>
-            <Typography variant="s3" color="text.secondary">{sameAgentsLead(data.sameAgents.agents)}</Typography>
+            <Typography variant="s3" color="text.secondary">{sameAgentsLead({ agents: data.sameAgents.agents, toVersion: data.toVersion })}</Typography>
             <MetricRows label={SAME_AGENTS} metrics={data.sameAgents.metrics} trigger={data.trigger} links={data.sameAgents.links ?? data.links} showDeltas={showDeltas} soFarText={soFarText} />
-          </> : <Typography variant="s3" color="text.secondary">No agent has a recorded load in both periods. There is no same-agent comparison yet.</Typography>}
+          </> : <Typography variant="s3" color="text.secondary">{data.eventId && data.toVersion == null ? SAME_AGENTS_NO_MOVED_TO_VERSION : sameAgentsEmpty(data.toVersion)}</Typography>}
         </Stack>
       )}
 

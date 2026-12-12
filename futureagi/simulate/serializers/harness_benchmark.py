@@ -151,6 +151,8 @@ class HarnessBenchmarkVerdictSerializer(serializers.Serializer):
     outputs_matched = serializers.BooleanField(required=False, allow_null=True)
     env_assertions_matched = serializers.BooleanField(required=False, allow_null=True)
     nl_assertions_matched = serializers.BooleanField(required=False, allow_null=True)
+    fail_to_pass_matched = serializers.BooleanField(required=False, allow_null=True)
+    pass_to_pass_matched = serializers.BooleanField(required=False, allow_null=True)
     reward_basis = serializers.ListField(
         child=serializers.CharField(), required=False, allow_null=True
     )
@@ -226,6 +228,8 @@ class HarnessBenchmarkCatalogEntrySerializer(serializers.Serializer):
     name = serializers.CharField()
     family = serializers.CharField()
     domain = serializers.CharField()
+    category = serializers.CharField(required=False, allow_blank=True)
+    runner_kind = serializers.CharField(required=False, allow_blank=True)
     modality = serializers.CharField()
     agent_type = serializers.CharField()
     description = serializers.CharField()
@@ -405,6 +409,8 @@ class HarnessBenchmarkImportSerializer(serializers.Serializer):
     grader_label = serializers.CharField()
     metric_name = serializers.CharField()
     agent_type = serializers.CharField()
+    category = serializers.CharField(required=False, allow_blank=True)
+    runner_kind = serializers.CharField(required=False, allow_blank=True)
     determinism = serializers.ChoiceField(
         choices=("deterministic", "pinned_nondeterministic")
     )
@@ -509,6 +515,8 @@ class HarnessBenchmarkReleaseSummarySerializer(serializers.Serializer):
     world_runtime = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
+    category = serializers.CharField(required=False, allow_blank=True)
+    runner_kind = serializers.CharField(required=False, allow_blank=True)
 
 
 class HarnessBenchmarkReleaseMetadataSerializer(serializers.Serializer):
@@ -543,6 +551,8 @@ class HarnessBenchmarkReleaseMetadataSerializer(serializers.Serializer):
     non_deterministic_pinning = serializers.DictField(allow_null=True)
     parity = serializers.DictField(allow_null=True)
     frozen_summary = serializers.CharField()
+    category = serializers.CharField(required=False, allow_blank=True)
+    runner_kind = serializers.CharField(required=False, allow_blank=True)
     source_mode = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )

@@ -47,6 +47,8 @@ export interface EnvironmentSeed {
 const SEED_SCRIPT = `
 import json
 import os
+import sys
+import traceback
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
 import django
@@ -87,7 +89,12 @@ def key(name):
 
 
 def payload():
-    # The v1 job request; the source is never fetched: a seeded environment never builds.
+    # The v1 job request. A seeded environment never builds, but a run of it launched by a
+    # stack's simulation runner acquires this source (simulate/services/hosted_harness_gateway.py
+    # acquire_source_archive). With SEED_REFUSE_SOURCE_AT_LAUNCH=1 the ref holds "..", which
+    # that acquisition refuses (github_ref_invalid) before any fetch: such a run fails at once,
+    # with no network. The ref still matches the job serializer's pattern.
+    ref = "e2e..invalid" if os.environ.get("SEED_REFUSE_SOURCE_AT_LAUNCH") == "1" else "main"
     refs = {
         name: {"key": f"harness-{name.lower()}", "manager": "platform-vault",
                "purpose": "target_provider", "version": "1"}
@@ -95,7 +102,7 @@ def payload():
     }
     return {
         "schema_version": "futureagi.harness-job.v1",
-        "source": {"kind": "github", "repository": "acme/agent", "ref": "main", "visibility": "public"},
+        "source": {"kind": "github", "repository": "acme/agent", "ref": ref, "visibility": "public"},
         "agent": {"connector": "auto", "config": {}, "secret_refs": refs},
         "scenario_count": len(SCENARIOS),
         "seed": 42,
@@ -259,7 +266,21 @@ def main():
     }))
 
 
-main()
+# Exit at once after the result is out, never through interpreter shutdown, as
+# e2e/lib/evidence_epoch_seed.py does: Django setup leaves gRPC's native threads
+# running, and one of them calling into Python while the interpreter finalizes can
+# abort the process after the result was printed. Every write above is committed
+# already. stdout is a pipe under docker exec: flush before os._exit, which skips it.
+try:
+    main()
+except BaseException:  # noqa: BLE001 - reported, then a failing exit status
+    traceback.print_exc()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(1)
+sys.stdout.flush()
+sys.stderr.flush()
+os._exit(0)
 `;
 
 export function seedEnvironment(opts: {
@@ -275,6 +296,12 @@ export function seedEnvironment(opts: {
   owner?: { projectId: string };
   /** Also save a version of the environment's agent, which Epoch changes. */
   agentVersion?: boolean;
+  /**
+   * Seed a source ref the run launch refuses (github_ref_invalid, stage acquiring_source)
+   * before any fetch, so a run a simulation runner launches fails at once and with no
+   * network. Off: the ref is "main", which a launch fetches from github.com.
+   */
+  refuseSourceAtLaunch?: boolean;
 }): EnvironmentSeed {
   const container = resolveBackendContainer();
   const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
@@ -291,6 +318,7 @@ export function seedEnvironment(opts: {
       '-e', `SEED_ENVIRONMENT_VERSIONS=${opts.environmentVersions ?? 1}`,
       '-e', `SEED_OWNER_PROJECT_ID=${opts.owner?.projectId ?? ''}`,
       '-e', `SEED_AGENT_VERSION=${opts.agentVersion ? 1 : 0}`,
+      '-e', `SEED_REFUSE_SOURCE_AT_LAUNCH=${opts.refuseSourceAtLaunch ? 1 : 0}`,
       container, 'sh', '-c',
       `cd /app/backend && PYTHONPATH=/app/backend python /tmp/env-seed-${suffix}.py`,
     ], { encoding: 'utf-8' });

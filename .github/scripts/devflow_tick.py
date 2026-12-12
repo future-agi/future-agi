@@ -67,7 +67,32 @@ import urllib.request
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
+# gce_route.py is a sibling (every checkout that runs this has .github/scripts),
+# and -I leaves the script's directory off sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gce_route  # noqa: E402
+
 QUEUE_WORKFLOWS = ("backend-queue-ci.yml", "e2e-ci.yml")
+# A merge group whose backend shards ran on the GCE runner pool has them in a
+# separate "Backend GCE shards" run (backend-queue-gce.yml, workflow_dispatch),
+# under the very names the hosted shards have in the queue run ("backend /
+# <suite> shard <n>"). The queue run's watchdog job says which leg it chose:
+# its step GCE_MARKER_STEP succeeds only for the pool (gce_route.py
+# MARKER_STEP); a watchdog that chose hosted also succeeds, with that step
+# skipped. The GCE run's run-name names the queue run and attempt. Only for
+# the pool leg are its shard jobs folded into the queue run's jobs, so a GCE
+# shard failure counts exactly like a hosted one; such a group whose GCE run
+# cannot be found is warned about, never silently skipped. A shard job whose
+# pool runner was lost (spot preemption, gce_route.runner_lost: GitHub failed
+# it with a step unfinished and no step failed) is not folded: that says
+# nothing about the base. Its hosted rerun, if any, is a queue run job and
+# counts like any other.
+GCE_WORKFLOW = "backend-queue-gce.yml"
+GCE_WATCHDOG = "backend / GCE shards"
+GCE_MARKER_STEP = "Shards run on the GCE pool"
+GCE_RESULTS = "backend / GCE shard results"
+GCE_TITLE = "Backend GCE shards for run {run} attempt {attempt}"
+GCE_SHARD_PREFIX = "backend / "
 BREAKER_WINDOW = timedelta(hours=2)
 BREAKER_MIN_PRS = 3
 STATS_WINDOW = timedelta(hours=24)
@@ -94,7 +119,12 @@ INFRA_STEP_PATTERN = re.compile(
 # Jobs whose failure is not a base signal: the required aggregates fail with
 # whatever job failed (that job is counted itself), the full-run gate fails
 # per pull request (a light PR without ci:full), and the breaker is this.
+# The GCE routing jobs (the watchdog and the result reader) fail on GitHub
+# API trouble, which says nothing about the base: a GCE shard's own failure
+# counts through its folded shard job instead.
 NOT_BASE_SIGNALS = frozenset({
+    GCE_WATCHDOG,
+    GCE_RESULTS,
     "Backend Tests Pass",
     "backend / Backend Tests Pass",  # the reusable call's aggregate inside the queue
     "E2E Tests Pass",
@@ -105,6 +135,17 @@ NOT_BASE_SIGNALS = frozenset({
     "backend / Extended overlay cloud tests",
     "Base-health breaker",
 })
+# Two checks read every shard's records: the terminal inventory qualification
+# (each shard's receipt, "unsuccessful producer") and the collection comparison
+# (each shard's collection record, "found 41 records for 42 shards"). Each also
+# fails whenever a shard of its run failed, and that shard is counted itself, so
+# each is left out of a run where a shard failed. Otherwise it counts, a
+# cancelled or timed-out shard included: that shard is not counted itself, and
+# a base that only hangs shards must not go quiet. A shard's hosted rerun (a
+# preempted GCE shard run again) is a shard too.
+INVENTORY_JOB = "Backend terminal inventory qualification"
+SHARD_CHECKS = frozenset({INVENTORY_JOB, "Every shard collected the same tests"})
+SHARD_JOB = re.compile(r" shard \d+(?: \(hosted rerun\))?$")
 BREAKER_LABEL = "base-red"
 BREAKER_TITLE = "Base looks red: "
 VARIABLE_NAME = "APPROVAL_MODE_TIGHT"
@@ -195,11 +236,14 @@ def queue_failures(
     before the newest one."""
     out = []
     for r in runs:
-        for j in jobs_by_run.get(r["id"], []):
+        jobs = jobs_by_run.get(r["id"], [])
+        shard_failed = any(j.get("conclusion") == "failure" and SHARD_JOB.search(j["name"]) for j in jobs)
+        for j in jobs:
             if (
                 j.get("status", "completed") == "completed"
                 and j.get("conclusion") == "failure"
                 and j["name"] not in NOT_BASE_SIGNALS
+                and not (shard_failed and j["name"].removeprefix(GCE_SHARD_PREFIX) in SHARD_CHECKS)
             ):
                 out.append({
                     "job": prefix + j["name"], "pr": None if dev else pr_number(r), "workflow": r.get("path"),
@@ -231,26 +275,60 @@ def job_passed(run: dict, job: str, jobs_by_run: dict[int, list[dict]]) -> bool:
     )
 
 
-def independent(failures: list[dict], runs: list[dict], jobs_by_run: dict[int, list[dict]]) -> list[dict]:
+def out_of_queue(events: list[tuple[datetime, str]], start: datetime, end: datetime, ignore: tuple = ()) -> bool:
+    """True when the pull request was out of the merge queue at some moment in
+    [start, end): it left by a removal whose reason is not in `ignore`, or had
+    left before `start` and was not added again. `events` is queue_events()'s,
+    oldest first. No events (none, or not read) is never out."""
+    last = None
+    for at, kind in events:
+        if at >= end:
+            break
+        if at <= start:
+            last = kind
+        elif kind != "added" and kind not in ignore:
+            return True
+    return last is not None and last != "added" and last not in ignore
+
+
+def independent(
+    failures: list[dict], runs: list[dict], jobs_by_run: dict[int, list[dict]],
+    events: dict[int, list[tuple[datetime, str]]] | None = None,
+) -> list[dict]:
     """The failures a defect ahead in the same group does not explain.
 
     Queue groups are cumulative, so one bad entry at the front fails every
-    group behind it. A failure on PR X's group is dropped when an entry ahead
-    in that group failed the same job (it is evicted for it), or when a later
-    build of X's group without one of those entries passed the job. Dev push
-    failures are the base itself and always stay.
+    group behind it. A failure on PR X's group is dropped when:
+    - an entry ahead in that group failed a job in the same workflow, or its
+      run was cancelled (GitHub evicts it for its failed checks), or it left
+      the queue without merging
+      once the group was built (`events`, see queue_events: a dequeue, a
+      closed rollup or failed checks); a group built on it holds its content;
+    - X's group stopped being tested before the job finished: GitHub started
+      a later build of X's group, or X left the queue for a reason other than
+      its own failed checks. Such a run still concludes failure;
+    - a later build of X's group without one of the entries ahead passed the job.
+    Dev push failures are the base itself and always stay.
     """
+    events = events or {}
+    far = datetime.max.replace(tzinfo=timezone.utc)
     by_id = {r["id"]: r for r in runs}
     by_head = {(r.get("path"), r.get("head_sha")): r for r in runs if r.get("head_sha")}
-    failed = {(f["run"], f["job"]) for f in failures if "run" in f}
+    failed = {f["run"] for f in failures if "run" in f} | {r["id"] for r in runs if r.get("conclusion") == "cancelled"}
     out = []
     for f in failures:
         run = by_id.get(f.get("run"))
         if f.get("dev") or run is None:
             out.append(f)
             continue
+        start, done = parse_ts(run["created_at"]), parse_ts(f["at"])
         front = ahead(run, by_head)
-        if any((r["id"], f["job"]) in failed for r in front):
+        if any(r["id"] in failed or out_of_queue(events.get(pr_number(r), []), start, far) for r in front):
+            continue
+        if out_of_queue(events.get(f["pr"], []), start, done, ignore=("failed_checks",)) or any(
+            pr_number(r) == f["pr"] and r.get("path") == run.get("path") and start < parse_ts(r["created_at"]) < done
+            for r in runs
+        ):
             continue
         prs = {pr_number(r) for r in front}
         rebuilt = [
@@ -700,6 +778,10 @@ class Api:
             "User-Agent": "devflow-tick",
         }
         self.permissions: dict[str, bool] = {}  # login -> has write, for one tick
+        self.request_count = 0
+        # Immutable completed-run job/GCE caches across loop ticks; pruned by window.
+        self.completed_jobs: dict[tuple, tuple[datetime, list[dict]]] = {}
+        self.completed_gce_shards: dict[tuple, tuple[datetime, list[dict]]] = {}
 
     def request(self, method: str, url: str, body: dict | None = None):
         """(json, Link header)."""
@@ -712,6 +794,7 @@ class Api:
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         for attempt in range(3):
             try:
+                self.request_count += 1
                 with urllib.request.urlopen(req, timeout=60) as res:
                     raw = res.read()
                     return (json.loads(raw) if raw else None), res.headers.get("Link", "")
@@ -731,7 +814,8 @@ class Api:
 
     def get_all(self, path: str, key: str | None = None) -> list:
         """Every page of a list endpoint, following Link rel="next"."""
-        items, url = [], f"/repos/{self.repo}{path}"
+        items = []
+        url = path if path.startswith("https://") else f"/repos/{self.repo}{path}"
         for _ in range(MAX_PAGES):
             page, link = self.request("GET", url)
             items.extend(page[key] if key else page)
@@ -767,11 +851,15 @@ def list_runs(api: Api, workflow: str, since: datetime, until: datetime, event: 
     # (26 Nov, read-only run): smaller pages for that listing.
     size = 100 if event else 30
     path = f"/actions/workflows/{workflow}/runs?{f'event={event}&' if event else ''}per_page={size}&created={created}"
-    first = api.get(path)
+    first, link = api.request("GET", f"/repos/{api.repo}{path}")
     if first.get("total_count", 0) >= LISTING_CAP and until - since > timedelta(minutes=2):
         mid = since + (until - since) / 2
         return list_runs(api, workflow, since, mid, event) + list_runs(api, workflow, mid + timedelta(seconds=1), until, event)
-    return api.get_all(path, "workflow_runs")
+    items = list(first.get("workflow_runs") or [])
+    match = re.search(r'<([^>]+)>;\s*rel="next"', link or "")
+    if not match:
+        return items
+    return items + api.get_all(match.group(1), "workflow_runs")
 
 
 def collect_flaky(api: Api, now: datetime, runs: list[dict], failures: list[dict], jobs_by_run, commits: list[dict]) -> list[dict]:
@@ -800,16 +888,170 @@ def collect_flaky(api: Api, now: datetime, runs: list[dict], failures: list[dict
     return top_flaky(rerun_flakes(reruns, jobs_all) + queue_flakes(mine, runs, group_heads, landed), FLAKY_TOP)
 
 
+def routed_to_gce(jobs: list[dict]) -> bool:
+    """The queue run's GCE watchdog chose the pool leg (gce_route.py
+    watchdog_leg, the same rule): exactly one watchdog job, concluded
+    success, with exactly one GCE_MARKER_STEP that succeeded. A watchdog that
+    chose hosted also succeeds, with that step skipped: its group's shards ran
+    hosted, in the queue run itself, and nothing is folded or warned about."""
+    found = [j for j in jobs if j.get("name") == GCE_WATCHDOG]
+    if len(found) != 1 or found[0].get("conclusion") != "success":
+        return False
+    steps = found[0].get("steps")
+    markers = [s for s in steps if isinstance(s, dict) and s.get("name") == GCE_MARKER_STEP] if isinstance(
+        steps, list) else []
+    return len(markers) == 1 and markers[0].get("conclusion") == "success"
+
+
+def _run_cache_key(run: dict) -> tuple | None:
+    """Cache key for an immutable completed workflow run; None while running."""
+    if run.get("status") != "completed" or run.get("id") is None:
+        return None
+    return (run["id"], run.get("run_attempt") or 1, run.get("updated_at") or "")
+
+
+def _run_timestamp(run: dict, fallback: datetime | None) -> datetime | None:
+    created = run.get("created_at")
+    if created:
+        try:
+            return parse_ts(created)
+        except ValueError:
+            pass
+    return fallback
+
+
+def prune_run_caches(api: Api, cutoff: datetime) -> None:
+    """Drop completed-run job and GCE cache entries older than `cutoff`."""
+    for attr in ("completed_jobs", "completed_gce_shards"):
+        cache = getattr(api, attr, None)
+        if isinstance(cache, dict):
+            for key in [k for k, (ts, _) in cache.items() if ts < cutoff]:
+                del cache[key]
+
+
+def run_jobs(api: Api, run: dict, now: datetime | None = None) -> list[dict]:
+    """A run's latest-attempt jobs, cached on `api` once the run completed."""
+    key = _run_cache_key(run)
+    cache = getattr(api, "completed_jobs", None)
+    if key is not None and isinstance(cache, dict) and key in cache:
+        return list(cache[key][1])
+    jobs = api.get_all(f"/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", "jobs")
+    ts = _run_timestamp(run, now) if key is not None else None
+    if key is not None and isinstance(cache, dict) and ts is not None:
+        cache[key] = (ts, list(jobs))
+    return list(jobs)
+
+
+def gce_shard_jobs(api: Api, run: dict, now: datetime | None = None) -> list[dict] | None:
+    """The shard jobs of the GCE shard run for this queue run's attempt, or
+    None when there is not exactly one such run (the caller warns). A shard
+    job whose pool runner was lost (gce_route.runner_lost) is left out: spot
+    preemption is not a base failure.
+
+    REST cost (gcp-runners README, "API budget", ops-side reads): one run
+    listing and one jobs listing (one page: a GCE run has fewer than 100
+    jobs), so 2 calls per routed queue run whose jobs this tick reads, each
+    read tried at most 3 times (Api.request). This is periodic ops spend from
+    the repository's GITHUB_TOKEN quota, outside a routed group's budget
+    (gce_route.routed_group_call_budget, at most gce_route.GROUP_CALL_LIMIT)
+    and not counted in it."""
+    key = _run_cache_key(run)
+    cache = getattr(api, "completed_gce_shards", None)
+    if key is not None and isinstance(cache, dict) and key in cache:
+        return list(cache[key][1])
+    title = GCE_TITLE.format(run=run["id"], attempt=run.get("run_attempt") or 1)
+    listing = api.get(
+        f"/actions/workflows/{GCE_WORKFLOW}/runs?event=workflow_dispatch&head_sha={run['head_sha']}&per_page=100"
+    ) or {}
+    found = [g for g in listing.get("workflow_runs") or [] if g.get("display_title") == title]
+    if len(found) != 1:
+        return None
+    jobs = api.get_all(f"/actions/runs/{found[0]['id']}/jobs?filter=latest&per_page=100", "jobs")
+    shards = [j for j in jobs if (j.get("name") or "").startswith(GCE_SHARD_PREFIX)]
+    # A preempted shard is never a failure here: it is counted on its own
+    # line, as preempted (infra), and left out of the folded jobs.
+    preempted = [j for j in shards if gce_route.runner_lost(j)]
+    if preempted:
+        print(f"queue run {run['id']}: {len(preempted)} GCE shard job(s) preempted (pool runner lost): counted as"
+              " preempted (infra), not as failures")
+    kept = [j for j in shards if not gce_route.runner_lost(j)]
+    gce_status = found[0].get("status")
+    gce_done = (
+        gce_status == "completed"
+        if gce_status is not None
+        else bool(jobs) and all(j.get("status") == "completed" for j in jobs)
+    )
+    ts = _run_timestamp(run, now) if key is not None else None
+    if key is not None and isinstance(cache, dict) and gce_done and ts is not None:
+        cache[key] = (ts, list(kept))
+    return kept
+
+
+def fold_gce_jobs(
+    api: Api, runs: list[dict], jobs_by_run: dict[int, list[dict]], now: datetime | None = None
+) -> None:
+    """Add each routed queue run's GCE shard jobs to that run's jobs, in place."""
+    for r in runs:
+        jobs = jobs_by_run.get(r["id"])
+        if not jobs or not routed_to_gce(jobs):
+            continue
+        shards = gce_shard_jobs(api, r, now) if r.get("head_sha") else None
+        if shards is None:
+            print(f"::warning::queue run {r['id']} was routed to the GCE pool, but its GCE shard run was not"
+                  " found exactly once: shard failures there (if any) are not counted")
+            continue
+        jobs.extend(shards)
+
+
 def collect_queue(api: Api, now: datetime, breaker_only: bool):
     window = BREAKER_WINDOW if breaker_only else STATS_WINDOW
+    prune_run_caches(api, now - window)
     runs, jobs_by_run = [], {}
     for wf in QUEUE_WORKFLOWS:
         runs.extend(list_runs(api, wf, now - window, now))
     runs.sort(key=lambda r: r["created_at"], reverse=True)
     for r in runs:
         if wants_jobs(r, now, breaker_only):
-            jobs_by_run[r["id"]] = api.get_all(f"/actions/runs/{r['id']}/jobs?filter=latest&per_page=100", "jobs")
+            jobs_by_run[r["id"]] = run_jobs(api, r, now)
+    fold_gce_jobs(api, runs, jobs_by_run, now)
     return runs, queue_failures(runs, jobs_by_run), jobs_by_run
+
+
+def queue_events(api: Api, prs: set[int]) -> dict[int, list[tuple[datetime, str]]]:
+    """{pr: [(when, kind)], oldest first} of each pull request's merge-queue
+    events: "added", or a removal's reason in lower case ("manual" for a
+    dequeue or a closed rollup, "failed_checks", ...). GitHub records a merge
+    as a removal with reason "merged"; that one is left out. 25 pull requests
+    per GraphQL query. A failed read is logged and returns {}: independence
+    then rests on the failed runs alone, as before, and no trip is hidden."""
+    owner, name = api.repo.split("/")
+    out: dict[int, list[tuple[datetime, str]]] = {}
+    numbers = sorted(prs)
+    try:
+        for i in range(0, len(numbers), 25):
+            fields = " ".join(
+                f"p{n}: pullRequest(number: {n}) {{ number timelineItems(itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT,"
+                " REMOVED_FROM_MERGE_QUEUE_EVENT], last: 50) { nodes { __typename ... on AddedToMergeQueueEvent"
+                " { createdAt } ... on RemovedFromMergeQueueEvent { createdAt reason } } } }"
+                for n in numbers[i:i + 25]
+            )
+            data = api.graphql(f'{{ repository(owner: "{owner}", name: "{name}") {{ {fields} }} }}') or {}
+            if data.get("errors"):
+                print(f"::warning::merge-queue events partly read: {data['errors'][0].get('message')}")
+            for node in ((data.get("data") or {}).get("repository") or {}).values():
+                if node:
+                    kinds = [
+                        (parse_ts(e["createdAt"]),
+                         "added" if e.get("__typename") == "AddedToMergeQueueEvent" else (e.get("reason") or "").lower())
+                        for e in node["timelineItems"]["nodes"]
+                        if e and e.get("createdAt")
+                    ]
+                    # By time only: a dequeue and a re-add in one second keep the timeline's order.
+                    out[node["number"]] = sorted((k for k in kinds if k[1] != "merged"), key=lambda k: k[0])
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as err:
+        print(f"::warning::merge-queue events not read: {err}")
+        return {}
+    return out
 
 
 def collect_rollups(api: Api, now: datetime, login: str) -> tuple[list[dict], dict[int, list[int]]]:
@@ -818,6 +1060,7 @@ def collect_rollups(api: Api, now: datetime, login: str) -> tuple[list[dict], di
     within a tick. A failed read is logged and counts nothing, so the queue's
     own trips are still filed."""
     try:
+        prune_run_caches(api, now - BREAKER_WINDOW)
         since = iso(now - STATS_WINDOW)  # a rollup lives at most one train loop
         issues = api.get_all(
             f"/issues?labels={urllib.parse.quote(TRAIN_ROLLUP_LABEL)}&state=all&since={since}&per_page=100"
@@ -828,7 +1071,7 @@ def collect_rollups(api: Api, now: datetime, login: str) -> tuple[list[dict], di
             for r in list_runs(api, wf, now - BREAKER_WINDOW, now, event="pull_request"):
                 if r.get("head_sha") in rollups and wants_jobs(r, now, breaker_only=True):
                     runs.append(r)
-                    jobs_by_run[r["id"]] = api.get_all(f"/actions/runs/{r['id']}/jobs?filter=latest&per_page=100", "jobs")
+                    jobs_by_run[r["id"]] = run_jobs(api, r, now)
     except (OSError, http.client.HTTPException, ValueError, KeyError) as err:
         print(f"::warning::rollup runs not read: {err}")
         return [], {}
@@ -985,7 +1228,8 @@ def run_breaker(api: Api, now: datetime, runs, failures, jobs_by_run, dry: bool)
         # A rollup in the queue stands for its members, as its own runs do.
         if f.get("pr") in members:
             f["members"] = members[f["pr"]]
-    counted = independent(failures, runs, jobs_by_run) + rollup_fails + dev_failures
+    events = queue_events(api, {pr_number(r) for r in runs} - {None}) if failures and runs else {}
+    counted = independent(failures, runs, jobs_by_run, events) + rollup_fails + dev_failures
     breaker = detect_breaker(after_manual_close(counted, manual_closes(closed_breaker_issues(api, now))), now)
     issues = open_breaker_issues(api)
     # Every failure, cascades too, dates the last bad build; a green dev push counts as green.

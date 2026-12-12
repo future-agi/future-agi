@@ -11,7 +11,9 @@ import {
 } from "src/api/harness/publicBenchmarks.adapters";
 import WorkspaceHeader from "../../workspace/WorkspaceHeader";
 import VersionsPanel from "../../workspace/versions/VersionsPanel";
+import AgentSummarySection from "../../workspace/overview/AgentSummarySection";
 import BenchmarkReleaseCard from "../../workspace/overview/BenchmarkReleaseCard";
+import OverviewPanel from "../../workspace/overview/OverviewPanel";
 import OfficialBenchmarkScoreCard from "../../workspace/runs/detail/OfficialBenchmarkScoreCard";
 import RunDetail from "../../workspace/runs/detail/RunDetail";
 import RunDialog from "../../workspace/run/RunDialog";
@@ -21,6 +23,7 @@ import VerificationModeValue from "../VerificationModeValue";
 
 const axiosGet = vi.fn();
 const useHarnessRunReportMock = vi.fn();
+const useHarnessReleasesMock = vi.fn();
 const useEnvironmentVersionsMock = vi.fn();
 
 vi.mock("src/utils/axios", () => ({
@@ -35,8 +38,28 @@ vi.mock("src/api/harness/releases", async () => {
   return {
     ...actual,
     useHarnessRunReport: (...args) => useHarnessRunReportMock(...args),
+    useHarnessReleases: (...args) => useHarnessReleasesMock(...args),
   };
 });
+
+vi.mock("src/api/agents/connectedAgents", () => ({
+  useConnectedAgents: () => ({
+    data: { items: [], total: 0 },
+    isLoading: false,
+  }),
+}));
+
+vi.mock("src/api/agents/agentDetail", () => ({
+  useAgentDetail: () => ({ data: null, error: null, isLoading: false }),
+}));
+
+vi.mock("src/api/agents/agentConnect", () => ({
+  useConnectAvailability: () => ({
+    data: { readingEnabled: true },
+    isPending: false,
+    isError: false,
+  }),
+}));
 
 vi.mock("src/api/simulate-environments/versions", async () => {
   const actual = await vi.importActual(
@@ -286,6 +309,13 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
   beforeEach(() => {
     axiosGet.mockReset();
     useHarnessRunReportMock.mockReset();
+    useHarnessReleasesMock.mockReset();
+    useHarnessReleasesMock.mockReturnValue({
+      data: [],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
     useEnvironmentVersionsMock.mockReset();
     useEnvironmentVersionsMock.mockReturnValue({
       data: null,
@@ -339,6 +369,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
             name: "τ²-bench",
             tagline: "Dual-control Support",
             surface: "chat",
+            source: { kind: "provider" },
             buildStatus: "ready",
             status: "ready",
             benchmarkRelease: TAU2_RELEASE,
@@ -531,9 +562,17 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     // Run Epoch CTA MUST NOT appear on a test-only benchmark even when fixable & allowed.
     expect(screen.queryByRole("button", { name: "Run Epoch" })).toBeNull();
 
-    // Official score card is rendered prominently with benchmark grader details & subset notice.
+    // Official score card is collapsed by default with inline benchmark + version and compact score summary.
     expect(screen.getAllByText("Official score")).toHaveLength(1);
+    expect(screen.getByText("Terminal-Bench · v0.2.1")).toBeInTheDocument();
     expect(screen.getByText("75%")).toBeInTheDocument();
+    expect(screen.getByText("· 15/20 tasks")).toBeInTheDocument();
+    expect(screen.queryByText("15 / 20 tasks passed")).toBeNull();
+
+    // Expanding reveals full grader breakdown and subset notice.
+    await user.click(
+      screen.getByRole("button", { name: "Expand official score details" }),
+    );
     expect(screen.getByText("15 / 20 tasks passed")).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -573,7 +612,12 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       note: "",
     });
 
-    wrap(<OfficialBenchmarkScoreCard officialScore={ungradedScore} />);
+    wrap(
+      <OfficialBenchmarkScoreCard
+        officialScore={ungradedScore}
+        defaultExpanded
+      />,
+    );
 
     expect(screen.getByText("Official score")).toBeInTheDocument();
     expect(screen.getByText("Pending benchmark grader")).toBeInTheDocument();
@@ -601,7 +645,12 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       note: "",
     });
 
-    wrap(<OfficialBenchmarkScoreCard officialScore={partialScore} />);
+    wrap(
+      <OfficialBenchmarkScoreCard
+        officialScore={partialScore}
+        defaultExpanded
+      />,
+    );
 
     expect(screen.getByText("Partial")).toBeInTheDocument();
     expect(screen.getByText("60%")).toBeInTheDocument();
@@ -689,7 +738,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
 
     await user.click(screen.getByRole("button", { name: /^Run/i }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls[0][5]).toBe(4);
+    expect(onSubmit.mock.calls[0][6]).toBe(4);
   });
 
   it("SelectionBar with lockedRepeats={4} hides editable TrialsPicker, shows locked repeats chip, and submits 4", async () => {
@@ -778,7 +827,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
 
     expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
     expect(screen.getByText(/τ-bench world/)).toHaveAttribute(
-      "title",
+      "data-world-runtime",
       "tau_bench_world",
     );
     expect(
@@ -829,7 +878,8 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     expect(screen.queryByText(/0 test/)).toBeNull();
   });
 
-  it("VerificationModeValue renders human-readable runtime labels with raw ID title tooltip", () => {
+  it("VerificationModeValue renders human-readable runtime labels with accessible MUI Tooltip explanations and data-world-runtime", async () => {
+    const user = userEvent.setup();
     const { rerender, container } = render(
       <VerificationModeValue
         verificationMode="live_upstream_world_replay"
@@ -837,11 +887,19 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       />,
     );
 
-    expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
-    expect(screen.getByText(/τ-bench world/)).toHaveAttribute(
-      "title",
+    const modeNode = screen.getByText("Live upstream world replay");
+    expect(modeNode).toBeInTheDocument();
+    const runtimeNode = screen.getByText(/τ-bench world/);
+    expect(runtimeNode).toHaveAttribute(
+      "data-world-runtime",
       "tau_bench_world",
     );
+
+    await user.hover(runtimeNode);
+    expect(
+      await screen.findByText(/Stateful τ-bench tool world/),
+    ).toBeInTheDocument();
+    await user.unhover(runtimeNode);
 
     rerender(
       <VerificationModeValue
@@ -849,8 +907,8 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
         worldRuntime="tau2_bench_world"
       />,
     );
-    expect(screen.getByText(/τ²-bench world/)).toHaveAttribute(
-      "title",
+    expect(screen.getByText(/· τ²-bench world/)).toHaveAttribute(
+      "data-world-runtime",
       "tau2_bench_world",
     );
 
@@ -860,12 +918,505 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
         worldRuntime="custom_world_v1"
       />,
     );
-    expect(screen.getByText(/custom_world_v1/)).toHaveAttribute(
-      "title",
+    expect(screen.getByText(/· custom_world_v1/)).toHaveAttribute(
+      "data-world-runtime",
       "custom_world_v1",
     );
 
     rerender(<VerificationModeValue verificationMode={null} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("BenchmarkReleaseCard renders all 10 new multi-archetype grader kinds and honest Bundled reference suite + sandbox runtimes", () => {
+    const cases = [
+      {
+        benchmark_id: "bfcl-v3-simple",
+        benchmark_name: "BFCL v3 · Simple",
+        category: "function_calling",
+        runner_kind: "function_calling",
+        grader_kind: "bfcl_ast",
+        grader_label: "BFCL AST grader",
+        world_runtime: "function_calling_world",
+        expectedGrader: "BFCL AST grader",
+        expectedRuntimeLabel: /Function-calling world/,
+      },
+      {
+        benchmark_id: "bfcl-v3-multi-turn",
+        benchmark_name: "BFCL v3 · Multi-Turn",
+        category: "function_calling",
+        runner_kind: "function_calling",
+        grader_kind: "bfcl_multi_turn_state",
+        grader_label: "BFCL multi-turn state grader",
+        world_runtime: "function_calling_world",
+        expectedGrader: "BFCL multi-turn state grader",
+        expectedRuntimeLabel: /Function-calling world/,
+      },
+      {
+        benchmark_id: "toolbench-g1-g3",
+        benchmark_name: "ToolBench · G1–G3",
+        category: "function_calling",
+        runner_kind: "function_calling",
+        grader_kind: "toolbench_exec",
+        grader_label: "ToolBench API execution grader",
+        world_runtime: "function_calling_world",
+        expectedGrader: "ToolBench API execution grader",
+        expectedRuntimeLabel: /Function-calling world/,
+      },
+      {
+        benchmark_id: "reasoning-core-symbolic",
+        benchmark_name: "Reasoning Core · Symbolic",
+        category: "reasoning_math",
+        runner_kind: "verifiable_reasoning",
+        grader_kind: "symbolic_verifier",
+        grader_label: "Symbolic verifier",
+        world_runtime: "verifiable_reasoning_world",
+        expectedGrader: "Symbolic verifier",
+        expectedRuntimeLabel: /Verifiable reasoning sandbox/,
+      },
+      {
+        benchmark_id: "gsm8k",
+        benchmark_name: "GSM8K",
+        category: "reasoning_math",
+        runner_kind: "verifiable_reasoning",
+        grader_kind: "numeric_exact",
+        grader_label: "Canonical numeric verifier",
+        world_runtime: "verifiable_reasoning_world",
+        expectedGrader: "Canonical numeric verifier",
+        expectedRuntimeLabel: /Verifiable reasoning sandbox/,
+      },
+      {
+        benchmark_id: "math-500",
+        benchmark_name: "MATH-500",
+        category: "reasoning_math",
+        runner_kind: "verifiable_reasoning",
+        grader_kind: "math_symbolic",
+        grader_label: "Symbolic math verifier",
+        world_runtime: "verifiable_reasoning_world",
+        expectedGrader: "Symbolic math verifier",
+        expectedRuntimeLabel: /Verifiable reasoning sandbox/,
+      },
+      {
+        benchmark_id: "humaneval-plus",
+        benchmark_name: "HumanEval+",
+        category: "coding_swe",
+        runner_kind: "verifiable_reasoning",
+        grader_kind: "code_sandbox_tests",
+        grader_label: "Isolated code test harness",
+        world_runtime: "verifiable_reasoning_world",
+        expectedGrader: "Isolated code test harness",
+        expectedRuntimeLabel: /Verifiable reasoning sandbox/,
+      },
+      {
+        benchmark_id: "terminal-bench-2",
+        benchmark_name: "Terminal-Bench 2.0",
+        category: "terminal_cli",
+        runner_kind: "container_shell",
+        grader_kind: "terminal_bench_container_tests",
+        grader_label: "Terminal test suite",
+        world_runtime: "container_shell_world",
+        expectedGrader: "Terminal test suite",
+        expectedRuntimeLabel: /Isolated shell workspace/,
+      },
+      {
+        benchmark_id: "ctf-security-bench",
+        benchmark_name: "CTF Security Bench",
+        category: "terminal_cli",
+        runner_kind: "container_shell",
+        grader_kind: "ctf_flag_verifier",
+        grader_label: "CTF flag verifier",
+        world_runtime: "container_shell_world",
+        expectedGrader: "CTF flag verifier",
+        expectedRuntimeLabel: /Isolated shell workspace/,
+      },
+      {
+        benchmark_id: "swe-bench-verified",
+        benchmark_name: "SWE-bench Verified",
+        category: "coding_swe",
+        runner_kind: "repo_patch_swe",
+        grader_kind: "swe_repo_patch_tests",
+        grader_label: "SWE FAIL_TO_PASS / PASS_TO_PASS",
+        world_runtime: "swe_repo_patch_world",
+        expectedGrader: "SWE FAIL_TO_PASS / PASS_TO_PASS",
+        expectedRuntimeLabel: /Git repo-patch sandbox/,
+      },
+    ];
+
+    const first = benchmarkReleaseFromApi({
+      ...RAW_TERMINAL_BENCH_RELEASE,
+      ...cases[0],
+      source_mode: "bundled_reference_suite",
+      parity: {
+        ...RAW_TERMINAL_BENCH_RELEASE.parity,
+        verification_mode: "bundled_reference_suite",
+        source_mode: "bundled_reference_suite",
+        world_runtime: cases[0].world_runtime,
+      },
+    });
+    expect(first.category).toBe("function_calling");
+    expect(first.runnerKind).toBe("function_calling");
+
+    const { rerender } = wrap(<BenchmarkReleaseCard release={first} />);
+
+    cases.forEach((spec) => {
+      const release = benchmarkReleaseFromApi({
+        ...RAW_TERMINAL_BENCH_RELEASE,
+        ...spec,
+        source_mode: "bundled_reference_suite",
+        parity: {
+          ...RAW_TERMINAL_BENCH_RELEASE.parity,
+          verification_mode: "bundled_reference_suite",
+          source_mode: "bundled_reference_suite",
+          world_runtime: spec.world_runtime,
+        },
+      });
+      rerender(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <BenchmarkReleaseCard release={release} />
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByText(spec.expectedGrader)).toBeInTheDocument();
+      expect(screen.getByText("Bundled reference suite")).toBeInTheDocument();
+      expect(screen.getByText(spec.expectedRuntimeLabel)).toHaveAttribute(
+        "data-world-runtime",
+        spec.world_runtime,
+      );
+    });
+  });
+
+  it("OfficialBenchmarkScoreCard resolves grader labels from grader_kind across all 10 new grader kinds", () => {
+    const scoreCases = [
+      { grader_kind: "bfcl_ast", expected: "BFCL AST grader" },
+      {
+        grader_kind: "bfcl_multi_turn_state",
+        expected: "BFCL multi-turn state grader",
+      },
+      {
+        grader_kind: "toolbench_exec",
+        expected: "ToolBench API execution grader",
+      },
+      { grader_kind: "symbolic_verifier", expected: "Symbolic verifier" },
+      { grader_kind: "numeric_exact", expected: "Canonical numeric verifier" },
+      { grader_kind: "math_symbolic", expected: "Symbolic math verifier" },
+      {
+        grader_kind: "code_sandbox_tests",
+        expected: "Isolated code test harness",
+      },
+      {
+        grader_kind: "terminal_bench_container_tests",
+        expected: "Terminal test suite",
+      },
+      { grader_kind: "ctf_flag_verifier", expected: "CTF flag verifier" },
+      {
+        grader_kind: "swe_repo_patch_tests",
+        expected: "SWE FAIL_TO_PASS / PASS_TO_PASS",
+      },
+    ];
+
+    const makeScore = (graderKind) =>
+      officialBenchmarkScoreFromApi({
+        benchmark_name: "Multi-Archetype Bench",
+        release_id: "bench-1.0.0",
+        upstream_revision: "v1.0.0",
+        grader_kind: graderKind,
+        grader_label: null,
+        metric_name: "pass@1",
+        repeats: 1,
+        score: 0.85,
+        passed: 17,
+        total: 20,
+        graded_tasks: 20,
+        errored_trials: 0,
+        ungraded_trials: 0,
+        grading_status: "graded",
+        is_subset: false,
+        subset_label: null,
+        note: "",
+      });
+
+    const firstScore = makeScore(scoreCases[0].grader_kind);
+    expect(firstScore.graderKind).toBe("bfcl_ast");
+
+    const { rerender } = wrap(
+      <OfficialBenchmarkScoreCard
+        officialScore={firstScore}
+        defaultExpanded
+      />,
+    );
+
+    scoreCases.forEach(({ grader_kind: graderKind, expected }) => {
+      rerender(
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <OfficialBenchmarkScoreCard
+            officialScore={makeScore(graderKind)}
+            defaultExpanded
+          />
+        </QueryClientProvider>,
+      );
+      expect(screen.getByText(expected)).toBeInTheDocument();
+    });
+  });
+
+  it("AgentSummarySection renders 'Connect your agent' on an unconnected benchmark and respects viewer RBAC", async () => {
+    const user = userEvent.setup();
+    const onConnect = vi.fn();
+
+    const { rerender } = wrap(
+      <AgentSummarySection
+        subject={null}
+        source={{ kind: "public_benchmark" }}
+        unconnectedBody="Connect your agent to run and score it on this benchmark."
+        onConnectAgent={onConnect}
+        connectActionLabel="Connect your agent"
+        connectDisabled={false}
+      />,
+    );
+
+    const cta = screen.getByRole("button", { name: "Connect your agent" });
+    expect(cta).toBeEnabled();
+    await user.click(cta);
+    expect(onConnect).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <AgentSummarySection
+          subject={null}
+          source={{ kind: "public_benchmark" }}
+          unconnectedBody="Connect your agent to run and score it on this benchmark."
+          onConnectAgent={onConnect}
+          connectActionLabel="Connect your agent"
+          connectDisabled
+          connectTooltip="Viewers can't attach an agent to this benchmark."
+        />
+      </QueryClientProvider>,
+    );
+
+    const lockedCta = screen.getByRole("button", {
+      name: "Connect your agent",
+    });
+    expect(lockedCta).toBeDisabled();
+    await user.hover(lockedCta.parentElement);
+    expect(
+      await screen.findByText(
+        "Viewers can't attach an agent to this benchmark.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("OverviewPanel & WorkspaceHeader on an unconnected locked benchmark show 'Connect your agent' (not 'View agent'), disable Run simulation with tooltip, and switch to 'View agent' once connected", async () => {
+    const user = userEvent.setup();
+    const lockedWithIds = benchmarkReleaseFromApi({
+      ...RAW_TAU2_RELEASE,
+      environment_release_id: "rel-tau2-uuid",
+      environment_release_digest: `sha256:${"ab".repeat(32)}`,
+      suite_release_id: "suite-tau2-uuid",
+      suite_release_digest: `sha256:${"cd".repeat(32)}`,
+    });
+
+    useHarnessReleasesMock.mockReturnValue({
+      data: [
+        {
+          id: "rel-tau2-uuid",
+          digest: `sha256:${"ab".repeat(32)}`,
+          name: "tau2-0.4.0",
+          system: true,
+          tools: [],
+          policy: { parameters: [], agent_rules: [] },
+          suites: [
+            {
+              id: "suite-tau2-uuid",
+              name: "tau2_base",
+              scenario_count: 114,
+            },
+          ],
+          catalogue: {
+            title: "τ²-bench",
+            summary: "Dual-control customer support benchmark.",
+            channel: "chat",
+            records: {},
+            apps: [],
+            example_requests: [],
+          },
+          benchmark_release: {
+            ...RAW_TAU2_RELEASE,
+            environment_release_id: "rel-tau2-uuid",
+            environment_release_digest: `sha256:${"ab".repeat(32)}`,
+            suite_release_id: "suite-tau2-uuid",
+            suite_release_digest: `sha256:${"cd".repeat(32)}`,
+          },
+        },
+      ],
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    const unconnectedEnv = {
+      id: "env-tau2-synthetic",
+      name: "τ²-bench",
+      description: "Our agent on tau2",
+      surface: "chat",
+      source: { kind: "public_benchmark" },
+      connector: "hosted_agent",
+      testSubject: {
+        id: "stub-agent-id",
+        name: "τ²-bench",
+        active_version: "v1",
+      },
+      composition: {
+        agent: { name: "τ²-bench", version_name: "v1" },
+      },
+      versioning: { enabled: true },
+      benchmarkRelease: lockedWithIds,
+      tools: [],
+      rules: [],
+    };
+
+    const { rerender } = wrap(
+      <>
+        <WorkspaceHeader
+          env={unconnectedEnv}
+          envState={{ scenarios: [] }}
+          canRun
+          backed
+          onStartRun={vi.fn()}
+        />
+        <OverviewPanel
+          env={unconnectedEnv}
+          envState={{ scenarios: [] }}
+          onGo={vi.fn()}
+          agentConnected
+        />
+      </>,
+    );
+
+    // Header shows neutral "Needs agent" badge (not green "Ready"), disables Run simulation with tooltip, and hides fake synthetic composition subtitle.
+    expect(screen.getByText("Needs agent")).toBeInTheDocument();
+    expect(screen.queryByText("Ready")).toBeNull();
+    const disabledRunBtn = screen.getByRole("button", {
+      name: /Run simulation/i,
+    });
+    expect(disabledRunBtn).toBeDisabled();
+    await user.hover(disabledRunBtn.parentElement);
+    expect(
+      await screen.findByText(
+        "Connect your agent first to run this benchmark.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Public benchmark environment · Connect your agent to run",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Tests τ²-bench/i)).toBeNull();
+
+    // Agent card shows "No agent attached" + "Connect your agent" instead of "View agent" or "More agent actions".
+    expect(screen.getByText("No agent attached")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /View agent/i })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "More agent actions" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Use with my agent" }),
+    ).toBeNull();
+
+    // Clicking "Connect your agent" opens the SideDrawer on ReadyEnvironmentPanel's start tab.
+    await user.click(
+      screen.getByRole("button", { name: "Connect your agent" }),
+    );
+
+    const startTab = await screen.findByRole("tab", {
+      name: "Use with my agent",
+    });
+    expect(startTab).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.getByRole("tab", { name: "Copy to edit" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Customize" })).toBeNull();
+    expect(
+      screen.getByText(/4 \(pass\^4\) · locked by benchmark release/),
+    ).toBeInTheDocument();
+
+    // On a composed user-agent benchmark workspace, "Connect your agent" becomes
+    // "View agent", Run simulation is enabled, Source stays "Public benchmark"
+    // even for an uploaded-folder agent, Manage versions stays enabled,
+    // and no "Use with another agent" CTA is shown (once connected is done).
+    const connectedEnv = {
+      id: "env-tau2-user-agent",
+      name: "τ²-bench · Priya Verify Dec08",
+      description: "Priya Verify Dec08 on τ²-bench",
+      surface: "chat",
+      source: { kind: "archive" },
+      testSubject: {
+        id: "agent-priya-1",
+        name: "Priya Verify Dec08",
+      },
+      composition: {
+        agent: { name: "Priya Verify Dec08", version_name: "v1" },
+      },
+      versioning: { enabled: true },
+      benchmarkRelease: lockedWithIds,
+      tools: [],
+      rules: [],
+    };
+    rerender(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <>
+          <WorkspaceHeader
+            env={connectedEnv}
+            envState={{ scenarios: [] }}
+            canRun
+            backed
+            onStartRun={vi.fn()}
+          />
+          <OverviewPanel
+            env={connectedEnv}
+            envState={{ scenarios: [] }}
+            onGo={vi.fn()}
+            agentConnected
+            backedWorld
+          />
+        </>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("Public benchmark")).toBeInTheDocument();
+    expect(screen.queryByText("Uploaded folder")).toBeNull();
+
+    expect(
+      screen.getByRole("button", { name: /Run simulation/i }),
+    ).toBeEnabled();
+    expect(screen.getByRole("link", { name: /View agent/i })).toHaveAttribute(
+      "href",
+      expect.stringContaining("agent-priya-1"),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Connect your agent" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "More agent actions" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Use with another agent" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Use with my agent" }),
+    ).toBeNull();
   });
 });

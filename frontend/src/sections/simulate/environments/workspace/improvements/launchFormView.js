@@ -17,11 +17,31 @@ export const sheetSx = {
 export const needsVariations = (picked, limits) =>
   picked > 0 && picked < (limits?.cases_min ?? 0);
 
+// Variations written per failing case when picked is below cases_min:
+// base variations_per_case, oversampled up to variations_per_case_max (40%
+// reproduction clears cases_min where uncapped; matches backend variations_per_case_for).
+export function variationsPerCaseFor(picked, limits) {
+  const floor = limits?.cases_min ?? 0;
+  const base = limits?.variations_per_case;
+  if (base == null || base <= 0 || picked <= 0 || picked >= floor) return 0;
+  const cap = Math.max(base, limits?.variations_per_case_max ?? base);
+  const shortfall = floor - picked;
+  const needed = Math.floor((5 * shortfall + 2 * picked - 1) / (2 * picked));
+  return Math.max(base, Math.min(cap, needed));
+}
+
 // The run's scenarios in its locked version's test split; none off one.
 export const testSplitKeys = (options) =>
   (options?.scenarios || [])
     .filter((s) => s.split === "test")
     .map((s) => s.key);
+
+export function excludedWithoutSubGoalNote(count) {
+  if (!count || count <= 0) return null;
+  return count === 1
+    ? "1 failed scenario has no failing sub-goal and can't be targeted by Epoch."
+    : `${count} failed scenarios have no failing sub-goal and can't be targeted by Epoch.`;
+}
 
 export function heldBackNote(options) {
   if (options?.held_back_from !== "locked_version") return null;
@@ -37,7 +57,10 @@ export function countsLine(picked, protectedCount, limits, heldBack) {
   if (held) {
     failing = `${picked} failing: ${picked - held} to fix, ${held} held back to prove it`;
   } else if (needsVariations(picked, limits)) {
-    failing = `${picked} failing, and up to ${picked * limits.variations_per_case} variations of them`;
+    const perCase = variationsPerCaseFor(picked, limits);
+    if (perCase > 0) {
+      failing = `${picked} failing, and up to ${picked * perCase} variations of them`;
+    }
   }
   return `${failing} · ${protectedCount} must-pass`;
 }
@@ -54,15 +77,30 @@ export function mustPassSummaryLine(summary, protectedCount) {
   return `Must-pass ${total} · ${rerun} re-run with each candidate`;
 }
 
-// With so few, too few cases can be held back to verify the fix, however well it
-// does: it ends with Limited validation at best, and a GitHub agent's pull request
-// is a draft.
+// Below cases_min, an epoch writes variations first, using credits and time,
+// and stops without proposing candidates unless originals + failing variations
+// reach cases_min. Fewer than verified_cases_min starting cases caps validation
+// at Limited validation at best even when it reaches cases_min.
 export function variationsNote(picked, limits, agentKind) {
   if (!needsVariations(picked, limits)) return null;
-  const note = `An epoch needs ${limits.cases_min} failing cases. It first writes ${limits.variations_per_case} variations of each, then fixes the ones the current version also fails.`;
-  if (picked >= limits.verified_cases_min) return note;
+  if (limits?.scenarios_min != null && picked < limits.scenarios_min)
+    return null;
+  const perCase = variationsPerCaseFor(picked, limits);
+  if (perCase <= 0) return null;
+  const needed = limits.cases_min - picked;
+  const max = picked * perCase;
+  const note =
+    `An epoch requires at least ${limits.cases_min} total failing scenarios (originals plus variations that fail) to search for a fix. ` +
+    `It writes up to ${max} variations (${perCase} each) first, spending builder credits and time. ` +
+    `At least ${needed} of ${max} variations must also fail or the epoch stops without proposing candidates.`;
+  if (
+    limits.verified_cases_min == null ||
+    picked >= limits.verified_cases_min
+  ) {
+    return note;
+  }
   const draft = agentKind === "github" ? " and opens a draft pull request" : "";
-  return `${note} With fewer than ${limits.verified_cases_min} failing cases it can end with Limited validation at best${draft}.`;
+  return `${note} With fewer than ${limits.verified_cases_min} starting failing cases it ends with Limited validation at best${draft}, even if it reaches ${limits.cases_min}.`;
 }
 
 // The platform's refusal that disables Start, as `{code, message}`: the fix
@@ -93,11 +131,14 @@ export function reviewSentence({
   const labels = all
     .filter((s) => surfaces.includes(s.id))
     .map((s) => s.label.toLowerCase());
+  const scope = labels.length
+    ? `, changing ${listOf(labels)} only`
+    : ", with no editable surfaces enabled";
   return `Fix ${plural(targets, "failing case", "failing cases")} without breaking ${plural(
     protectedCount,
     "must-pass case",
     "must-pass cases",
-  )}, changing ${listOf(labels)} only, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
+  )}${scope}, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
 }
 
 const BUDGET_STEPS = [500, 1000, 1500, 2500, 5000, 10000, 25000, 50000];
@@ -132,6 +173,38 @@ export const marginSteps = (value) => [
 export const seenModelsOf = (options) =>
   options?.defaults?.allowed_models ?? [];
 export const seesModels = (options) => seenModelsOf(options).length > 0;
+
+export const modelKeyOf = (name) =>
+  String(name || "")
+    .toLowerCase()
+    .split("/")
+    .pop();
+
+// The approved models from the agent's Constraints when model mode is "approved",
+// or null when the agent locks the model or no Constraints were served.
+export const approvedModelsOf = (options) =>
+  options?.agent_constraints?.model?.mode === "approved"
+    ? options.agent_constraints.model.approved ?? []
+    : null;
+
+// Initial allowed_models in the launch form: baseline seen models plus any
+// agent-approved alternatives when the agent's Constraints allow switching.
+export function initialAllowedModels(options) {
+  const seen = seenModelsOf(options);
+  if (!seen.length) return [];
+  const approved = approvedModelsOf(options);
+  if (!approved?.length) return seen;
+  const keys = new Set(seen.map(modelKeyOf));
+  const merged = [...seen];
+  for (const name of approved) {
+    const key = modelKeyOf(name);
+    if (key && !keys.has(key)) {
+      keys.add(key);
+      merged.push(name);
+    }
+  }
+  return merged;
+}
 
 // Whether the run exported the agent's model calls at all, named or not.
 export const isTraced = (options) =>
@@ -169,9 +242,11 @@ export function launchError({
   targets,
   protectedKeys,
   surfaces,
+  hasAllowedSurfaces = true,
   limits,
   models = [],
   seenModels = [],
+  approvedModels = null,
   costLimit = "",
   testKeys = [],
 }) {
@@ -190,6 +265,12 @@ export function launchError({
     if (limits.variations_per_case == null || limits.cases_min == null) {
       return `Needs at least ${limits.scenarios_min} failing cases.`;
     }
+    if (
+      limits.variations_per_case_max != null &&
+      limits.variations_per_case_max > limits.variations_per_case
+    ) {
+      return `Needs at least ${limits.scenarios_min} failing cases to start an epoch.`;
+    }
     return `Needs at least ${limits.scenarios_min} failing cases: with ${limits.variations_per_case} variations of each, they can reach the ${limits.cases_min} an epoch needs.`;
   }
   if (targets.length > limits.scenarios_max) {
@@ -198,20 +279,40 @@ export function launchError({
   if (protectedKeys.some((k) => targets.includes(k))) {
     return "A case can't be both a target and must-pass.";
   }
-  if (!surfaces.length) return "Pick at least one part it may change.";
-  return guardsError({ models, seenModels, costLimit });
+  if (!surfaces.length) {
+    return hasAllowedSurfaces
+      ? "Pick at least one part it may change."
+      : "No editable surfaces are enabled for this agent. Open Edit agent rules to turn one on.";
+  }
+  return guardsError({ models, seenModels, approvedModels, costLimit });
 }
 
 // What's wrong with the model lock or the cost limit: the rows under More
 // settings, which open while one is wrong.
-export function guardsError({ models = [], seenModels = [], costLimit = "" }) {
+export function guardsError({
+  models = [],
+  seenModels = [],
+  approvedModels = null,
+  costLimit = "",
+}) {
   if (seenModels.length && !models.length) return "Allow at least one model.";
   // The platform compares models without their provider, as the engine's lock does.
-  const keyOf = (name) => name.toLowerCase().split("/").pop();
-  const kept = new Set(models.map(keyOf));
-  const leftOut = seenModels.filter((name) => !kept.has(keyOf(name)));
+  const kept = new Set(models.map(modelKeyOf));
+  const leftOut = seenModels.filter((name) => !kept.has(modelKeyOf(name)));
   if (leftOut.length) {
     return `Allow every model this run called: ${leftOut.join(", ")}.`;
+  }
+  if (seenModels.length && Array.isArray(approvedModels)) {
+    const allowedKeys = new Set([
+      ...seenModels.map(modelKeyOf),
+      ...approvedModels.map(modelKeyOf),
+    ]);
+    const unapproved = models.filter(
+      (name) => !allowedKeys.has(modelKeyOf(name)),
+    );
+    if (unapproved.length) {
+      return `Only models approved in this agent's Constraints are allowed: ${unapproved.join(", ")}.`;
+    }
   }
   if (Number.isNaN(costLimitOf(costLimit))) {
     return "The cost limit must be a number of dollars above 0.";
@@ -224,3 +325,60 @@ export const scenarioStatus = (passed) => {
   if (passed === false) return "Failing";
   return "Not measured";
 };
+
+// Picked at least one failing case, but still below the minimum needed to start
+// even with generated variations.
+export const isBelowScenariosMin = (picked, limits) =>
+  picked > 0 && limits?.scenarios_min != null && picked < limits.scenarios_min;
+
+// Summary line for the Scenarios row: drops variation promises when picked is
+// below scenarios_min and Epoch cannot run.
+export function scenariosSummaryLine(picked, protectedCount, limits, heldBack) {
+  if (isBelowScenariosMin(picked, limits)) {
+    return `${picked} failing · ${protectedCount} must-pass`;
+  }
+  return countsLine(picked, protectedCount, limits, heldBack);
+}
+
+const LAUNCH_BLOCK_TITLE = "Can't run Epoch yet";
+
+// Top-of-panel callout when Epoch cannot start, replacing the ready-to-run
+// summary sentence so a blocked drawer never looks launchable.
+export function launchBlockNotice({
+  blockedReason,
+  error,
+  targets,
+  fixableScenarios = [],
+  limits,
+  testKeys = [],
+  excludedWithoutSubGoalCount = 0,
+}) {
+  if (blockedReason) {
+    return { title: LAUNCH_BLOCK_TITLE, message: blockedReason, hint: null };
+  }
+  if (!error) return null;
+  const fixableCount = fixableScenarios.length;
+  const allInTestSplit =
+    testKeys.length > 0 &&
+    targets.length > 0 &&
+    targets.every((key) => testKeys.includes(key));
+  let hint = null;
+  if (!allInTestSplit && isBelowScenariosMin(targets.length, limits)) {
+    const min = limits.scenarios_min;
+    if (fixableCount >= min) {
+      hint = `Select at least ${min} failing cases below to run Epoch.`;
+    } else if (fixableCount > 0) {
+      hint =
+        excludedWithoutSubGoalCount > 0
+          ? `Add more scenarios with failing checks or pick a run with at least ${min} failing cases.`
+          : `This run has only ${plural(fixableCount, "failing case", "failing cases")}. Add more scenarios or pick a run with at least ${min} failing cases.`;
+    }
+  } else if (
+    targets.length === 0 &&
+    fixableCount === 0 &&
+    excludedWithoutSubGoalCount <= 0
+  ) {
+    hint = "No scenario failed in this run. Pick a run with failing cases.";
+  }
+  return { title: LAUNCH_BLOCK_TITLE, message: error, hint };
+}

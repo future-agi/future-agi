@@ -68,7 +68,7 @@ try {
     await screenshot(`files-${themeMode}`);
     await page.getByRole("button", { name: "Skill actions" }).click();
     await expect(page.getByRole("menuitem", { name: "Copy install command" })).toBeDisabled();
-    await expect(page.getByText(/Assign production, or open Use skill/)).toBeVisible();
+    await expect(page.getByText(/Assign production, or open Install/)).toBeVisible();
     await screenshot(`unlabelled-menu-${themeMode}`);
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Use skill", exact: true }).click();

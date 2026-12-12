@@ -143,12 +143,24 @@ def _make_user(organization, email, workspace=None):
         organization_role=OrganizationRoles.MEMBER,
     )
     if workspace:
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import WorkspaceMembership
+        from tfc.constants.levels import Level
 
+        org_membership = OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
         WorkspaceMembership.objects.get_or_create(
             workspace=workspace,
             user=user,
-            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+            defaults={
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "organization_membership": org_membership,
+            },
         )
     return user
 

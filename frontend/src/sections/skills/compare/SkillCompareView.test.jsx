@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import {
   fireEvent,
   renderWithRouter,
@@ -15,7 +16,9 @@ const mocks = vi.hoisted(() => ({
   compare: vi.fn(),
   restore: vi.fn(),
   push: vi.fn(),
+  isViewer: false,
 }));
+vi.mock("../utils/access", () => ({ useSkillsAccess: () => ({ ready: true, isViewer: mocks.isViewer, canWrite: !mocks.isViewer, canAdmin: false }) }));
 vi.mock("src/api/skills", () => ({
   useSkill: mocks.skill,
   useSkillLabels: mocks.labels,
@@ -93,6 +96,7 @@ const comparison = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.isViewer = false;
   mocks.skill.mockReturnValue({
     data: { id: "skill-1", name: "release-review", latestVersion: 2 },
     refetch: vi.fn(),
@@ -193,6 +197,30 @@ describe("SkillCompareView", () => {
     await waitFor(() =>
       expect(mocks.restore).toHaveBeenCalledWith({ number: 1 }),
     );
+  });
+
+  it("disables Restore for viewers and says why, instead of letting the server refuse it", async () => {
+    const user = userEvent.setup();
+    mocks.isViewer = true;
+    renderCompare();
+    const restore = screen.getByRole("button", { name: "Restore v1 as new version" });
+    expect(restore).toBeDisabled();
+    await user.hover(restore.parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Viewers can't restore versions. Ask a workspace admin for edit access.");
+    fireEvent.click(restore);
+    expect(screen.queryByText("Restore v1 as new version?")).not.toBeInTheDocument();
+    expect(mocks.restore).not.toHaveBeenCalled();
+  });
+
+  it("explains a permission refusal from the server instead of asking to try again", async () => {
+    mocks.restore.mockRejectedValueOnce({ statusCode: 403, code: "permission_denied", message: "Write access is required." });
+    renderCompare();
+    fireEvent.click(screen.getByRole("button", { name: "Restore v1 as new version" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore as new version" }));
+    expect(
+      await screen.findByText("You don't have permission to restore versions of this skill. Ask a workspace admin for edit access. No labels have been moved."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
   });
 
   it.each(["loading", "error", "empty"])(

@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from simulate.credential_validation import MAX_AGENT_ENV_NAMES, MAX_ENV_CHOICES
 from simulate.serializers.harness_job import (
     HarnessJobCreateSerializer,
     HarnessJobInfoSerializer,
@@ -191,6 +192,45 @@ def test_subfolder_refuses_an_unsafe_path(settings, subfolder):
     assert "subfolder" in _source_errors({**_GITHUB, "subfolder": subfolder})
 
 
+@pytest.mark.parametrize("missing", ["bundle_artifact_id", "archive_artifact_id"])
+def test_bundle_source_requires_bundle_and_archive_ids(missing):
+    from uuid import uuid4
+
+    from simulate.serializers.harness_job import HarnessSourceSerializer
+
+    source = {
+        "kind": "bundle",
+        "bundle_artifact_id": str(uuid4()),
+        "archive_artifact_id": str(uuid4()),
+    }
+    source.pop(missing)
+    serializer = HarnessSourceSerializer(data=source)
+    assert not serializer.is_valid()
+    assert missing in serializer.errors
+
+
+def test_bundle_source_accepted():
+    from uuid import uuid4
+
+    from simulate.serializers.harness_job import HarnessSourceSerializer
+
+    serializer = HarnessSourceSerializer(
+        data={
+            "kind": "bundle",
+            "bundle_artifact_id": str(uuid4()),
+            "archive_artifact_id": str(uuid4()),
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.parametrize(
+    "key", ["authoring_object_key", "simulation_only", "provided_bundle"]
+)
+def test_user_metadata_cannot_set_authoring_object_key(key):
+    assert RESERVED_MESSAGE in str(_errors({key: True}).get("metadata", ""))
+
+
 def test_release_adaptation_reuses_write_only_hosted_credentials():
     organization = SimpleNamespace(id=uuid4())
     world = SimpleNamespace(
@@ -242,3 +282,104 @@ def test_release_adaptation_reuses_write_only_hosted_credentials():
     assert job.pop("credential_values") == {"VAPI_API_KEY": credential}
     assert "VAPI_API_KEY" in job["agent"]["secret_refs"]
     assert credential not in json.dumps(job)
+
+
+def test_build_resume_and_status_schemas_are_typed_in_generated_contract():
+    definitions = _swagger_definitions()
+
+    status_props = definitions["HarnessJobStatus"]["properties"]
+    assert (
+        status_props["failure_summary"]["$ref"]
+        == "#/definitions/HarnessBuildFailureSummary"
+    )
+    assert (
+        status_props["input_request"]["$ref"]
+        == "#/definitions/HarnessBuildInputRequest"
+    )
+    assert status_props["checkpoint"]["$ref"] == "#/definitions/HarnessBuildCheckpoint"
+
+    resume_req = definitions["HarnessEnvironmentBuildResumeRequest"]["properties"]
+    assert (
+        resume_req["secret_files"]["additionalProperties"]["$ref"]
+        == "#/definitions/HarnessBuildSecretFileRef"
+    )
+    assert resume_req["agent_config"]["additionalProperties"]["x-json-value"] is True
+
+    resume_resp = definitions["HarnessEnvironmentBuildResumeResponse"]["properties"]
+    assert (
+        resume_resp["probes"]["items"]["$ref"]
+        == "#/definitions/HarnessCredentialProbeResult"
+    )
+
+    counts = definitions["HarnessEnvironmentStatusCounts"]
+    assert "needs_input" in counts["required"]
+
+
+def _with_required_names(names):
+    data = _create_data(parallelism=1)
+    if names is not None:
+        data["required_env_names"] = names
+    return HarnessJobCreateSerializer(data=data)
+
+
+def test_required_env_names_drop_reserved_and_invalid_names_and_repeats():
+    serializer = _with_required_names(
+        ["B_KEY", "SIMULATOR_TOKEN", "1BAD", "A_KEY", "ALK_RUN_ID", "a-b", "B_KEY"]
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["required_env_names"] == ["B_KEY", "A_KEY"]
+
+
+def test_required_env_names_are_optional():
+    serializer = _with_required_names(None)
+
+    assert serializer.is_valid(), serializer.errors
+    assert "required_env_names" not in serializer.validated_data
+
+
+def test_required_env_names_are_never_echoed():
+    serializer = _with_required_names(["A_KEY"])
+
+    assert serializer.is_valid(), serializer.errors
+    assert "required_env_names" not in serializer.data
+
+
+def test_too_many_required_env_names_are_refused():
+    serializer = _with_required_names(
+        [f"KEY_{index}" for index in range(MAX_AGENT_ENV_NAMES + 1)]
+    )
+
+    assert not serializer.is_valid()
+    assert "required_env_names" in serializer.errors
+
+
+def _with_required_choices(choices):
+    data = _create_data(parallelism=1)
+    data["required_env_choices"] = choices
+    return HarnessJobCreateSerializer(data=data)
+
+
+def test_required_env_choices_keep_groups_of_two_or_more_usable_names():
+    serializer = _with_required_choices(
+        [
+            ["OPENAI_API_KEY", "AGENTCC_API_KEY", "1BAD"],
+            ["SIMULATOR_TOKEN", "A_KEY"],
+            ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+        ]
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["required_env_choices"] == [
+        ["AGENTCC_API_KEY", "OPENAI_API_KEY"]
+    ]
+    assert "required_env_choices" not in serializer.data
+
+
+def test_too_many_required_env_choices_are_refused():
+    serializer = _with_required_choices(
+        [[f"A_{index}", f"B_{index}"] for index in range(MAX_ENV_CHOICES + 1)]
+    )
+
+    assert not serializer.is_valid()
+    assert "required_env_choices" in serializer.errors

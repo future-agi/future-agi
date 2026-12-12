@@ -9,6 +9,8 @@ written.  Resending the same ids to the same project stays an idempotent upsert.
 import uuid
 
 import pytest
+from django.db import IntegrityError
+from django.utils import timezone
 
 from integrations.transformers.langfuse_transformer import LangfuseTransformer
 from model_hub.models.ai_model import AIModel
@@ -295,12 +297,150 @@ def test_fully_refused_trace_leaves_no_empty_trace(observe_project, foreign_proj
         },
     )
 
-    assert result == (False, 0, 0)
+    assert result == (None, 0, 0)
     assert not Trace.all_objects.filter(
         project=observe_project, external_id="same-trace"
     ).exists()
     assert _span_row("root-same-trace") == before_root
     assert _span_row("shared-obs") == before_obs
+
+
+def test_soft_deleted_span_id_of_other_project_is_not_rewritten(
+    observe_project, foreign_project
+):
+    # A soft-deleted row still holds the primary key, so its id stays taken.
+    _upsert(
+        foreign_project,
+        {
+            "id": "foreign-trace",
+            "observations": [_obs("deleted-obs", name="foreign", text="foreign")],
+        },
+    )
+    ObservationSpan.all_objects.filter(pk="deleted-obs").update(
+        deleted=True, deleted_at=timezone.now()
+    )
+    before = _span_row("deleted-obs")
+    assert before["deleted"] is True
+    _assert_owned_by(before, foreign_project, "foreign-trace")
+
+    result = _upsert(
+        observe_project,
+        {
+            "id": "own-trace",
+            "observations": [
+                _obs("deleted-obs", name="own", text="own"),
+                _obs("own-obs", name="own", text="own"),
+            ],
+        },
+    )
+
+    assert result == (True, 1, 0)
+    after = _span_row("deleted-obs")
+    assert after == before
+    assert after["deleted"] is True
+    assert not ObservationSpan.all_objects.filter(
+        pk="deleted-obs", project=observe_project
+    ).exists()
+    assert _project_span_ids(observe_project, "own-trace") == {
+        "own-obs",
+        "root-own-trace",
+    }
+
+
+def test_span_id_taken_after_check_rolls_back_trace(
+    observe_project, foreign_project, monkeypatch
+):
+    # Another project stores the id between the ownership check and the
+    # write: the project-scoped upsert tries an insert, the primary key
+    # rejects it and the whole trace rolls back.
+    _upsert(
+        foreign_project,
+        {
+            "id": "foreign-trace",
+            "observations": [_obs("raced-obs", name="foreign", text="foreign")],
+        },
+    )
+    before = _span_row("raced-obs")
+    monkeypatch.setattr(
+        "tracer.utils.langfuse_upsert._span_ids_in_other_projects",
+        lambda span_ids, project_id: set(),
+    )
+
+    with pytest.raises(IntegrityError):
+        _upsert(
+            observe_project,
+            {
+                "id": "raced-trace",
+                "observations": [
+                    _obs("own-obs", name="own", text="own"),
+                    _obs("raced-obs", name="own", text="own"),
+                ],
+            },
+        )
+
+    assert _span_row("raced-obs") == before
+    _assert_owned_by(before, foreign_project, "foreign-trace")
+    assert not Trace.all_objects.filter(
+        project=observe_project, external_id="raced-trace"
+    ).exists()
+    assert not ObservationSpan.all_objects.filter(
+        pk__in=["own-obs", "root-raced-trace"]
+    ).exists()
+
+
+def test_other_traces_of_request_are_stored_when_a_trace_rolls_back(
+    observe_project, foreign_project, user, workspace, monkeypatch
+):
+    from tracer.views.langfuse_ingestion import _process_traces
+
+    _upsert(
+        foreign_project,
+        {
+            "id": "foreign-trace",
+            "observations": [_obs("raced-obs", name="foreign", text="foreign")],
+        },
+    )
+    before = _span_row("raced-obs")
+    monkeypatch.setattr(
+        "tracer.utils.langfuse_upsert._span_ids_in_other_projects",
+        lambda span_ids, project_id: set(),
+    )
+
+    def body(obs_id, trace_id):
+        return {**_obs(obs_id, name=obs_id, text="own"), "traceId": trace_id}
+
+    # The trace that fails comes first, so the next one is written after the
+    # rollback.
+    _process_traces(
+        trace_bodies={
+            "raced-trace": {"id": "raced-trace", "name": "raced"},
+            "clean-trace": {"id": "clean-trace", "name": "clean"},
+        },
+        observation_bodies={
+            "raced-trace": [
+                body("raced-own-obs", "raced-trace"),
+                body("raced-obs", "raced-trace"),
+            ],
+            "clean-trace": [body("clean-obs", "clean-trace")],
+        },
+        score_bodies={},
+        org=observe_project.organization,
+        workspace=workspace,
+        workspace_id=str(workspace.id),
+        user=user,
+    )
+
+    assert _span_row("raced-obs") == before
+    assert not Trace.all_objects.filter(
+        project=observe_project, external_id="raced-trace"
+    ).exists()
+    assert not ObservationSpan.all_objects.filter(
+        pk__in=["raced-own-obs", "root-raced-trace"]
+    ).exists()
+    assert _project_span_ids(observe_project, "clean-trace") == {
+        "clean-obs",
+        "root-clean-trace",
+    }
 
 
 def test_score_id_of_other_project_eval_log_is_not_rewritten(

@@ -19,6 +19,7 @@ import {
   useUiOnlyBuild,
 } from "./formBits";
 import FlaggedToggleRow from "./extras/FlaggedToggleRow";
+import { PREFLIGHT_FIELD } from "../../panels/preflightChecks";
 
 const TYPES = [
   {
@@ -171,38 +172,42 @@ export default function HostedForm({ item, onBusyChange }) {
       hint={missing}
       onBusyChange={onBusyChange}
     >
-      <Box>
-        <Label>{`Voice or chat. ${name} does both`}</Label>
-        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}>
-          {TYPES.map((t) => (
-            <ChipToggle
-              key={t.id}
-              label={
-                preset[t.key] ? (
-                  t.label
-                ) : (
-                  <Box
-                    component="span"
-                    sx={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 0.75,
-                    }}
-                  >
-                    {t.label}
-                    <UiOnlyFlag />
-                  </Box>
-                )
-              }
-              icon={t.icon}
-              on={agentType === t.id}
-              onClick={() => pickType(t.id)}
-            />
-          ))}
+      {/* Connecting for an environment, its type is set already. */}
+      {!connectMode && (
+        <Box>
+          <Label>{`Voice or chat. ${name} does both`}</Label>
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75, mt: 0.75 }}>
+            {TYPES.map((t) => (
+              <ChipToggle
+                key={t.id}
+                label={
+                  preset[t.key] ? (
+                    t.label
+                  ) : (
+                    <Box
+                      component="span"
+                      sx={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 0.75,
+                      }}
+                    >
+                      {t.label}
+                      <UiOnlyFlag />
+                    </Box>
+                  )
+                }
+                icon={t.icon}
+                on={agentType === t.id}
+                onClick={() => pickType(t.id)}
+              />
+            ))}
+          </Box>
         </Box>
-      </Box>
+      )}
       <Field
         label={platform.keyLabel}
+        inputProps={{ id: PREFLIGHT_FIELD.key }}
         required
         mono
         type="password"
@@ -214,6 +219,7 @@ export default function HostedForm({ item, onBusyChange }) {
       {key.trim() && (
         <Field
           label={platform.idLabel}
+          inputProps={{ id: PREFLIGHT_FIELD.agent }}
           required
           mono
           value={id}
@@ -255,6 +261,7 @@ export default function HostedForm({ item, onBusyChange }) {
       )}
       <Field
         label="GitHub repo (optional)"
+        inputProps={{ id: PREFLIGHT_FIELD.repo }}
         mono
         value={repoUrl}
         onChange={set("repoUrl")}

@@ -1,6 +1,7 @@
 """The code of an agent version, read from its stored archive: the file tree, one
-file, and the files that changed against another version. The host is never
-contacted; members are read from the tar and never extracted to disk."""
+file, and the files that changed against another version. GitHub is contacted
+only for a commit no build stored; members are read from the tar and never
+extracted to disk."""
 
 from __future__ import annotations
 
@@ -123,10 +124,52 @@ def _read_object(key: str) -> bytes | None:
             response.release_conn()
 
 
+def _not_kept() -> HostedHarnessError:
+    return HostedHarnessError(
+        "code_not_kept",
+        "The code for this version is no longer on GitHub",
+        status_code=404,
+    )
+
+
+def _github_archive(
+    organization_id: Any,
+    workspace_id: Any,
+    source: dict[str, Any],
+    repository: str,
+    commit: str,
+) -> bytes:
+    stored = stored_commit_archive(
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        repository=repository,
+        commit_sha=commit,
+    )
+    if stored is not None:
+        return stored
+    from simulate.services.hosted_harness_gateway import acquire_source_archive
+
+    try:
+        archive, _commit = acquire_source_archive(
+            organization_id,
+            workspace_id,
+            {**source, "kind": "github", "commit_sha": commit},
+            label=f"code-{commit[:12]}",
+        )
+    except HostedHarnessError as exc:
+        if exc.code == "github_ref_not_found":
+            raise _not_kept() from exc
+        if exc.retryable:
+            raise _unavailable() from exc
+        raise
+    return archive
+
+
 def version_code(version: AgentVersion) -> VersionCode:
-    """The stored archive a version's code is read from, with the folder the agent
-    lives in; ``no_code`` for a version without one, ``archive_unavailable`` when
-    the object cannot be read."""
+    """The archive a version's code is read from, with the folder the agent lives
+    in; ``no_code`` for a version without one. A GitHub commit no build stored is
+    fetched once and stored; ``code_not_kept`` when GitHub no longer has it,
+    ``archive_unavailable`` when it cannot be read now."""
     from simulate.services.hosted_harness_gateway import _source_object_key
 
     runtime = _runtime(version)
@@ -145,11 +188,8 @@ def version_code(version: AgentVersion) -> VersionCode:
         return VersionCode(
             identity=f"github:{organization_id}:{workspace_id}:{repository}:{commit}",
             subfolder=subfolder,
-            load=lambda: stored_commit_archive(
-                organization_id=organization_id,
-                workspace_id=workspace_id,
-                repository=repository,
-                commit_sha=commit,
+            load=lambda: _github_archive(
+                organization_id, workspace_id, dict(source), repository, commit
             ),
         )
     if kind == HarnessAgentVersionRuntime.SourceKind.ARCHIVE:

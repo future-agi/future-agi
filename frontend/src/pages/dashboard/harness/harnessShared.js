@@ -4,6 +4,7 @@
 // stop hardcoding these literals.
 export const HARNESS_STAGE = {
   QUEUED: "queued",
+  AWAITING_USER_INPUT: "awaiting_user_input",
   RUNNING: "running",
   FINALIZING: "finalizing",
   CLEANING_UP: "cleaning_up",
@@ -29,6 +30,9 @@ export const stages = [
   "queued",
   "acquiring_source",
   "understanding_agent",
+  "capturing_site",
+  "classifying_site",
+  "compiling_replay",
   "generating_environment",
   "building_environment",
   "generating_data",
@@ -51,6 +55,9 @@ export const stages = [
 // scenarios, and grouping it under environment sends the working tab backwards mid-run.
 const EVENT_STAGE_GROUPS = {
   understand: ["understanding_agent"],
+  capturing_site: ["capturing_site"],
+  classifying_site: ["classifying_site"],
+  compiling_replay: ["compiling_replay"],
   environment: [
     "generating_environment",
     "building_environment",
@@ -196,6 +203,9 @@ export const stageState = (status, index, events = []) => {
 // really "Running scenarios" and "Grading results".
 const STAGE_LABELS = {
   acquiring_source: "Preparing source",
+  capturing_site: "Capturing website",
+  classifying_site: "Classifying capture",
+  compiling_replay: "Compiling offline replay",
   running: "Running scenarios",
   grading: "Grading results",
 };
@@ -319,11 +329,31 @@ export const agentTypeIcon = (item) => {
   return { src: "/assets/icons/ic_bot.svg", label: "Not detected" };
 };
 
-export const errorMessage = (error) => {
-  if (typeof error === "string" && error.trim()) return error;
+const FRIENDLY_HARNESS_ERROR_MESSAGES = {
+  public_base_url_missing:
+    "Hosted Simulate environments require a public HTTPS callback URL configured by your workspace administrator. Set a public HTTPS API URL in your deployment configuration to enable hosted runs and environment design.",
+  public_base_url_invalid:
+    "The configured Simulate callback URL must use HTTPS with a valid hostname. Ask your workspace administrator to update the deployment configuration.",
+};
+
+export const errorMessage = (error, fallback = "Something went wrong") => {
+  if (typeof error === "string" && error.trim()) {
+    if (error.includes("HARNESS_PUBLIC_BASE_URL")) {
+      return error.toLowerCase().includes("https")
+        ? FRIENDLY_HARNESS_ERROR_MESSAGES.public_base_url_invalid
+        : FRIENDLY_HARNESS_ERROR_MESSAGES.public_base_url_missing;
+    }
+    return error;
+  }
   // Axios keeps the actionable API payload under response.data. Contract
   // validation errors instead expose their explanation directly on the Error.
   const payload = error?.response?.data || error;
+  if (
+    typeof payload?.error === "string" &&
+    FRIENDLY_HARNESS_ERROR_MESSAGES[payload.error]
+  ) {
+    return FRIENDLY_HARNESS_ERROR_MESSAGES[payload.error];
+  }
   const detail = payload?.detail;
   if (typeof detail === "string" && detail.trim()) return detail;
   // DRF field errors arrive as {field: ["message"]} rather than a string.
@@ -332,11 +362,17 @@ export const errorMessage = (error) => {
     if (typeof first === "string") return first;
   }
   // A harness error body carries a code in `error` and the sentence in `message`.
-  if (typeof payload?.message === "string" && payload.message.trim())
+  if (typeof payload?.message === "string" && payload.message.trim()) {
+    if (payload.message.includes("HARNESS_PUBLIC_BASE_URL")) {
+      return payload.message.toLowerCase().includes("https")
+        ? FRIENDLY_HARNESS_ERROR_MESSAGES.public_base_url_invalid
+        : FRIENDLY_HARNESS_ERROR_MESSAGES.public_base_url_missing;
+    }
     return payload.message;
+  }
   if (typeof payload?.error === "string" && payload.error.trim())
     return payload.error;
   if (typeof error?.message === "string" && error.message.trim())
     return error.message;
-  return "Something went wrong";
+  return fallback;
 };

@@ -28,7 +28,6 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
-import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { REACT_QUERY_DEVTOOLS_ENABLED } from "./config-global";
 import { ErrorBoundary } from "react-error-boundary";
 import ErrorFallback from "./pages/ErrorFallback";
@@ -41,6 +40,7 @@ import { useGoogleReCaptcha } from "react-google-recaptcha-v3";
 import { setRecaptchaExecutor } from "./utils/recaptchaService";
 import { AudioPlaybackProvider } from "./components/custom-audio/context-provider/AudioPlaybackContext";
 import { handleError } from "./utils/queryErrorHandler";
+import ObserveQueryDevtools from "./components/ObserveQueryDevtools";
 
 // ----------------------------------------------------------------------
 const queryClient = new QueryClient({
@@ -157,9 +157,7 @@ export default function App() {
           </WorkspaceProvider>
         </OrganizationProvider>
       </AuthProvider>
-      {REACT_QUERY_DEVTOOLS_ENABLED && (
-        <ReactQueryDevtools initialIsOpen={false} />
-      )}
+      {REACT_QUERY_DEVTOOLS_ENABLED && <ObserveQueryDevtools />}
     </QueryClientProvider>
   );
 }

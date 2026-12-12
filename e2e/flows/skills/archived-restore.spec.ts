@@ -124,5 +124,5 @@ test('SKILLS-E2E-014: an admin archives a skill and restores it with its version
     await expect(memberPage.getByRole('menuitem', { name: 'Archived skills' })).toHaveCount(0);
   }
   await memberPage.goto(`${LIBRARY}/archived`);
-  await expect(memberPage.getByText('Only workspace admins can see archived skills.')).toBeVisible();
+  await expect(memberPage.getByText('Only workspace or organization admins can see archived skills.')).toBeVisible();
 });

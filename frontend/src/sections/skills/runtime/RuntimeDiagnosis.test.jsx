@@ -25,6 +25,13 @@ describe('RuntimeDiagnosis', () => {
     expect(screen.getByRole('link', { name: 'Install' })).toHaveAttribute('href', '/dashboard/skills/skill-a?tab=use');
   });
 
+  it('fetched before this window but not in it: names the window, offers no Install', () => {
+    show({ state: 'not_fetched_in_window', consumers: [] }, { windowValue: '24h' });
+    expect(screen.getByText('Nobody fetched this skill in the last 24 hours.')).toBeInTheDocument();
+    expect(screen.queryByText('Nobody has fetched this skill yet.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Install' })).not.toBeInTheDocument();
+  });
+
   it('fetched by consumers on an older SDK, listing each with its version', () => {
     show({ state: 'sdk_cannot_record', minSdkVersion: '1.4.0', consumers: [consumer('ci-key'), consumer('prod-key', { sdkVersion: '0.8.0' }), consumer('dev-key')] });
     expect(screen.getByText('3 consumers fetched this skill in the last 7 days. None can record loads: they use an SDK older than 1.4.0.')).toBeInTheDocument();
@@ -41,6 +48,14 @@ describe('RuntimeDiagnosis', () => {
     expect(screen.getByText('3 consumers fetched this skill in the last 7 days. 2 have tracing switched off, 1 has no OpenTelemetry set up.')).toBeInTheDocument();
     expect(screen.getAllByText(/Remove FI_SKILLS_TRACING=off/)).toHaveLength(2);
     expect(screen.getByText(/Call traceAI register\(\)/)).toBeInTheDocument();
+  });
+
+  it('names the window it was given, not a fixed 7 days', () => {
+    show({ state: 'sdk_cannot_record', minSdkVersion: '1.4.0', consumers: [consumer('ci-key')] }, { windowValue: '24h' });
+    expect(screen.getByText('1 consumer fetched this skill in the last 24 hours. None can record loads: they use an SDK older than 1.4.0.')).toBeInTheDocument();
+    cleanup();
+    show({ state: 'tracing_unavailable', consumers: [consumer('a', { sdkVersion: '1.4.0', tracingMode: 'off' })] }, { windowValue: '30d' });
+    expect(screen.getByText('1 consumer fetched this skill in the last 30 days. 1 has tracing switched off.')).toBeInTheDocument();
   });
 
   it('fetched only through MCP, download or the raw API', () => {

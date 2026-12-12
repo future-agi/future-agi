@@ -16,7 +16,7 @@ from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
 from simulate.models import HostedHarnessJob
-from simulate.services.harness_versioning import drafts
+from simulate.services.harness_versioning import drafts, world_sqlite
 from simulate.services.harness_versioning.versions import suite_documents
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -38,6 +38,7 @@ _NOT_A_FACT = frozenset({"origin"})
 
 
 class StartingRecord(TypedDict):
+    kind: Literal["row", "file"]
     # Where the fact sits in the fixture, one segment per level (a list position as its digits).
     path: list[str]
     label: str
@@ -191,7 +192,7 @@ class _SqliteTable:
     def lookup(self, key_field: str, key: Key) -> Row | None:
         if key_field not in self.fields:
             return None
-        # Identifiers cannot be bound parameters; both come from the database's own catalogue and are quoted.
+        # Identifiers cannot be bound parameters; both come from the database's catalogue or the contract and are quoted.
         found = self.connection.execute(
             f"select * from {_quoted(self.name)} where {_quoted(key_field)} = ? limit 1",
             (key,),
@@ -247,8 +248,9 @@ def _same(value: JsonValue, key: Key) -> bool:
     )
 
 
-def _quoted(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
+# The world files' one quoting rule: a key field the contract names can hold a NUL character, which
+# raises `world_sqlite.UnquotableNameError` and so reads as an unreadable world.
+_quoted = world_sqlite.quoted
 
 
 def _json(files: Mapping[str, bytes], name: str) -> object:
@@ -311,28 +313,22 @@ def _sqlite_tables(
 ) -> list[_Table]:
     """Each table's columns and keys from the database's catalogue; no row is read until one is looked up."""
     tables: list[_Table] = []
-    names = connection.execute(
-        "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name"
-    ).fetchall()
-    for (name,) in names:
-        info = connection.execute(
-            "select name, pk from pragma_table_info(?)", (name,)
-        ).fetchall()
-        primary = [row["name"] for row in info if row["pk"]]
+    # Catalogue rows are read by position, which tuples and sqlite3.Row both take:
+    # table_info is (cid, name, type, notnull, dflt_value, pk), index_list starts
+    # (seq, name, unique) and index_info is (seqno, cid, name).
+    for name in world_sqlite.table_names(connection):
+        info = world_sqlite.table_columns(connection, name)
+        primary = [row[1] for row in info if row[5]]
         unique = set()
-        for index in connection.execute(
-            'select name, "unique" from pragma_index_list(?)', (name,)
-        ).fetchall():
-            columns = connection.execute(
-                "select name from pragma_index_info(?)", (index["name"],)
-            ).fetchall()
-            if index["unique"] and len(columns) == 1:
-                unique.add(str(columns[0]["name"]))
+        for index in world_sqlite.table_indexes(connection, name):
+            columns = world_sqlite.index_columns(connection, index[1])
+            if index[2] and len(columns) == 1:
+                unique.add(str(columns[0][2]))
         schema = schemas.get(name) or _schema({})
         tables.append(
             _SqliteTable(
                 name=str(name),
-                fields=schema.fields | frozenset(str(row["name"]) for row in info),
+                fields=schema.fields | frozenset(str(row[1]) for row in info),
                 # A composite primary key names no one row by one fact.
                 primary=schema.primary
                 | (frozenset(primary) if len(primary) == 1 else frozenset()),
@@ -420,6 +416,7 @@ def _record_of(
         return None
     _, table, key_field, row = max(candidates, key=lambda one: one[0])
     return StartingRecord(
+        kind="row",
         path=list(fact.path),
         label=".".join(fact.path),
         table=table.name,
@@ -508,6 +505,7 @@ def _with_tables(
     connection = sqlite3.connect(":memory:")
     try:
         connection.deserialize(database)
+        world_sqlite.harden(connection)
         connection.row_factory = sqlite3.Row
         return use(_sqlite_tables(connection, schemas)), None
     except sqlite3.DatabaseError:
@@ -553,6 +551,55 @@ def _with_notes(
     return records
 
 
+def _file_records(document: Mapping[str, JsonValue]) -> list[StartingRecord]:
+    """Starting file records declared on ``surface_task.input_files``."""
+    surface_task = document.get("surface_task")
+    if not isinstance(surface_task, Mapping):
+        return []
+    raw_files = surface_task.get("input_files")
+    if not isinstance(raw_files, list):
+        return []
+    out: list[StartingRecord] = []
+    for item in raw_files:
+        if not isinstance(item, Mapping):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        target = str(item.get("target") or "desktop").strip()
+        sha256_raw = item.get("sha256")
+        sha256 = (
+            str(sha256_raw).strip()
+            if isinstance(sha256_raw, str) and sha256_raw.strip()
+            else None
+        )
+        raw_bytes = item.get("bytes")
+        size_bytes = (
+            raw_bytes
+            if isinstance(raw_bytes, int) and not isinstance(raw_bytes, bool)
+            else None
+        )
+        summary_raw = item.get("content_description")
+        summary = str(summary_raw).strip() if isinstance(summary_raw, str) else ""
+        path_segments = [target, name] if target else [name]
+        out.append(
+            StartingRecord(
+                kind="file",
+                path=path_segments,
+                label=name,
+                table="",
+                key_field="",
+                key="",
+                status="seeded" if sha256 else "missing",
+                summary=summary,
+                fields={"bytes": size_bytes, "sha256": sha256},
+                note="",
+                choices=[],
+            )
+        )
+    return out
+
+
 def scenario_records(
     files: ScenarioFiles,
 ) -> tuple[list[StartingRecord], RowsUnavailable | None]:
@@ -563,7 +610,11 @@ def scenario_records(
         files.environment,
         lambda tables: _with_notes(_records(fixture, tables), _taken(files, tables)),
     )
-    return records or [], unavailable
+    file_records = _file_records(files.document)
+    combined = [*(records or []), *file_records]
+    if file_records and unavailable == _NO_ROWS:
+        unavailable = None
+    return combined, unavailable
 
 
 def seeded_row(

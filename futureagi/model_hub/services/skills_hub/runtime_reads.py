@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from datetime import datetime
 from uuid import UUID
 
 from django.core import signing
@@ -58,14 +59,19 @@ def query_identity(*, principal, query, projection):
     ).hexdigest()
 
 
-def cursor_after(*, query, identity):
+def cursor_payload(*, query, identity):
     if not query.get("cursor"):
         return None
     try:
         payload = signing.loads(query["cursor"], salt=CURSOR_SALT, max_age=3600)
         if payload["query"] != identity or not isinstance(payload["after"], str):
             raise ValueError("Cursor query changed")
-        return payload["after"]
+        if "pin" in payload:
+            # A comparison cursor pins the move and clock page 1 resolved.
+            UUID(str(payload["pin"]["event_id"]))
+            if datetime.fromisoformat(payload["pin"]["now"]).utcoffset() is None:
+                raise ValueError("Cursor clock has no timezone")
+        return payload
     except (signing.BadSignature, KeyError, TypeError, ValueError) as exc:
         raise SkillsHubError(
             "invalid_runtime_query",
@@ -74,10 +80,28 @@ def cursor_after(*, query, identity):
         ) from exc
 
 
-def next_cursor(*, identity, after):
-    cursor = signing.dumps(
-        {"query": identity, "after": after}, salt=CURSOR_SALT, compress=True
-    )
+def cursor_after(*, query, identity):
+    payload = cursor_payload(query=query, identity=identity)
+    return payload["after"] if payload is not None else None
+
+
+def cursor_pin(*, query, identity):
+    """The page-1 move pin, or None for a first page or an unpinned cursor."""
+    payload = cursor_payload(query=query, identity=identity)
+    if payload is None or "pin" not in payload:
+        return None
+    pin = payload["pin"]
+    return {
+        "event_id": str(pin["event_id"]),
+        "now": datetime.fromisoformat(pin["now"]),
+    }
+
+
+def next_cursor(*, identity, after, pin=None):
+    payload = {"query": identity, "after": after}
+    if pin is not None:
+        payload["pin"] = pin
+    cursor = signing.dumps(payload, salt=CURSOR_SALT, compress=True)
     if len(cursor) > MAX_CURSOR_LENGTH:
         # Telemetry strings are not trusted to obey SDK limits. Never return a
         # cursor that the request serializer would reject on the next page.

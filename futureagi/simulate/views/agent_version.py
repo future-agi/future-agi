@@ -8,6 +8,9 @@ from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
 from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.selectors.error_localizer import (
+    list_error_localizer_tasks_for_call_executions,
+)
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
 from simulate.serializers.requests.agent_version import (
     AgentVersionCreateRequestSerializer,
@@ -31,6 +34,7 @@ from simulate.serializers.test_execution import CallExecutionSerializer
 from simulate.services.agent_definition import CredentialsNeedReentry
 from simulate.services.agent_overview import version_list_context
 from simulate.services.harness_agent_versions import connected_agent
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
@@ -45,6 +49,8 @@ from simulate.utils.eval_summary import (
     _get_completed_call_executions_for_agent_version,
     _get_eval_config_for_agent_version,
 )
+from simulate.utils.recording_visibility import recordings_kept_context
+from simulate.utils.test_execution_utils import visible_transcripts_prefetch
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -52,6 +58,7 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
+from tfc.utils.base_viewset import limit_without_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -103,20 +110,32 @@ class AgentVersionListView(APIView):
         Get all versions of a specific agent definition.
         """
         try:
-            agent = AgentDefinition.objects.get(
+            agents = limit_without_workspace(AgentDefinition.objects.all(), request)
+            agent = agents.get(
                 id=agent_id,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
                 deleted=False,
             )
 
-            versions = agent.get_version_history()
+            versions = agent.get_version_history().defer("configuration_snapshot")
 
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(versions, request)
 
+            page_number = getattr(getattr(paginator, "page", None), "number", None)
+            latest_version_id = (
+                result_page[0].id
+                if page_number == 1 and result_page
+                else versions.values_list("id", flat=True).first()
+            )
             serializer = AgentVersionListResponseSerializer(
-                result_page, many=True, context=version_list_context(result_page or [])
+                result_page,
+                many=True,
+                context={
+                    **version_list_context(result_page or []),
+                    "latest_version_id": latest_version_id,
+                },
             )
             return paginator.get_paginated_response(serializer.data)
 
@@ -238,6 +257,9 @@ class CreateAgentVersionView(APIView):
                     organization_id=agent.organization_id,
                     workspace=workspace,
                 )
+                from simulate.services.agent_skills import copy_version_skills
+
+                copy_version_skills(getattr(source, "version", None), version)
                 plan.apply(version)
                 version.activate(
                     organization_id=agent.organization_id, workspace=workspace
@@ -305,7 +327,8 @@ class AgentVersionDetailView(APIView):
         Get details of a specific agent version.
         """
         try:
-            agent = AgentDefinition.objects.get(
+            agents = limit_without_workspace(AgentDefinition.objects.all(), request)
+            agent = agents.get(
                 id=agent_id,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
@@ -419,11 +442,15 @@ class RestoreAgentVersionView(APIView):
                 restored_agent = version.restore_from_snapshot(
                     organization_id=agent.organization_id, workspace=workspace
                 )
+                restored_version = getattr(version, "_restored_version", version)
 
             response_data = {
                 "message": "Agent definition restored successfully from version",
                 "agent": AgentDefinitionResponseSerializer(restored_agent).data,
-                "version": AgentVersionResponseSerializer(version).data,
+                "version": AgentVersionResponseSerializer(
+                    restored_version,
+                    context=version_list_context([restored_version]),
+                ).data,
             }
             return Response(response_data, status=status.HTTP_200_OK)
 
@@ -433,6 +460,8 @@ class RestoreAgentVersionView(APIView):
             )
         except AgentVersion.DoesNotExist:
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
+        except HostedHarnessError as e:
+            return _error_response(e.message, e.status_code, code=e.code)
         except ValueError as e:
             return _error_response(str(e), status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -462,7 +491,8 @@ class AgentVersionEvalSummaryView(APIView):
         Get the eval summary of an agent version.
         """
         try:
-            version = AgentVersion.objects.get(
+            candidates = limit_without_workspace(AgentVersion.objects.all(), request)
+            version = candidates.get(
                 id=version_id,
                 agent_definition__id=agent_id,
                 organization=getattr(request, "organization", None)
@@ -509,7 +539,8 @@ class AgentVersionCallExecutionView(APIView):
         Get the call executions of an agent version.
         """
         try:
-            version = AgentVersion.objects.get(
+            candidates = limit_without_workspace(AgentVersion.objects.all(), request)
+            version = candidates.get(
                 id=version_id,
                 agent_definition__id=agent_id,
                 organization=getattr(request, "organization", None)
@@ -517,9 +548,16 @@ class AgentVersionCallExecutionView(APIView):
                 deleted=False,
             )
 
-            call_executions = CallExecution.objects.filter(
-                agent_version=version, status="completed", eval_outputs__isnull=False
-            ).exclude(eval_outputs={})
+            call_executions = (
+                CallExecution.objects.filter(
+                    agent_version=version,
+                    status="completed",
+                    eval_outputs__isnull=False,
+                )
+                .exclude(eval_outputs={})
+                .select_related("scenario", "test_execution")
+                .prefetch_related(visible_transcripts_prefetch())
+            )
 
             paginator = ExtendedPageNumberPagination()
             # The call-log grid sends page_size, as it does to the trace lists;
@@ -527,7 +565,19 @@ class AgentVersionCallExecutionView(APIView):
             if "page_size" in request.query_params:
                 paginator.page_size_query_param = "page_size"
             result_page = paginator.paginate_queryset(call_executions, request)
-            serializer = CallExecutionSerializer(result_page, many=True)
+            # Whether each row's run keeps recordings, asked for the page at
+            # once rather than once per row.
+            context = recordings_kept_context(result_page or [])
+            context["error_localizer_tasks_by_call"] = (
+                list_error_localizer_tasks_for_call_executions(
+                    [call.id for call in (result_page or ())], workspace=None
+                )
+            )
+            serializer = CallExecutionSerializer(
+                result_page,
+                many=True,
+                context=context,
+            )
 
             return paginator.get_paginated_response(serializer.data)
 

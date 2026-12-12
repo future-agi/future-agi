@@ -1,13 +1,15 @@
 """Tests for integration Temporal activities."""
 
 import json
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import requests
+from django.test import override_settings
 from structlog.testing import capture_logs
 
 from integrations.models import (
@@ -19,14 +21,29 @@ from integrations.models import (
 )
 from integrations.temporal.activities import (
     _REDACTION_MAX_RUNS,
+    STALE_SYNC_CLAIM_SECONDS,
+    _heartbeat_sync_claim,
     _retry_on_429,
     check_integration_error_alerts,
+    dispatch_connection_sync,
     poll_active_integrations,
+    start_backfill_workflow,
     sync_integration_connection,
 )
 from integrations.transformers.langfuse_transformer import LangfuseTransformer
+from model_hub.models.ai_model import AIModel
+from tracer.models.observation_span import ObservationSpan
+from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
+from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
+from tracer.tests.id_tokens import (
+    TEST_ID_TOKEN_SECRET,
+    assert_collision_logged,
+    expected_id_token,
+)
 from tracer.utils import langfuse_upsert, pii_scrubber
+from tracer.utils.langfuse_upsert import upsert_langfuse_trace
 
 # ---------------------------------------------------------------------------
 # poll_active_integrations
@@ -35,8 +52,8 @@ from tracer.utils import langfuse_upsert, pii_scrubber
 
 @pytest.mark.django_db(transaction=True)
 class TestPollActiveIntegrations:
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_dispatches_due_connections(self, mock_sync, integration_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_dispatches_due_connections(self, mock_dispatch, integration_connection):
         integration_connection.last_synced_at = datetime.now(UTC) - timedelta(
             minutes=10
         )
@@ -47,10 +64,10 @@ class TestPollActiveIntegrations:
 
         poll_active_integrations()
 
-        mock_sync.delay.assert_called_once_with(str(integration_connection.id))
+        mock_dispatch.assert_called_once_with(str(integration_connection.id))
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_skips_not_yet_due(self, mock_sync, integration_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_skips_not_yet_due(self, mock_dispatch, integration_connection):
         integration_connection.last_synced_at = datetime.now(UTC) - timedelta(
             seconds=120
         )
@@ -61,58 +78,176 @@ class TestPollActiveIntegrations:
 
         poll_active_integrations()
 
-        mock_sync.delay.assert_not_called()
+        mock_dispatch.assert_not_called()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_skips_paused(self, mock_sync, paused_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_skips_paused(self, mock_dispatch, paused_connection):
         poll_active_integrations()
-        mock_sync.delay.assert_not_called()
+        mock_dispatch.assert_not_called()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_dispatches_never_synced(self, mock_sync, integration_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_dispatches_never_synced(self, mock_dispatch, integration_connection):
         integration_connection.last_synced_at = None
         integration_connection.save(update_fields=["last_synced_at"])
 
         poll_active_integrations()
 
-        mock_sync.delay.assert_called_once()
+        mock_dispatch.assert_called_once()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_skips_deleted(self, mock_sync, integration_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_skips_deleted(self, mock_dispatch, integration_connection):
         integration_connection.deleted = True
         integration_connection.save(update_fields=["deleted"])
 
         poll_active_integrations()
 
-        mock_sync.delay.assert_not_called()
+        mock_dispatch.assert_not_called()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_dispatch_exception_does_not_crash(self, mock_sync, integration_connection):
-        """If .delay() raises, poll continues without crashing."""
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_dispatch_exception_does_not_crash(
+        self, mock_dispatch, integration_connection
+    ):
+        """If dispatch raises, poll continues without crashing."""
         integration_connection.last_synced_at = None
         integration_connection.save(update_fields=["last_synced_at"])
-        mock_sync.delay.side_effect = RuntimeError("Temporal unavailable")
+        mock_dispatch.side_effect = RuntimeError("Temporal unavailable")
 
         # Should not raise
         poll_active_integrations()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_skips_error_status(self, mock_sync, error_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_skips_error_status(self, mock_dispatch, error_connection):
         """Error connections are not polled for sync."""
         poll_active_integrations()
-        mock_sync.delay.assert_not_called()
+        mock_dispatch.assert_not_called()
 
-    @patch("integrations.temporal.activities.sync_integration_connection")
-    def test_skips_action_only_slack(self, mock_sync, integration_connection):
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_skips_action_only_slack(self, mock_dispatch, integration_connection):
         integration_connection.platform = IntegrationPlatform.SLACK
         integration_connection.project = None
         integration_connection.save(update_fields=["platform", "project"])
 
         poll_active_integrations()
 
-        mock_sync.delay.assert_not_called()
+        mock_dispatch.assert_not_called()
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ACTIVE
+
+    def test_sync_already_running_is_skipped_quietly(self, integration_connection):
+        """A sync still queued or running for the connection is expected.
+
+        Goes through the real dispatch wrappers (apply_async, start_activity,
+        the async starter) with only the Temporal client mocked, so none of
+        the layers may log the refused start as an error.
+        """
+        from temporalio.exceptions import WorkflowAlreadyStartedError
+
+        integration_connection.last_synced_at = None
+        integration_connection.save(update_fields=["last_synced_at"])
+        client = MagicMock()
+        client.namespace = "test-ns"
+        client.start_workflow = AsyncMock(
+            side_effect=WorkflowAlreadyStartedError(
+                f"task-integration-sync-{integration_connection.id}",
+                "TaskRunnerWorkflow",
+            )
+        )
+        wrapper_logger = MagicMock()
+
+        with (
+            patch(
+                "tfc.temporal.common.client.get_client",
+                new=AsyncMock(return_value=client),
+            ),
+            patch("tfc.temporal.drop_in.runner.logger") as runner_logger,
+            patch("tfc.logging.temporal.get_logger", return_value=wrapper_logger),
+            patch("integrations.temporal.activities.logger") as activities_logger,
+        ):
+            poll_active_integrations()
+
+        assert client.start_workflow.await_count == 1
+        assert client.start_workflow.await_args.kwargs["id"] == (
+            f"task-integration-sync-{integration_connection.id}"
+        )
+        for log in (runner_logger, wrapper_logger, activities_logger):
+            log.exception.assert_not_called()
+            log.error.assert_not_called()
+            log.warning.assert_not_called()
+
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_redispatches_a_stale_sync_claim(
+        self, mock_dispatch, integration_connection
+    ):
+        """A SYNCING row whose dispatch was lost is offered to Temporal again.
+
+        If the workflow is still live, Temporal refuses the start (covered
+        above); otherwise the sync runs and the worker clears the row.
+        """
+        IntegrationConnection.no_workspace_objects.filter(
+            id=integration_connection.id
+        ).update(
+            status=ConnectionStatus.SYNCING,
+            last_synced_at=datetime.now(UTC) - timedelta(seconds=30),
+            updated_at=datetime.now(UTC) - timedelta(hours=1),
+        )
+
+        poll_active_integrations()
+
+        mock_dispatch.assert_called_once_with(str(integration_connection.id))
+
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_redispatches_a_stale_backfill(self, mock_dispatch, backfilling_connection):
+        IntegrationConnection.no_workspace_objects.filter(
+            id=backfilling_connection.id
+        ).update(updated_at=datetime.now(UTC) - timedelta(hours=1))
+
+        poll_active_integrations()
+
+        mock_dispatch.assert_called_once_with(str(backfilling_connection.id))
+
+    @patch("integrations.temporal.activities.dispatch_connection_sync")
+    def test_leaves_a_fresh_sync_claim_alone(self, mock_dispatch, syncing_connection):
+        poll_active_integrations()
+
+        mock_dispatch.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# dispatch_connection_sync / start_backfill_workflow
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestDispatchConnectionSync:
+    """Every sync start for a connection shares one Temporal workflow id.
+
+    Manual sync, the scheduled poller and the initial backfill all go through
+    ``dispatch_connection_sync``; with a fixed id and the FAIL conflict policy
+    Temporal itself refuses a second start while one is running.
+    """
+
+    @patch("tfc.temporal.drop_in.runner.start_activity", return_value="wf")
+    def test_uses_per_connection_workflow_id(self, mock_start_activity):
+        from temporalio.common import WorkflowIDConflictPolicy
+
+        dispatch_connection_sync("conn-1")
+
+        mock_start_activity.assert_called_once()
+        args, kwargs = mock_start_activity.call_args
+        assert args == ("sync_integration_connection",)
+        assert kwargs["args"] == ("conn-1",)
+        assert kwargs["queue"] == "tasks_l"
+        assert kwargs["task_id"] == "integration-sync-conn-1"
+        assert kwargs["id_conflict_policy"] == WorkflowIDConflictPolicy.FAIL
+
+    @patch("tfc.temporal.drop_in.runner.start_activity", return_value="wf")
+    def test_backfill_shares_the_sync_workflow_id(self, mock_start_activity):
+        start_backfill_workflow("conn-1")
+
+        mock_start_activity.assert_called_once()
+        assert mock_start_activity.call_args.kwargs["task_id"] == (
+            "integration-sync-conn-1"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -379,6 +514,104 @@ class TestSyncIntegrationConnection:
     @patch("integrations.transformers.base.get_transformer")
     @patch("integrations.services.base.get_integration_service")
     @patch("integrations.services.credentials.CredentialManager")
+    def test_claimed_retry_runs_the_pending_backfill(
+        self,
+        mock_cred_mgr,
+        mock_get_svc,
+        mock_get_tf,
+        mock_sleep,
+        integration_connection,
+    ):
+        """Sync Now on a connection whose backfill never started.
+
+        sync_now claims the row as SYNCING before dispatching; the worker must
+        run it from the beginning of history and mark the backfill done.
+        """
+        integration_connection.status = ConnectionStatus.SYNCING
+        integration_connection.backfill_completed = False
+        integration_connection.last_synced_at = None
+        integration_connection.save(
+            update_fields=["status", "backfill_completed", "last_synced_at"]
+        )
+        mock_cred_mgr.decrypt.return_value = {"public_key": "pk", "secret_key": "sk"}
+        service = self._mock_service(traces=[])
+        mock_get_svc.return_value = service
+        mock_get_tf.return_value = LangfuseTransformer()
+
+        sync_integration_connection(str(integration_connection.id))
+
+        assert service.fetch_traces.call_args.kwargs["from_timestamp"].startswith(
+            "2020-01-01"
+        )
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.ACTIVE
+        assert integration_connection.backfill_completed is True
+
+    @patch("time.sleep")
+    @patch("integrations.transformers.base.get_transformer")
+    @patch("integrations.services.base.get_integration_service")
+    @patch("integrations.services.credentials.CredentialManager")
+    def test_long_sync_keeps_its_claim_fresh_between_pages(
+        self,
+        mock_cred_mgr,
+        mock_get_svc,
+        mock_get_tf,
+        mock_sleep,
+        integration_connection,
+    ):
+        """A run longer than the stale-claim window is not offered again.
+
+        Each page here stands for one that takes longer than the window: the
+        list call backdates the row as if that much time had passed. The next
+        page must find the row fresh again, so the poller's stale-claim query
+        does not pick up a run that is still going.
+        """
+        connection_id = integration_connection.id
+        long_ago = datetime.now(UTC) - timedelta(seconds=2 * STALE_SYNC_CLAIM_SECONDS)
+        pages = [
+            {"traces": [], "has_more": True, "next_page": 2},
+            {"traces": [], "has_more": True, "next_page": 3},
+            {"traces": [], "has_more": False, "next_page": 4},
+        ]
+        seen = []
+
+        def fetch_page(**_kwargs):
+            rows = IntegrationConnection.no_workspace_objects.filter(id=connection_id)
+            seen.append(rows.get().updated_at)
+            rows.update(updated_at=long_ago)
+            return pages.pop(0)
+
+        mock_cred_mgr.decrypt.return_value = {"public_key": "pk", "secret_key": "sk"}
+        service = self._mock_service()
+        service.fetch_traces.side_effect = fetch_page
+        mock_get_svc.return_value = service
+        mock_get_tf.return_value = LangfuseTransformer()
+        started = datetime.now(UTC)
+
+        sync_integration_connection(str(connection_id))
+
+        assert len(seen) == 3
+        for updated_at in seen[1:]:
+            assert updated_at >= started
+        integration_connection.refresh_from_db()
+        assert integration_connection.status == ConnectionStatus.ACTIVE
+
+    def test_heartbeat_leaves_a_row_that_left_syncing_alone(self, paused_connection):
+        connection_id = paused_connection.id
+        long_ago = datetime.now(UTC) - timedelta(hours=1)
+        rows = IntegrationConnection.no_workspace_objects.filter(id=connection_id)
+        rows.update(updated_at=long_ago)
+
+        _heartbeat_sync_claim(connection_id)
+
+        paused_connection.refresh_from_db()
+        assert paused_connection.status == ConnectionStatus.PAUSED
+        assert paused_connection.updated_at == long_ago
+
+    @patch("time.sleep")
+    @patch("integrations.transformers.base.get_transformer")
+    @patch("integrations.services.base.get_integration_service")
+    @patch("integrations.services.credentials.CredentialManager")
     def test_decrypt_failure_sets_error(
         self,
         mock_cred_mgr,
@@ -424,6 +657,64 @@ class TestSyncIntegrationConnection:
         assert integration_connection.total_traces_synced >= 1
         assert integration_connection.total_spans_synced >= 3
 
+    @patch("time.sleep")
+    @patch("integrations.transformers.base.get_transformer")
+    @patch("integrations.services.base.get_integration_service")
+    @patch("integrations.services.credentials.CredentialManager")
+    def test_trace_with_ids_of_other_project_is_not_counted_as_updated(
+        self,
+        mock_cred_mgr,
+        mock_get_svc,
+        mock_get_tf,
+        mock_sleep,
+        integration_connection,
+        int_project,
+        monkeypatch,
+    ):
+        """A trace whose span ids are all stored under another project is not
+        written, so it is counted neither as created nor as updated."""
+        monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "false")
+        other_project = Project.objects.create(
+            name="Other Observe Project",
+            organization=int_project.organization,
+            workspace=int_project.workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+
+        def held_trace():
+            return {
+                "id": "held-trace",
+                "name": "held",
+                "observations": [{"id": "held-obs", "type": "SPAN", "name": "held"}],
+            }
+
+        upsert_langfuse_trace(
+            assembled_trace=held_trace(),
+            transformer=LangfuseTransformer(),
+            project_id=str(other_project.id),
+            org=other_project.organization,
+            workspace=other_project.workspace,
+            org_id=other_project.organization_id,
+        )
+        mock_cred_mgr.decrypt.return_value = {"public_key": "pk", "secret_key": "sk"}
+        mock_get_svc.return_value = self._mock_service(
+            traces=[{"id": "held-trace"}],
+            full_trace=held_trace(),
+        )
+        mock_get_tf.return_value = LangfuseTransformer()
+
+        sync_integration_connection(str(integration_connection.id))
+
+        log = SyncLog.objects.get(connection=integration_connection)
+        assert log.traces_fetched == 1
+        assert log.traces_created == 0
+        assert log.traces_updated == 0
+        assert log.spans_synced == 0
+        integration_connection.refresh_from_db()
+        assert integration_connection.total_traces_synced == 0
+        assert not Trace.no_workspace_objects.filter(project=int_project).exists()
+
     def test_error_connection_returns_early(self, error_connection):
         """ERROR status is not syncable — returns early without modifying."""
         sync_integration_connection(str(error_connection.id))
@@ -436,6 +727,8 @@ class TestSyncIntegrationConnection:
 # ---------------------------------------------------------------------------
 
 PII_EMAIL = "jane.roe@example.com"
+# A second user's email, recognised only where a test passes it to ``_pii_hits``.
+PII_EMAIL_2 = "sam.poe@example.org"
 PII_TOKEN = "<EMAIL_ADDRESS>"
 # A value the stand-in analyzer fails on, as a broken engine would.
 PII_FAIL_MARKER = "zq7-scrub-fails"
@@ -461,6 +754,17 @@ def _pii_engines(monkeypatch, *, fail_on: str | None = None) -> MagicMock:
     monkeypatch.setattr(pii_scrubber, "_anonymizer", anonymizer)
     monkeypatch.setattr(pii_scrubber, "_get_operator_config", lambda: {})
     return analyzer
+
+
+def _pii_hits(*, text, emails=(PII_EMAIL,), **_kwargs) -> list[SimpleNamespace]:
+    """Each planted email in *text* as a hit with its place."""
+    return [
+        SimpleNamespace(
+            entity_type="EMAIL_ADDRESS", start=hit.start(), end=hit.end(), score=1
+        )
+        for email in emails
+        for hit in re.finditer(re.escape(email), text)
+    ]
 
 
 def _pii_trace(trace_id: str, *, extra: str = "") -> dict:
@@ -589,6 +893,232 @@ class TestSyncPIIRedaction:
         assert log.status == SyncStatus.SUCCESS
         assert log.traces_fetched == 1
 
+    @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+    def test_the_user_id_gets_the_keyed_token_of_the_otlp_paths(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        """The fetched trace's userId, which the end user and its id are derived
+        from, is stored with the keyed token the OTLP paths give an end user id of
+        the connection's project: the same token for the same user."""
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        user_id = f"user-{PII_EMAIL}"
+        self._serve(
+            sync_env.svc,
+            {
+                "lf-user-1": {**_pii_trace("lf-user-1"), "userId": user_id},
+                "lf-user-2": {**_pii_trace("lf-user-2"), "userId": user_id},
+            },
+        )
+
+        sync_integration_connection(str(integration_connection.id))
+
+        assert integration_connection.project_id == int_project.pk
+        expected = f"user-{expected_id_token(int_project, PII_EMAIL)}"
+        assert sync_env.upsert.call_count == 2
+        for call in sync_env.upsert.call_args_list:
+            stored = call.kwargs["assembled_trace"]
+            assert stored["userId"] == expected
+            _assert_redacted(stored)
+
+    @override_settings(ID_TOKEN_SECRET="")
+    def test_sync_logs_only_the_project_and_reason_for_an_id_collision(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        trace = _pii_trace("lf-collision-trace")
+        trace["observations"][0]["id"] = PII_EMAIL
+        trace["observations"].append({"id": PII_TOKEN})
+        self._serve(sync_env.svc, {trace["id"]: trace})
+
+        with capture_logs() as logs:
+            sync_integration_connection(str(integration_connection.id))
+
+        sync_env.upsert.assert_not_called()
+        assert_collision_logged(logs, int_project, PII_EMAIL, PII_TOKEN, trace["id"])
+
+    @override_settings(ID_TOKEN_SECRET="")
+    def test_plain_id_refuses_only_second_trace_and_advances_the_window(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        self._set_window(
+            integration_connection, last_synced_at=None, backfill_completed=False
+        )
+        first, second = _pii_trace("lf-first"), _pii_trace("lf-second")
+        second["observations"][0]["id"] = PII_EMAIL
+        self._serve(sync_env.svc, {first["id"]: first, second["id"]: second})
+        sync_env.upsert.side_effect = langfuse_upsert.upsert_langfuse_trace
+
+        with capture_logs() as logs:
+            sync_integration_connection(str(integration_connection.id))
+
+        sync_env.upsert.assert_called_once()
+        stored = Trace.objects.filter(project=int_project)
+        assert list(stored.values_list("external_id", flat=True)) == [first["id"]]
+        log = SyncLog.objects.get(connection=integration_connection)
+        integration_connection.refresh_from_db()
+        assert log.status == SyncStatus.PARTIAL
+        assert integration_connection.last_synced_at == log.sync_to
+        assert integration_connection.backfill_completed
+        assert integration_connection.status_message == log.error_message
+        assert "would change without a key; 1 trace(s) not stored" in log.error_message
+        assert "PII redaction failed" not in log.error_message
+        assert_collision_logged(logs, int_project, PII_EMAIL, PII_TOKEN)
+
+    @override_settings(ID_TOKEN_SECRET="")
+    def test_plain_sync_keeps_no_end_user_for_redacted_user_ids(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        """Two traces of two users whose ids redaction changes, and one whose id
+        it leaves as sent. Without a key both changed ids become the same plain
+        token, so no span of those traces keeps an end user and no end user row
+        is built for them; the id left as sent keeps its end user."""
+        analyzer = _pii_engines(monkeypatch)
+
+        def find(**kwargs):
+            return _pii_hits(emails=(PII_EMAIL, PII_EMAIL_2), **kwargs)
+
+        analyzer.analyze.side_effect = find
+        self._set_redaction(int_project, True)
+        users = {
+            "lf-user-1": PII_EMAIL,
+            "lf-user-2": PII_EMAIL_2,
+            "lf-user-3": "customer-42",
+        }
+        self._serve(
+            sync_env.svc,
+            {
+                trace_id: {**_pii_trace(trace_id), "userId": user_id}
+                for trace_id, user_id in users.items()
+            },
+        )
+        sync_env.upsert.side_effect = langfuse_upsert.upsert_langfuse_trace
+
+        with (
+            patch.object(
+                langfuse_upsert, "CuratedEndUser", wraps=CuratedEndUser
+            ) as curated,
+            capture_logs() as logs,
+        ):
+            sync_integration_connection(str(integration_connection.id))
+
+        assert sync_env.upsert.call_count == 3
+        kept = deterministic_end_user_id(
+            str(int_project.id),
+            integration_connection.organization_id,
+            "customer-42",
+            "custom",
+        )
+        stored = ObservationSpan.no_workspace_objects.filter(project=int_project)
+        links: dict[str, set[str | None]] = {}
+        for external_id, end_user_id in stored.values_list(
+            "trace__external_id", "end_user_id"
+        ):
+            link = None if end_user_id is None else str(end_user_id)
+            links.setdefault(external_id, set()).add(link)
+        assert links == {
+            "lf-user-1": {None},
+            "lf-user-2": {None},
+            "lf-user-3": {str(kept)},
+        }
+        for trace_id in ("lf-user-1", "lf-user-2"):
+            obs = stored.get(id=f"{trace_id}-obs")
+            assert obs.span_attributes["user.id"] == PII_TOKEN
+        built = [call.kwargs["end_user_id"] for call in curated.call_args_list]
+        assert built == [kept]
+        drops = [e for e in logs if e["event"] == "span_end_user_dropped"]
+        # One for each span of the two traces: its generation and its root.
+        assert (
+            drops
+            == [
+                {
+                    "event": "span_end_user_dropped",
+                    "log_level": "warning",
+                    "project_id": str(int_project.pk),
+                    "reason": "end_user_id_redacted",
+                }
+            ]
+            * 4
+        )
+
+    @pytest.mark.parametrize("stage", ["sync", "retry", "backfill"])
+    @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+    def test_every_sync_pass_refuses_literal_keyed_tokens(
+        self, monkeypatch, sync_env, integration_connection, int_project, stage
+    ):
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        first, second = _pii_trace("lf-first"), _pii_trace("lf-second")
+        token = expected_id_token(int_project, PII_EMAIL)
+        first["observations"][0]["id"] = PII_EMAIL
+        second["observations"][0]["id"] = token
+        if stage == "backfill":
+            Trace.objects.create(project=int_project, external_id=second["id"])
+            self._serve(sync_env.svc, {first["id"]: first})
+            sync_env.svc.fetch_trace_detail.side_effect = [first, second]
+        else:
+            self._serve(sync_env.svc, {first["id"]: first, second["id"]: second})
+            if stage == "retry":
+                sync_env.svc.fetch_trace_detail.side_effect = [
+                    first,
+                    RuntimeError("temporary failure"),
+                    second,
+                ]
+
+        with capture_logs() as logs:
+            sync_integration_connection(str(integration_connection.id))
+
+        sync_env.upsert.assert_called_once()
+        assert sync_env.upsert.call_args.kwargs["assembled_trace"]["id"] == first["id"]
+        assert_collision_logged(logs, int_project, PII_EMAIL, token)
+
+    @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+    def test_pagination_does_not_retain_earlier_observation_ids(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        import gc
+        import weakref
+
+        class ObservationId(str):
+            pass
+
+        _pii_engines(monkeypatch)
+        self._set_redaction(int_project, True)
+        refs = []
+        retained = []
+
+        def page(*, page, **kwargs):
+            gc.collect()
+            # The activity can still hold the last fetched trace.
+            retained.append(sum(ref() is not None for ref in refs[:-1]))
+            return {"traces": [{"id": f"page-{page}"}], "has_more": page < 5}
+
+        def detail(*, trace_id, **kwargs):
+            trace = _pii_trace(trace_id)
+            obs_id = ObservationId(f"abcdef{len(refs):010x}")
+            refs.append(weakref.ref(obs_id))
+            trace["observations"][0]["id"] = obs_id
+            return trace
+
+        sync_env.svc.fetch_traces.side_effect = page
+        sync_env.svc.fetch_trace_detail.side_effect = detail
+        # Do not let a mock writer's call history retain all its input traces.
+        with patch(
+            "integrations.temporal.activities.upsert_langfuse_trace",
+            new=upsert_langfuse_trace,
+        ):
+            sync_integration_connection(str(integration_connection.id))
+        assert retained == [0] * 5
+        log = SyncLog.objects.get(connection=integration_connection)
+        assert log.traces_created == 5
+
     def test_redaction_on_without_failures_advances_the_window(
         self, monkeypatch, sync_env, integration_connection, int_project
     ):
@@ -672,13 +1202,9 @@ class TestSyncPIIRedaction:
         fetched = _pii_trace("lf-plain-1")
         self._serve(sync_env.svc, {"lf-plain-1": fetched})
 
-        with (
-            patch("integrations.temporal.activities.redact_langfuse_traces") as redact,
-            patch.object(langfuse_upsert, "scrub_pii_in_value") as scrub,
-        ):
+        with patch.object(langfuse_upsert, "scrub_pii_in_value") as scrub:
             sync_integration_connection(str(integration_connection.id))
 
-        redact.assert_not_called()
         scrub.assert_not_called()
         sync_env.upsert.assert_called_once()
         assert sync_env.upsert.call_args.kwargs["assembled_trace"] is fetched

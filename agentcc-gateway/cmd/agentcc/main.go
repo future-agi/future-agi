@@ -38,6 +38,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/webhook"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	alertplugin "github.com/futureagi/agentcc-gateway/internal/plugins/alerting"
 	auditplugin "github.com/futureagi/agentcc-gateway/internal/plugins/audit"
@@ -85,6 +86,9 @@ func main() {
 		slog.Error("failed to resolve secrets", "error", err)
 		os.Exit(1)
 	}
+	// Configured provider credentials are removed from every error text the
+	// gateway records, whichever path served the request.
+	models.AddConfigSecrets(cfg.ProviderCredentials()...)
 
 	// Initialize logger.
 	initLogger(cfg.Logging.Level)
@@ -136,6 +140,9 @@ func main() {
 	// lifecycle routes still need a store, while /v1 auth remains controlled
 	// by cfg.Auth.Enabled.
 	keyStore := auth.NewKeyStore(cfg.Auth)
+	if redisCreditStore != nil {
+		keyStore.SetLegacyConfigBalanceCheck(legacyConfigBalanceCheck(redisCreditStore))
+	}
 	var plugins []pipeline.Plugin
 
 	// Create IP ACL plugin (priority 10: runs before auth). It is always
@@ -174,77 +181,71 @@ func main() {
 		)
 	}
 
-	// Create budget plugin.
+	// Create budget plugin. It is always registered: an org's own budgets
+	// apply whether or not the global budgets are enabled, and the plugin
+	// checks the global levels only when they are.
 	var budgetPlugin *budgetplugin.Plugin
-	if cfg.Budgets.Enabled {
+	var startupRestore *budgetplugin.StartupRestore
+	{
 		tracker := budgetpkg.NewTracker(cfg.Budgets)
 		pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
-		budgetPlugin = budgetplugin.New(tracker, pricing, true, tenantStore)
+		budgetPlugin = budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
 		sharedGlobal := false
 		if redisBudgetStore != nil {
 			budgetPlugin.SetRedisBudget(redisBudgetStore)
 			// Global levels join the shared ledger only when video is on, so
 			// video reservations and ordinary spend count against one ceiling.
 			// Without video, global levels stay pod-local as before.
-			if cfg.Video.Enabled {
+			if cfg.Budgets.Enabled && cfg.Video.Enabled {
 				budgetPlugin.ShareGlobalBudgets()
 				sharedGlobal = true
 			}
 		}
 		plugins = append(plugins, budgetPlugin)
-		slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
+		if cfg.Budgets.Enabled {
+			slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
+		}
 
 		// Seed budget counters from historical spend in Postgres (with retry).
+		// Org budgets need it even when global budgets are off.
 		if cfg.ControlPlane.URL != "" {
+			startupRestore = budgetPlugin.NewStartupRestore()
 			go func() {
-				period := cfg.Budgets.DefaultPeriod
-				if period == "" {
-					period = "monthly"
+				period := budgetpkg.CanonicalPeriod(cfg.Budgets.DefaultPeriod)
+				load := func(period string) *tenant.SpendSummary {
+					return loadSpendSummary(cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
 				}
-
-				var summary *tenant.SpendSummary
-				backoff := 2 * time.Second
-				maxAttempts := 5
-				for attempt := 1; attempt <= maxAttempts; attempt++ {
-					seedCtx, seedCancel := context.WithTimeout(context.Background(), 30*time.Second)
-					var err error
-					summary, err = tenant.SyncSpendFromControlPlane(seedCtx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
-					seedCancel()
-					if err == nil {
-						break
-					}
-					slog.Warn("spend seed failed, retrying",
-						"attempt", attempt, "max", maxAttempts, "backoff", backoff, "error", err)
-					if attempt == maxAttempts {
-						slog.Error("spend seed exhausted retries (counters start at zero)")
-						return
-					}
-					time.Sleep(backoff)
-					backoff = time.Duration(float64(backoff) * 1.5)
-				}
-
-				if summary == nil {
+				// loadSpendSummary retries with backoff and returns nil once
+				// retries are exhausted; Restore(nil) then releases the waiting
+				// orgs with counters at zero. Restore runs once, before any
+				// second load, so tenant restores are not delayed by it.
+				summary := load(period)
+				// Tenant counters (including Redis) wait for config in startupRestore.
+				startupRestore.Restore(summary)
+				// The global levels are seeded only when they are enabled, so
+				// no second summary is loaded for them otherwise.
+				if !cfg.Budgets.Enabled {
 					return
 				}
-				for orgID, orgSpend := range summary.Orgs {
-					budgetPlugin.SeedOrgSpend(orgID, budgetplugin.OrgSpendSummary{
-						TotalSpend: orgSpend.TotalSpend,
-						PerKey:     orgSpend.PerKey,
-						PerUser:    orgSpend.PerUser,
-						PerModel:   orgSpend.PerModel,
-					})
-					// Seed global tracker org level.
-					tracker.SeedSpend("org", orgID, orgSpend.TotalSpend, orgSpend.PerModel)
-					// Also seed Redis if available.
-					if redisBudgetStore != nil {
-						redisBudgetStore.SeedSpend(orgID, "org", "", period, orgSpend.TotalSpend, orgSpend.PerModel)
-						for keyName, spend := range orgSpend.PerKey {
-							redisBudgetStore.SeedSpend(orgID, "key", keyName, period, spend, nil)
-						}
-						for userName, spend := range orgSpend.PerUser {
-							redisBudgetStore.SeedSpend(orgID, "user", userName, period, spend, nil)
-						}
+				// The global org level is one counter for all orgs: seed it with
+				// their summed spend over its own period. seedGlobalOrgSpend skips
+				// a nil summary and one that is not for the current window.
+				if org := cfg.Budgets.Org; org != nil {
+					globalPeriod, globalSummary := period, summary
+					if org.Period != "" && budgetpkg.CanonicalPeriod(org.Period) != period {
+						globalPeriod = budgetpkg.CanonicalPeriod(org.Period)
+						globalSummary = load(globalPeriod)
 					}
+					// The tracker keys the org level by its configured period
+					// name, with the same fallbacks as NewTracker.
+					levelPeriod := org.Period
+					if levelPeriod == "" {
+						levelPeriod = cfg.Budgets.DefaultPeriod
+					}
+					if levelPeriod == "" {
+						levelPeriod = "monthly"
+					}
+					seedGlobalOrgSpend(tracker, globalPeriod, levelPeriod, globalSummary)
 				}
 			}()
 		}
@@ -260,6 +261,7 @@ func main() {
 	var grEngine *guardrails.Engine
 	var policyStore *policy.Store
 	var onOrgConfigChange func(string) // called when an org config changes (e.g. invalidate guardrail cache)
+	var guardrailPlugin *guardrails.GuardrailPlugin
 	if cfg.Guardrails.Enabled {
 		guardrailRegistry := make(map[string]guardrails.Guardrail)
 
@@ -307,14 +309,7 @@ func main() {
 		// Build per-key guardrail policy store.
 		policyStore = policy.NewStore()
 		if keyStore != nil {
-			for _, k := range keyStore.List() {
-				// Find the key config to get guardrail policy.
-				for _, keyCfg := range cfg.Auth.Keys {
-					if keyCfg.Name == k.Name && keyCfg.Guardrails != nil {
-						policyStore.Register(k.ID, keyCfg.Guardrails)
-					}
-				}
-			}
+			registerConfigKeyPolicies(policyStore, keyStore, cfg.Auth.Keys)
 		}
 
 		// Dynamic factory creates guardrails from org config for managed mode.
@@ -373,7 +368,7 @@ func main() {
 			return nil
 		}
 
-		guardrailPlugin := guardrails.NewPlugin(grEngine, guardrailRegistry, dynamicFactory, policyStore, tenantStore)
+		guardrailPlugin = guardrails.NewPlugin(grEngine, guardrailRegistry, dynamicFactory, policyStore, tenantStore)
 		plugins = append(plugins, guardrailPlugin)
 		onOrgConfigChange = func(orgID string) {
 			guardrailPlugin.InvalidateDynamicCache(orgID)
@@ -415,6 +410,11 @@ func main() {
 		cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
 		// Requests on keys with guardrail key policies get their own entries.
 		cachePlugin.SetTenantStore(tenantStore)
+		if guardrailPlugin != nil {
+			// Key policies are also read from the org revision the
+			// guardrails serve each request, which can lag the store.
+			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+		}
 
 		if cfg.Cache.Semantic.Enabled {
 			semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)
@@ -519,6 +519,9 @@ func main() {
 	// Start log flusher if control plane URL is configured.
 	if cfg.ControlPlane.URL != "" && cfg.Logging.RequestLogging.Enabled {
 		flushInterval := 5 * time.Second
+		if cfg.Logging.RequestLogging.FlushInterval > 0 {
+			flushInterval = cfg.Logging.RequestLogging.FlushInterval
+		}
 		maxBuffered := 5000
 		webhookURL := loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.URL)
 		logFlusher := loggingplugin.NewLogFlusher(webhookURL, cfg.ControlPlane.WebhookSecret, flushInterval, maxBuffered)
@@ -564,14 +567,45 @@ func main() {
 		if alertingPlugin != nil {
 			alertingPlugin.InvalidateOrg(orgID)
 		}
+		seededPeriod := ""
+		if startupRestore != nil {
+			seededPeriod = startupRestore.ConfigChangedSeededPeriod(orgID)
+		}
+		if budgetPlugin != nil && cfg.ControlPlane.URL != "" {
+			budgetPlugin.ReseedOrg(orgID, seededPeriod, func(period string) *tenant.SpendSummary {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				summary, err := tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
+				if err != nil {
+					slog.Warn("org budget reseed failed", "org_id", orgID, "period", period, "error", err)
+					return nil
+				}
+				return summary
+			})
+		}
 	}
 
 	// Create Prometheus metrics registry and plugin.
 	var metricsRegistry *metrics.Registry
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
+		reg := metricsRegistry
+		budgetpkg.SetUnknownPeriodObserver(func(level string) {
+			// Only known scope levels become label values, so the series stay bounded.
+			switch level {
+			case "org", "team", "user", "key", "tag", "global_org", "global_team", "global_user", "global_key", "global_tag":
+			default:
+				level = "other"
+			}
+			reg.CounterInc("agentcc_budget_unknown_period_total", "Budget counter accesses whose period name was not recognised and was treated as monthly", map[string]string{"level": level})
+		})
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
 		slog.Info("prometheus metrics enabled")
+		// Before the server starts and before the change callback is
+		// registered, so no request or reload runs while it is set.
+		if guardrailPlugin != nil {
+			guardrailPlugin.SetMetrics(metricsRegistry)
+		}
 	}
 
 	// Create OTel plugin.
@@ -686,6 +720,29 @@ func main() {
 	// Start returns as soon as the shutdown begins. Wait for the rest of it
 	// (in-flight requests, the last request-log flush) before exiting.
 	<-shutdownDone
+}
+
+// legacyConfigBalanceCheck reports whether the credit store still holds a
+// balance under id. A lookup that fails counts as held, so the key it guards
+// stays refused rather than loading over a balance that may exist.
+func legacyConfigBalanceCheck(store *redisstate.CreditStore) func(id string) bool {
+	return func(id string) bool {
+		exists, ok := store.HasBalance(id)
+		return exists || !ok
+	}
+}
+
+// registerConfigKeyPolicies registers each config key's guardrail policy under
+// the id the keystore gave that key.
+func registerConfigKeyPolicies(store *policy.Store, keyStore *auth.KeyStore, keys []config.AuthKeyConfig) {
+	for _, k := range keyStore.List() {
+		// Find the key config to get guardrail policy.
+		for _, keyCfg := range keys {
+			if keyCfg.Name == k.Name && keyCfg.Guardrails != nil {
+				store.Register(k.ID, keyCfg.Guardrails)
+			}
+		}
+	}
 }
 
 // findRuleConfig extracts the Config map for a named guardrail rule.

@@ -62,7 +62,8 @@ if [[ ! -f "$cache/complete" ]]; then
     apt_source=canonical
     echo "APT source: canonical (https://archive.ubuntu.com/ubuntu)"
     # Separate bounds make the formerly quiet 33-39 minute stall diagnosable.
-    # Retries are for asset transport only, never tests or package installation.
+    # Retries are for asset transport only, never tests. The one exception for
+    # package installation is the bounded merge-queue retry further down.
     download 3 120s 180s
   fi
   echo "$apt_source" > "$cache/complete"
@@ -73,8 +74,25 @@ else
 fi
 # Fail closed for incomplete/stale archives; do not silently fall back to apt
 # downloads in a test job. apt validates package hashes against its indexes.
-timeout 120s sudo apt-get "${options[@]}" install -y --no-download \
-  --no-install-recommends "${packages[@]}"
+install_packages() {
+  timeout "$1" sudo apt-get "${options[@]}" install -y --no-download \
+    --no-install-recommends "${packages[@]}"
+}
+status=0
+install_packages 120s || status=$?
+# This install reads only the cache, so a timeout (exit 124) means a slow
+# runner, not a bad package. On 6 Dec 2026 one merge-queue shard ran out of
+# its 120 s while unpacking from a cache hit, and the failure ejected its whole
+# merge group. In the merge queue only, exit 124 gets one more bounded try:
+# dpkg first finishes what the killed run left half done, then the same
+# no-download install runs again. Any other exit code, or a second failure,
+# still fails the job, and no test is ever retried.
+if [[ $status == 124 && ${GITHUB_EVENT_NAME:-} == merge_group ]]; then
+  echo "::warning::the cached package install timed out (exit 124, no network involved); one more bounded try (merge queue only)"
+  status=0
+  { timeout 120s sudo dpkg --configure -a && install_packages 240s; } || status=$?
+fi
+(( status == 0 )) || exit "$status"
 # apt's root-owned partial directories otherwise prevent the cache action from
 # reading the tree. Only this dedicated cache is made readable.
 sudo chmod -R a+rX "$cache"

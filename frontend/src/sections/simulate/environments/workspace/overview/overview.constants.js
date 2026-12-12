@@ -23,6 +23,11 @@ export const OVERVIEW_COPY = {
     direction: "Direction",
     source: "Source",
     mode: "Mode",
+    imageDigest: "Image digest",
+    inspected: "Inspected",
+    runtime: "Runtime",
+    suppliedArtifacts: "Supplied artifacts",
+    reinspectImage: "Re-inspect image",
   },
   capabilities: "Capabilities",
   world: "The world",
@@ -54,11 +59,26 @@ export const OVERVIEW_COPY = {
     `${rows.toLocaleString()} ${rows === 1 ? "row" : "rows"}, rebuilt fresh for every task.`,
   usedBy: (name) => `used by ${Array.isArray(name) ? name.join(", ") : name}`,
   moreNames: (n) => `+${n} more`,
+  showFewer: "Show fewer",
   emptyTable: "Empty",
   startingTitle: "Starting data",
   startingShow: "Show the starting data",
   startingHide: "Hide the starting data",
   startingFile: "base_environment",
+  startingViews: { grid: "Grid", json: "JSON" },
+  startingViewLabel: "Show the starting data as",
+  searchRows: "Search rows",
+  rowCount: (n) => `${n.toLocaleString()} ${n === 1 ? "row" : "rows"}`,
+  rowMatch: (m, n) =>
+    `${m.toLocaleString()} of ${n.toLocaleString()} ${n === 1 ? "row matches" : "rows match"}`,
+  noRowsMatch: "No rows match.",
+  searchJson: "Search the starting data",
+  matchAt: (at, n) =>
+    n
+      ? `${at.toLocaleString()} of ${n.toLocaleString()} ${n === 1 ? "match" : "matches"}`
+      : "No matches.",
+  previousMatch: "Previous match",
+  nextMatch: "Next match",
 };
 
 // The agent summary (test-subject) card copy.
@@ -79,6 +99,7 @@ export const CONNECTOR_LABEL = {
   retell: "Retell",
   retell_chat: "Retell (chat)",
   phone: "Phone",
+  cua_endpoint: "Remote CUA endpoint",
   auto: "Auto",
 };
 
@@ -89,6 +110,7 @@ export const SOURCE_LABEL = {
   archive: "Uploaded folder",
   provider: "Hosted platform",
   remote: "Endpoint",
+  public_benchmark: "Public benchmark",
 };
 export const sourceLabel = (source) => {
   if (!source?.kind) return null;
@@ -145,6 +167,8 @@ export const AGENT_SUMMARY_COPY = {
   copied: "Copied to clipboard",
   copyFailed: "Couldn't copy the prompt",
   connect: "Connect agent",
+  tracingNudge:
+    "Link a tracing project on the agent's page to see its traces with each run.",
 };
 
 // The environment shape Overview reads. Local PropTypes.shape (Phase-2 owns the
@@ -193,6 +217,16 @@ export const ENV_SHAPE = PropTypes.shape({
         note: PropTypes.string,
       }),
     ),
+  }),
+  containerImage: PropTypes.shape({
+    imageRef: PropTypes.string,
+    digest: PropTypes.string,
+    runtime: PropTypes.string,
+    inspectedAt: PropTypes.string,
+    artifactSources: PropTypes.shape({
+      tables: PropTypes.string,
+      tools: PropTypes.string,
+    }),
   }),
   benchmarkRelease: PropTypes.object,
   upstreamUpdate: PropTypes.object,
@@ -252,6 +286,24 @@ const rowCountOf = (rows) => {
   return records.length && records.every(isPlainObject) ? records.length : null;
 };
 
+// One starting-data collection as grid rows and columns: the keys the rows
+// carry, in the schema's order and with its types where it has them. Schema
+// entries no row carries (table constraints such as primary_key) are left out.
+export const startingTable = (collection, schemaColumns) => {
+  const records = Array.isArray(collection)
+    ? collection
+    : Object.values(collection || {});
+  const rows = records.map((row) =>
+    isPlainObject(row) ? row : { value: row },
+  );
+  const keys = new Set(rows.flatMap((row) => Object.keys(row)));
+  const columns = (Array.isArray(schemaColumns) ? schemaColumns : [])
+    .filter((c) => keys.delete(c.name))
+    .map((c) => ({ name: c.name, type: c.type }));
+  keys.forEach((name) => columns.push({ name, type: null }));
+  return { rows, columns };
+};
+
 export const startingCollections = (baseEnvironment) =>
   isPlainObject(baseEnvironment)
     ? Object.entries(baseEnvironment)
@@ -273,7 +325,7 @@ export const CHECKLIST_COPY = {
   title: "Next steps",
   subtitle: (done, total) =>
     `${done} of ${total} complete, ${total - done} left to run your first simulation`,
-  connectSubtitle: "Connect the agent this environment tests to run it",
+  connectSubtitle: "Connect your agent to start testing.",
   created: {
     title: "Environment created",
     body: (name) => `${name} is set up and ready for configuration.`,
@@ -359,6 +411,20 @@ export const LOCK_COPY = {
     `Lock ${label} is kept; its scores stay, but they're no longer a locked comparison. Each scenario keeps its train and test split.`,
   unlockAction: "Unlock versions",
   earlier: "Earlier locks",
+  // An environment built from a ready one: whether its scores compare with every other
+  // lock of that ready environment, or start a new comparison line (a copy or an edit).
+  comparison: (name, comparable) =>
+    comparable
+      ? {
+          badge: "Comparable",
+          role: "success",
+          line: `Same Test scenarios, split and scorer as the ready environment ${name}. Compare runs that cover the same Test cases.`,
+        }
+      : {
+          badge: "Not comparable",
+          role: "warning",
+          line: `Changed content or incomplete Test coverage for ${name}. Scores do not represent the full ready benchmark.`,
+        },
   // An unlocked row says so; a locked one adds nothing.
   earlierLine: (lockedVersion, at) =>
     `Lock ${lockedVersion.label} · ${lockPair(lockedVersion.environmentLabel, lockedVersion.suiteLabel)} · ${at}${lockedVersion.unlockedAt ? " · unlocked" : ""}`,

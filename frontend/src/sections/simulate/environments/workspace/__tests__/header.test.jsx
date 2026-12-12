@@ -17,6 +17,8 @@ const versionsResponse = { current: undefined };
 // What a move of the default answers: "pending", { error } or { versions } (the
 // list the server returns, which the stubbed versions query then serves).
 const moveAnswer = { current: undefined };
+// The unsaved changes (drafts) query, stubbed the same way.
+const draftsResponse = { current: undefined };
 const moveCalls = [];
 const refreshCalls = [];
 vi.mock("src/api/simulate-environments/versions", async () => {
@@ -46,6 +48,7 @@ vi.mock("src/api/simulate-environments/versions", async () => {
         },
       };
     }),
+    useDrafts: vi.fn(() => ({ data: draftsResponse.current })),
     useRefreshWhenChecked: vi.fn((envId, versions) =>
       refreshCalls.push({ envId, versions }),
     ),
@@ -512,6 +515,14 @@ describe("WorkspaceHeader", () => {
     onFork: vi.fn(),
   };
 
+  it("leaves trials to the run plan where runs open it", () => {
+    const { unmount } = render(withRouter(<WorkspaceHeader {...baseProps} />));
+    expect(screen.getByText(/Repeats: 1/)).toBeInTheDocument();
+    unmount();
+    render(withRouter(<WorkspaceHeader {...baseProps} trialsInPlan />));
+    expect(screen.queryByText(/Repeats/)).toBeNull();
+  });
+
   it("hides the overflow menu when locked", () => {
     render(withRouter(<WorkspaceHeader {...baseProps} locked />));
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
@@ -731,6 +742,20 @@ describe("VersionBar", () => {
     expect(screen.queryByText("×")).toBeNull();
   });
 
+  it("says a design has no agent yet instead of its scenario count", () => {
+    render(
+      <VersionBar
+        env={{ ...ENV, versioning: { enabled: false, untilAgent: true } }}
+        envState={{ scenarios: [1, 2] }}
+      />,
+    );
+    expect(screen.getByText("None yet")).toBeInTheDocument();
+    expect(
+      screen.getByText("Versions start once you connect an agent."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("2 scenarios")).not.toBeInTheDocument();
+  });
+
   it("follows agent checks while mounted, the drawer open or not", () => {
     versionsResponse.current = VERSIONS;
     refreshCalls.length = 0;
@@ -753,6 +778,14 @@ describe("VersionBar", () => {
     expect(screen.getByText("v3")).toBeInTheDocument();
     // The count is the default suite's, not the client store's.
     expect(screen.getByText("12 scenarios")).toBeInTheDocument();
+  });
+
+  it("says how many scenarios wait unsaved next to the saved count", () => {
+    versionsResponse.current = VERSIONS;
+    draftsResponse.current = { suite: { scenarioCount: 17 } };
+    render(<VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1] }} />);
+    expect(screen.getByText("12 scenarios · 5 unsaved")).toBeInTheDocument();
+    draftsResponse.current = undefined;
   });
 
   it("opens the history of each version it names", async () => {
@@ -790,6 +823,18 @@ describe("VersionBar", () => {
     );
     expect(screen.getByText("being built")).toBeInTheDocument();
     expect(screen.queryByText("before versioning")).toBeNull();
+  });
+
+  it("shows the target building scenario count from env.counts while building", () => {
+    versionsResponse.current = { agent: [], environment: [], suite: [] };
+    render(
+      <VersionBar
+        env={{ ...VERSIONED_ENV, counts: { scenarios: 30 } }}
+        envState={{ scenarios: [] }}
+        building
+      />,
+    );
+    expect(screen.getByText("Building 30 scenarios")).toBeInTheDocument();
   });
 
   it("says none, not before versioning, when there is no default agent", () => {

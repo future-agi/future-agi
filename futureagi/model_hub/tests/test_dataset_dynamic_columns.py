@@ -26,6 +26,8 @@ import urllib3
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
+from structlog.processors import format_exc_info
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -40,6 +42,7 @@ from model_hub.models.choices import (
     StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.openai_tools import Tools
 from model_hub.utils.api_column_request import (
     ADDRESS_REFUSED_MESSAGE,
     HOST_NOT_RESOLVED_MESSAGE,
@@ -47,6 +50,7 @@ from model_hub.utils.api_column_request import (
     INVALID_URL_MESSAGE,
     SECRET_NOT_FOUND_MESSAGE,
     URL_CREDENTIALS_MESSAGE,
+    VECTOR_DB_UNAVAILABLE_MESSAGE,
     ApiColumnError,
     api_config_error,
     api_url_error,
@@ -56,16 +60,19 @@ from model_hub.utils.api_column_request import (
     send_api_request,
     url_address_error,
     vector_db_config_error,
+    weaviate_cluster_url,
 )
 from model_hub.views import develop_dataset as develop_dataset_views
 from model_hub.views.dynamic_columns import (
     AddApiColumnView,
     AddVectorDBColumnView,
+    ConditionalColumnView,
     ExecutePythonCodeView,
     ExtractEntitiesView,
     ExtractJsonColumnView,
     add_api_column_async,
     add_vector_db_column_async,
+    conditional_column_async,
 )
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -73,6 +80,13 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
 )
 from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked
+
+
+def _submit_inline(fn, *args):
+    """Keep row work on the test transaction's connection."""
+    future: Future[object] = Future()
+    future.set_result(fn(*args))
+    return future
 
 
 @pytest.mark.django_db
@@ -756,6 +770,59 @@ class TestExecutePythonCodeViewSecurity(DynamicColumnsBaseTestCase):
 class TestConditionalColumnView(DynamicColumnsBaseTestCase):
     """Tests for ConditionalColumnView."""
 
+    def test_conditional_rerun_records_render_failure_without_calling_provider(self):
+        dataset, _, (row,) = self.create_test_dataset(num_rows=1)
+        marker = "conditional_rerun_template_marker"
+        branches = [
+            {
+                "branch_type": "else",
+                "branch_node_config": {
+                    "type": "run_prompt",
+                    "config": {
+                        "model": "example-model",
+                        "configuration": {"template_format": "f-string"},
+                        "messages": [{"role": "user", "content": "{" + marker + "}"}],
+                    },
+                },
+            }
+        ]
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Conditional prompt",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.CONDITIONAL.value,
+        )
+        cell = Cell.objects.create(dataset=dataset, column=column, row=row, value="old")
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch("model_hub.views.dynamic_columns.RunPrompt") as provider,
+            capture_logs(processors=[format_exc_info]) as logs,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+            conditional_column_async._original_func(
+                branches, dataset.id, 1, column.id, is_rerun=True
+            )
+
+        provider.assert_not_called()
+        cell.refresh_from_db()
+        assert cell.status == CellStatus.ERROR.value
+        assert cell.value is None
+        assert json.loads(cell.value_infos) == {
+            "reason": "Template rendering failed: KeyError."
+        }
+        [failure] = [r for r in logs if r["event"] == "template_render_failed"]
+        assert failure["log_level"] == "error"
+        assert failure["category"] == "KeyError"
+        assert failure["dataset_id"] == str(dataset.id)
+        assert failure["row_id"] == str(row.id)
+        assert failure["column_id"] == str(column.id)
+        assert {r["event"] for r in logs if r["log_level"] == "debug"} >= {
+            "conditional_row_processing",
+            "conditional_branch_processing",
+        }
+        assert all(marker not in str(record) for record in logs)
+
     def test_conditional_missing_config(self):
         """Test that missing config returns bad request."""
         dataset, _, _ = self.create_test_dataset()
@@ -826,6 +893,190 @@ class TestConditionalColumnView(DynamicColumnsBaseTestCase):
         assert response.status_code == status.HTTP_200_OK
         assert "new_column_id" in response.json()["result"]
         mock_task.assert_called_once()
+
+
+_USE_DEFAULT_WORKSPACE = object()
+
+
+@pytest.mark.django_db
+class TestConditionalBranchTools(DynamicColumnsBaseTestCase):
+    """Tool references on a run_prompt branch are sent as full definitions."""
+
+    def _make_tool(self, name="lookup", organization=None, workspace=None, **extra):
+        return Tools.objects.create(
+            name=name,
+            description="Look something up",
+            config={
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+            },
+            organization=organization or self.organization,
+            workspace=workspace or self.workspace,
+            **extra,
+        )
+
+    def _run_branch(self, tools, dataset_workspace=_USE_DEFAULT_WORKSPACE):
+        dataset, _, rows = self.create_test_dataset()
+        dataset.workspace = (
+            self.workspace
+            if dataset_workspace is _USE_DEFAULT_WORKSPACE
+            else dataset_workspace
+        )
+        dataset.save()
+        branch = {
+            "branch_type": "if",
+            "condition": "true",
+            "branch_node_config": {
+                "type": "run_prompt",
+                "config": {
+                    "model": "gpt-4o",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "tools": tools,
+                    "configuration": {},
+                },
+            },
+        }
+        with (
+            patch(
+                "model_hub.views.dynamic_columns.populate_placeholders",
+                side_effect=lambda messages, **kwargs: messages,
+            ),
+            patch("model_hub.views.dynamic_columns.RunPrompt") as run_prompt,
+        ):
+            run_prompt.return_value.litellm_response.return_value = ("ok", {})
+            result = ConditionalColumnView()._process_branch(
+                rows[0], branch, org_id=self.organization.id
+            )
+        return run_prompt, result
+
+    def test_tool_id_string_resolves_to_definition(self):
+        tool = self._make_tool()
+
+        run_prompt, result = self._run_branch([str(tool.id)])
+
+        run_prompt.assert_called_once()
+        sent = run_prompt.call_args.kwargs["tools"]
+        assert sent == [tool.as_openai_tool()]
+        assert str(tool.id) not in sent
+        assert result == ("ok", {})
+
+    def test_tool_id_dict_resolves_to_definition(self):
+        tool = self._make_tool()
+
+        run_prompt, _ = self._run_branch([{"id": str(tool.id)}])
+
+        assert run_prompt.call_args.kwargs["tools"] == [tool.as_openai_tool()]
+
+    def test_tool_order_is_kept(self):
+        first = self._make_tool(name="first")
+        second = self._make_tool(name="second")
+
+        run_prompt, _ = self._run_branch([str(second.id), str(first.id)])
+
+        assert run_prompt.call_args.kwargs["tools"] == [
+            second.as_openai_tool(),
+            first.as_openai_tool(),
+        ]
+
+    def test_tool_from_other_organization_is_refused(self):
+        foreign = self._make_tool(
+            organization=self.other_organization, workspace=self.other_workspace
+        )
+
+        run_prompt, result = self._run_branch([str(foreign.id)])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_tool_from_another_workspace_of_the_organization_is_refused(self):
+        team_workspace = Workspace.objects.create(
+            name="Team Workspace",
+            organization=self.organization,
+            is_default=False,
+            created_by=self.user,
+        )
+        tool = self._make_tool(workspace=team_workspace)
+
+        run_prompt, result = self._run_branch([str(tool.id)])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_dataset_without_a_workspace_sees_default_workspace_tools(self):
+        tool = self._make_tool()
+
+        run_prompt, _ = self._run_branch([str(tool.id)], dataset_workspace=None)
+
+        assert run_prompt.call_args.kwargs["tools"] == [tool.as_openai_tool()]
+
+    def test_dataset_without_a_workspace_sees_no_other_workspace_tool(self):
+        team_workspace = Workspace.objects.create(
+            name="Team Workspace",
+            organization=self.organization,
+            is_default=False,
+            created_by=self.user,
+        )
+        tool = self._make_tool(workspace=team_workspace)
+
+        run_prompt, result = self._run_branch([str(tool.id)], dataset_workspace=None)
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_deleted_tool_is_refused(self):
+        tool = self._make_tool(deleted=True)
+
+        run_prompt, result = self._run_branch([str(tool.id)])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_unknown_tool_id_is_refused(self):
+        run_prompt, result = self._run_branch([str(uuid.uuid4())])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_malformed_tool_id_is_refused(self):
+        run_prompt, result = self._run_branch(["not-a-uuid"])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_one_missing_tool_refuses_the_whole_selection(self):
+        tool = self._make_tool()
+
+        run_prompt, result = self._run_branch([str(tool.id), str(uuid.uuid4())])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+
+    def test_no_tools_sends_nothing(self):
+        for empty in (None, []):
+            run_prompt, _ = self._run_branch(empty)
+
+            run_prompt.assert_called_once()
+            assert not run_prompt.call_args.kwargs["tools"]
+
+    def test_inline_definition_passes_through(self):
+        inline = {
+            "type": "function",
+            "function": {
+                "name": "inline_tool",
+                "description": "Already formed",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+
+        run_prompt, _ = self._run_branch([inline])
+
+        assert run_prompt.call_args.kwargs["tools"] == [inline]
 
 
 # =============================================================================
@@ -1555,11 +1806,6 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
             "index": "index unavailable",
         }[failure]
 
-        def submit(fn, *args):
-            future: Future[object] = Future()
-            future.set_result(fn(*args))
-            return future
-
         with (
             patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
             patch("model_hub.views.dynamic_columns.require_serving"),
@@ -1573,7 +1819,7 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
                 side_effect=RuntimeError("index unavailable"),
             ) as query,
         ):
-            pool.return_value.__enter__.return_value.submit.side_effect = submit
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
             post.return_value.status_code = 200
             post.return_value.json.return_value = {"embeddings": [[0.1, 0.2]]}
             if preview:
@@ -2479,7 +2725,9 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 # =============================================================================
 @pytest.mark.django_db
 class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
-    """Qdrant and Weaviate columns connect only to public addresses. The vendor
+    """Qdrant and Weaviate columns are refused at save, rerun, preview and when
+    a row runs, with no embedding call, lookup or vendor client. The query
+    helpers for these clients connect only to public addresses. The vendor
     clients are patched, so no client is made and no connection is opened."""
 
     internal_urls = [
@@ -2519,16 +2767,113 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             [0.1, 0.2], "question", config, self.organization.id, dataset=dataset
         )
 
+    @staticmethod
+    def _address_error(sub_type, url):
+        """The address check a Qdrant or Weaviate client URL gets; a Weaviate
+        cluster may be a bare host name."""
+        if sub_type == "weaviate":
+            url = weaviate_cluster_url(url)
+        return url_address_error(url)
+
+    def test_vector_db_config_error_refuses_qdrant_and_weaviate(self):
+        target = "https://vectors.example.com:6333"
+
+        with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
+            for sub_type in ("qdrant", "weaviate"):
+                with self.subTest(sub_type=sub_type):
+                    config = {"sub_type": sub_type, "url": target}
+                    message = vector_db_config_error(config)
+                    assert message == VECTOR_DB_UNAVAILABLE_MESSAGE
+            pinecone = {"sub_type": "pinecone", "index_name": "docs"}
+            assert vector_db_config_error(pinecone) is None
+
+        resolve.assert_not_called()
+
+    def test_query_vector_db_refuses_qdrant_and_weaviate_before_any_call(self):
+        dataset, _, _ = self.create_test_dataset(num_rows=1)
+        secret = self._secret()
+
+        for view_class in self.views:
+            module = view_class.__module__
+            for sub_type in ("qdrant", "weaviate"):
+                config = {
+                    **self._config(
+                        sub_type, "https://vectors.example.com:6333", secret.id
+                    ),
+                    "embedding_config": {"type": "openai"},
+                }
+                with (
+                    self.subTest(view=module, sub_type=sub_type),
+                    patch("model_hub.views.dynamic_columns.require_serving") as serve,
+                    patch(f"{module}.model_manager") as manager,
+                    patch.object(
+                        view_class,
+                        "_get_api_key_for_provider",
+                        return_value="embedding-key",
+                    ) as api_key,
+                    patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+                    patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+                ):
+                    with pytest.raises(ValueError) as refused:
+                        view_class()._query_vector_db(
+                            "question", config, self.organization.id, dataset=dataset
+                        )
+
+                    assert str(refused.value) == VECTOR_DB_UNAVAILABLE_MESSAGE
+                    serve.assert_not_called()
+                    api_key.assert_not_called()
+                    manager.get_embeddings.assert_not_called()
+                    resolve.assert_not_called()
+                    load_extra.assert_not_called()
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_create_refuses_a_qdrant_column_and_starts_no_task(self, mock_task):
+        dataset, columns, _ = self.create_test_dataset()
+        url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})
+        config = self._config(
+            "qdrant", "https://vectors.example.com:6333", self._secret().id
+        )
+
+        with (
+            patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
+            response = self.client.post(
+                url,
+                data={
+                    "column_id": str(columns[0].id),
+                    "new_column_name": "Qdrant",
+                    **config,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
+        mock_task.assert_not_called()
+        resolve.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
+        assert not Column.objects.filter(
+            dataset=dataset, source=SourceChoices.VECTOR_DB.value
+        ).exists()
+
     @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
     def test_internal_addresses_are_refused_at_save(self, mock_task):
         dataset, columns, _ = self.create_test_dataset()
         secret = self._secret()
         url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})
 
-        with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
+        with (
+            patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
             for sub_type in ("qdrant", "weaviate"):
                 for index, target in enumerate(self.internal_urls):
                     with self.subTest(sub_type=sub_type, target=target):
+                        assert url_address_error(target) == ADDRESS_REFUSED_MESSAGE
                         response = self.client.post(
                             url,
                             data={
@@ -2539,19 +2884,18 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                             format="json",
                         )
                         assert response.status_code == status.HTTP_400_BAD_REQUEST
-                        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+                        body = json.dumps(response.json())
+                        assert VECTOR_DB_UNAVAILABLE_MESSAGE in body
 
         resolve.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
         mock_task.assert_not_called()
         assert not Column.objects.filter(
             dataset=dataset, source=SourceChoices.VECTOR_DB.value
         ).exists()
 
-    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
-    def test_url_must_be_http_without_credentials(self, mock_task):
-        dataset, columns, _ = self.create_test_dataset()
-        secret = self._secret()
-        url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})
+    def test_url_must_be_http_without_credentials(self):
         cases = [
             # A bare host is a Weaviate cluster form only (see the next test).
             ("qdrant", "vectors.example.com", INVALID_URL_MESSAGE),
@@ -2560,25 +2904,13 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             ("qdrant", "https://someone@vectors.example.com", URL_CREDENTIALS_MESSAGE),
         ]
 
-        for index, (sub_type, target, message) in enumerate(cases):
+        for sub_type, target, message in cases:
             with self.subTest(target=target):
-                response = self.client.post(
-                    url,
-                    data={
-                        "column_id": str(columns[0].id),
-                        "new_column_name": f"Vector {index}",
-                        **self._config(sub_type, target, secret.id),
-                    },
-                    format="json",
-                )
-                assert response.status_code == status.HTTP_400_BAD_REQUEST
-                assert message in json.dumps(response.json())
-
-        mock_task.assert_not_called()
+                assert self._address_error(sub_type, target) == message
 
     def test_bare_weaviate_host_is_checked_as_https(self):
         """A Weaviate cluster saved as a bare host name is checked as an https
-        URL instead of being refused; a bare Qdrant host is still not a URL."""
+        URL; a bare Qdrant host is not a URL."""
         cases = [
             ("my-cluster.example.com", None),
             (" my-cluster.example.com/ ", None),
@@ -2591,10 +2923,9 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
             for target, message in cases:
                 with self.subTest(target=target):
-                    config = {"sub_type": "weaviate", "url": target}
-                    assert vector_db_config_error(config) == message
-            qdrant = {"sub_type": "qdrant", "url": "my-cluster.example.com"}
-            assert vector_db_config_error(qdrant) == INVALID_URL_MESSAGE
+                    assert self._address_error("weaviate", target) == message
+            qdrant_error = self._address_error("qdrant", "my-cluster.example.com")
+            assert qdrant_error == INVALID_URL_MESSAGE
 
         resolve.assert_not_called()
 
@@ -2713,13 +3044,60 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         column.save(update_fields=["metadata"])
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
-        response = self.client.post(
-            url, data={"operation_type": "vector_db"}, format="json"
-        )
+        with (
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
+            response = self.client.post(
+                url, data={"operation_type": "vector_db"}, format="json"
+            )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
         mock_task.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_rerun_refuses_nested_provider_without_changing_cells(self, mock_task):
+        dataset, (source, alternate), (row,) = self.create_test_dataset(num_rows=1)
+        metadata = {
+            "source_column_id": str(source.id),
+            "vector_db_config": self._config(
+                "qdrant", "https://vectors.example.com", uuid.uuid4()
+            ),
+            "concurrency": 1,
+        }
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Retrieval",
+            data_type=DataTypeChoices.ARRAY.value,
+            source=SourceChoices.VECTOR_DB.value,
+            metadata=metadata,
+            status=StatusType.COMPLETED.value,
+        )
+        cell = Cell.objects.create(
+            dataset=dataset, column=column, row=row, value="kept"
+        )
+        url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
+        changes = {
+            "column_id": str(alternate.id),
+            "embedding_config": {"type": "openai"},
+        }
+
+        for config in (changes, {}):
+            with self.subTest(config=config):
+                data = {"operation_type": "vector_db", "config": config}
+                response = self.client.post(url, data, format="json")
+                assert response.status_code == status.HTTP_400_BAD_REQUEST
+                assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
+                mock_task.assert_not_called()
+                column.refresh_from_db()
+                assert column.metadata == metadata
+                assert column.status == StatusType.COMPLETED.value
+                cell.refresh_from_db()
+                assert cell.value == "kept"
+                assert cell.status == CellStatus.PASS.value
 
     def test_preview_with_internal_address_is_refused(self):
         dataset, columns, _ = self.create_test_dataset()
@@ -2729,7 +3107,10 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         )
         config = self._config("weaviate", "http://169.254.169.254", uuid.uuid4())
 
-        with patch("tfc.utils.lazy_extras.load_extra") as load_extra:
+        with (
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
             response = self.client.post(
                 url,
                 data={"column_id": str(columns[0].id), "config": config},
@@ -2737,7 +3118,8 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
+        manager.get_embeddings.assert_not_called()
         load_extra.assert_not_called()
 
     @patch("model_hub.views.dynamic_columns.conditional_column_async.delay")
@@ -2751,27 +3133,33 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             "column_id": str(columns[0].id),
         }
 
-        response = self.client.post(
-            url,
-            data={
-                "new_column_name": "Conditional retrieval",
-                "config": [
-                    {
-                        "branch_type": "else",
-                        "condition": "",
-                        "branch_node_config": {
-                            "type": "retrieval",
-                            "config": branch_config,
-                        },
-                    }
-                ],
-            },
-            format="json",
-        )
+        with (
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
+            response = self.client.post(
+                url,
+                data={
+                    "new_column_name": "Conditional retrieval",
+                    "config": [
+                        {
+                            "branch_type": "else",
+                            "condition": "",
+                            "branch_node_config": {
+                                "type": "retrieval",
+                                "config": branch_config,
+                            },
+                        }
+                    ],
+                },
+                format="json",
+            )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
         mock_task.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
 
     def _retrieval_branches(self, url, column_id):
         branch_config = {
@@ -2799,13 +3187,89 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         column.save(update_fields=["metadata"])
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
-        response = self.client.post(
-            url, data={"operation_type": "conditional"}, format="json"
-        )
+        with (
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
+            response = self.client.post(
+                url, data={"operation_type": "conditional"}, format="json"
+            )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
         mock_task.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
+
+    def test_conditional_rerun_stores_retrieval_refusal_for_each_row(self):
+        dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=2)
+        branches = self._retrieval_branches("https://vectors.example.com", source.id)
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Conditional retrieval",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.CONDITIONAL.value,
+            metadata={"config": branches, "concurrency": 1},
+        )
+        Cell.objects.create(dataset=dataset, column=column, row=rows[0], value="stale")
+        assert not Cell.objects.filter(column=column, row=rows[1]).exists()
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch("model_hub.views.dynamic_columns.require_serving") as serve,
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+            conditional_column_async._original_func(
+                branches, dataset.id, 1, column.id, is_rerun=True
+            )
+
+        expected_info = {"reason": VECTOR_DB_UNAVAILABLE_MESSAGE}
+        for row in rows:
+            cell = Cell.objects.get(column=column, row=row)
+            assert cell.value is None
+            assert cell.status == CellStatus.ERROR.value
+            assert json.loads(cell.value_infos) == expected_info
+        serve.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        resolve.assert_not_called()
+        load_extra.assert_not_called()
+
+    def test_conditional_rerun_stores_retrieval_result_for_new_cell(self):
+        dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=2)
+        branches = self._retrieval_branches("https://vectors.example.com", source.id)
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Conditional retrieval",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.CONDITIONAL.value,
+            metadata={"config": branches, "concurrency": 1},
+        )
+        Cell.objects.create(dataset=dataset, column=column, row=rows[0], value="stale")
+        assert not Cell.objects.filter(column=column, row=rows[1]).exists()
+        hits = ["first match", "second match"]
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch.object(
+                AddVectorDBColumnView, "_query_vector_db", return_value=hits
+            ) as query,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+            conditional_column_async._original_func(
+                branches, dataset.id, 1, column.id, is_rerun=True
+            )
+
+        assert query.call_count == len(rows)
+        for row in rows:
+            cell = Cell.objects.get(column=column, row=row)
+            assert cell.value == str(hits)
+            assert cell.status == CellStatus.PASS.value
+            assert json.loads(cell.value_infos) == {}
+        column.refresh_from_db()
+        assert column.status == StatusType.COMPLETED.value
 
     def test_conditional_preview_with_internal_retrieval_branch_is_refused(self):
         dataset, columns, _ = self.create_test_dataset()
@@ -2815,11 +3279,15 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         )
         branches = self._retrieval_branches("169.254.169.254", columns[0].id)
 
-        with patch("tfc.utils.lazy_extras.load_extra") as load_extra:
+        with (
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
             response = self.client.post(url, data={"config": branches}, format="json")
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
+        manager.get_embeddings.assert_not_called()
         load_extra.assert_not_called()
 
     def test_older_views_refuse_internal_addresses_at_save(self):
@@ -2854,12 +3322,16 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             with (
                 self.subTest(view=view_class.__name__),
                 patch.object(older, task_name) as task,
+                patch.object(older, "model_manager") as manager,
+                patch("tfc.utils.lazy_extras.load_extra") as load_extra,
             ):
                 response = view_class().post(request, str(dataset.id))
 
                 assert response.status_code == status.HTTP_400_BAD_REQUEST
-                assert ADDRESS_REFUSED_MESSAGE in str(response.data)
+                assert VECTOR_DB_UNAVAILABLE_MESSAGE in str(response.data)
                 task.delay.assert_not_called()
+                manager.get_embeddings.assert_not_called()
+                load_extra.assert_not_called()
 
         assert not Column.objects.filter(
             dataset=dataset, name__startswith="Older"
@@ -2894,12 +3366,16 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             with (
                 self.subTest(view=view_class.__name__),
                 patch.object(older, task_name) as task,
+                patch.object(older, "model_manager") as manager,
+                patch("tfc.utils.lazy_extras.load_extra") as load_extra,
             ):
                 response = view_class().post(request, str(dataset.id))
 
                 assert response.status_code == status.HTTP_400_BAD_REQUEST
-                assert INVALID_URL_MESSAGE in str(response.data)
+                assert VECTOR_DB_UNAVAILABLE_MESSAGE in str(response.data)
                 task.delay.assert_not_called()
+                manager.get_embeddings.assert_not_called()
+                load_extra.assert_not_called()
 
         assert not Column.objects.filter(
             dataset=dataset, name__startswith="Older"
@@ -2957,8 +3433,8 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                     load_extra.return_value.connect_to_wcs.assert_not_called()
 
     def test_refusal_fails_the_row_with_the_message(self):
-        """The row's reason is the message itself, in both copies (the older
-        one used to turn any query error into a value)."""
+        """A Qdrant or Weaviate row fails with the message as its reason, in
+        both copies, before the embedding call and with no vendor client."""
         dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=1)
         config = {
             **self._config(
@@ -2981,7 +3457,7 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                 patch(
                     "tfc.utils.ssrf_guard.socket.getaddrinfo",
                     side_effect=_getaddrinfo,
-                ),
+                ) as resolve,
                 patch("tfc.utils.lazy_extras.load_extra") as load_extra,
             ):
                 manager.get_embeddings.return_value = [0.1, 0.2]
@@ -2990,11 +3466,12 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                 )
 
                 assert result == (
-                    ADDRESS_REFUSED_MESSAGE,
-                    {"reason": ADDRESS_REFUSED_MESSAGE},
+                    VECTOR_DB_UNAVAILABLE_MESSAGE,
+                    {"reason": VECTOR_DB_UNAVAILABLE_MESSAGE},
                 )
-                manager.get_embeddings.assert_called_once()
-                load_extra.return_value.QdrantClient.assert_not_called()
+                manager.get_embeddings.assert_not_called()
+                resolve.assert_not_called()
+                load_extra.assert_not_called()
 
     def test_public_address_constructs_the_client(self):
         dataset, _, _ = self.create_test_dataset(num_rows=1)
@@ -3075,8 +3552,8 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
             for sub_type in ("qdrant", "weaviate"):
                 with self.subTest(sub_type=sub_type):
-                    config = {"sub_type": sub_type, "url": target}
-                    assert vector_db_config_error(config) == ADDRESS_REFUSED_MESSAGE
+                    error = self._address_error(sub_type, target)
+                    assert error == ADDRESS_REFUSED_MESSAGE
 
         resolve.assert_not_called()
 
@@ -3086,10 +3563,16 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         secret = self._secret()
         url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})
 
-        with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
+        with (
+            patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
             for sub_type in ("qdrant", "weaviate"):
                 for index, target in enumerate(self.split_urls):
                     with self.subTest(sub_type=sub_type, target=target):
+                        error = self._address_error(sub_type, target)
+                        assert error == INVALID_URL_MESSAGE
                         response = self.client.post(
                             url,
                             data={
@@ -3100,9 +3583,12 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                             format="json",
                         )
                         assert response.status_code == status.HTTP_400_BAD_REQUEST
-                        assert INVALID_URL_MESSAGE in json.dumps(response.json())
+                        body = json.dumps(response.json())
+                        assert VECTOR_DB_UNAVAILABLE_MESSAGE in body
 
         resolve.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
         mock_task.assert_not_called()
         assert not Column.objects.filter(
             dataset=dataset, source=SourceChoices.VECTOR_DB.value
@@ -3111,9 +3597,9 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
     def test_url_a_client_could_read_another_way_is_refused_without_a_lookup(self):
         """A backslash, whitespace or control character anywhere in a client
         URL, a host with other characters than a plain name or IPv6 literal,
-        or a port that is not a number is refused, at save and when the
-        client is about to be built, so the client cannot read another host
-        than the one that was checked."""
+        or a port that is not a number is refused by the address check and
+        when the client is about to be built, so the client cannot read
+        another host than the one that was checked."""
         cases = [
             ("qdrant", "https://public.example\\127.0.0.1/"),
             ("qdrant", "https://public\t.example:6333"),
@@ -3135,8 +3621,7 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
             for sub_type, target in cases:
                 with self.subTest(sub_type=sub_type, target=target):
-                    config = {"sub_type": sub_type, "url": target}
-                    assert vector_db_config_error(config) == INVALID_URL_MESSAGE
+                    assert self._address_error(sub_type, target) == INVALID_URL_MESSAGE
                     with pytest.raises(ApiColumnError) as refused:
                         check_client_address(target)
                     assert str(refused.value) == INVALID_URL_MESSAGE

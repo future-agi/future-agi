@@ -35,6 +35,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    max_executions_per_run,
 )
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
@@ -312,7 +313,7 @@ def start_verify(
         )
     # Fewer trials keep every held-back case inside a run's execution cap; the
     # result reports the trials that ran.
-    cap = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+    cap = max_executions_per_run()
     trials = max(1, min(trials, cap // len(cases)))
     # Outside the transaction: the check may call the usage service.
     require_harness_call_usage(environment)
@@ -331,6 +332,7 @@ def start_verify(
                 suite_version_id=chosen.suite_version_id,
             ),
             verify=True,
+            apply_policy=False,
         )
         if created:
             if chosen.locked_version_id is not None:

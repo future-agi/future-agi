@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,14 @@ type Plugin struct {
 	edgeHandler   *EdgeCacheHandler
 	defaultTTL    time.Duration
 	tenantStore   *tenant.Store // nil-safe; bypasses caching for selected key policies
+	keyPolicies   KeyPolicySelection
+}
+
+// KeyPolicySelection answers, for a request, whether the guardrails select
+// key policies for its key in the org revision they serve it
+// (guardrails.GuardrailPlugin.SelectsKeyPolicies).
+type KeyPolicySelection interface {
+	SelectsKeyPolicies(rc *models.RequestContext) bool
 }
 
 // New creates a new cache plugin with a pluggable backend.
@@ -57,6 +66,15 @@ func (p *Plugin) SetSemanticStoreFromConcrete(s *cache.SemanticStore) {
 // including Monitor policies whose checks must observe each request.
 func (p *Plugin) SetTenantStore(s *tenant.Store) {
 	p.tenantStore = s
+}
+
+// SetKeyPolicySelection lets the cache see the key policies of the org
+// revision the guardrails serve each request. The guardrails serve a request
+// the revision they last published, which can still select a policy the
+// store has already dropped while its replacement builds; a hit would then
+// skip that policy's pre-stage checks.
+func (p *Plugin) SetKeyPolicySelection(s KeyPolicySelection) {
+	p.keyPolicies = s
 }
 
 // SetEdgeHandler configures edge (CDN) caching support.
@@ -113,6 +131,9 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	key := BuildCacheKey(scope, namespace, rc.Request)
 	rc.Metadata["cache_key"] = key
 	rc.Metadata[cacheInitializedMetadata] = "true"
+	if rc.FallbackModel != "" {
+		rc.Metadata[cacheFallbackMetadata] = rc.FallbackModel
+	}
 	semantic := p.semanticStore != nil && fp == ""
 	if semantic {
 		// Fixed now so ProcessResponse stores under it even on force-refresh or
@@ -126,6 +147,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			if p.edgeHandler.CheckConditional(rc, ifNoneMatch) {
 				rc.Metadata["cache_status"] = "hit_conditional"
 				rc.Metadata["edge_cache"] = "HIT"
+				rc.Metadata["cost"] = "0.000000"
+				rc.Metadata["cost_source"] = "cache_hit"
 				// Return 304 via short-circuit with nil response (handler checks for 304).
 				rc.Flags.CacheHit = true
 				return pipeline.ResultShortCircuit(nil)
@@ -151,6 +174,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		rc.Response = resp
 		rc.Flags.CacheHit = true
 		rc.Metadata["cache_status"] = "hit_exact"
+		rc.Metadata["cost"] = "0.000000"
+		rc.Metadata["cost_source"] = "cache_hit"
 
 		// Edge cache headers.
 		if p.edgeHandler != nil {
@@ -170,6 +195,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 				rc.Response = resp
 				rc.Flags.CacheHit = true
 				rc.Metadata["cache_status"] = "hit_semantic"
+				rc.Metadata["cost"] = "0.000000"
+				rc.Metadata["cost_source"] = "cache_hit"
 				rc.Metadata["cache_similarity"] = strconv.FormatFloat(result.Similarity, 'f', 4, 64)
 
 				if p.edgeHandler != nil {
@@ -225,6 +252,13 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
+	// The key was built for the fallback model bound at lookup. When a later
+	// check put another fallback in its place, the response is not that
+	// model's and is not stored under its key.
+	if bound := rc.Metadata[cacheFallbackMetadata]; bound != "" && bound != rc.FallbackModel {
+		return pipeline.ResultContinue()
+	}
+
 	// Keep the fingerprint guard as well as the selection gate: never store
 	// under a policy identity different from the one captured during lookup.
 	fp := rc.Metadata[keyPoliciesMetadata]
@@ -275,6 +309,10 @@ func orgScope(rc *models.RequestContext) string {
 func (p *Plugin) resolveTTL(rc *models.RequestContext) time.Duration {
 	// 1. Per-request TTL override (from x-agentcc-cache-ttl header).
 	if v, ok := rc.Metadata["cache_ttl"]; ok {
+		const maxSeconds = math.MaxInt64 / uint64(time.Second)
+		if seconds, err := strconv.ParseUint(v, 10, 64); err == nil && seconds > 0 && seconds <= maxSeconds {
+			return time.Duration(seconds) * time.Second
+		}
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			return d
 		}
@@ -340,9 +378,13 @@ const keyPoliciesMetadata = "cache_key_policies"
 // early exits; RequestContext.Release also clears metadata before pool reuse.
 const cacheInitializedMetadata = "cache_request_initialized"
 
+// cacheFallbackMetadata records the fallback model a lookup's key was built
+// for, so a response served by another one is not stored under that key.
+const cacheFallbackMetadata = "cache_fallback_model"
+
 func clearCacheMetadata(rc *models.RequestContext) {
 	for _, key := range []string{
-		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata,
+		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata, cacheFallbackMetadata,
 		"cache_semantic_partition", "cache_similarity", "cache_status",
 		"edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag",
 	} {
@@ -363,7 +405,15 @@ func skipKeyPolicyCache(rc *models.RequestContext) {
 // bypassed. Matching alone is sufficient, even for Monitor or disabled checks:
 // neither identical input nor a configuration fingerprint proves that skipping
 // admission (which can read context or call a webhook) is safe.
+//
+// A key is selected if either the guardrails' revision for the request
+// (keyPolicies) or the store's current config selects it: the first is what
+// the request's checks run from, the second also refuses a policy added
+// since that revision was published.
 func (p *Plugin) keyPolicyCacheState(rc *models.RequestContext) (string, bool) {
+	if p.keyPolicies != nil && p.keyPolicies.SelectsKeyPolicies(rc) {
+		return "", true
+	}
 	if p.tenantStore == nil {
 		return "", false
 	}
@@ -458,7 +508,17 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 // chooses the input; with the key as the tenant boundary that matters.
 func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) string {
 	h := sha256.New()
-	h.Write([]byte("v2|"))
+	// v3 keys carry the response-shape settings; older keys do not.
+	version := "v3|"
+	for _, tool := range req.Tools {
+		if tool.IsFunction() && tool.Function.Strict != nil && *tool.Function.Strict {
+			// Older translations could populate the cache without enforcing
+			// strict, so strict requests keep their own version.
+			version = "v4-strict|"
+			break
+		}
+	}
+	h.Write([]byte(version))
 	h.Write([]byte(scope))
 	h.Write([]byte("|"))
 	h.Write([]byte(namespace))
@@ -471,6 +531,9 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 	h.Write(msgBytes)
 
 	// Include parameters that affect output — direct byte writes, no fmt.Fprintf.
+	// Content-only settings the Responses route omits (stop, penalties,
+	// logit_bias) stay out of the key by design (see route_drops.go); the
+	// settings below decide which fields the response body has at all.
 	if req.Temperature != nil {
 		h.Write([]byte("|t="))
 		h.Write([]byte(strconv.FormatFloat(float64(*req.Temperature), 'g', -1, 32)))
@@ -478,6 +541,10 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 	if req.TopP != nil {
 		h.Write([]byte("|p="))
 		h.Write([]byte(strconv.FormatFloat(float64(*req.TopP), 'g', -1, 32)))
+	}
+	if req.N != nil {
+		h.Write([]byte("|n="))
+		h.Write([]byte(strconv.Itoa(*req.N)))
 	}
 	if req.MaxTokens != nil {
 		h.Write([]byte("|m="))
@@ -496,6 +563,10 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 		h.Write([]byte("|tool_choice="))
 		h.Write(req.ToolChoice)
 	}
+	if req.ParallelToolCalls != nil {
+		h.Write([]byte("|parallel_tool_calls="))
+		h.Write([]byte(strconv.FormatBool(*req.ParallelToolCalls)))
+	}
 	if req.ResponseFormat != nil {
 		responseFormatBytes, _ := json.Marshal(req.ResponseFormat)
 		h.Write([]byte("|response_format="))
@@ -504,6 +575,24 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 	if req.Seed != nil {
 		h.Write([]byte("|seed="))
 		h.Write([]byte(strconv.Itoa(*req.Seed)))
+	}
+	if req.Logprobs != nil {
+		h.Write([]byte("|logprobs="))
+		h.Write([]byte(strconv.FormatBool(*req.Logprobs)))
+	}
+	if req.TopLogprobs != nil {
+		h.Write([]byte("|top_logprobs="))
+		h.Write([]byte(strconv.Itoa(*req.TopLogprobs)))
+	}
+	if len(req.Modalities) > 0 {
+		modalitiesBytes, _ := json.Marshal(req.Modalities)
+		h.Write([]byte("|modalities="))
+		h.Write(modalitiesBytes)
+	}
+	if req.Audio != nil {
+		audioBytes, _ := json.Marshal(req.Audio)
+		h.Write([]byte("|audio="))
+		h.Write(audioBytes)
 	}
 
 	return hex.EncodeToString(h.Sum(nil)[:16])

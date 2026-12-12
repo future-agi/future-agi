@@ -1,8 +1,17 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
-import { Box, Stack, Typography } from "@mui/material";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Collapse,
+  Stack,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
+import Iconify from "src/components/iconify";
 import BuildPhaseTable from "../BuildPhaseTable";
-import { BUILD_STEP_TOTAL, phaseOfStep, phaseRows } from "../buildSteps";
+import { phaseOfStep, phaseRows, stepTotal } from "../buildSteps";
 import { BUILD_COPY, elapsedWords } from "./designReview.constants";
 
 export function Spinner() {
@@ -28,7 +37,10 @@ export default function BuildStrip({
   step,
   stopping = false,
   startedAt,
+  attempt = 1,
   readsAgent,
+  brief,
+  onOpenLogs,
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -37,6 +49,7 @@ export default function BuildStrip({
   }, []);
   const phase = phaseOfStep(step);
   const started = startedAt ? Date.parse(startedAt) : NaN;
+  const retry = attempt > 1;
   return (
     <Box sx={{ px: 2, pt: 1.5, flexShrink: 0 }}>
       <Box
@@ -75,9 +88,13 @@ export default function BuildStrip({
             {step && (
               <Box
                 component="span"
-                sx={{ color: "text.tertiary", fontWeight: 500 }}
+                sx={{
+                  color: "text.tertiary",
+                  fontWeight: 500,
+                  whiteSpace: "nowrap",
+                }}
               >
-                {BUILD_COPY.count(step.no, BUILD_STEP_TOTAL)}
+                {BUILD_COPY.count(step.no, stepTotal(step))}
               </Box>
             )}
           </Typography>
@@ -86,11 +103,25 @@ export default function BuildStrip({
           >
             {stopping
               ? BUILD_COPY.stoppingAfter
-              : Number.isFinite(started)
-                ? BUILD_COPY.after(elapsedWords(now - started))
-                : BUILD_COPY.afterNoClock}
+              : !Number.isFinite(started)
+                ? retry
+                  ? BUILD_COPY.retrying(attempt)
+                  : BUILD_COPY.afterNoClock
+                : retry
+                  ? BUILD_COPY.retryAfter(attempt, elapsedWords(now - started))
+                  : BUILD_COPY.after(elapsedWords(now - started))}
           </Typography>
+          {onOpenLogs && (
+            <Button
+              size="small"
+              onClick={onOpenLogs}
+              sx={{ color: "text.primary", flexShrink: 0 }}
+            >
+              Logs
+            </Button>
+          )}
         </Stack>
+        {brief && <Brief text={BUILD_COPY.brief(brief)} />}
         {step && (
           <BuildPhaseTable rows={phaseRows(step, { stopping, readsAgent })} />
         )}
@@ -99,14 +130,81 @@ export default function BuildStrip({
   );
 }
 
+// A brief can run to pages, so it shows two lines until opened.
+function Brief({ text }) {
+  const ref = useRef(null);
+  const [limit, setLimit] = useState(null);
+  const [opened, setOpened] = useState(false);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const clamp = parseFloat(getComputedStyle(el).lineHeight) * 2 || 0;
+      setLimit(clamp && el.scrollHeight > clamp + 1 ? clamp : null);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+  return (
+    <Box sx={{ px: 2, pb: 1.25 }}>
+      <Collapse
+        in={!limit || opened}
+        collapsedSize={limit ?? 0}
+        timeout={reduceMotion ? 0 : "auto"}
+      >
+        <Typography
+          ref={ref}
+          sx={{
+            typography: "s3",
+            color: "text.secondary",
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {text}
+        </Typography>
+      </Collapse>
+      {limit ? (
+        <ButtonBase
+          aria-expanded={opened}
+          onClick={() => setOpened((was) => !was)}
+          sx={{ mt: 0.5, gap: 0.25, typography: "s3", color: "text.secondary" }}
+        >
+          {opened ? BUILD_COPY.briefLess : BUILD_COPY.briefMore}
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={12}
+            sx={{
+              transform: opened ? "rotate(180deg)" : "none",
+              transition: (t) => t.transitions.create("transform"),
+              "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+            }}
+          />
+        </ButtonBase>
+      ) : null}
+    </Box>
+  );
+}
+Brief.propTypes = { text: PropTypes.string.isRequired };
+
 BuildStrip.propTypes = {
   name: PropTypes.string,
   step: PropTypes.shape({
     no: PropTypes.number.isRequired,
     phase: PropTypes.string,
     label: PropTypes.string.isRequired,
+    design: PropTypes.bool,
   }),
   stopping: PropTypes.bool,
   startedAt: PropTypes.string,
+  // The job's attempt; a retry, automatic or Run it again, is attempt 2 and up.
+  attempt: PropTypes.number,
   readsAgent: PropTypes.bool,
+  // What was asked for, when the build is a design from scratch.
+  brief: PropTypes.string,
+  onOpenLogs: PropTypes.func,
 };

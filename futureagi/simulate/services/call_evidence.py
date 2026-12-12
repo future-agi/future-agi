@@ -42,13 +42,18 @@ from simulate.models.hosted_harness import (
     HostedHarnessArtifact,
     HostedHarnessExecution,
     HostedHarnessManifest,
+    HostedHarnessScenario,
 )
 from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_contracts import stored_version_contract
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.hosted_harness_ingestion import _ALLOWED_ARTIFACTS
-from simulate.services.run_traces_v3 import read_run_traces, run_traces_source
+from simulate.services.run_traces_v3 import (
+    call_resets,
+    read_run_traces,
+    run_traces_source,
+)
 from simulate.utils.speaker_roles import SpeakerRoleResolver
 from simulate.utils.stored_transcript_roles import call_actor_label
 from tracer.models.observability_provider import ProviderChoices
@@ -381,14 +386,72 @@ def hosted_trial(
     """The hosted job this call was a trial of, or ``None`` for a call no job made.
     The job's counts are read once per ``shared``."""
     memo = shared if shared is not None else {}
+    # The base manager hides neither a deleted trial row nor another workspace's: the
+    # call's tenant was checked before this, and a deleted row still made the call.
     execution = (
-        HostedHarnessExecution.objects.filter(call_execution_id=call.id)
+        HostedHarnessExecution._base_manager.filter(call_execution_id=call.id)
         .select_related("job", "source_scenario")
         .first()
     )
-    if execution is None:
+    if execution is not None:
+        job = execution.job
+        return _trial_of(
+            job,
+            memo,
+            trials=_once(
+                memo,
+                ("trials", job.id, execution.source_scenario_id),
+                # Counted as the lookup is: a deleted sibling is still a trial.
+                HostedHarnessExecution._base_manager.filter(
+                    job_id=job.id, source_scenario_id=execution.source_scenario_id
+                ).count,
+            ),
+            execution_key=execution.execution_key,
+            scenario_key=execution.source_scenario.scenario_key,
+        )
+    # A call a registration alone points at has no trial row to read.
+    if shared is None:
+        registration = (
+            HostedHarnessScenario._base_manager.filter(call_execution_id=call.id)
+            .select_related("job")
+            .first()
+        )
+    else:
+        # The run's registrations in one query, so a trial-less call adds none.
+        registration = _once(
+            memo,
+            ("registrations", call.test_execution_id),
+            lambda: {
+                row.call_execution_id: row
+                for row in HostedHarnessScenario._base_manager.filter(
+                    call_execution__test_execution_id=call.test_execution_id
+                ).select_related("job")
+            },
+        ).get(call.id)
+    if registration is None:
         return None
-    job = execution.job
+    return _trial_of(
+        registration.job,
+        memo,
+        trials=1,
+        execution_key=None,
+        scenario_key=registration.scenario_key,
+    )
+
+
+def is_hosted_call(call: CallExecution) -> bool:
+    """Whether a hosted job made this call, by a trial row or by a registration."""
+    return hosted_trial(call) is not None
+
+
+def _trial_of(
+    job: Any,
+    memo: dict[Any, Any],
+    *,
+    trials: int,
+    execution_key: str | None,
+    scenario_key: str | None,
+) -> HostedTrial:
     agent = _mapping(_mapping(job.payload).get("agent"))
     connector = agent.get("connector")
     return HostedTrial(
@@ -396,16 +459,10 @@ def hosted_trial(
         connector=connector if isinstance(connector, str) else None,
         artifact_level=job.artifact_level,
         attempts=_once(memo, ("attempts", job.id), job.attempts.count),
-        trials=_once(
-            memo,
-            ("trials", job.id, execution.source_scenario_id),
-            HostedHarnessExecution.objects.filter(
-                job_id=job.id, source_scenario_id=execution.source_scenario_id
-            ).count,
-        ),
+        trials=trials,
         environment_version_id=job.environment_version_id,
-        execution_key=execution.execution_key,
-        scenario_key=execution.source_scenario.scenario_key,
+        execution_key=execution_key,
+        scenario_key=scenario_key,
         contract=_job_contract(job.stage_outputs),
         configured_prompt=_text_or_none(
             _mapping(agent.get("config")).get("target_system_prompt")
@@ -733,7 +790,14 @@ def _agent_traces(read: _Read) -> Evidence:
     if read.states_only:
         # Present whether or not the agent recorded any: an empty record is a record.
         return _present_unread(kind, "agent_traces")
-    traces = read_run_traces(source, call_execution_id=str(read.call.id))
+    # A re-run keeps the call's id: only the traces begun after its last reset are
+    # this attempt's.
+    call_id = str(read.call.id)
+    traces = read_run_traces(
+        source,
+        call_execution_id=call_id,
+        since=call_resets(run, call_execution_id=read.call.id).get(call_id),
+    )
     if not traces:
         return _present(kind, "agent_traces", EMPTY_TRACE_RECORD)
     kept, marks = _masked([_trace_row(trace) for trace in traces])
@@ -861,7 +925,9 @@ def _run_kind(call: CallExecution, trial: HostedTrial | None) -> RunKind:
     return RunKind.PROVIDER_VOICE_OTHER
 
 
-def _voice_turns(call: CallExecution) -> list[dict[str, str]]:
+def _voice_turns(
+    call: CallExecution, *, with_time: bool = False
+) -> list[dict[str, Any]]:
     provider_data = _mapping(call.provider_call_data)
     # A call whose provider data names no provider was stored the platform's way round.
     provider = (
@@ -886,7 +952,7 @@ def _voice_turns(call: CallExecution) -> list[dict[str, str]]:
             )
         else:
             continue
-        turns.append({"speaker": speaker, "text": row.content})
+        turns.append(_turn(speaker, row.content, row.start_time_ms, with_time))
     return turns
 
 
@@ -911,6 +977,84 @@ def _chat_turns(messages: list[ChatMessageModel]) -> list[dict[str, str]]:
             {"speaker": speaker, "text": text} for text in texts if text.strip()
         )
     return turns
+
+
+def _turn(
+    speaker: str, text: str, start_time_ms: Any, with_time: bool
+) -> dict[str, Any]:
+    turn: dict[str, Any] = {"speaker": speaker, "text": text}
+    if (
+        with_time
+        and isinstance(start_time_ms, int)
+        and not isinstance(start_time_ms, bool)
+    ):
+        turn["at"] = round(start_time_ms / 1000, 1)
+    return turn
+
+
+# Hosted chat items that nobody said (tool activity, system segments), by ingestion's `kind` or the item's role.
+_NOT_SPOKEN_KINDS = frozenset({"tool_calls", "tool_call_result", "system"})
+_NOT_SPOKEN_ROLES = frozenset({"tool", "system"})
+# The turn that started a hosted call no person began, kept as the agent's input.
+TASK_SPEAKER = "task"
+
+
+def _hosted_chat_turns(messages: list[ChatMessageModel]) -> list[dict[str, Any]]:
+    """A hosted chat in turns with times; the row's role names the speaker, an item only marks the exceptions."""
+    speakers: dict[str, str] = {
+        ChatMessageModel.RoleChoices.USER: "customer",
+        ChatMessageModel.RoleChoices.ASSISTANT: "agent",
+    }
+    turns: list[dict[str, Any]] = []
+    for message in messages:
+        if message.role not in speakers:
+            continue
+        items = message.content if isinstance(message.content, list) else []
+        if not items or not all(
+            isinstance(item, dict)
+            and isinstance(item.get("content"), (str, type(None)))
+            for item in items
+        ):
+            texts = [one for one in message.messages or [] if isinstance(one, str)]
+            turns.extend(
+                {"speaker": speakers[message.role], "text": text}
+                for text in texts
+                if text.strip()
+            )
+            continue
+        for item in items:
+            text = item.get("content")
+            if not isinstance(text, str) or not text.strip():
+                continue
+            if (
+                item.get("kind") in _NOT_SPOKEN_KINDS
+                or item.get("role") in _NOT_SPOKEN_ROLES
+            ):
+                continue
+            if item.get("actor"):
+                speaker = call_actor_label(item.get("name"))
+                text = text.removeprefix(f"{speaker}: ")
+            elif item.get("role") == TASK_SPEAKER:
+                speaker = TASK_SPEAKER
+            else:
+                speaker = speakers[message.role]
+            turns.append(_turn(speaker, text, item.get("start_time_ms"), True))
+    return turns
+
+
+def conversation_turns(call: CallExecution) -> list[dict[str, Any]]:
+    """A hosted call's conversation in order, secrets masked, each turn with ``at`` seconds when stored."""
+    if call.simulation_call_type == CallExecution.SimulationCallType.TEXT:
+        messages = list(
+            ChatMessageModel.no_workspace_objects.filter(call_execution=call).order_by(
+                "created_at"
+            )
+        )
+        turns = _hosted_chat_turns(messages)
+    else:
+        turns = _voice_turns(call, with_time=True)
+    masked: list[dict[str, Any]] = _masked(turns)[0]
+    return masked
 
 
 def _chat_tools(messages: list[ChatMessageModel]) -> list[Any]:
@@ -1163,6 +1307,11 @@ _SECRET_SHAPES = (
     (re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"), _MASK),
     (re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"), _MASK),
 )
+
+
+def masked_secrets(content: Any) -> Any:
+    """``content`` with its secrets masked, by the same rules as the call's transcript."""
+    return _mask(content)
 
 
 def _masked(content: Any) -> tuple[Any, tuple[str, ...]]:

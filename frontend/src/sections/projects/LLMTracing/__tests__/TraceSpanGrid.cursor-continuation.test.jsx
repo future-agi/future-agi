@@ -305,9 +305,9 @@ const renderGridSubject = ({ kind, ref, props, filters }) =>
 // these grids with no project (org scope): rows from every project, and the
 // same trace id can be listed once per project. The drawers read detail by
 // trace id, so the row's project must travel with the click.
-const cellClick = (data) => ({
+const cellClick = (data, colId = "input") => ({
   node: { id: `${data.project_id}:${data.trace_id}` },
-  column: { colId: "input", getColId: () => "input" },
+  column: { colId, getColId: () => colId },
   data,
 });
 
@@ -378,6 +378,24 @@ describe("row click detail pin", () => {
         project_id: "project-b",
       }),
     );
+  });
+
+  it.each([
+    ["trace", TraceGrid, drawerStore.setTraceDetailDrawerOpen],
+    ["span", SpanGrid, drawerStore.setSpanDetailDrawerOpen],
+  ])("opens %s detail from the Status cell", (_, Grid, openDrawer) => {
+    render(<Grid {...baseProps()} />);
+
+    act(() => {
+      gridState.props.onCellClicked(
+        cellClick(
+          { trace_id: "trace-1", span_id: "span-1", project_id: "project-b" },
+          "status",
+        ),
+      );
+    });
+
+    expect(openDrawer).toHaveBeenCalled();
   });
 });
 
@@ -907,6 +925,211 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
       expect(screen.queryByText("Loading page…")).not.toBeInTheDocument();
       expect(gridState.props.loading).toBe(false);
     });
+  });
+
+  it("reloads rows from page 2 on a manual list-only reload", async () => {
+    const rows = Array.from({ length: 25 }, (_, index) =>
+      kind === "trace"
+        ? { trace_id: `trace-${index}`, project_id: "project-1" }
+        : {
+            span_id: `span-${index}`,
+            trace_id: `trace-${index}`,
+            project_id: "project-1",
+            start_time: `2026-08-08T00:00:${String(index).padStart(2, "0")}Z`,
+          },
+    );
+    getMock
+      .mockResolvedValueOnce(
+        listResponse({
+          rows,
+          hasMore: true,
+          nextCursor: "page-2",
+          totalRows: 26,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: [
+            kind === "trace"
+              ? { trace_id: "trace-page-2", project_id: "project-1" }
+              : {
+                  span_id: "span-page-2",
+                  trace_id: "trace-page-2",
+                  project_id: "project-1",
+                  start_time: "2026-08-08T00:01:00Z",
+                },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(listResponse({ rows }));
+
+    renderGrid(kind);
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    await getRows(makeParams());
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 2" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
+    const secondPage = makeParams(25, 50);
+    await getRows(secondPage);
+    expect(getMock.mock.calls[1][1].params.cursor).toBe("page-2");
+
+    // The 10-second auto refresh still leaves page 2 alone.
+    secondPage.api.refreshServerSide.mockClear();
+    act(() => window.dispatchEvent(new Event(OBSERVE_LIST_REFRESH_EVENT)));
+    expect(secondPage.api.refreshServerSide).not.toHaveBeenCalled();
+
+    // "Reload rows" (LLMTracingView.refreshAll with listOnly) resets the
+    // cursor state and re-reads from page 1.
+    act(() =>
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId: "project-1", manual: true },
+        }),
+      ),
+    );
+    expect(secondPage.api.refreshServerSide).toHaveBeenCalledWith({
+      purge: false,
+    });
+    expect(secondPage.api.paginationGoToFirstPage).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 1" }),
+      ).toHaveAttribute("aria-current", "page"),
+    );
+
+    const reloadedFirstPage = makeParams();
+    await getRows(reloadedFirstPage);
+    expect(getMock).toHaveBeenCalledTimes(3);
+    expect(reloadedFirstPage.success).toHaveBeenCalledWith({
+      rowData: rows,
+      rowCount: 25,
+    });
+  });
+
+  it("returns to page 1 without the old cursor when the date filter changes on page 3", async () => {
+    const pageRows = (pageIndex) =>
+      Array.from({ length: 25 }, (_, index) => {
+        const n = pageIndex * 25 + index;
+        return kind === "trace"
+          ? { trace_id: `trace-${n}`, project_id: "project-1" }
+          : {
+              span_id: `span-${n}`,
+              trace_id: `trace-${n}`,
+              project_id: "project-1",
+              start_time: `2026-08-08T00:${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}Z`,
+            };
+      });
+    getMock
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: pageRows(0),
+          hasMore: true,
+          nextCursor: "page-2",
+          totalRows: 76,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: pageRows(1),
+          hasMore: true,
+          nextCursor: "page-3",
+          totalRows: 76,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: pageRows(2),
+          hasMore: true,
+          nextCursor: "page-4",
+          totalRows: 76,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(listResponse({ rows: pageRows(0) }));
+
+    const ref = React.createRef();
+    const props = baseProps();
+    const twelveMonths = [
+      {
+        column_id: "created_at",
+        filter_config: {
+          filter_type: "datetime",
+          filter_op: "between",
+          filter_value: ["2025-12-06", "2026-12-06"],
+        },
+      },
+    ];
+    const thirtyDays = [
+      {
+        column_id: "created_at",
+        filter_config: {
+          filter_type: "datetime",
+          filter_op: "between",
+          filter_value: ["2026-11-06", "2026-12-06"],
+        },
+      },
+    ];
+    const view = render(
+      renderGridSubject({ kind, ref, props, filters: twelveMonths }),
+    );
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const firstDataSource = gridState.props.serverSideDatasource;
+    await getRows(makeParams());
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 2" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
+    await getRows(makeParams(25, 50));
+    expect(getMock.mock.calls[1][1].params.cursor).toBe("page-2");
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 3" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Go to page 3" }));
+    const thirdPage = makeParams(50, 75);
+    await getRows(thirdPage);
+    expect(getMock.mock.calls[2][1].params.cursor).toBe("page-3");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 3" }),
+      ).toHaveAttribute("aria-current", "page"),
+    );
+
+    // Replacing the date range is a new query: the pager and the grid both go
+    // back to page 1, and the new datasource reads its first page without the
+    // cursor that belonged to the old range's page 3.
+    view.rerender(renderGridSubject({ kind, ref, props, filters: thirtyDays }));
+    await waitFor(() =>
+      expect(gridState.props.serverSideDatasource).not.toBe(firstDataSource),
+    );
+    expect(thirdPage.api.paginationGoToFirstPage).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 1" }),
+      ).toHaveAttribute("aria-current", "page"),
+    );
+
+    const resetFirstPage = makeParams(0, 25);
+    await getRows(resetFirstPage);
+    expect(getMock).toHaveBeenCalledTimes(4);
+    const resetParams = getMock.mock.calls[3][1].params;
+    expect(resetParams).toEqual(expect.objectContaining({ page_number: 0 }));
+    expect(resetParams).not.toHaveProperty("cursor");
+    expect(JSON.parse(resetParams.filters)).toEqual(thirtyDays);
+    expect(resetFirstPage.success).toHaveBeenCalledWith(
+      expect.objectContaining({ rowData: pageRows(0) }),
+    );
   });
 
   it("offers a bounded page-size selector and resets to 50 rows", async () => {

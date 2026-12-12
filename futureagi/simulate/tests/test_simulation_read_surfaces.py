@@ -169,6 +169,24 @@ def test_chat_sdk_code_uses_placeholders_without_leaking_org_keys(
     assert 'FI_SECRET_KEY="<YOUR_FI_SECRET_KEY>"' in sdk_code
 
 
+@pytest.mark.django_db
+def test_self_hosted_chat_sdk_code_names_the_install_api(
+    auth_client, settings, simulation_tree
+):
+    """The SDK defaults to Future AGI Cloud: off it, the keys block also names
+    this install's API."""
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "https://fi.acme.test/"
+    run_test = simulation_tree["run_test"]
+
+    response = auth_client.get(f"/simulate/run-tests/{run_test.id}/sdk-code/")
+
+    assert response.status_code == 200
+    sdk_code = _result(response)["sdk_code"]
+    assert '# export FI_SECRET_KEY="<YOUR_FI_SECRET_KEY>"\n' in sdk_code
+    assert '# export FI_BASE_URL="https://fi.acme.test"\n' in sdk_code
+
+
 @pytest.fixture
 def eval_configs(db, simulation_tree, organization):
     template = EvalTemplate.objects.create(
@@ -1317,17 +1335,10 @@ def test_late_added_eval_column_appears_only_after_it_has_been_evaluated(
         str(late_add.id),
     ]
 
+    # The detail GET derives the column in memory and never writes the run.
+    metadata_before_gets = copy.deepcopy(test_execution.execution_metadata)
     test_execution.refresh_from_db()
-    persisted = [
-        c
-        for c in test_execution.execution_metadata["column_order"]
-        if c.get("type") == "evaluation"
-    ]
-    assert [str(c["id"]) for c in persisted] == [
-        str(orig_a.id),
-        str(orig_b.id),
-        str(late_add.id),
-    ]
+    assert test_execution.execution_metadata == metadata_before_gets
 
 
 @pytest.mark.django_db

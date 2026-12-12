@@ -4,6 +4,7 @@ import { ActionLedger, summarizeLedger } from '../../lib/skills-r3/ledger.mjs';
 import { assertObservation, OracleFailure } from '../../lib/skills-r3/oracles.mjs';
 import { COMMIT, SHA256, canonical, digest, exactSet, requireValue, token } from '../../lib/skills-r3/canonical.mjs';
 import { JOBS, getJob } from './jobs.mjs';
+import { UNMEASURED_LOAD_COVERAGE, pinnedHostsDigest, validateLoadExpectations, verifiedLoadCoverage } from './host-cohort.mjs';
 
 // Approved environments: the GCP test project, E2B sandboxes, and a CI job's own
 // ephemeral runner (identified by runner label and Actions run): a Blacksmith
@@ -37,13 +38,17 @@ function validateRegistration(job, registration) {
   exactSet(Object.keys(registration.expected_observations ?? {}), job.checks.map((c) => c.id), 'preregistered checks');
   exactSet(registration.fault_ids, job.fault_ids, 'preregistered faults');
   requireValue(Object.values(registration.expected_observations).every((value) => value !== undefined && value !== null), 'Unobserved expectations cannot pass');
+  // Host-load jobs pin every host and expect one lock-matching load row for each.
+  if (job.host_cohort) validateLoadExpectations(job, registration);
 }
 
 export function comparisonContract(job, registration) {
   return { schema: 1, job: job.id, cohort: registration.cohort,
     input: registration.customer_input_hash, initial_conditions: registration.initial_conditions_hash,
     safety: registration.safety_requirements_hash, boundary: registration.complete_job_boundary_hash,
-    population: structuredClone(registration.population) };
+    population: structuredClone(registration.population),
+    // Host-load jobs bind a digest of the exact host pins into the comparison identity.
+    ...(job.host_cohort ? { pins: pinnedHostsDigest(registration.pinned_hosts) } : {}) };
 }
 
 function validateStageCoverage(stage, events, afterSequence = 0) {
@@ -211,6 +216,8 @@ export async function runJourney({ jobId, runId, driver, registration, outputDir
           : { status: report.status === 'completed' ? 'pre_checkpoint_p_measurement' : 'failed', counts: report.measurement.phases[phase],
             action_ratio: null, ten_x_actions: null, claim_status: PRE_CHECKPOINT_P.claim_status }]));
     }
+    // Established only when every load check passed against the preregistered pins.
+    if (job.host_cohort) report.verified_load_coverage = verifiedLoadCoverage(job, report.checks);
     // Exclusive report creation protects slow/failed runs from accidental replacement.
     await writeFile(join(outputDir, `${runId}.json`), `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
   }
@@ -222,7 +229,8 @@ export function unavailableJob(job, reason) {
     operator_actions: null, screen_transitions: null, handoffs: null, reconciliations: null,
     action_ratio: null, ten_x_actions: null, human_time_study: 'not_conducted', claim: 'Not qualified',
     ...(job.id === 'J5' ? { components: Object.fromEntries(['cold_adoption', 'recurring_rollout', 'recovery']
-      .map((name) => [name, { status: 'not_measured', action_ratio: null, ten_x_actions: null }])) } : {}) };
+      .map((name) => [name, { status: 'not_measured', action_ratio: null, ten_x_actions: null }])) } : {}),
+    ...(job.host_cohort ? { verified_load_coverage: { ...UNMEASURED_LOAD_COVERAGE } } : {}) };
 }
 
 export function compareActionRuns(ours, competitor, review) {
@@ -233,6 +241,7 @@ export function compareActionRuns(ours, competitor, review) {
   }
   if (ours?.status !== 'completed' || competitor?.status !== 'completed') return notMeasured('Both complete jobs must finish, including failed attempts/recovery');
   if (ours.mode !== 'product' || competitor.mode !== 'competitor' || ours.evidence_scope !== 'customer' || competitor.evidence_scope !== 'customer') return notMeasured('Synthetic fixtures and documentation are not customer comparisons');
+  if (ours.comparison_contract?.pins !== competitor.comparison_contract?.pins) return notMeasured('Runs on different host pins are not comparators');
   if (ours.comparison_identity !== competitor.comparison_identity) return notMeasured('Job inputs, initial conditions, cohort, population, safety or boundary differ');
   if (!review || review.reviewer_id === review.author_id || !review.reviewer_id || !review.author_id || !SHA256.test(review.strongest_configured_route_hash) || !SHA256.test(review.receipt_sha256)) return notMeasured('Independent comparator competence/access review is missing');
   if (!ours.observations_complete || !competitor.observations_complete || ours.teardown !== 'confirmed' || competitor.teardown !== 'confirmed') return notMeasured('Complete independently verified outcomes required');
@@ -245,8 +254,9 @@ export function compareActionRuns(ours, competitor, review) {
       requireValue(['cold', 'configured'].includes(run.cohort), 'Cohort missing');
       const contract = run.comparison_contract;
       requireValue(contract?.schema === 1 && contract.job === job.id && contract.cohort === run.cohort, 'Comparison contract missing');
-      exactSet(Object.keys(contract), ['schema', 'job', 'cohort', 'input', 'initial_conditions', 'safety', 'boundary', 'population'], 'comparison contract');
-      for (const key of ['input', 'initial_conditions', 'safety', 'boundary']) requireValue(SHA256.test(contract[key]), 'Comparison input missing');
+      const pinned = job.host_cohort ? ['pins'] : [];
+      exactSet(Object.keys(contract), ['schema', 'job', 'cohort', 'input', 'initial_conditions', 'safety', 'boundary', 'population', ...pinned], 'comparison contract');
+      for (const key of ['input', 'initial_conditions', 'safety', 'boundary', ...pinned]) requireValue(SHA256.test(contract[key]), 'Comparison input missing');
       requireValue(canonical(contract.population) === canonical(job.population) && digest(contract) === run.comparison_identity, 'Comparison identity differs');
       const binding = run.events[0];
       requireValue(binding?.type === 'registration' && binding.comparison_identity === run.comparison_identity
@@ -289,11 +299,15 @@ export function compareActionRuns(ours, competitor, review) {
   return { ...compareCounts(own.counts, other.counts), ...caveat };
 }
 
+function baselineReason(job) {
+  if (job.phase === 'E') return 'E-only campaign; Checkpoint P and authorized real-GitHub conformance not supplied';
+  if (job.host_cohort) return 'Pinned host probes, hosted load evidence and independent comparator access are unavailable';
+  return 'F12b consumption/auth interfaces exist; complete authoring/review/native/session public-interface journeys, released packages, customer environment and independent comparator access remain unavailable';
+}
+
 export function baselineReport(documentedBaselines) {
   return { schema: 1, protocol: 'context-hub-complete-jobs-r3.2', generated_at: new Date().toISOString(),
     evidence_kind: 'documentation_and_unavailable_product_runs', documented_baselines: documentedBaselines,
-    jobs: JOBS.map((job) => unavailableJob(job, job.phase === 'E'
-      ? 'E-only campaign; Checkpoint P and authorized real-GitHub conformance not supplied'
-      : 'F12b consumption/auth interfaces exist; complete authoring/review/native/session public-interface journeys, released packages, customer environment and independent comparator access remain unavailable')),
+    jobs: JOBS.map((job) => unavailableJob(job, baselineReason(job))),
     checkpoint_P: 'blocked', general_10x_launch: 'not_established', human_study: 'not_conducted' };
 }

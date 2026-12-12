@@ -62,4 +62,15 @@ describe("enrichTurns", () => {
     expect(user.silenceBefore).toBe(1);
     expect(computeCallMetrics(turns).interruptionCount).toBe(0);
   });
+
+  it("counts the words of a chat turn whose parts carry their text as content", () => {
+    const turns = enrichTurns([
+      {
+        role: "user",
+        messages: ["Where is my order"],
+        content: [{ role: "user", content: "Where is my order" }],
+      },
+    ]);
+    expect(computeCallMetrics(turns).wordCount).toBe(4);
+  });
 });

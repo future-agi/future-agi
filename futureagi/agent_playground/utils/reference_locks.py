@@ -1,0 +1,154 @@
+from django.core.exceptions import ValidationError
+from django.db.models import Q, QuerySet
+
+from agent_playground.models.graph import Graph
+from agent_playground.models.graph_version import GraphVersion
+
+# Answers of the reference checks made while building one response, keyed by
+# owner graph id and linked version id.
+ReferenceChecks = dict[tuple, bool]
+
+
+def reference_versions(organization_id, workspace_id) -> QuerySet[GraphVersion]:
+    # Templates are shared. An unresolved workspace must not widen private scope.
+    scope = Q(graph__is_template=True)
+    if organization_id is not None:
+        scope |= Q(
+            graph__organization_id=organization_id, graph__workspace_id=workspace_id
+        )
+    return GraphVersion.no_workspace_objects.using("default").filter(
+        scope, graph__deleted=False
+    )
+
+
+def reference_allowed(owner_graph: Graph | None, ref_graph: Graph | None) -> bool:
+    """Return whether a subgraph node in ``owner_graph`` may use ``ref_graph``.
+
+    This is the per-object form of ``reference_versions`` and must agree with
+    it. A template graph is always allowed. Any other graph needs the owner's
+    organization and the owner's workspace, where no workspace only matches
+    no workspace. An owner without an organization may use templates only,
+    and a deleted graph is never allowed.
+    """
+    if owner_graph is None or ref_graph is None or ref_graph.deleted:
+        return False
+    if ref_graph.is_template:
+        return True
+    if owner_graph.organization_id is None:
+        return False
+    return bool(
+        ref_graph.organization_id == owner_graph.organization_id
+        and ref_graph.workspace_id == owner_graph.workspace_id
+    )
+
+
+def version_reference_allowed(
+    owner_graph: Graph | None, ref_version: GraphVersion | None
+) -> bool:
+    """Return whether ``owner_graph`` may use the graph version ``ref_version``.
+
+    The version form of ``reference_allowed``; it too must agree with
+    ``reference_versions``. A missing or deleted version is never allowed, and
+    otherwise the version's graph decides.
+    """
+    if ref_version is None or ref_version.deleted:
+        return False
+    return reference_allowed(owner_graph, ref_version.graph)
+
+
+def node_reference_unusable(node, checks: ReferenceChecks | None = None) -> bool:
+    """Return whether ``node`` links to a graph version its graph may not use.
+
+    The direct link and every link nested inside the linked version are
+    checked, as activation does (see ``can_reference_graph_version``). A node
+    without a link returns False. Responses use this to decide whether
+    details taken from the linked graph may be shown.
+
+    ``checks`` keeps the answers of one response, keyed by owner graph and
+    linked version, so each linked version is walked once.
+    """
+    if node is None or node.ref_graph_version_id is None:
+        return False
+    ref_version = node.ref_graph_version
+    if ref_version is None:
+        return True
+    return _version_unusable(node.graph_version, ref_version, checks)
+
+
+def _version_unusable(
+    graph_version, ref_version, checks: ReferenceChecks | None
+) -> bool:
+    """Return whether the graph of ``graph_version`` may not use
+    ``ref_version`` and every link nested inside it.
+
+    A missing version is not usable. Answers are kept in ``checks``, keyed by
+    owner graph id and version id.
+    """
+    if ref_version is None:
+        return True
+    key = (graph_version.graph_id, ref_version.id)
+    if checks is not None and key in checks:
+        return checks[key]
+    from agent_playground.utils import graph_validation
+
+    allowed = graph_validation.can_reference_graph_version(
+        graph_version.graph, ref_version
+    )
+    if checks is not None:
+        checks[key] = not allowed
+    return not allowed
+
+
+def port_reference_unusable(port, checks: ReferenceChecks | None = None) -> bool:
+    """Return whether ``port`` mirrors a graph its node's graph may not use.
+
+    That holds when its node's link may not be used (see
+    ``node_reference_unusable``). A port left from an earlier link, whose
+    linked port sits outside the version its node links to now, is judged by
+    that earlier version: it is shown when the node's graph may still use
+    that version and everything nested in it, and blanked otherwise. A
+    deleted or missing linked port counts as not usable there.
+    """
+    if port is None:
+        return False
+    node = port.node
+    if node_reference_unusable(node, checks):
+        return True
+    if port.ref_port_id is None:
+        return False
+    ref_port = port.ref_port
+    if ref_port is None:
+        return True
+    ref_version_id = ref_port.node.graph_version_id
+    if ref_version_id == node.ref_graph_version_id:
+        return False
+    if ref_port.deleted:
+        return True
+    earlier_version = ref_port.node.graph_version
+    return _version_unusable(node.graph_version, earlier_version, checks)
+
+
+def lock_reference_graphs(owner, version_ids):
+    """Lock the owner and all live target graphs in bulk-delete order, inside atomic()."""
+    version_ids = set(version_ids)
+    targets = reference_versions(owner.organization_id, owner.workspace_id).filter(
+        pk__in=version_ids
+    )
+    graph_ids = list(targets.values_list("graph_id", flat=True))
+    if len(graph_ids) != len(version_ids):
+        raise ValidationError("Referenced graph version not found")
+
+    required = {owner.pk, *graph_ids}
+    locked = set(
+        Graph.no_workspace_objects.using("default")
+        .filter(pk__in=required)
+        .order_by("pk")
+        .select_for_update()
+        .values_list("pk", flat=True)
+    )
+    if owner.pk not in locked:
+        raise Graph.DoesNotExist
+    # A version (but not its parent) may have been deleted while we waited.
+    live_count = targets.filter(graph_id__in=locked).count()
+    if locked != required or live_count != len(version_ids):
+        raise ValidationError("Referenced graph version not found")

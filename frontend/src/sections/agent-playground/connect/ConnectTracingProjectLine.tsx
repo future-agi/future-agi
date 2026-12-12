@@ -115,13 +115,16 @@ function ProjectEditor({
   value,
   onChange,
   disabled,
+  allowNone = true,
 }: {
   agentName: string;
   value: TracingProjectSelection;
   onChange: (next: TracingProjectSelection) => void;
   disabled?: boolean;
+  allowNone?: boolean;
 }) {
-  const isCreate = value.mode !== "existing";
+  const isNone = value.mode === "none";
+  const isCreate = !isNone && value.mode !== "existing";
   const slug = agentName.trim() ? observeSlugOf(agentName) : "";
   const pickedOption: ObserveProjectOption | null =
     !isCreate && value.projectId
@@ -147,7 +150,10 @@ function ProjectEditor({
         sx={{
           display: "grid",
           gap: 1,
-          gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+          gridTemplateColumns: {
+            xs: "1fr",
+            sm: allowNone ? "repeat(3, 1fr)" : "1fr 1fr",
+          },
         }}
       >
         <ChoiceCard
@@ -162,7 +168,7 @@ function ProjectEditor({
           }
         />
         <ChoiceCard
-          selected={!isCreate}
+          selected={value.mode === "existing"}
           title="Use an existing project"
           description="Pick a tracing project from Tracing."
           onSelect={() =>
@@ -173,9 +179,24 @@ function ProjectEditor({
             })
           }
         />
+        {allowNone && (
+          <ChoiceCard
+            selected={isNone}
+            title="No tracing project"
+            description="Connect without one. You can link one later."
+            onSelect={() =>
+              onChange({
+                mode: "none",
+                projectName: value.projectName,
+                projectId: value.projectId,
+                existingName: value.existingName,
+              })
+            }
+          />
+        )}
       </Box>
 
-      {isCreate ? (
+      {isNone ? null : isCreate ? (
         <TextField
           size="small"
           fullWidth
@@ -218,7 +239,7 @@ function ProjectEditor({
 
 export interface ConnectTracingProjectLineProps {
   agentName?: string;
-  agentKind?: "code" | "phone" | "livekit" | "endpoint";
+  agentKind?: "code" | "livekit" | "endpoint";
   value: TracingProjectSelection;
   onChange: (next: TracingProjectSelection) => void;
   prefillProjectId?: string | null;
@@ -298,7 +319,9 @@ export default function ConnectTracingProjectLine({
   );
 
   let summary;
-  if (value.mode === "existing" && value.projectId) {
+  if (value.mode === "none") {
+    summary = "None. You can link one later from the agent's page.";
+  } else if (value.mode === "existing" && value.projectId) {
     summary = (
       <>
         Traces go to{" "}
@@ -326,12 +349,6 @@ export default function ConnectTracingProjectLine({
           {value.projectName.trim()}
         </Box>
         . It settles when its first trace arrives.
-      </>
-    );
-  } else if (agentKind === "phone") {
-    summary = (
-      <>
-        Link the project its call traces already land in, or create {newTarget}.
       </>
     );
   } else if (agentKind === "livekit" || agentKind === "endpoint") {
@@ -466,7 +483,8 @@ export function HostedObservabilityRow({
     [projectList.data],
   );
 
-  const slug = agentName.trim() ? observeSlugOf(agentName) : "agent";
+  const hasTypedName = Boolean(agentName.trim() || value.projectName?.trim());
+  const slug = agentName.trim() ? observeSlugOf(agentName) : "";
   const projectLabel = useMemo(() => {
     if (value.mode === "existing" && value.projectId) {
       const match = options.find((o) => o.id === value.projectId);
@@ -481,6 +499,13 @@ export function HostedObservabilityRow({
   }, [options, value, prefillProjectId, prefillProjectName, slug]);
 
   const isExisting = value.mode === "existing" && Boolean(value.projectId);
+  const noProject = !observabilityEnabled && value.mode === "none";
+  const changeObservability = (enabled: boolean) => {
+    if (enabled && value.mode === "none") {
+      onChange({ mode: "create", projectName: value.projectName || "" });
+    }
+    onObservabilityChange(enabled);
+  };
 
   return (
     <Box
@@ -506,22 +531,28 @@ export function HostedObservabilityRow({
           <Typography
             sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
           >
-            {observabilityEnabled ? (
-              <>
-                {"Pull its production calls into tracing project "}
-                <Box
-                  component="span"
-                  sx={{
-                    fontFamily: MONO,
-                    fontWeight: 600,
-                    color: "text.primary",
-                  }}
-                >
-                  {projectLabel}
-                </Box>
-                {isExisting ? "." : " — created when you connect."}
-              </>
-            ) : (
+            {noProject ? (
+              "Off. No tracing project is linked. You can link one and turn observability on later."
+            ) : observabilityEnabled ? (
+              isExisting || hasTypedName ? (
+                <>
+                  {"Pull its production calls into tracing project "}
+                  <Box
+                    component="span"
+                    sx={{
+                      fontFamily: MONO,
+                      fontWeight: 600,
+                      color: "text.primary",
+                    }}
+                  >
+                    {projectLabel}
+                  </Box>
+                  {isExisting ? "." : " — created when you connect."}
+                </>
+              ) : (
+                "Pull its production calls into a new tracing project named after this agent, created when you connect."
+              )
+            ) : isExisting || hasTypedName ? (
               <>
                 {"Off — tracing project "}
                 <Box
@@ -538,6 +569,8 @@ export function HostedObservabilityRow({
                   ? " is linked when you connect. Turn observability on later to pull calls in."
                   : " is still created when you connect. Turn observability on later to pull calls in."}
               </>
+            ) : (
+              "Off. A new tracing project named after this agent is still created when you connect. Turn observability on later to pull calls in."
             )}
           </Typography>
         </Box>
@@ -555,7 +588,7 @@ export function HostedObservabilityRow({
           size="small"
           checked={observabilityEnabled}
           disabled={disabled}
-          onChange={(e) => onObservabilityChange(e.target.checked)}
+          onChange={(e) => changeObservability(e.target.checked)}
           inputProps={{ "aria-label": "Enable observability" }}
         />
       </Stack>
@@ -566,6 +599,7 @@ export function HostedObservabilityRow({
           value={value}
           onChange={onChange}
           disabled={disabled}
+          allowNone={!observabilityEnabled}
         />
       )}
 

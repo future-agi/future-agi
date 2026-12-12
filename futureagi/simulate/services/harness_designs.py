@@ -32,6 +32,8 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from simulate.constants.harness_environment import (
+    AGENT_TYPE_CHAT,
+    AGENT_TYPE_VOICE,
     STATUS_AWAITING_APPROVAL,
     STATUS_DESIGNING,
 )
@@ -49,7 +51,9 @@ from simulate.services.harness_releases import (
     _error,
     _release_archives,
     _visible,
+    copy_modality,
     design_world_outputs,
+    index_suite_release_scenarios,
     register_release,
 )
 from simulate.services.harness_storage import put_private, read_private
@@ -58,8 +62,12 @@ from simulate.services.hosted_harness import HostedHarnessError
 logger = logging.getLogger(__name__)
 
 DESIGN_OUTPUT = "/work/authoring/design-output"
+# A design's output is its sealed releases, as a copy's is: more is not its output.
+DESIGN_OUTPUT_MAX_BYTES = 64 * 1024 * 1024
+DESIGN_OUTPUT_MEMBERS_MAX = 10_000
 DOCUMENTS_ROOT = "/work/documents"
 DOCUMENTS_ARCHIVE = "/work/documents.tar.gz"
+CONTAINER_IMAGE_INSPECTION = "/work/container-image.json"
 PRIVATE_SNAPSHOT = "/run/futureagi/design-snapshot.json"
 PRIVATE_CONTROLLER_JOB = "/run/futureagi/reviewed-source-job.json"
 AWAITING_REVIEW = "awaiting_source_review"
@@ -90,6 +98,17 @@ _ZIP_TYPES = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
+# suffix -> (content type, does the body carry that format's signature)
+_AUDIO = {
+    ".wav": ("audio/wav", lambda b: b[:4] == b"RIFF" and b[8:12] == b"WAVE"),
+    ".mp3": (
+        "audio/mpeg",
+        lambda b: (
+            b[:3] == b"ID3" or (len(b) > 1 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0)
+        ),
+    ),
+    ".m4a": ("audio/mp4", lambda b: b[4:8] == b"ftyp"),
+}
 _SLUG = re.compile(r"[^a-z0-9]+")
 
 
@@ -98,7 +117,7 @@ _SLUG = re.compile(r"[^a-z0-9]+")
 
 def document_type(name: str, body: bytes) -> str:
     """The document's content type, decided by its signature and checked before it is stored:
-    a PDF, a docx or xlsx whose zip would not expand too far, or UTF-8 text."""
+    a PDF, a docx or xlsx whose zip would not expand too far, a wav, mp3 or m4a, or UTF-8 text."""
     suffix = Path(name).suffix.lower()
     if body.startswith(b"%PDF-"):
         if suffix != ".pdf":
@@ -126,6 +145,15 @@ def document_type(name: str, body: bytes) -> str:
                 "document_unsupported", f"{name} expands too far to be read safely", 415
             )
         return _ZIP_TYPES[suffix]
+    if suffix in _AUDIO:
+        content_type, is_audio = _AUDIO[suffix]
+        if not is_audio(body):
+            raise _error(
+                "document_unsupported",
+                f"{name} is not a valid {suffix} audio file",
+                415,
+            )
+        return content_type
     if suffix in _TEXT_TYPES:
         try:
             body.decode("utf-8")
@@ -136,7 +164,7 @@ def document_type(name: str, body: bytes) -> str:
         return _TEXT_TYPES[suffix]
     raise _error(
         "document_unsupported",
-        f"{name}: upload a PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT or Markdown file",
+        f"{name}: upload a PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT, Markdown, WAV, MP3 or M4A file",
         415,
     )
 
@@ -183,7 +211,7 @@ def design_source_basis(job, target_table, captured):
         table_choices,
     )
 
-    template = (design_of(job) or {}).get("template")
+    template = ((job.payload.get("metadata") or {}).get("design") or {}).get("template")
     basis = {"revision": 1, "schema_digest": None}
     if not template:
         if target_table:
@@ -350,15 +378,20 @@ def _documents(
 
 
 def is_design(metadata: dict[str, Any]) -> bool:
-    # A customize copy also carries `design` (its template); it is launched and finished as a copy.
-    return isinstance(metadata.get("design"), dict) and not metadata.get(
-        "customization"
+    # A customize copy also carries `design` (its template); it is launched and finished as a
+    # copy. A design with an agent connected onto it (`release_composition`) is an environment.
+    return (
+        isinstance(metadata.get("design"), dict)
+        and not metadata.get("customization")
+        and not metadata.get("release_composition")
     )
 
 
 # The same test, for a queryset.
-DESIGN_JOBS = Q(payload__metadata__has_key="design") & ~Q(
-    payload__metadata__has_key="customization"
+DESIGN_JOBS = (
+    Q(payload__metadata__has_key="design")
+    & ~Q(payload__metadata__has_key="customization")
+    & ~Q(payload__metadata__has_key="release_composition")
 )
 
 
@@ -452,7 +485,7 @@ def design_payload(
     *,
     name: str,
     requirements: str,
-    modality: str,
+    modality: str | None,
     template_suite: HarnessSuiteRelease | None = None,
     document_ids: list[Any] | None = None,
     source_selection: dict | None = None,
@@ -506,7 +539,8 @@ def design_payload(
     payload["metadata"]["design"] = {
         "name": design_slug(name),
         "requirements": requirements,
-        "modality": modality,
+        "modality": modality
+        or (copy_modality(template_suite.environment) if template_suite else None),
         "template": template,
         "documents": [serialize_document(one) for one in documents],
         "resume_from": str(resume_from.id) if resume_from is not None else None,
@@ -545,7 +579,7 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
         organization,
         name=str((job.payload.get("metadata") or {}).get("name") or design["name"]),
         requirements=str(design.get("requirements") or ""),
-        modality=str(design.get("modality") or "chat"),
+        modality=design.get("modality"),
         template_suite=(
             _visible(HarnessSuiteRelease, organization, template["suite"]["digest"])
             if template
@@ -556,6 +590,8 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
         resume_from=job,
     )
     payload["metadata"]["design"]["documents"] = design.get("documents") or []
+    if design.get("container_image"):
+        payload["metadata"]["design"]["container_image"] = design["container_image"]
     if _was_approved(job):
         # Its checkpoint holds the approved design, so it builds rather than drafts.
         payload["metadata"]["design"]["approved"] = True
@@ -578,6 +614,15 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
     return payload
 
 
+def with_design_attempt(metadata, attempt_id):
+    """`metadata` naming the attempt its design control process runs for: agent-learning-kit's
+    `DesignJob` requires it, and the design's result and markers carry it back."""
+    return {
+        **metadata,
+        "design": {**metadata["design"], "attempt_id": str(attempt_id)},
+    }
+
+
 @dataclass(frozen=True)
 class DesignLaunch:
     """What the gateway puts in a design job's sandbox, and the process it runs there."""
@@ -589,10 +634,7 @@ class DesignLaunch:
     documents: tuple = ()
 
     def guest_metadata(self, metadata, attempt_id):
-        return {
-            **metadata,
-            "design": {**metadata["design"], "attempt_id": str(attempt_id)},
-        }
+        return with_design_attempt(metadata, attempt_id)
 
     def controller_job(self, shared):
         metadata = shared["metadata"]
@@ -653,7 +695,7 @@ def _documents_archive(job: HostedHarnessJob, listed: list[dict[str, Any]]) -> b
     return raw.getvalue()
 
 
-def _without_terminal_state(checkpoint: bytes) -> bytes:
+def restorable_design_checkpoint(checkpoint: bytes) -> bytes:
     """The checkpoint with the previous attempt's result and finished marker left out."""
     raw = io.BytesIO()
     with (
@@ -670,13 +712,11 @@ def _without_terminal_state(checkpoint: bytes) -> bytes:
     return raw.getvalue()
 
 
-def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
-    design = design_of(job)
-    if design is None:
-        return None
+def reviewed_design_sources(job: HostedHarnessJob):
+    """Stage the approved private source snapshot for a design or a ready copy."""
+    metadata = job.payload["metadata"]
     uploads: list[tuple[str, bytes]] = []
     prepare: list[str] = []
-    metadata = job.payload["metadata"]
     receipt = None
     if metadata.get("design_source_selection"):
         from simulate.services.harness_source_reviews import accepted_source_snapshot
@@ -704,6 +744,14 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
             0,
             f"chown svc-control:svc-control {PRIVATE_SNAPSHOT} {PRIVATE_CONTROLLER_JOB} && chmod 0600 {PRIVATE_SNAPSHOT} {PRIVATE_CONTROLLER_JOB}",
         )
+    return uploads, prepare, receipt
+
+
+def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
+    design = design_of(job)
+    if design is None:
+        return None
+    uploads, prepare, receipt = reviewed_design_sources(job)
     if design.get("template"):
         template_uploads, extract = _release_archives(
             job.organization,
@@ -723,6 +771,15 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
         prepare.append(
             f"mkdir -p {root} && tar -xzf {shlex.quote(DOCUMENTS_ARCHIVE)} -C {root} && "
             f"rm {shlex.quote(DOCUMENTS_ARCHIVE)} && chmod -R a-w {root}"
+        )
+    if ref := design.get("container_image"):
+        from simulate.services.harness_image_worlds import image_world_launch_bytes
+
+        uploads.append(
+            (
+                CONTAINER_IMAGE_INSPECTION,
+                image_world_launch_bytes(job.organization, ref),
+            )
         )
     if design.get("resume_from"):
         from simulate.services.hosted_harness_conversation import load_workspace_archive
@@ -745,7 +802,9 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
                 "design_checkpoint_missing", "the design's checkpoint is gone", 409
             )
         # The gateway extracts /work/authoring.tar.gz into the workspace before anything runs.
-        uploads.append(("/work/authoring.tar.gz", _without_terminal_state(checkpoint)))
+        uploads.append(
+            ("/work/authoring.tar.gz", restorable_design_checkpoint(checkpoint))
+        )
     return DesignLaunch(
         uploads=tuple(uploads),
         prepare_command=" && ".join(prepare) or "true",
@@ -818,6 +877,10 @@ def _register(
             "name": suite.name,
             "scenarios": len(suite.personas),
         },
+        # The agent type the builder settled on; absent from an older ALK's result.
+        "modality": result.get("modality")
+        if result.get("modality") in (AGENT_TYPE_CHAT, AGENT_TYPE_VOICE)
+        else None,
     }, None
 
 
@@ -849,6 +912,7 @@ def _expected_design(job, result):
             )
     return {
         "source": {"id": pin["id"], "digest": pin["digest"]} if pin else None,
+        "container_image": (metadata.get("design") or {}).get("container_image"),
         "digests": tuple(
             (result.get(key) or {}).get("digest") for key in ("environment", "suite")
         ),
@@ -882,11 +946,17 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             )
     world: list[dict[str, Any]] = []
     if design_result:
+        has_contract = any(
+            isinstance(item, dict) and item.get("kind") == "contract"
+            for item in (job.stage_outputs or [])
+        )
         try:
             world = design_world_outputs(
                 HarnessEnvironmentRelease.no_workspace_objects.select_related(
                     "parent"
-                ).get(id=design_result["environment"]["id"])
+                ).get(id=design_result["environment"]["id"]),
+                include_contract=not has_contract,
+                modality=design_result.get("modality"),
             )
         except Exception:  # noqa: BLE001 - the world view is a convenience; the seal stands
             logger.warning(
@@ -898,14 +968,27 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
         **(payload.get("metadata") or {}),
         "design_result": design_result or None,
     }
+    if design_result.get("modality"):
+        payload["metadata"]["design"] = {
+            **payload["metadata"]["design"],
+            "modality": design_result["modality"],
+        }
     job.payload = payload
     if world:
         # The workspace shows the sealed world beside what the session checkpointed.
+        replaced_kinds = {
+            item.get("kind")
+            for item in world
+            if isinstance(item, dict) and item.get("kind")
+        }
         job.stage_outputs = [
             output
             for output in (job.stage_outputs or [])
-            if output.get("kind") not in ("environment", "stores")
+            if output.get("kind") not in replaced_kinds
         ] + world
+    sealed_scenarios = (design_result.get("suite") or {}).get("scenarios")
+    if isinstance(sealed_scenarios, int) and sealed_scenarios >= 0:
+        job.scenario_count = sealed_scenarios
     job.state = (
         HostedHarnessJob.State.FAILED if failure else HostedHarnessJob.State.COMPLETED
     )
@@ -917,6 +1000,7 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
         update_fields=[
             "payload",
             "stage_outputs",
+            "scenario_count",
             "state",
             "current_stage",
             "failure",
@@ -925,6 +1009,19 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             "updated_at",
         ]
     )
+    if design_result and (design_result.get("suite") or {}).get("id"):
+        from simulate.models import HarnessSuiteRelease
+
+        try:
+            with transaction.atomic():
+                suite_release = HarnessSuiteRelease.no_workspace_objects.get(
+                    id=design_result["suite"]["id"]
+                )
+                index_suite_release_scenarios(job, suite_release, prune=True)
+        except Exception:  # noqa: BLE001 - savepoint rolls back partial writes; seal stands
+            logger.warning(
+                "design scenario indexing unavailable job=%s", job.id, exc_info=True
+            )
     # The builder has finished; nothing it asked is left to answer here. A parked
     # question is asked again by the design that continues this one.
     # Its sandbox is gone too, so a turn cut off mid-reply no longer reads as running.
@@ -933,14 +1030,38 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
         state=HostedHarnessConversation.State.COLD,
         updated_at=now,
     )
+    if (
+        ((job.payload or {}).get("metadata") or {})
+        .get("design", {})
+        .get("container_image")
+    ):
+        from simulate.services.harness_image_worlds import settle_image_world_build
+
+        settle_image_world_build(job)
     return job
 
 
 def unpack_output(body: bytes) -> tempfile.TemporaryDirectory[str]:
-    """The design-output archive in a fresh directory, refusing links and paths outside it."""
-    scratch = tempfile.TemporaryDirectory(prefix="design-output-")
+    """The design-output archive in a fresh directory. Links and paths outside it are
+    refused.
+
+    An archive that would unpack to more than `DESIGN_OUTPUT_MAX_BYTES`, or that holds
+    more than `DESIGN_OUTPUT_MEMBERS_MAX` entries, is refused with a `tarfile.TarError`
+    before anything is written. One that can't be read raises what reading it raised
+    (`tarfile.TarError`, `OSError`, `EOFError` or `zlib.error`) and leaves nothing
+    behind."""
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-        archive.extractall(scratch.name, filter="data")
+        total = 0
+        for count, member in enumerate(archive, start=1):
+            total += member.size
+            if total > DESIGN_OUTPUT_MAX_BYTES or count > DESIGN_OUTPUT_MEMBERS_MAX:
+                raise tarfile.TarError("the design output is larger than allowed")
+        scratch = tempfile.TemporaryDirectory(prefix="design-output-")
+        try:
+            archive.extractall(scratch.name, filter="data")
+        except BaseException:
+            scratch.cleanup()
+            raise
     return scratch
 
 

@@ -5,14 +5,25 @@ Tests for user registration, logout, password reset, and account management.
 """
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import call, patch
 
 import pytest
 from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
+from django.db import OperationalError, connection, connections, transaction
 from django.test import override_settings
+from psycopg.errors import LockNotAvailable
 from rest_framework import status
 from rest_framework.test import APIClient
-from unittest.mock import patch
+from structlog.testing import capture_logs
+
+from accounts.models import Organization, OrgApiKey, User
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import DEACTIVATION_SOURCE_STAFF
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from tfc.constants.levels import Level
 
 
 def assert_unknown_field(response, field_name):
@@ -463,6 +474,23 @@ class TestSignupEmailValidation:
 class TestDeleteUsersAPI:
     """Tests for /accounts/delete-users/ endpoint."""
 
+    @pytest.fixture
+    def admin_client(self, organization: Organization) -> APIClient:
+        admin = User.objects.create_user(
+            email="admin@example.invalid",
+            organization=organization,
+            organization_role="Admin",
+        )
+        OrganizationMembership.objects.create(
+            organization=organization,
+            user=admin,
+            role="Admin",
+            level=Level.ADMIN,
+        )
+        client = APIClient()
+        client.force_authenticate(user=admin)
+        return client
+
     def test_delete_users_rejects_unknown_request_fields(self, owner_client):
         response = owner_client.delete(
             "/accounts/delete-users/",
@@ -517,6 +545,431 @@ class TestDeleteUsersAPI:
 
         assert response.status_code == status.HTTP_200_OK
         assert not User.objects.filter(pk=user_id).exists()
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        ("role", "row_level", "row_active", "has_offer"),
+        [
+            pytest.param("Member", Level.ADMIN, True, False, id="active-peer"),
+            pytest.param("Owner", None, False, False, id="legacy-owner"),
+            pytest.param("Member", Level.ADMIN, False, False, id="inactive-peer"),
+            pytest.param("Member", Level.MEMBER, False, True, id="offer-with-row"),
+            pytest.param("Member", None, False, True, id="offer-without-row"),
+        ],
+    )
+    def test_admin_deletes_only_lower_ranked_targets(
+        self, admin_client, organization, role, row_level, row_active, has_offer
+    ):
+        target = User.objects.create_user(
+            email="target@example.invalid",
+            organization=organization,
+            organization_role=role,
+            is_active=not has_offer,
+        )
+        if row_level is not None:
+            OrganizationMembership.objects.create(
+                user=target,
+                organization=organization,
+                level=row_level,
+                role=Level.to_org_string(row_level),
+                is_active=row_active,
+            )
+        if has_offer:
+            for email, level in (
+                (target.email.upper(), Level.ADMIN),
+                (target.email, Level.VIEWER),
+            ):
+                OrganizationInvite.objects.create(
+                    organization=organization,
+                    target_email=email,
+                    level=level,
+                )
+
+        member = User.objects.create_user(
+            email="member@example.invalid",
+            organization=organization,
+            organization_role="Member",
+        )
+        OrganizationInvite.objects.create(
+            organization=Organization.objects.create(name="Other organization"),
+            target_email=member.email,
+            level=Level.ADMIN,
+        )
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=member.email,
+            level=Level.ADMIN,
+            status=InviteStatus.CANCELLED,
+        )
+        invites = (
+            OrganizationInvite.objects.filter(target_email__iexact=target.email)
+            .order_by("pk")
+            .values()
+        )
+        memberships = OrganizationMembership.objects.filter(user=target).values()
+        initial_invites = list(invites)
+        initial_memberships = list(memberships)
+        target_id, member_id = str(target.pk), str(member.pk)
+        with patch("accounts.views.signup.clear_user_redis_cache") as clear_cache:
+            response = admin_client.delete(
+                "/accounts/delete-users/",
+                {"user_ids": [target_id, member_id]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == [
+            {
+                "user_id": target_id,
+                "error": "You cannot delete a user at or above your own level.",
+            },
+            {"user_id": member_id, "message": "User deleted successfully."},
+        ]
+        clear_cache.assert_called_once_with(member_id)
+        target.refresh_from_db()
+        assert target.organization_id == organization.pk
+        assert target.organization_role == role
+        assert target.is_active == (not has_offer)
+        assert list(memberships.all()) == initial_memberships
+        assert list(invites.all()) == initial_invites
+        assert not User.objects.filter(pk=member_id).exists()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_rank_check_serializes_membership_restoration(
+        self, admin_client, organization
+    ):
+        if connection.vendor != "postgresql":
+            pytest.skip("Requires PostgreSQL row locks")
+        target = User.objects.create_user(
+            email="restored@example.invalid",
+            organization=organization,
+            organization_role="Member",
+        )
+        history = OrganizationMembership.all_objects.create(
+            user=target,
+            organization=organization,
+            level=Level.MEMBER,
+            is_active=False,
+            deleted=True,
+        )
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=target.email,
+            level=Level.ADMIN,
+        )
+
+        def restore_membership() -> None:
+            try:
+                with transaction.atomic():
+                    rows = OrganizationMembership.all_objects.filter(pk=history.pk)
+                    row = rows.select_for_update(nowait=True).get()
+                    row.deleted = False
+                    row.is_active = True
+                    row.role = "Admin"
+                    row.level = Level.ADMIN
+                    row.save(update_fields=["deleted", "is_active", "role", "level"])
+            finally:
+                connections.close_all()
+
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch("accounts.views.signup.clear_user_redis_cache") as clear_cache,
+        ):
+            with transaction.atomic():
+                response = admin_client.delete(
+                    "/accounts/delete-users/",
+                    {"user_ids": [str(target.pk)]},
+                    format="json",
+                )
+                assert response.status_code == status.HTTP_200_OK
+                assert response.json() == [
+                    {
+                        "user_id": str(target.pk),
+                        "error": "You cannot delete a user at or above your own level.",
+                    }
+                ]
+                with pytest.raises(OperationalError) as locked:
+                    pool.submit(restore_membership).result(timeout=5)
+                assert isinstance(locked.value.__cause__, LockNotAvailable)
+            pool.submit(restore_membership).result(timeout=5)
+        clear_cache.assert_not_called()
+        history.refresh_from_db()
+        assert history.is_active and not history.deleted
+        assert history.level == Level.ADMIN
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "link",
+        ["account", "membership", "workspace-inviter", "workspace-creator"],
+    )
+    def test_admin_retains_peer_and_inviter(self, admin_client, organization, link):
+        inviter = User.objects.create_user(
+            email="inviter@example.invalid",
+            organization=organization,
+            organization_role="Member",
+        )
+        peer = User.objects.create_user(
+            email="peer@example.invalid",
+            organization=organization,
+            organization_role="Admin",
+            invited_by=inviter if link == "account" else None,
+        )
+        membership = OrganizationMembership.objects.create(
+            organization=organization,
+            user=peer,
+            role="Admin",
+            level=Level.ADMIN,
+            invited_by=inviter if link == "membership" else None,
+        )
+        workspace = Workspace.objects.create(
+            name="Shared workspace",
+            organization=organization,
+            created_by=inviter if link == "workspace-creator" else peer,
+        )
+        workspace_member = WorkspaceMembership.objects.create(
+            workspace=workspace,
+            user=peer,
+            organization_membership=membership,
+            invited_by=inviter if link == "workspace-inviter" else None,
+        )
+        with patch("accounts.views.signup.clear_user_redis_cache") as clear_cache:
+            response = admin_client.delete(
+                "/accounts/delete-users/",
+                {"user_ids": [str(peer.pk), str(inviter.pk)]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == [
+            {
+                "user_id": str(peer.pk),
+                "error": "You cannot delete a user at or above your own level.",
+            },
+            {
+                "user_id": str(inviter.pk),
+                "error": "This account cannot be deleted from this organization.",
+            },
+        ]
+        clear_cache.assert_not_called()
+        assert User.objects.filter(pk=inviter.pk).exists()
+        peer.refresh_from_db()
+        membership.refresh_from_db()
+        assert peer.invited_by_id == (inviter.pk if link == "account" else None)
+        assert membership.invited_by_id == (
+            inviter.pk if link == "membership" else None
+        )
+        assert membership.level == Level.ADMIN
+        assert membership.is_active and not membership.deleted
+        workspace_member.refresh_from_db()
+        assert workspace_member.user_id == peer.pk
+        assert workspace_member.workspace_id == workspace.pk
+        assert workspace_member.is_active and not workspace_member.deleted
+
+    @pytest.mark.django_db
+    def test_default_workspace_retains_sole_member(self, admin_client, organization):
+        creator = User.objects.create_user(
+            email="creator@example.invalid",
+            organization=organization,
+            organization_role="Member",
+        )
+        workspace = Workspace.objects.create(
+            name="Default",
+            organization=organization,
+            created_by=creator,
+            is_default=True,
+        )
+        member = WorkspaceMembership.objects.create(workspace=workspace, user=creator)
+        with (
+            override_settings(READ_REPLICA_OPT_IN=["Workspace"]),
+            patch("tfc.routers._replica_configured", return_value=True),
+            patch("accounts.views.signup.clear_user_redis_cache") as clear_cache,
+        ):
+            assert Workspace._base_manager.all().db == "replica"
+            response = admin_client.delete(
+                "/accounts/delete-users/",
+                {"user_ids": [str(creator.pk)]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == [
+            {
+                "user_id": str(creator.pk),
+                "error": "This account cannot be deleted from this organization.",
+            }
+        ]
+        clear_cache.assert_not_called()
+        workspace.refresh_from_db()
+        assert workspace.created_by_id == creator.pk
+        assert workspace.is_default and workspace.is_active and not workspace.deleted
+        assert WorkspaceMembership.objects.filter(pk=member.pk, user=creator).exists()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_each_deletion_requires_an_active_admin(self, admin_client, organization):
+        admin = User.objects.get(email="admin@example.invalid")
+        first, second = [
+            User.objects.create_user(
+                email=f"{name}@example.invalid",
+                organization=organization,
+                organization_role="Member",
+            )
+            for name in ("first", "second")
+        ]
+
+        def deactivate_after_item(_user_id: str) -> None:
+            transaction.on_commit(
+                lambda: admin.deactivate_account(DEACTIVATION_SOURCE_STAFF)
+            )
+
+        with patch(
+            "accounts.views.signup.clear_user_redis_cache",
+            side_effect=deactivate_after_item,
+        ) as clear_cache:
+            response = admin_client.delete(
+                "/accounts/delete-users/",
+                {"user_ids": [str(first.pk), str(second.pk)]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == [
+            {"user_id": str(first.pk), "message": "User deleted successfully."},
+            {"user_id": str(second.pk), "error": "Organization admin access required."},
+        ]
+        clear_cache.assert_called_once_with(str(first.pk))
+        admin.refresh_from_db()
+        assert not admin.is_active
+        assert not User.objects.filter(pk=first.pk).exists()
+        assert User.objects.filter(pk=second.pk).exists()
+
+    @pytest.mark.django_db
+    def test_deletion_revokes_removed_keys_on_commit(
+        self, admin_client, organization, django_capture_on_commit_callbacks
+    ):
+        member = User.objects.create_user(
+            email="member@example.invalid",
+            organization=organization,
+            organization_role="Member",
+        )
+        direct = OrgApiKey.objects.create(
+            organization=organization,
+            type="user",
+            user=member,
+        )
+        minted = OrgApiKey.objects.create(
+            organization=organization,
+            type="rl_trainer",
+            minted_by=member,
+        )
+        retained = OrgApiKey.objects.create(organization=organization, type="system")
+        with (
+            patch("accounts.views.signup.clear_user_redis_cache"),
+            patch("accounts.key_cache.publish_key_revocation") as publish,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = admin_client.delete(
+                "/accounts/delete-users/",
+                {"user_ids": [str(member.pk)]},
+                format="json",
+            )
+            publish.assert_not_called()
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == [
+            {"user_id": str(member.pk), "message": "User deleted successfully."}
+        ]
+        assert publish.call_count == 2
+        publish.assert_has_calls(
+            [call(key.api_key, key.secret_key) for key in (direct, minted)],
+            any_order=True,
+        )
+        assert not OrgApiKey.objects.filter(pk__in=(direct.pk, minted.pk)).exists()
+        assert OrgApiKey.objects.filter(pk=retained.pk).exists()
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize("active", [True, False])
+    def test_admin_retains_member_of_another_org(
+        self, admin_client, organization, active
+    ):
+        member = User.objects.create_user(
+            email="member@example.invalid",
+            organization=organization,
+            organization_role="Member",
+        )
+        local = OrganizationMembership.objects.create(
+            user=member,
+            organization=organization,
+            level=Level.MEMBER,
+        )
+        foreign = OrganizationMembership.objects.create(
+            user=member,
+            organization=Organization.objects.create(name="Other organization"),
+            role="Owner",
+            level=Level.OWNER,
+            is_active=active,
+        )
+        with patch("accounts.views.signup.clear_user_redis_cache") as clear_cache:
+            response = admin_client.delete(
+                "/accounts/delete-users/",
+                {"user_ids": [str(member.pk)]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == [
+            {
+                "user_id": str(member.pk),
+                "error": "This account cannot be deleted from this organization.",
+            },
+        ]
+        clear_cache.assert_not_called()
+        member.refresh_from_db()
+        assert member.organization_id == organization.pk
+        assert OrganizationMembership.objects.filter(pk=local.pk, user=member).exists()
+        foreign.refresh_from_db()
+        assert foreign.user_id == member.pk
+        assert foreign.level == Level.OWNER
+        assert foreign.is_active == active
+        assert not foreign.deleted
+
+    @pytest.mark.django_db
+    def test_owner_deletes_ranked_peer_but_retains_unresolved_account(
+        self, owner_client, organization
+    ):
+        peer = User.objects.create_user(
+            email="peer@example.invalid",
+            organization=organization,
+            organization_role="Owner",
+        )
+        former = User.objects.create_user(
+            email="former@example.invalid",
+            organization=organization,
+            organization_role="Member",
+        )
+        OrganizationMembership.all_objects.create(
+            user=former,
+            organization=organization,
+            level=Level.MEMBER,
+            deleted=True,
+        )
+        with patch("accounts.views.signup.clear_user_redis_cache") as clear_cache:
+            response = owner_client.delete(
+                "/accounts/delete-users/",
+                {"user_ids": [str(former.pk), str(peer.pk)]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == [
+            {
+                "user_id": str(former.pk),
+                "error": "You cannot delete a user at or above your own level.",
+            },
+            {"user_id": str(peer.pk), "message": "User deleted successfully."},
+        ]
+        clear_cache.assert_called_once_with(str(peer.pk))
+        assert User.objects.filter(pk=former.pk).exists()
+        assert not User.objects.filter(pk=peer.pk).exists()
 
     def test_cannot_delete_user_different_org(self, auth_client, other_org_user):
         """Cannot delete user from different organization (IDOR prevention)."""
@@ -587,6 +1040,67 @@ class TestUpdateUserRoles:
             format="json",
         )
         assert response.status_code == status.HTTP_200_OK
+
+    def test_workspace_role_sets_org_member_not_admin(
+        self, owner_client, second_user, organization
+    ):
+        """A workspace role string sets the org row to Member, never Admin."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        membership = OrganizationMembership.objects.create(
+            user=second_user,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        response = owner_client.post(
+            "/accounts/update-user/",
+            {
+                "user_id": str(second_user.id),
+                "organization_role": OrganizationRoles.WORKSPACE_ADMIN,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        membership.refresh_from_db()
+        assert membership.level == Level.MEMBER
+        assert membership.role == OrganizationRoles.MEMBER
+        assert second_user.get_membership_level(organization) < Level.ADMIN
+
+    def test_role_change_sets_org_role_with_level(
+        self, owner_client, second_user, organization
+    ):
+        """The org row's role name moves together with its level."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        membership = OrganizationMembership.objects.create(
+            user=second_user,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        response = owner_client.post(
+            "/accounts/update-user/",
+            {
+                "user_id": str(second_user.id),
+                "organization_role": OrganizationRoles.ADMIN,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        membership.refresh_from_db()
+        assert membership.level == Level.ADMIN
+        assert membership.role == OrganizationRoles.ADMIN
 
     def test_member_cannot_change_roles(self, second_user_client, user):
         """Member cannot change roles (only owners can)."""
@@ -899,23 +1413,30 @@ class TestAccountTakeoverVulnerabilityFixed:
         assert user.email == original_email
         assert user.password == original_password_hash
 
+    @override_settings(AUTH_TRUSTED_PROXY_CIDRS="")
     def test_signup_rejects_existing_email_even_with_update_true(
         self, api_client, user
     ):
         """Signup must reject when target email exists, regardless of update_true."""
-        response = api_client.post(
-            "/accounts/signup/",
-            {
-                "email": user.email,
-                "full_name": "Attacker",
-                "company_name": "",
-                "update_true": True,
-                "old_email": user.email,
-                "allow_email": True,
-            },
-            format="json",
-        )
+        with capture_logs() as records:
+            response = api_client.post(
+                "/accounts/signup/",
+                {
+                    "email": user.email,
+                    "full_name": "Test User",
+                    "company_name": "",
+                    "update_true": True,
+                    "old_email": user.email,
+                    "allow_email": True,
+                },
+                format="json",
+                REMOTE_ADDR="192.0.2.5",
+                HTTP_X_FORWARDED_FOR="198.51.100.4",
+            )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert [
+            r["ip"] for r in records if r["event"] == "signup_blocked_update_attempt"
+        ] == ["192.0.2.5"]
 
     def test_old_email_param_is_stripped(self, api_client, user):
         """The old_email parameter must be stripped and never reach first_signup."""
@@ -1057,6 +1578,19 @@ class TestActivateAccountAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
+def _reset_token(user_id: str, token_id: str) -> str:
+    """A reset link token shaped as ``initiate_password_reset`` mints it."""
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import PASSWORD_RESET_PURPOSE
+
+    payload: dict[str, str] = {
+        "user_id": user_id,
+        "id": token_id,
+        "purpose": PASSWORD_RESET_PURPOSE,
+    }
+    return generate_encrypted_message(payload)
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestPasswordResetConfirmHappyPath:
@@ -1069,7 +1603,6 @@ class TestPasswordResetConfirmHappyPath:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1078,9 +1611,7 @@ class TestPasswordResetConfirmHappyPath:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
         new_password = "BrandNewPass123!"
 
@@ -1095,6 +1626,318 @@ class TestPasswordResetConfirmHappyPath:
         assert check_password(new_password, user.password)
         access.refresh_from_db()
         assert access.is_active is False
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestPasswordResetConfirmAcceptsOnlyResetLinks:
+    """Only a token minted for a reset link sets a password, and only once."""
+
+    NEW_PASSWORD = "Fresh-Synthetic-Pass-4821!"
+    OLD_PASSWORD = "testpassword123"
+
+    @staticmethod
+    def _reset_row(user):
+        from django.utils import timezone
+
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+
+        return AuthToken.objects.create(
+            user=user,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+        )
+
+    def _confirm(self, api_client, user, token: str, password: str | None = None):
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        uidb64: str = urlsafe_base64_encode(force_bytes(user.pk))
+        chosen: str = password or self.NEW_PASSWORD
+        body: dict[str, str] = {"new_password": chosen, "repeat_password": chosen}
+        url: str = f"/accounts/password-reset-confirm/{uidb64}/{token}/"
+        return api_client.post(url, body, format="json")
+
+    def test_password_policy_uses_current_account(self, api_client, user):
+        row = self._reset_row(user)
+        token = _reset_token(str(user.pk), str(row.pk))
+        response = self._confirm(api_client, user, token, password=user.email)
+        assert response.status_code == 400
+        row.refresh_from_db()
+        user.refresh_from_db()
+        assert row.is_active
+        assert user.check_password(self.OLD_PASSWORD)
+        assert self._confirm(api_client, user, token).status_code == 200
+
+    def _assert_refused_like_an_unreadable_token(self, api_client, user, response):
+        from django.contrib.auth.hashers import check_password
+
+        unreadable = self._confirm(api_client, user, "not-a-fernet-token")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert response.json() == unreadable.json()
+        user.refresh_from_db()
+        assert check_password(self.OLD_PASSWORD, user.password)
+
+    @pytest.mark.parametrize("kind", ["access", "refresh"])
+    def test_a_sign_in_token_is_refused(self, api_client, user, kind):
+        from accounts.services.token_service import issue_tokens
+
+        session: dict[str, str] = issue_tokens(user)
+
+        response = self._confirm(api_client, user, session[kind])
+
+        self._assert_refused_like_an_unreadable_token(api_client, user, response)
+
+    @pytest.mark.parametrize(
+        "extra",
+        [{}, {"purpose": None}, {"purpose": "synthetic_other_purpose"}],
+        ids=["no-purpose", "null-purpose", "other-purpose"],
+    )
+    def test_a_link_without_the_reset_purpose_is_refused(self, api_client, user, extra):
+        from accounts.authentication import generate_encrypted_message
+
+        reset_row = self._reset_row(user)
+        payload: dict[str, str | None] = {
+            "user_id": str(user.id),
+            "id": str(reset_row.id),
+            **extra,
+        }
+        token: str = generate_encrypted_message(payload)
+
+        response = self._confirm(api_client, user, token)
+
+        self._assert_refused_like_an_unreadable_token(api_client, user, response)
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is True
+
+    def test_an_issued_reset_link_sets_the_password_once(self, api_client, user):
+        from django.contrib.auth.hashers import check_password
+        from django.core.cache import cache
+
+        from accounts.authentication import decrypt_message
+        from accounts.models.auth_token import PASSWORD_RESET_PURPOSE
+
+        cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+        ):
+            issued = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+        assert issued.status_code == status.HTTP_200_OK, issued.content
+        token: str = mail.call_args[0][2]["token"]
+        assert decrypt_message(token)["purpose"] == PASSWORD_RESET_PURPOSE
+
+        first = self._confirm(api_client, user, token)
+        second = self._confirm(api_client, user, token, "Second-Synthetic-Pass-7314!")
+
+        assert first.status_code == status.HTTP_200_OK, first.content
+        assert second.status_code == status.HTTP_403_FORBIDDEN, second.content
+        user.refresh_from_db()
+        assert check_password(self.NEW_PASSWORD, user.password)
+
+    def test_a_link_spent_while_the_password_is_checked_sets_nothing(
+        self, api_client, user
+    ):
+        from django.contrib.auth.hashers import check_password
+
+        from accounts.models.auth_token import AuthToken
+
+        reset_row = self._reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+
+        def spent_meanwhile(*args, **kwargs):
+            # Another use of the same link got past its checks first and
+            # spent it, after this request's own checks of the row.
+            AuthToken.objects.filter(id=reset_row.id).update(is_active=False)
+
+        with patch(
+            "accounts.views.signup.validate_password", side_effect=spent_meanwhile
+        ) as checked:
+            response = self._confirm(api_client, user, token)
+
+        checked.assert_called_once()
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        user.refresh_from_db()
+        assert check_password(self.OLD_PASSWORD, user.password)
+
+    def test_a_reset_link_never_signs_a_request_in(self, api_client, user):
+        reset_row = self._reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+
+        response = api_client.get(
+            "/accounts/user-info/", HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+
+        assert response.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        )
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is True
+
+    def test_a_reset_ends_every_earlier_session(self, api_client, user):
+        from accounts.services.token_service import issue_tokens
+
+        session: dict[str, str] = issue_tokens(user)
+        bearer: str = f"Bearer {session['access']}"
+        before = api_client.get("/accounts/user-info/", HTTP_AUTHORIZATION=bearer)
+        assert before.status_code == status.HTTP_200_OK, before.content
+        reset_row = self._reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+
+        confirmed = self._confirm(api_client, user, token)
+
+        assert confirmed.status_code == status.HTTP_200_OK, confirmed.content
+        after = api_client.get("/accounts/user-info/", HTTP_AUTHORIZATION=bearer)
+        assert after.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        )
+        with patch("accounts.views.user.verify_recaptcha", return_value=True):
+            refreshed = api_client.post(
+                "/accounts/token/refresh/",
+                {"refresh": session["refresh"]},
+                format="json",
+            )
+        assert refreshed.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestResetRowsNeverSignIn:
+    """The row behind a reset link is marked as such and never signs in, by
+    whatever payload names it, and its expiry never moves."""
+
+    @staticmethod
+    def _marked_reset_row(user):
+        from django.utils import timezone
+
+        from accounts.models.auth_token import (
+            PASSWORD_RESET_ORIGIN,
+            AuthToken,
+            AuthTokenType,
+        )
+
+        return AuthToken.objects.create(
+            user=user,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+            auth_origin=PASSWORD_RESET_ORIGIN,
+        )
+
+    @staticmethod
+    def _purpose_less(user, row) -> str:
+        from accounts.authentication import generate_encrypted_message
+
+        payload: dict[str, str] = {"user_id": str(user.id), "id": str(row.id)}
+        return generate_encrypted_message(payload)
+
+    @staticmethod
+    def _assert_not_signed_in(api_client, token: str) -> None:
+        response = api_client.get(
+            "/accounts/user-info/", HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        ), response.content
+
+    def test_an_issued_reset_row_carries_the_reset_origin(self, api_client, user):
+        from django.core.cache import cache
+
+        from accounts.authentication import decrypt_message
+        from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+
+        cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+        ):
+            issued = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+
+        assert issued.status_code == status.HTTP_200_OK, issued.content
+        token: str = mail.call_args[0][2]["token"]
+        row = AuthToken.objects.get(id=decrypt_message(token)["id"])
+        assert row.auth_origin == PASSWORD_RESET_ORIGIN
+        self._assert_not_signed_in(api_client, token)
+
+    def test_a_reset_row_is_refused_by_a_payload_without_purpose(
+        self, api_client, user
+    ):
+        reset_row = self._marked_reset_row(user)
+        used_before = reset_row.last_used_at
+
+        self._assert_not_signed_in(api_client, self._purpose_less(user, reset_row))
+
+        reset_row.refresh_from_db()
+        assert reset_row.last_used_at == used_before
+
+    def test_a_cached_reset_row_is_refused_and_keeps_its_expiry(self, api_client, user):
+        from django.core.cache import cache
+
+        reset_row = self._marked_reset_row(user)
+        used_before = reset_row.last_used_at
+        token: str = self._purpose_less(user, reset_row)
+        cache.set(
+            f"access_token_{reset_row.id}",
+            {"token": token, "user": user, "non_saml_v1": True},
+            timeout=60,
+        )
+
+        self._assert_not_signed_in(api_client, token)
+
+        reset_row.refresh_from_db()
+        assert reset_row.last_used_at == used_before
+
+    def test_a_reset_link_still_sets_the_password_once(self, api_client, user):
+        from django.contrib.auth.hashers import check_password
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        reset_row = self._marked_reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+        uidb64: str = urlsafe_base64_encode(force_bytes(user.pk))
+        chosen: str = "Marked-Synthetic-Pass-5190!"
+        body: dict[str, str] = {"new_password": chosen, "repeat_password": chosen}
+        url: str = f"/accounts/password-reset-confirm/{uidb64}/{token}/"
+
+        response = api_client.post(url, body, format="json")
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        user.refresh_from_db()
+        assert check_password(chosen, user.password)
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is False
+
+    def test_a_password_sign_in_is_unaffected(self, api_client, user):
+        from accounts.models.auth_token import AuthToken
+
+        with patch("accounts.views.user.verify_recaptcha", return_value=True):
+            login = api_client.post(
+                "/accounts/token/",
+                {"email": user.email, "password": "testpassword123"},
+                format="json",
+            )
+        assert login.status_code == status.HTTP_200_OK, login.content
+        bearer: str = f"Bearer {login.json()['access']}"
+
+        response = api_client.get("/accounts/user-info/", HTTP_AUTHORIZATION=bearer)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        marked = AuthToken.objects.filter(user=user, auth_origin__isnull=False)
+        assert not marked.exists()
 
 
 @pytest.mark.integration
@@ -1180,10 +2023,35 @@ class TestActivateAccountRateLimit:
         api_client.get(url, REMOTE_ADDR=ip)
         assert cache.get(f"activate_account_rate:{ip}") == 1
 
-    def test_rate_limit_uses_x_forwarded_for_ip(self, api_client, db):
-        """X-Forwarded-For header is used as the rate-limit key when present."""
+    def test_rate_limit_ignores_x_forwarded_for_without_listed_proxy(
+        self, api_client, db, settings, monkeypatch
+    ):
+        """With no proxy listed, the connection's address is the rate-limit key."""
         from django.core.cache import cache
 
+        monkeypatch.delenv("AUTH_TRUSTED_PROXY_CIDRS", raising=False)
+        settings.AUTH_TRUSTED_PROXY_CIDRS = ""
+        user = self._inactive_user(db)
+        url = self._activation_url(user)
+        cache.set("activate_account_rate:10.20.30.4", 10, timeout=60)
+        cache.set("activate_account_rate:10.20.30.5", 0, timeout=60)
+
+        response = api_client.get(
+            url,
+            REMOTE_ADDR="10.20.30.5",
+            HTTP_X_FORWARDED_FOR="10.20.30.4, 192.168.1.1",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert cache.get("activate_account_rate:10.20.30.5") == 1
+        assert cache.get("activate_account_rate:10.20.30.4") == 10
+
+    def test_rate_limit_uses_x_forwarded_for_through_listed_proxy(
+        self, api_client, db, settings
+    ):
+        """Behind a listed proxy, the forwarded client is the rate-limit key."""
+        from django.core.cache import cache
+
+        settings.AUTH_TRUSTED_PROXY_CIDRS = "10.20.30.1/32,192.168.1.1/32"
         user = self._inactive_user(db)
         url = self._activation_url(user)
         forwarded_ip = "10.20.30.4"
@@ -1194,7 +2062,6 @@ class TestActivateAccountRateLimit:
             REMOTE_ADDR="10.20.30.1",
             HTTP_X_FORWARDED_FOR=f"{forwarded_ip}, 192.168.1.1",
         )
-        # First IP in X-Forwarded-For is used for rate limiting
         assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
 
     def test_rate_limit_skipped_in_oss_mode(self, api_client, db):
@@ -1455,7 +2322,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1464,9 +2330,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=False,  # Inactive token
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         response = api_client.post(
@@ -1485,7 +2349,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1495,9 +2358,7 @@ class TestPasswordResetConfirmEdgeCases:
             last_used_at=timezone.now()
             - timedelta(days=3),  # 3 days ago (exceeds 2-day limit)
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         response = api_client.post(
@@ -1514,7 +2375,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models import User
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
@@ -1531,9 +2391,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(other_user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(other_user.id), str(access.id))
 
         # But URL uidb64 is for `user`
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
@@ -1553,10 +2411,8 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
-
         fake_id = str(uuid.uuid4())
-        token = generate_encrypted_message({"user_id": str(user.id), "id": fake_id})
+        token = _reset_token(str(user.id), fake_id)
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         response = api_client.post(
@@ -1573,7 +2429,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1582,9 +2437,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         # Try to set the password to the same value
@@ -1601,7 +2454,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         reset_row = AuthToken.objects.create(
@@ -1610,9 +2462,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(reset_row.id)}
-        )
+        token = _reset_token(str(user.id), str(reset_row.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
         return reset_row, f"/accounts/password-reset-confirm/{uidb64}/{token}/"
 
@@ -1719,6 +2569,33 @@ class TestAcceptInvitationEdgeCases:
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         token = default_token_generator.make_token(user)
         return uid, token
+
+    def test_invitation_password_policy_uses_invitee(self, api_client, user, db):
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+        target = self._create_inactive_user(
+            db, "invitee@example.test", user.organization
+        )
+        invite = OrganizationInvite.objects.create(
+            target_email=target.email,
+            organization=user.organization,
+            level=3,
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+        uid, token = self._make_invite_token(target)
+        response = api_client.post(
+            f"/accounts/accept-invitation/{uid}/{token}/",
+            {"new_password": target.email, "repeat_password": target.email},
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "similar" in str(response.json()).lower()
+        invite.refresh_from_db()
+        target.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert not target.is_active
+        assert target.check_password("testpassword123")
 
     def test_authenticated_user_mismatch_rejected(self, api_client, user, db):
         """POST rejected when a different user is logged in (account takeover prevention)."""
@@ -1900,7 +2777,7 @@ class TestInitiatePasswordResetSSO:
         mail.assert_not_called()
 
 
-OSS_SIGNUP_PASSWORD = "Futureagi@45xyz"
+OSS_SIGNUP_PASSWORD = "Quartz-Sparrow-9867!"
 
 
 def _oss(enabled=True):
@@ -2542,6 +3419,45 @@ class TestWorkEmailGate:
             with pytest.raises(Exception, match="work email address"):
                 first_signup(_first_signup_payload(f"solo.dev@{domain}"))
 
+    @pytest.mark.usefixtures("listed_example_provider")
+    @pytest.mark.parametrize(
+        ("domain", "expected_name"),
+        [
+            ("\N{FULLWIDTH LATIN SMALL LETTER I}Cloud.COM", ""),
+            ("provider.example.invalid", ""),
+            ("inbox.mailinator.com", ""),
+            ("example.com", ""),
+            ("company.example.invalid", "company"),
+            ("café\N{IDEOGRAPHIC FULL STOP}example.invalid", "café"),
+        ],
+    )
+    def test_work_email_and_default_company_name(
+        self, db, no_outbound_email, monkeypatch, domain, expected_name
+    ):
+        from accounts.utils import first_signup, is_work_email
+
+        monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+        address = f"member@{domain}"
+        assert is_work_email(address) is bool(expected_name)
+        user = first_signup(_first_signup_payload(address))
+        assert user.organization.name == expected_name
+
+    @pytest.mark.parametrize(
+        "dot",
+        [
+            "\N{IDEOGRAPHIC FULL STOP}",
+            "\N{FULLWIDTH FULL STOP}",
+            "\N{HALFWIDTH IDEOGRAPHIC FULL STOP}",
+        ],
+    )
+    def test_company_address_with_idna_label_separator(self, db, dot):
+        from accounts.utils import is_work_email
+        from tfc.constants.email import default_organization_name
+
+        address = f"owner@acme{dot}invalid"
+        assert is_work_email(address)
+        assert default_organization_name(address) == "acme"
+
     def test_explicit_false_still_overrides_the_self_hosted_default(
         self, db, no_outbound_email, monkeypatch
     ):
@@ -2606,16 +3522,16 @@ class TestDisposableEmailDomains:
     def test_a_never_disposable_provider_wins_over_the_refreshed_list(self):
         """A weekly refresh that lists a real provider must not start
         rejecting its users; the exemption covers its subdomains too."""
-        from accounts import utils
+        from tfc.constants import email
 
         listed = {"agent.qq.com", "throwaway.agent.qq.com"}
-        refreshed = utils.DISPOSABLE_EMAIL_DOMAINS | listed
-        with patch.object(utils, "DISPOSABLE_EMAIL_DOMAINS", refreshed):
-            assert not utils.is_disposable_email_domain("agent.qq.com")
-            assert not utils.is_disposable_email_domain("team.agent.qq.com")
+        refreshed = email.DISPOSABLE_EMAIL_DOMAINS | listed
+        with patch.object(email, "DISPOSABLE_EMAIL_DOMAINS", refreshed):
+            assert not email.is_disposable_email_domain("agent.qq.com")
+            assert not email.is_disposable_email_domain("team.agent.qq.com")
             # A more specific listed subdomain is still caught first.
-            assert utils.is_disposable_email_domain("throwaway.agent.qq.com")
-            assert utils.is_disposable_email_domain("mailinator.com")
+            assert email.is_disposable_email_domain("throwaway.agent.qq.com")
+            assert email.is_disposable_email_domain("mailinator.com")
 
     def test_the_bare_tld_is_never_matched(self):
         """The walk stops before the last label, so a stray `.com` in the
@@ -2675,7 +3591,7 @@ class TestDisposableEmailDomains:
         """gmail and friends are permanent mailboxes, not throwaways, so the
         package does not list them. Dropping the hand-maintained set in favour
         of the package alone would silently reopen the gate to them."""
-        from accounts.utils import DISPOSABLE_EMAIL_DOMAINS
+        from accounts.disposable_domains import DISPOSABLE_EMAIL_DOMAINS
 
         assert "gmail.com" not in DISPOSABLE_EMAIL_DOMAINS
         assert "yahoo.com" not in DISPOSABLE_EMAIL_DOMAINS

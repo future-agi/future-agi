@@ -218,7 +218,7 @@ class TestSessionEvalCandidateAndTargetSliceC:
     straddler collapses to one survivor; restore the baseline exactly."""
 
     @pytest.fixture()
-    def manufactured(self, django_db_blocker):
+    def manufactured(self, django_db_setup, django_db_blocker):
         """STRADDLER (old curated row + remap old→new + new curated row + a span on
         the new id) and a NET-NEW session (deterministic-id curated row, NO PG row,
         + a span) — both under the real island project 61840705. Plus a SECOND

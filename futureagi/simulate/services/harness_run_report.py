@@ -15,6 +15,7 @@ from simulate.models import (
 )
 from simulate.services.harness_releases import _error, _visible, held_composition
 from simulate.services.hosted_harness import current_run_receipts
+from simulate.services.run_reliability_v3 import scenario_result
 from simulate.services.run_results_v3_queries import run_calls_queryset
 
 MANIFEST_FIELDS = (
@@ -93,17 +94,23 @@ def _scenario(
     statuses: dict[int, str],
     trials: int,
 ) -> dict[str, Any]:
+    from simulate.services.harness_releases import scenario_folder
+
     outcomes = [statuses.get(index) for index in range(1, trials + 1)]
     passed = outcomes.count("passed")
     failed = outcomes.count("failed")
+    name = (
+        str(entry.get("name") or "").strip()
+        or scenario_folder(entry).rsplit("/", 1)[-1]
+    )
     return {
         "scenario_key": key,
-        "name": entry["path"].rsplit("/", 1)[-1],
+        "name": name,
         "use_case": persona.get("scenario_name") or "",
         "origin": entry["origin"],
         "trials": outcomes,
         "pass_1": _rate(passed, passed + failed),
-        "passed_all": passed == trials,
+        "passed_all": scenario_result(outcomes) == "passed",
         "_passed": passed,
         "_failed": failed,
         "_eligible_k": ENVIRONMENT_FAULT not in outcomes and "no_score" not in outcomes,

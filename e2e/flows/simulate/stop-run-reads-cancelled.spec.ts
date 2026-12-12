@@ -7,9 +7,14 @@ const UI_READY = 60_000;
 
 // Copy pinned from frontend/src/sections/simulate/environments/workspace/runs/StopRunControl.jsx (the
 // "Stop simulation" button's aria-label, the dialog's "Stop run" action), runs/detail/trace/traceTable.constants.js
-// (STATUS_CHIPS labels, each chip's aria-label) and runs/detail/analytics/DashboardCharts.jsx (a donut legend entry's
-// aria-label "Show <label> calls"; RunAnalytics.jsx WIDGETS "Goal outcome breakdown").
+// (SCENARIO_CHIPS: the run table lists scenarios, so its chips count scenario results; each chip's aria-label
+// is its label, and runs.constants.js SCENARIO_RESULT_META names not_scored "Not scored"), runs.constants.js
+// STATUS_META (the header's StatusChip reads a stopped Run as "Stopped") and runs/detail/analytics/DashboardCharts.jsx (a donut
+// legend entry's aria-label "Show <label> calls"; RunAnalytics.jsx WIDGETS "Goal outcome breakdown").
 const STOP_BUTTON = 'Stop simulation';
+const NOT_SCORED_CHIP = 'Not scored';
+const CANCELLED = 'Cancelled';
+const STOPPED = 'Stopped';
 const STOP_CONFIRM = 'Stop run';
 const ANALYTICS_TAB = 'Analytics';
 const GOAL_OUTCOME = 'Goal outcome breakdown';
@@ -32,7 +37,7 @@ test('SIM-E2E-035: a user stops a running Run, and its call reads Cancelled in t
       'seed a running hosted Run with one call under way and one case the harness skipped',
       'open the Run and click Stop simulation, then Stop run',
       'reload the Run once it has stopped',
-      'read the status chips',
+      "read the Run's status and its scenario chips",
       'open Analytics and click the donut legend entry for Cancelled calls',
     ],
     backendChecks: [
@@ -40,9 +45,9 @@ test('SIM-E2E-035: a user stops a running Run, and its call reads Cancelled in t
       'the runs list serves the Run as Cancelled with one cancelled outcome, no errored one and the skipped case as skipped',
     ],
     browserChecks: [
-      'after the stop the Run offers no Stop control',
-      'the Cancelled chip counts 1 and the Error chip counts 1',
-      'the donut legend entry for Cancelled calls opens the calls list on the stopped call alone, with no Error chip',
+      'after the stop the Run reads Stopped and offers no Stop control',
+      'neither scenario passed or failed: the Not scored chip counts 2, and no call-status chip (Cancelled, Error) shows',
+      'the donut legend entry for Cancelled calls opens the list on the stopped scenario alone, its Not scored chip counting 1',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
@@ -72,10 +77,13 @@ test('SIM-E2E-035: a user stops a running Run, and its call reads Cancelled in t
     expect([run?.status, run?.outcome_cancelled, run?.outcome_errored, run?.outcome_skipped]).toEqual(['Cancelled', 1, 0, 1]);
   });
 
-  await test.step('ui: the stopped Run offers no Stop, and its chips read Cancelled 1 and Error 1', async () => {
+  await test.step('ui: the stopped Run reads Stopped, offers no Stop, and both scenarios read Not scored', async () => {
     await page.goto(runUrl);
-    await expect(page.getByRole('button', { name: 'Cancelled', exact: true })).toHaveText(/^Cancelled\s*1$/, { timeout: UI_READY });
-    await expect(page.getByRole('button', { name: 'Error', exact: true })).toHaveText(/^Error\s*1$/);
+    // A cancelled trial and an errored one are neither passed nor failed (run_reliability_v3.scenario_result).
+    await expect(page.getByRole('button', { name: NOT_SCORED_CHIP, exact: true })).toHaveText(/^Not scored\s*2$/, { timeout: UI_READY });
+    await expect(page.getByRole('button', { name: CANCELLED, exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Error', exact: true })).toHaveCount(0);
+    await expect(page.getByText(STOPPED, { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: STOP_BUTTON })).toHaveCount(0);
   });
 
@@ -85,8 +93,7 @@ test('SIM-E2E-035: a user stops a running Run, and its call reads Cancelled in t
     await goalOutcome.getByRole('button', { name: 'Show Cancelled calls' }).click({ timeout: UI_READY });
     await expect(page.getByText(seed.ongoingScenarioName, { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(page.getByText(seed.skippedScenarioName, { exact: true })).toHaveCount(0);
-    // Chips with no calls are hidden, so Error (0 here) has no chip; Cancelled stays.
-    await expect(page.getByRole('button', { name: 'Error', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Cancelled', exact: true })).toHaveText(/^Cancelled\s*1$/);
+    // The filter picks the scenario whose trial was cancelled; the skipped one drops out of the count.
+    await expect(page.getByRole('button', { name: NOT_SCORED_CHIP, exact: true })).toHaveText(/^Not scored\s*1$/);
   });
 });

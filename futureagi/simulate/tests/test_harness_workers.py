@@ -3085,10 +3085,22 @@ def test_a_trial_s_ending_is_read_from_its_call_its_receipt_and_its_job():
         {"domain": "simulator", "code": "worker_limits_not_enforced"},
         {"domain": "simulator", "code": "evidence_missing"},
         {"domain": "environment"},
+        {"domain": "grading", "code": "check_broken"},
     ):
         assert (
             trial_ending(call("completed", {"failure": failure}), stopping) == "ended"
         )
+    # Other grading failures (not check_broken) remain infrastructure.
+    assert (
+        trial_ending(
+            call(
+                "completed",
+                {"failure": {"domain": "grading", "code": "benchmark_grading_error"}},
+            ),
+            stopping,
+        )
+        == "infrastructure"
+    )
     # A call the job closed without a receipt ended the way the job did.
     assert trial_ending(call(CallExecution.CallStatus.FAILED), lost) == "infrastructure"
 

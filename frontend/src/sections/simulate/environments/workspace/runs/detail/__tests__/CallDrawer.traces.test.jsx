@@ -17,6 +17,12 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => {
   const actual = await importOriginal();
+  // The same detail on every render, as the query cache hands it back, so the voice drawer's tab list is rebuilt
+  // only when one of its inputs changes.
+  const voiceDetail = {
+    data: { id: "voice-1", transcript: [], actors_enabled: true },
+    isPending: false,
+  };
   return {
     ...actual,
     useCallDetail: () => ({ callDetail: null, isLoading: false }),
@@ -24,12 +30,7 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => {
     useTrialRoutes: () => ({ data: undefined }),
     // A call not read yet is pending, as the next call is while its detail loads.
     useCallExecutionV3Detail: (id) =>
-      id === "voice-1"
-        ? {
-            data: { id: "voice-1", transcript: [], actors_enabled: true },
-            isPending: false,
-          }
-        : { data: undefined, isPending: true },
+      id === "voice-1" ? voiceDetail : { data: undefined, isPending: true },
     useCallTraces: () => mocks.traces,
   };
 });
@@ -129,27 +130,29 @@ const URL_KEY = "traceDetailDrawerOpen";
 const urlHasTrace = () =>
   new URLSearchParams(window.location.search).has(URL_KEY);
 
-const renderChat = (props = {}) =>
-  render(
-    <CallDrawer
-      task={chatTask}
-      executionId="run-1"
-      agentType="text"
-      onClose={() => {}}
-      {...props}
-    />,
-  );
+const chatDrawer = (props = {}) => (
+  <CallDrawer
+    task={chatTask}
+    executionId="run-1"
+    agentType="text"
+    onClose={() => {}}
+    {...props}
+  />
+);
 
-const renderVoice = (props = {}) =>
-  render(
-    <CallDrawer
-      task={voiceTask}
-      executionId="run-1"
-      agentType="voice"
-      onClose={() => {}}
-      {...props}
-    />,
-  );
+const voiceDrawer = (props = {}) => (
+  <CallDrawer
+    task={voiceTask}
+    executionId="run-1"
+    agentType="voice"
+    onClose={() => {}}
+    {...props}
+  />
+);
+
+const renderChat = (props = {}) => render(chatDrawer(props));
+
+const renderVoice = (props = {}) => render(voiceDrawer(props));
 
 beforeEach(() => {
   mocks.traces = { projectId: "hidden-project", traces: ROWS, isError: false };
@@ -183,6 +186,140 @@ describe("CallDrawer — a call with no trace", () => {
 
     expect(screen.getByText("No trace for this call")).toBeInTheDocument();
     expect(screen.queryByText(/code didn't send/)).not.toBeInTheDocument();
+  });
+});
+
+// The chat drawer renders the Traces panel itself; the voice drawer hands it to the voice panel inside a memoised
+// tab list, so every value the panel reads must also rebuild that list.
+describe.each([
+  { kind: "chat", drawer: chatDrawer, tabRole: "tab" },
+  { kind: "voice", drawer: voiceDrawer, tabRole: "button" },
+])("CallDrawer — reading a $kind call's traces again", ({ drawer, tabRole }) => {
+  // One empty list across renders, as the hook keeps its rows, so a render with the hook's next answer changes only
+  // what a case sets.
+  const NONE = [];
+  const LOAD_ERROR = "Couldn't load this call's traces.";
+  const REFRESH_ERROR = "Couldn't refresh this call's traces.";
+  const retryButton = () => screen.queryByRole("button", { name: "Retry" });
+  const loader = () =>
+    screen.queryByRole("progressbar", { name: "Loading call traces" });
+
+  // Opens the drawer on its Traces tab with the hook answering `traces`; `answer` renders it again with the next one.
+  const openTraces = async (traces) => {
+    mocks.traces = traces;
+    const user = userEvent.setup();
+    const { rerender } = render(drawer());
+    await user.click(screen.getByRole(tabRole, { name: "Traces" }));
+    const answer = (next) => {
+      mocks.traces = next;
+      rerender(drawer());
+    };
+    return { user, answer };
+  };
+
+  it("offers Retry only once a read fails, and reads the call's traces again from it", async () => {
+    const refetch = vi.fn();
+    const empty = { projectId: null, traces: NONE, isError: false, refetch };
+    const { user, answer } = await openTraces(empty);
+    expect(screen.getByText("No trace for this call")).toBeInTheDocument();
+    expect(retryButton()).not.toBeInTheDocument();
+
+    answer({ ...empty, isError: true });
+    expect(screen.getByText(LOAD_ERROR)).toBeInTheDocument();
+    await user.click(retryButton());
+
+    expect(refetch.mock.calls).toEqual([[]]);
+  });
+
+  it("reads again with the refetch the hook gave on its latest render", async () => {
+    const first = vi.fn();
+    const latest = vi.fn();
+    const failed = {
+      projectId: null,
+      traces: NONE,
+      isError: true,
+      refetch: first,
+    };
+    const { user, answer } = await openTraces(failed);
+
+    answer({ ...failed, refetch: latest });
+    await user.click(retryButton());
+
+    expect(latest.mock.calls).toEqual([[]]);
+    expect(first).not.toHaveBeenCalled();
+  });
+
+  it("shows the loader while a retry reads, then the rows it returns", async () => {
+    const refetch = vi.fn();
+    const failed = {
+      projectId: null,
+      traces: NONE,
+      isError: true,
+      isFetching: false,
+      refetch,
+    };
+    const { answer } = await openTraces(failed);
+    expect(retryButton()).toBeInTheDocument();
+
+    answer({ ...failed, isFetching: true });
+    expect(loader()).toBeInTheDocument();
+    expect(retryButton()).not.toBeInTheDocument();
+    expect(screen.queryByText(LOAD_ERROR)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No trace for this call"),
+    ).not.toBeInTheDocument();
+
+    answer({
+      projectId: "hidden-project",
+      traces: ROWS,
+      isError: false,
+      isFetching: false,
+      refetch,
+    });
+    expect(screen.getByText("book_ride")).toBeInTheDocument();
+    expect(loader()).not.toBeInTheDocument();
+  });
+
+  it("shows the loader, not that there is no trace, until the first read answers", async () => {
+    const reading = {
+      projectId: null,
+      traces: NONE,
+      isError: false,
+      isLoading: true,
+      isFetching: true,
+      refetch: vi.fn(),
+    };
+    const { answer } = await openTraces(reading);
+    expect(loader()).toBeInTheDocument();
+    expect(
+      screen.queryByText("No trace for this call"),
+    ).not.toBeInTheDocument();
+
+    answer({ ...reading, isLoading: false, isFetching: false });
+    expect(screen.getByText("No trace for this call")).toBeInTheDocument();
+    expect(loader()).not.toBeInTheDocument();
+    expect(retryButton()).not.toBeInTheDocument();
+  });
+
+  it("keeps the cached rows when a refresh fails, says so, and reads again from its Retry", async () => {
+    const refetch = vi.fn();
+    const rows = {
+      projectId: "hidden-project",
+      traces: ROWS,
+      isError: false,
+      refetch,
+    };
+    const { user, answer } = await openTraces(rows);
+    expect(screen.queryByText(REFRESH_ERROR)).not.toBeInTheDocument();
+    expect(retryButton()).not.toBeInTheDocument();
+
+    answer({ ...rows, isError: true });
+    expect(screen.getByText("book_ride")).toBeInTheDocument();
+    expect(screen.getByText(REFRESH_ERROR)).toBeInTheDocument();
+    expect(screen.queryByText(LOAD_ERROR)).not.toBeInTheDocument();
+    await user.click(retryButton());
+
+    expect(refetch.mock.calls).toEqual([[]]);
   });
 });
 
@@ -348,6 +485,7 @@ describe("CallDrawer: Open in Traces from a Participants step", () => {
     );
     expect(kept).toEqual({
       traces: false,
+      logs: false,
       workers: true,
       world_changes: false,
     });

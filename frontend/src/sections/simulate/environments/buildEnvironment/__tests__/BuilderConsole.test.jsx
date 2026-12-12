@@ -10,7 +10,13 @@ import {
 import { act } from "@testing-library/react";
 import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
+import { enqueueSnackbar } from "notistack";
 import BuilderConsole from "../console/BuilderConsole";
+
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, enqueueSnackbar: vi.fn() };
+});
 import { CONSOLE_COPY } from "../build.constants";
 import { injectComposerScaffold } from "../console/composerScaffoldBus";
 import { focusBuilderChat } from "../console/builderChatFocusBus";
@@ -63,6 +69,12 @@ describe("BuilderConsole", () => {
         "The builder takes changes once you approve the design.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(CONSOLE_COPY.empty)).toBeNull();
+  });
+
+  it("doesn't ask for answers while the composer is locked", () => {
+    render(<BuilderConsole turns={[]} running={false} frozen />);
+    expect(screen.getByText(CONSOLE_COPY.emptyFrozen)).toBeInTheDocument();
     expect(screen.queryByText(CONSOLE_COPY.empty)).toBeNull();
   });
 
@@ -655,7 +667,8 @@ describe("BuilderConsole", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   });
 
-  it("freezes the composer while building: reason shown, input and send disabled", () => {
+  it("allows typing while frozen (building or awaiting approval) and shows a snackbar on Enter or Send", () => {
+    vi.mocked(enqueueSnackbar).mockClear();
     const onSend = vi.fn();
     render(
       <BuilderConsole
@@ -667,17 +680,91 @@ describe("BuilderConsole", () => {
       />,
     );
 
-    // The reason replaces the idle header and the placeholder.
+    // The reason replaces the idle header and the placeholder, while typing stays open.
     expect(screen.getAllByText("Still building").length).toBeGreaterThanOrEqual(
       1,
     );
     const field = screen.getByPlaceholderText("Still building");
-    expect(field).toBeDisabled();
+    expect(field).not.toBeDisabled();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 
-    // A blocked send never reaches the caller.
+    // Pressing Enter on an empty frozen draft stays quiet.
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "update the refund rule" } });
+    expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
+
+    // Pressing Enter or clicking Send notifies via snackbar, skips onSend, and keeps the draft.
     fireEvent.keyDown(field, { key: "Enter" });
     expect(onSend).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Still building", {
+      variant: "info",
+    });
+    expect(field).toHaveValue("update the refund rule");
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(2);
+    expect(field).toHaveValue("update the refund rule");
+  });
+
+  it("keeps the composer disabled when chat is permanently unavailable", () => {
+    vi.mocked(enqueueSnackbar).mockClear();
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={vi.fn()}
+        frozen
+        unavailable
+        frozenReason="This run has no saved workspace to restore, so chat isn't available."
+      />,
+    );
+
+    const field = screen.getByPlaceholderText(
+      "This run has no saved workspace to restore, so chat isn't available.",
+    );
+    expect(field).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("hydrates initialDraft and notifies onDraftChange on edits and send", () => {
+    const onSend = vi.fn();
+    const onDraftChange = vi.fn();
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={onSend}
+        initialDraft="carried from approval"
+        onDraftChange={onDraftChange}
+      />,
+    );
+
+    const field = screen.getByPlaceholderText(CONSOLE_COPY.placeholder);
+    expect(field).toHaveValue("carried from approval");
+    fireEvent.change(field, { target: { value: "carried from approval + more" } });
+    expect(onDraftChange).toHaveBeenCalledWith("carried from approval + more");
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("carried from approval + more", []);
+    expect(onDraftChange).toHaveBeenLastCalledWith("");
+  });
+
+  it("uses the default building message in the snackbar when frozen without a custom reason", () => {
+    vi.mocked(enqueueSnackbar).mockClear();
+    const onSend = vi.fn();
+    render(<BuilderConsole turns={[]} running={false} onSend={onSend} frozen />);
+
+    const field = screen.getByPlaceholderText(CONSOLE_COPY.frozen);
+    fireEvent.change(field, { target: { value: "add an edge case" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(CONSOLE_COPY.frozen, {
+      variant: "info",
+    });
   });
 
   it("hides suggestion chips while frozen", () => {

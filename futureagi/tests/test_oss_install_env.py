@@ -8,23 +8,24 @@ from pathlib import Path
 import pytest
 
 INSTALL = Path(__file__).resolve().parents[2] / "bin/install"
+# The stage merges with env_with_example_keys, which bin/install sources from here.
+ENV_LIB = INSTALL.parent / "lib" / "env.sh"
 SECRET = "SECRET_KEY=synthetic-do-not-print\n"
 
 
-def configure_env(tmp_path, *, mask="022", path=None):
+def configure_env(tmp_path, *, mask="022", prelude=""):
     source = INSTALL.read_text()
     stage = source.split("# ---------------- .env ----------------", 1)[1].split(
         "\n# ----------------", 1
     )[0]
+    script = (
+        f"set -euo pipefail; umask {mask}; "
+        '. "$1"; step() { :; }; ok() { :; }; die() { echo "$*" >&2; exit 1; }; '
+    )
     return subprocess.run(
-        [
-            "bash",
-            "-c",
-            f"set -euo pipefail; umask {mask}; "
-            'step() { :; }; ok() { :; }; die() { echo "$*" >&2; exit 1; }; ' + stage,
-        ],
+        ["bash", "-c", script + prelude + stage, "-", str(ENV_LIB)],
         cwd=tmp_path,
-        env={"PATH": path or os.environ["PATH"]},
+        env={"PATH": os.environ["PATH"]},
         capture_output=True,
         text=True,
         timeout=10,
@@ -73,14 +74,94 @@ def test_failed_merge_preserves_original_env_and_removes_only_own_temp(tmp_path)
     env = tmp_path / ".env"
     env.write_text(SECRET)
     env.chmod(0o600)
-    commands = tmp_path / "commands"
-    commands.mkdir()
-    awk = commands / "awk"
-    awk.write_text('#!/bin/sh\nprintf "partial output\\n"\nexit 42\n')
-    awk.chmod(0o700)
-    result = configure_env(tmp_path, path=f"{commands}:{os.environ['PATH']}")
+    # The merge writes part of its output, then fails.
+    failing_merge = (
+        'env_with_example_keys() { printf "partial output\\n"; return 42; }; '
+    )
+    result = configure_env(tmp_path, prelude=failing_merge)
     assert result.returncode != 0
     assert env.read_text() == SECRET
     assert stat.S_IMODE(env.stat().st_mode) == 0o600
     assert not list(tmp_path.glob(".env.tmp*"))
     assert "synthetic-do-not-print" not in result.stdout + result.stderr
+
+
+def test_full_bin_install_rerun_upgrade_merges_example_keys_and_preserves_secrets(
+    tmp_path,
+):
+    """Running bin/install twice (--no-up) executes env_with_example_keys from
+    bin/lib/env.sh, preserves generated secrets, and merges newly added keys."""
+    import shutil
+
+    repo_root = INSTALL.parents[1]
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    shutil.copytree(repo_root / "bin", checkout / "bin")
+    shutil.copy2(repo_root / ".env.example", checkout / ".env.example")
+    shutil.copy2(repo_root / "docker-compose.yml", checkout / "docker-compose.yml")
+    shutil.copy2(
+        repo_root / "docker-compose.distributed.yml",
+        checkout / "docker-compose.distributed.yml",
+    )
+
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    docker_shim = shims / "docker"
+    docker_shim.write_text(
+        "#!/usr/bin/env bash\n"
+        'case "$1" in\n'
+        '  info) if [[ "$*" == *"MemTotal"* ]]; then echo "17179869184 8 x86_64"; else echo "Docker OK"; fi; exit 0 ;;\n'
+        '  compose) if [[ "$2" == "version" ]]; then echo "5.8.1"; fi; exit 0 ;;\n'
+        "  volume) exit 1 ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n"
+    )
+    docker_shim.chmod(0o755)
+    env = {"PATH": f"{shims}:{os.environ['PATH']}"}
+
+    first = subprocess.run(
+        [
+            "bash",
+            str(checkout / "bin/install"),
+            "--no-up",
+            "--no-telemetry",
+            "--skip-user-creation",
+            "-y",
+        ],
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert first.returncode == 0, first.stdout + first.stderr
+    env_file = checkout / ".env"
+    first_lines = env_file.read_text().splitlines()
+    secret_line = next(line for line in first_lines if line.startswith("SECRET_KEY="))
+    assert "CHANGEME" not in secret_line
+
+    # Simulate an upgrade adding a new key to .env.example and re-running bin/install.
+    with open(checkout / ".env.example", "a", encoding="utf-8") as fh:
+        fh.write("\nUPGRADE_ADDED_SETTING=enabled\n")
+
+    second = subprocess.run(
+        [
+            "bash",
+            str(checkout / "bin/install"),
+            "--no-up",
+            "--no-telemetry",
+            "--skip-user-creation",
+            "-y",
+        ],
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "command not found" not in (second.stdout + second.stderr)
+    second_text = env_file.read_text()
+    assert secret_line in second_text.splitlines()
+    assert "UPGRADE_ADDED_SETTING=enabled" in second_text
+    assert stat.S_IMODE(env_file.stat().st_mode) == 0o600

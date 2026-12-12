@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -273,5 +274,12 @@ def row_stage_output(job: HostedHarnessJob, kind: str) -> Any:
 
 
 def registration_key(value: Any) -> str:
-    """The key the runner registers a scenario under: its name slugged to ASCII."""
-    return re.sub(r"[^a-z0-9]+", "-", str(value or "").strip().lower()).strip("-")
+    """The key the runner registers a scenario under: its name slugged to ASCII, as
+    the runner slugs it. A name with no ASCII letter or digit falls back to a digest,
+    as the runner's does, so two such names never share the empty key; no name, no
+    key."""
+    text = str(value or "")
+    cleaned = re.sub(r"[^a-z0-9]+", "-", text.strip().lower()).strip("-")
+    if cleaned or not text:
+        return cleaned
+    return "scenario-" + hashlib.sha256(text.encode()).hexdigest()[:12]

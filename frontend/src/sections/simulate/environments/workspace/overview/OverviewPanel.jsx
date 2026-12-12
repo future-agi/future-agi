@@ -1,9 +1,26 @@
 import PropTypes from "prop-types";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Box, Collapse, Stack, Tooltip, Typography, Grid } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Collapse,
+  IconButton,
+  Stack,
+  Tooltip,
+  Typography,
+  Grid,
+} from "@mui/material";
+import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import {
+  containerImageRuntimeLabel,
+  formatInspectDate,
+  shortImageDigest,
+} from "src/api/simulate-environments/containerImageWorlds";
 import { getSurface } from "src/api/simulate-environments/_fixtures/surfaces";
 import { contractFor } from "src/api/simulate-environments/_fixtures/contract";
 import {
@@ -14,6 +31,7 @@ import {
   ENV_STATE_SHAPE,
   MODE_LABEL,
   OVERVIEW_COPY,
+  SOURCE_LABEL,
   sourceLabel,
   worldTables,
 } from "./overview.constants";
@@ -21,11 +39,24 @@ import {
   PARALLELISM_COPY,
   degradeReasonCopy,
 } from "../../parallelism.constants";
+import {
+  BENCHMARK_COPY,
+  humanizeCategoryLabel,
+  isBenchmarkAwaitingAgent,
+  isUnconnectedBenchmarkEnv,
+} from "../../benchmarks/benchmarkCopy";
 import SideDrawer from "../../components/SideDrawer";
-import { AGENT_VERSIONS_PARAM } from "../helpers/useWorkspaceTab";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { useReadyEnvironments } from "../../buildDrawer/readyEnvironments";
+import ReadyEnvironmentPanel from "../../buildDrawer/starts/ReadyEnvironmentPanel";
+import { READY_CONNECT_PARAM } from "../../buildDrawer/starts/ReadyAgentConnectSidebar";
+import { worldItem } from "../../buildDrawer/starts/startItems";
+import {
+  AGENT_VERSIONS_PARAM,
+  CONNECT_PARAM,
+} from "../helpers/useWorkspaceTab";
 import AgentVersionsPanel from "../agents/AgentVersionsPanel";
 import ConnectAgentDrawer from "../agents/ConnectAgentDrawer";
-import { connectDesignEnvAgent } from "src/api/simulate-environments/designEnvironment";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import { GroupHeading, Fact } from "./OverviewPrimitives";
 import AgentSummarySection from "./AgentSummarySection";
@@ -46,7 +77,11 @@ import LockedVersionCard from "./LockedVersionCard";
 import { UseCasesCard, AmendmentsCard } from "./OverviewCards";
 import { DependsOnCard, SeededDataCard, StartingDataCard } from "./WorldCards";
 import ConnectOnlyWorld from "../world/ConnectOnlyWorld";
-import { hasNoWorld, isConnectOnly } from "../world/world.constants";
+import {
+  hasNoWorld,
+  isConnectOnly,
+  worldTablesOf,
+} from "../world/world.constants";
 import useApprovedDesign from "./useApprovedDesign";
 
 /**
@@ -64,6 +99,8 @@ import useApprovedDesign from "./useApprovedDesign";
  * side drawer overlaid on this tab (the user never leaves Overview); a locked
  * template env keeps "Fork to edit" instead.
  */
+const BENCHMARK_DRAWER_WIDTH = { xs: "100vw", md: 960 };
+
 // Map a real §6 contract.dependency ({name, kind, what, used_by}) to the shape
 // DependsOnCard renders ({name, kind, provides, usedBy}).
 const dependsFromContract = (dependencies) =>
@@ -74,10 +111,116 @@ const dependsFromContract = (dependencies) =>
     usedBy: d?.used_by || [],
   }));
 
+function findBenchmarkWorld(worlds, release) {
+  if (!release || !Array.isArray(worlds) || !worlds.length) return null;
+  return (
+    (release.environmentReleaseId &&
+      worlds.find(
+        (w) =>
+          w.id === release.environmentReleaseId ||
+          w.benchmarkRelease?.environmentReleaseId ===
+            release.environmentReleaseId,
+      )) ||
+    (release.environmentReleaseDigest &&
+      worlds.find(
+        (w) =>
+          w.digest === release.environmentReleaseDigest ||
+          w.benchmarkRelease?.environmentReleaseDigest ===
+            release.environmentReleaseDigest,
+      )) ||
+    (release.suiteReleaseId &&
+      worlds.find(
+        (w) =>
+          w.suite?.id === release.suiteReleaseId ||
+          w.release?.suites?.some((s) => s.id === release.suiteReleaseId) ||
+          w.benchmarkRelease?.suiteReleaseId === release.suiteReleaseId,
+      )) ||
+    (release.releaseId &&
+      worlds.find(
+        (w) =>
+          w.releaseName === release.releaseId ||
+          w.benchmarkRelease?.releaseId === release.releaseId,
+      )) ||
+    null
+  );
+}
+
+// Mounted only while the benchmark drawer is open so releases are fetched lazily
+// and OverviewPanel stays safe for non-benchmark callers without a QueryClient.
+function BenchmarkUseAgentDrawerBody({ release, onBusyChange }) {
+  const { worlds, isLoading, error, refetch } = useReadyEnvironments({
+    enabled: true,
+  });
+  const world = useMemo(() => {
+    const matched = findBenchmarkWorld(worlds, release);
+    if (!matched) return null;
+    const matchedSuite =
+      (release.suiteReleaseId &&
+        matched.release?.suites?.find(
+          (s) => s.id === release.suiteReleaseId,
+        )) ||
+      matched.suite;
+    return {
+      ...matched,
+      suite: matchedSuite,
+      scenarioCount: matchedSuite?.scenario_count ?? matched.scenarioCount,
+      lock: matchedSuite?.lock || null,
+      benchmarkRelease: matched.benchmarkRelease
+        ? { ...matched.benchmarkRelease, ...release }
+        : release,
+    };
+  }, [worlds, release]);
+
+  if (isLoading) {
+    return <ContentSkeleton rows={4} label="Loading benchmark release" />;
+  }
+  if (error) {
+    return (
+      <Alert
+        severity="error"
+        action={
+          <Button size="small" color="inherit" onClick={() => refetch()}>
+            Retry
+          </Button>
+        }
+      >
+        {`Couldn't load this benchmark release: ${errorMessage(error)}`}
+      </Alert>
+    );
+  }
+  if (!world) {
+    return (
+      <Alert
+        severity="warning"
+        action={
+          <Button size="small" color="inherit" onClick={() => refetch()}>
+            Retry
+          </Button>
+        }
+      >
+        This locked benchmark release isn&apos;t available to attach an agent
+        yet. Try again in a moment.
+      </Alert>
+    );
+  }
+  return (
+    <ReadyEnvironmentPanel
+      key={`${world.id}:${world.suite?.id || ""}:start`}
+      item={worldItem(world, "start")}
+      onBusyChange={onBusyChange}
+    />
+  );
+}
+BenchmarkUseAgentDrawerBody.propTypes = {
+  release: PropTypes.object.isRequired,
+  onBusyChange: PropTypes.func,
+};
+
 export default function OverviewPanel({
   env: builtEnv,
   envState,
   onGo,
+  onReinspectImage,
   agentConnected,
   locked = false,
   buildMode,
@@ -85,17 +228,40 @@ export default function OverviewPanel({
   backedWorld,
   waits = {},
 }) {
-  const { env, fromDesign } = useApprovedDesign(builtEnv);
-  const counts = fromDesign
+  const { env, fromDesign: fromReview } = useApprovedDesign(builtEnv);
+  const counts = fromReview
     ? { ...builtCounts, hardRules: env.rules.length }
     : builtCounts;
+  const { canEdit } = useSimulationAccess();
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [useAgentOpen, setUseAgentOpen] = useState(false);
+  const [useAgentBusy, setUseAgentBusy] = useState(false);
   const reduce = usePrefersReducedMotion();
-  // An environment built from a design connects its agent once it's saved.
+  const prevEnvIdRef = useRef(env?.id);
+  useEffect(() => {
+    if (prevEnvIdRef.current === env?.id) return;
+    prevEnvIdRef.current = env?.id;
+    setUseAgentOpen(false);
+    setUseAgentBusy(false);
+  }, [env?.id]);
+  const benchmarkRelease = env.benchmarkRelease || null;
+  const benchmarkLocked = Boolean(benchmarkRelease?.isLocked);
+  const isSyntheticBenchmarkRunner = isUnconnectedBenchmarkEnv(env);
+  const benchmarkAwaitingAgent = isBenchmarkAwaitingAgent(env);
+  const canUseBenchmarkWithAgent = Boolean(
+    benchmarkAwaitingAgent &&
+      (benchmarkRelease?.environmentReleaseId ||
+        benchmarkRelease?.environmentReleaseDigest ||
+        benchmarkRelease?.suiteReleaseId ||
+        benchmarkRelease?.releaseId),
+  );
+  // An environment built from a design connects its agent once it's saved:
+  // the browser-only design stub, or one the builder made on the server.
   const design = env.designBuild;
-  // Picked in place, saved as v1 or not.
-  const canConnect = !!design && !env.testSubject;
+  const fromDesign = Boolean(design || env.fromDesign);
+  // Only one the builder made on the server can take an agent.
+  const canConnect = Boolean(env.fromDesign) && !env.testSubject;
   // Also open while the URL asks for it, so it opens on a mounted Overview too.
   const [params, setParams] = useSearchParams();
   const agentDrawerShown =
@@ -107,9 +273,42 @@ export default function OverviewPanel({
     next.delete(AGENT_VERSIONS_PARAM);
     setParams(next, { replace: true });
   };
+  const connectShown = connectOpen || params.has(CONNECT_PARAM);
+  const closeConnect = () => {
+    setConnectOpen(false);
+    if (!params.has(CONNECT_PARAM)) return;
+    const next = new URLSearchParams(params);
+    next.delete(CONNECT_PARAM);
+    next.delete("github");
+    setParams(next, { replace: true });
+  };
+  const hasReadyConnectParam = params.has(READY_CONNECT_PARAM);
+  useEffect(() => {
+    if (canUseBenchmarkWithAgent && hasReadyConnectParam) {
+      setUseAgentOpen(true);
+    }
+  }, [canUseBenchmarkWithAgent, hasReadyConnectParam]);
+  const useAgentShown =
+    canUseBenchmarkWithAgent && (useAgentOpen || hasReadyConnectParam);
+  const closeUseAgent = () => {
+    if (useAgentBusy) return;
+    setUseAgentOpen(false);
+    if (!params.has(READY_CONNECT_PARAM)) return;
+    const next = new URLSearchParams(params);
+    next.delete(READY_CONNECT_PARAM);
+    next.delete("github");
+    setParams(next, { replace: true });
+  };
   // Agent versions are managed on real data, so only while versioning is on.
+  // Locked public benchmarks running the synthetic benchmark runner (or while
+  // source hasn't landed yet) expose "Use with my agent" instead of version
+  // management; once a real user agent is composed onto the benchmark, full
+  // agent version controls stay enabled.
   const canManageVersions =
-    !locked && !design && Boolean(env.versioning?.enabled);
+    !locked &&
+    !design &&
+    !benchmarkAwaitingAgent &&
+    Boolean(env.versioning?.enabled);
   const surface = getSurface(env.surface);
   const contract = contractFor(env);
   const connector = env.connector || envState?.agent?.typeId;
@@ -119,10 +318,34 @@ export default function OverviewPanel({
 
   const parallelism = env.parallelism;
   const degradeReasons = parallelism?.degrade_reasons || [];
+  const containerImage = env.containerImage || null;
+  const imageInspectedDate = containerImage?.inspectedAt
+    ? formatInspectDate(containerImage.inspectedAt)
+    : null;
+  const imageRuntimeLabel = containerImage?.runtime
+    ? containerImageRuntimeLabel(containerImage.runtime)
+    : null;
+  const suppliedArtifactsLabel = (() => {
+    const src = containerImage?.artifactSources;
+    if (!src) return null;
+    const parts = [];
+    if (src.tables === "supplied") parts.push("Tables");
+    if (src.tools === "supplied") parts.push("Tools");
+    return parts.length > 0 ? `${parts.join(" & ")} (supplied)` : null;
+  })();
 
   const seeded = Boolean(backedWorld) && worldTables(env).length > 0;
   const startingData =
     Boolean(backedWorld) && !isConnectOnly(env) && env.baseEnvironment != null;
+  // Each starting-data table's typed columns, as the World tab reads them.
+  // Memoized: the grid re-indexes its rows whenever these change.
+  const tableColumns = useMemo(
+    () =>
+      Object.fromEntries(
+        worldTablesOf(env).map((table) => [table.name, table.fields]),
+      ),
+    [env],
+  );
 
   const amendments =
     (backedWorld
@@ -133,8 +356,13 @@ export default function OverviewPanel({
   const scenarioTotal = counts?.scenarios;
   const scenarioPacks =
     useCaseCount && scenarioTotal != null
-      ? OVERVIEW_COPY.scenarioPacks(useCaseCount, scenarioTotal)
+      ? benchmarkLocked
+        ? `${useCaseCount} ${useCaseCount === 1 ? "pack" : "packs"} · ${scenarioTotal} ${scenarioTotal === 1 ? "task" : "tasks"}`
+        : OVERVIEW_COPY.scenarioPacks(useCaseCount, scenarioTotal)
       : null;
+  const overviewSourceLabel = benchmarkLocked
+    ? SOURCE_LABEL.public_benchmark
+    : sourceLabel(env.source);
 
   const useCases = backedWorld
     ? env.useCases ?? []
@@ -157,7 +385,10 @@ export default function OverviewPanel({
         <SeededDataCard env={env} />
       ) : null
     ) : (
-      <StartingDataCard baseEnvironment={env.baseEnvironment} />
+      <StartingDataCard
+        baseEnvironment={env.baseEnvironment}
+        tableColumns={tableColumns}
+      />
     );
   const hasWorldCards = Boolean(tablesCard) || hasDepends;
   const showWorld = !worldKnown || noWorld || hasWorldCards;
@@ -177,7 +408,7 @@ export default function OverviewPanel({
           environment only has the agent left to connect. It leads the tab so
           it's seen on landing. */}
       <Collapse
-        in={design ? !env.testSubject : !agentConnected && !hasDerivedWorld}
+        in={fromDesign ? !env.testSubject : !agentConnected && !hasDerivedWorld}
         timeout={reduce ? 0 : undefined}
         unmountOnExit
       >
@@ -186,7 +417,9 @@ export default function OverviewPanel({
           envState={envState}
           onGo={onGo}
           scenarioCount={counts?.scenarios}
-          connect={design ? { onClick: () => setConnectOpen(true) } : undefined}
+          connect={
+            canConnect ? { onClick: () => setConnectOpen(true) } : undefined
+          }
         />
       </Collapse>
       <Stack
@@ -194,7 +427,13 @@ export default function OverviewPanel({
         alignItems={{ sm: "flex-start" }}
         spacing={2}
       >
-        <OverflowTooltip title={env.description || ""}>
+        <OverflowTooltip
+          title={
+            isSyntheticBenchmarkRunner
+              ? BENCHMARK_COPY.unconnectedDescription
+              : env.description || ""
+          }
+        >
           <Typography
             noWrap
             sx={{
@@ -204,7 +443,9 @@ export default function OverviewPanel({
               flex: 1,
             }}
           >
-            {env.description}
+            {isSyntheticBenchmarkRunner
+              ? BENCHMARK_COPY.unconnectedDescription
+              : env.description}
           </Typography>
         </OverflowTooltip>
       </Stack>
@@ -231,18 +472,27 @@ export default function OverviewPanel({
             !surface && waits.contract && !waits.contract.stopped ? (
               <FactSkeleton />
             ) : (
-              surface?.label ?? "-"
+              surface?.label ?? (fromDesign ? "Not decided yet" : "-")
             )
           }
         />
-        {connectorLabel && !isCodeSource(env.source) && (
-          <Fact label={OVERVIEW_COPY.facts.connector} value={connectorLabel} />
-        )}
+        {connectorLabel &&
+          !isCodeSource(env.source) &&
+          !isSyntheticBenchmarkRunner && (
+            <Fact label={OVERVIEW_COPY.facts.connector} value={connectorLabel} />
+          )}
         {/* Domain, direction, source and mode are real §6 fields; a client-only
             env (template, fork) carries sample values for them, so they show
             for a backed env only. */}
         {backedWorld && env.domain ? (
-          <Fact label={OVERVIEW_COPY.facts.domain} value={env.domain} />
+          <Fact
+            label={OVERVIEW_COPY.facts.domain}
+            value={
+              env.benchmarkRelease
+                ? humanizeCategoryLabel(env.domain)
+                : env.domain
+            }
+          />
         ) : null}
         {/* A call has a direction; a chat doesn't, whatever the contract says. */}
         {backedWorld && surface?.id === "voice" && env.callDirection ? (
@@ -251,10 +501,10 @@ export default function OverviewPanel({
             value={DIRECTION_LABEL[env.callDirection] || env.callDirection}
           />
         ) : null}
-        {backedWorld && sourceLabel(env.source) ? (
+        {backedWorld && overviewSourceLabel ? (
           <Fact
             label={OVERVIEW_COPY.facts.source}
-            value={sourceLabel(env.source)}
+            value={overviewSourceLabel}
           />
         ) : null}
         {backedWorld && env.agentMode ? (
@@ -265,7 +515,9 @@ export default function OverviewPanel({
         ) : null}
         {backedWorld && scenarioPacks ? (
           <Fact
-            label={OVERVIEW_COPY.facts.scenarioPacks}
+            label={
+              benchmarkLocked ? "Task packs" : OVERVIEW_COPY.facts.scenarioPacks
+            }
             value={scenarioPacks}
           />
         ) : null}
@@ -274,6 +526,46 @@ export default function OverviewPanel({
             label={PARALLELISM_COPY.fact}
             value={PARALLELISM_COPY.factValue(parallelism)}
           />
+        ) : null}
+        {containerImage?.digest ? (
+          <Fact
+            label={OVERVIEW_COPY.facts.imageDigest}
+            value={shortImageDigest(containerImage.digest)}
+            tooltip={containerImage.imageRef || containerImage.digest}
+            mono
+          />
+        ) : null}
+        {imageInspectedDate ? (
+          <Fact
+            label={OVERVIEW_COPY.facts.inspected}
+            value={imageInspectedDate}
+          />
+        ) : null}
+        {imageRuntimeLabel ? (
+          <Fact label={OVERVIEW_COPY.facts.runtime} value={imageRuntimeLabel} />
+        ) : null}
+        {suppliedArtifactsLabel ? (
+          <Fact
+            label={OVERVIEW_COPY.facts.suppliedArtifacts}
+            value={suppliedArtifactsLabel}
+          />
+        ) : null}
+        {containerImage && onReinspectImage ? (
+          <Box sx={{ display: "flex", alignItems: "center", ml: "auto" }}>
+            <Button
+              size="small"
+              variant="text"
+              color="inherit"
+              onClick={() => onReinspectImage(containerImage, env)}
+              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+              sx={{
+                color: "text.secondary",
+                minWidth: 0,
+              }}
+            >
+              {OVERVIEW_COPY.facts.reinspectImage}
+            </Button>
+          </Box>
         ) : null}
       </Stack>
 
@@ -307,13 +599,28 @@ export default function OverviewPanel({
       )}
 
       <AgentSummarySection
-        subject={env.testSubject}
+        subject={isSyntheticBenchmarkRunner ? null : env.testSubject}
         source={env.source}
-        connector={connector}
+        connector={isSyntheticBenchmarkRunner ? null : connector}
         policy={env.agentPolicy}
         noWorld={worldKnown ? noWorld : null}
-        systemPrompt={env.systemPrompt}
-        systemPromptOrigin={env.systemPromptOrigin}
+        systemPrompt={isSyntheticBenchmarkRunner ? null : env.systemPrompt}
+        systemPromptOrigin={
+          isSyntheticBenchmarkRunner ? null : env.systemPromptOrigin
+        }
+        unconnectedBody={
+          isSyntheticBenchmarkRunner
+            ? BENCHMARK_COPY.unconnectedAgentBody
+            : undefined
+        }
+        onConnectAgent={
+          isSyntheticBenchmarkRunner && canUseBenchmarkWithAgent
+            ? () => setUseAgentOpen(true)
+            : undefined
+        }
+        connectActionLabel={BENCHMARK_COPY.connectAgentCta}
+        connectDisabled={!canEdit}
+        connectTooltip={!canEdit ? BENCHMARK_COPY.viewerConnect : undefined}
         onManageVersions={
           canManageVersions ? () => setAgentDrawerOpen(true) : undefined
         }
@@ -424,13 +731,16 @@ export default function OverviewPanel({
         <WorldSkeleton wait={waits.world} />
       ) : noWorld ? (
         <Stack spacing={2} sx={{ mb: 3 }}>
-          <ConnectOnlyWorld env={env} />
+          <ConnectOnlyWorld env={env} bare />
           <DependsOnCard
             dependsOn={dependsOn}
             runtimeDependsOn={runtimeDependsOn}
           />
           {startingData && (
-            <StartingDataCard baseEnvironment={env.baseEnvironment} />
+            <StartingDataCard
+              baseEnvironment={env.baseEnvironment}
+              tableColumns={tableColumns}
+            />
           )}
         </Stack>
       ) : (
@@ -453,6 +763,7 @@ export default function OverviewPanel({
               <Grid item xs={12}>
                 <StartingDataCard
                   baseEnvironment={env.baseEnvironment}
+                  tableColumns={tableColumns}
                   title={OVERVIEW_COPY.startingTitle}
                 />
               </Grid>
@@ -461,13 +772,83 @@ export default function OverviewPanel({
         )
       )}
 
-      {design && (
+      {env.fromDesign && (
         <ConnectAgentDrawer
-          open={connectOpen && canConnect}
+          open={connectShown && canConnect}
           env={env}
-          onClose={() => setConnectOpen(false)}
-          onPick={(agent) => connectDesignEnvAgent(env.id, agent)}
+          resumeWay={params.get(CONNECT_PARAM)}
+          onClose={closeConnect}
         />
+      )}
+
+      {canUseBenchmarkWithAgent && (
+        <SideDrawer
+          open={useAgentShown}
+          onClose={closeUseAgent}
+          width={BENCHMARK_DRAWER_WIDTH}
+          hideClose
+        >
+          <Box
+            sx={{
+              height: "100%",
+              display: "flex",
+              flexDirection: "column",
+              minHeight: 0,
+            }}
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1.5}
+              sx={{
+                px: 2.5,
+                py: 1.75,
+                borderBottom: "1px solid",
+                borderColor: "divider",
+                flexShrink: 0,
+              }}
+            >
+              <Box flex={1} minWidth={0}>
+                <Typography
+                  component="h2"
+                  noWrap
+                  sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
+                >
+                  {benchmarkRelease.benchmarkName ||
+                    env.name ||
+                    "Benchmark release"}
+                </Typography>
+                <Typography
+                  noWrap
+                  sx={{ typography: "s2", color: "text.secondary", mt: 0.25 }}
+                >
+                  {benchmarkRelease.releaseId
+                    ? `Public benchmark · ${benchmarkRelease.releaseId}`
+                    : "Public benchmark"}
+                </Typography>
+              </Box>
+              <IconButton
+                aria-label="Close"
+                size="small"
+                disabled={useAgentBusy}
+                onClick={closeUseAgent}
+                sx={{ color: "text.secondary", flexShrink: 0 }}
+              >
+                <Iconify icon="solar:close-linear" width={18} />
+              </IconButton>
+            </Stack>
+            <Box
+              sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2.5, py: 2 }}
+            >
+              {useAgentShown && (
+                <BenchmarkUseAgentDrawerBody
+                  release={benchmarkRelease}
+                  onBusyChange={setUseAgentBusy}
+                />
+              )}
+            </Box>
+          </Box>
+        </SideDrawer>
       )}
 
       {/* Agent version-management drawer, overlaid on Overview so the user
@@ -524,6 +905,7 @@ OverviewPanel.propTypes = {
   env: ENV_SHAPE.isRequired,
   envState: ENV_STATE_SHAPE,
   onGo: PropTypes.func,
+  onReinspectImage: PropTypes.func,
   agentConnected: PropTypes.bool,
   locked: PropTypes.bool,
   buildMode: PropTypes.bool,

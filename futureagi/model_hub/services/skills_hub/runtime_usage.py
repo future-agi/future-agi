@@ -145,6 +145,10 @@ def regression_verdict(
     Trigger before/after are per-agent value lists, not averages of percentiles.
     The shared comparison projection must compute pooled metrics from trace
     identities separately; adding version/agent aggregates is not valid.
+    For a label move, callers pass only loads of the moved-to version as
+    `after`. An agent below MIN_TRACES on either side adds no change; with no
+    eligible agent the verdict is watching while collecting and
+    not_enough_data once complete, never no_change or worse.
     """
     by_agent = []
     for key in sorted(before.keys() & after.keys()):
@@ -291,8 +295,13 @@ def runtime_diagnosis(
     readable_projects: int,
     consumers: Sequence[Mapping],
     loads: int,
+    fetched_ever: bool = False,
 ):
-    """Whitelisted fetch metadata only; capability comes from ST7, not a guess."""
+    """Whitelisted fetch metadata only; capability comes from ST7, not a guess.
+
+    `consumers` covers the read window; `fetched_ever` says whether any fetch
+    was recorded at all, so an empty window is not reported as never fetched.
+    """
     public = [
         {
             "label": row.get("label", ""),
@@ -312,7 +321,7 @@ def runtime_diagnosis(
     elif loads:
         state = "partially_recording" if capable < len(public) else "recording"
     elif not public:
-        state = "never_fetched"
+        state = "not_fetched_in_window" if fetched_ever else "never_fetched"
     elif capable:
         state = "awaiting_loads"
     elif not sdk:

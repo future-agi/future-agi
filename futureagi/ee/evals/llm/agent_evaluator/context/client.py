@@ -30,6 +30,7 @@ regions and never sent to the summarizer.
 """
 
 import json
+from typing import TypeGuard
 
 from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
@@ -48,6 +49,15 @@ from ee.evals.llm.agent_evaluator.context.prompts import (
     COMPACTION_PROMPT,
     output_format_instruction,
 )
+
+
+def content_would_be_cut(content: object) -> TypeGuard[str]:
+    """Whether Layer 1 cuts a message with this content: a string over the cap.
+
+    A list (multimodal) content is never cut. The evaluator's first-message
+    check asks this same question, so the two cannot disagree.
+    """
+    return isinstance(content, str) and len(content) > PER_MESSAGE_CHARS_CAP
 
 
 class EvalLLMClient(FalconLLMClient):
@@ -234,9 +244,11 @@ class EvalLLMClient(FalconLLMClient):
         if tokens <= soft:
             return messages
 
-        # L3a: structural strip (no LLM call)
+        # L3a: structural strip (no LLM call). The anchors (system + first
+        # user) are what is graded: they stay whole, as in L3b and L3c.
         try:
-            messages = self._CTX.light_compact(messages)
+            anchors, _, _ = split_messages(messages)
+            messages = anchors + self._CTX.light_compact(messages[len(anchors) :])
         except Exception as exc:
             safe_warning(
                 "eval_context_l3a_light_compact_failed",
@@ -315,7 +327,7 @@ class EvalLLMClient(FalconLLMClient):
         if not isinstance(msg, dict):
             return msg
         content = msg.get("content")
-        if not isinstance(content, str) or len(content) <= PER_MESSAGE_CHARS_CAP:
+        if not content_would_be_cut(content):
             return msg
         head_size = PER_MESSAGE_CHARS_CAP // 2
         tail_size = PER_MESSAGE_CHARS_CAP // 4

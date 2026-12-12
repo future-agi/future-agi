@@ -8,10 +8,13 @@ import {
   within,
 } from "src/utils/test-utils";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
+import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
 import GitHubConnectFlow from "../GitHubConnectFlow";
 
 const mockConnect = vi.fn();
 const mockStartScan = vi.fn();
+const mockUploadSecretFile = vi.fn();
+const mockStopScan = vi.fn();
 const installWindow = vi.hoisted(() => ({
   status: "idle",
   error: null,
@@ -47,10 +50,20 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useStartScan: () => ({ mutate: mockStartScan, isPending: false }),
   useAgentScan: () => ({ ...scanState }),
   useConnectAgent: () => ({ mutate: mockConnect, isPending: false }),
+  useStopReplacedScan: () => mockStopScan,
+}));
+
+vi.mock("src/api/simulate-environments/environments", () => ({
+  useUploadSecretFile: () => ({
+    mutate: mockUploadSecretFile,
+    isPending: false,
+    error: null,
+  }),
 }));
 
 const checkState = vi.hoisted(() => ({
   ready: true,
+  keys: null,
   status: "idle",
   result: undefined,
   error: null,
@@ -59,6 +72,8 @@ const checkState = vi.hoisted(() => ({
 }));
 
 vi.mock("../useConnectPreflight", () => ({ default: () => checkState }));
+
+const resetClears = { on: false };
 
 vi.mock("src/sections/settings/integrations/useGitHubInstallWindow", () => ({
   default: () => ({ ...installWindow }),
@@ -88,6 +103,24 @@ const TWO_AGENTS = {
   agents: [
     { name: "x", subfolder: "", entry: "x.py", envNames: ["X_KEY"] },
     { name: "y", subfolder: "", entry: "y.py", envNames: ["Y_KEY"] },
+  ],
+};
+const ONE_AGENT = {
+  status: "found",
+  commitSha: null,
+  agents: [{ name: "x", subfolder: "", entry: "x.py", envNames: ["X_KEY"] }],
+};
+const WITH_FOLDER = {
+  status: "found",
+  commitSha: null,
+  agents: [
+    ...TWO_AGENTS.agents,
+    {
+      name: "support_bot",
+      subfolder: "agents/support",
+      entry: "agents/support/main.py",
+      envNames: ["SUPPORT_KEY"],
+    },
   ],
 };
 
@@ -124,9 +157,18 @@ const connectBody = () => {
 beforeEach(() => {
   sessionStorage.clear();
   checkState.ready = true;
+  checkState.keys = null;
+  checkState.status = "idle";
+  checkState.result = undefined;
   checkState.run.mockReset();
+  resetClears.on = false;
+  checkState.reset = vi.fn(() => {
+    if (resetClears.on) checkState.result = undefined;
+  });
   mockConnect.mockReset();
   mockStartScan.mockReset();
+  mockUploadSecretFile.mockReset();
+  mockStopScan.mockReset();
   mockProjects.current = [];
   scanState.data = null;
   installWindow.status = "idle";
@@ -162,6 +204,341 @@ describe("GitHubConnectFlow", () => {
     ).toBeInTheDocument();
   });
 
+  it("lists the agents found as one radio group named by each agent", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "pick",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    const group = screen.getByRole("radiogroup", { name: "Agents found" });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios).toHaveLength(2);
+    radios.forEach((radio) =>
+      expect(radio).toHaveAttribute("name", "found-agent"),
+    );
+    expect(within(group).getByRole("radio", { name: "y" })).not.toBeChecked();
+  });
+
+  it("picks the only agent a finished scan found", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+    scanState.data = ONE_AGENT;
+    act(() => mockStartScan.mock.calls[0][1].onSuccess({ id: "scan-1" }));
+
+    expect(screen.getByRole("radio", { name: "x" })).toBeChecked();
+    expect(continueButton()).toBeEnabled();
+  });
+
+  it("leaves the choice to the user when the scan found several agents", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+    scanState.data = TWO_AGENTS;
+    act(() => mockStartScan.mock.calls[0][1].onSuccess({ id: "scan-1" }));
+
+    expect(screen.getByRole("radio", { name: "x" })).not.toBeChecked();
+    expect(continueButton()).toBeDisabled();
+  });
+
+  const SUPPORT_AND_BILLING = {
+    status: "found",
+    commitSha: null,
+    agents: [
+      {
+        name: "support",
+        subfolder: "agents/support",
+        entry: "agents/support/agent.py",
+        envNames: ["SUPPORT_API_KEY", "SUPPORT_DB_URL"],
+        requiredEnvNames: ["SUPPORT_API_KEY"],
+      },
+      {
+        name: "billing",
+        subfolder: "agents/billing",
+        entry: "agents/billing/agent.py",
+        envNames: ["BILLING_API_KEY", "BILLING_DB_URL"],
+        requiredEnvNames: ["BILLING_API_KEY"],
+      },
+    ],
+  };
+
+  const scanTwoAgents = () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+    scanState.data = SUPPORT_AND_BILLING;
+    act(() => mockStartScan.mock.calls[0][1].onSuccess({ id: "scan-1" }));
+  };
+
+  it("lists both agents a repository folder holds, picks neither and keeps Continue off", () => {
+    scanTwoAgents();
+
+    expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
+    expect(screen.getByTestId("found-agent-billing")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: "billing" })).not.toBeChecked();
+    expect(continueButton()).toBeDisabled();
+    expect(screen.getByText("Pick the agent to connect")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run preflight" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Connect agent/ })).toBeNull();
+  });
+
+  it("preflights and connects the second of two agents once picked, with its own required keys", () => {
+    scanTwoAgents();
+
+    pick("billing");
+    expect(screen.getByRole("radio", { name: "support" })).not.toBeChecked();
+    next();
+
+    expect(
+      within(screen.getByTestId("env-row-BILLING_API_KEY")).getByTestId(
+        "required-mark",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-BILLING_DB_URL")).queryByTestId(
+        "required-mark",
+      ),
+    ).toBeNull();
+    expect(screen.queryByTestId("env-row-SUPPORT_API_KEY")).toBeNull();
+    expect(screen.queryByTestId("env-row-SUPPORT_DB_URL")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("env-value-BILLING_API_KEY"), {
+      target: { value: "sk-billing" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+    expect(checkState.run).toHaveBeenCalledTimes(1);
+    expect(checkState.run.mock.calls[0][0]).toMatchObject({
+      kind: "repo",
+      value: "acme/one",
+      subfolder: "agents/billing",
+      entry: "agents/billing/agent.py",
+      envValues: { BILLING_API_KEY: "sk-billing" },
+    });
+
+    expect(connectBody()).toMatchObject({
+      repository: "acme/one",
+      subfolder: "agents/billing",
+      entry: "agents/billing/agent.py",
+      env_values: { BILLING_API_KEY: "sk-billing" },
+    });
+    expect(connectBody().required_env_names).toEqual(["BILLING_API_KEY"]);
+  });
+
+  it("sends no required names when the scan lists none", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+
+    expect(connectBody()).not.toHaveProperty("required_env_names");
+  });
+
+  it("says leaving the link field also finds its agents", () => {
+    startAt({ mode: "link", link: "", stage: "pick" });
+
+    expect(
+      screen.getByText(
+        "Public repositories only. Private ones need the GitHub App. Paste the link, press Enter or leave the field to find its agents.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names a typed folder after its last segment and asks for the values the scan found there", () => {
+    scanState.data = WITH_FOLDER;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "pick",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        "agents/support (empty for the repository root)",
+      ),
+      { target: { value: "agents/support/" } },
+    );
+    next();
+
+    expect(screen.getByPlaceholderText("Support agent")).toHaveValue("support");
+    expect(screen.getByTestId("env-value-SUPPORT_KEY")).toBeInTheDocument();
+    expect(screen.queryByTestId("env-value-X_KEY")).toBeNull();
+  });
+
+  it("asks for the values preflight names when the scan found nothing in a typed folder", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "pick",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        "agents/support (empty for the repository root)",
+      ),
+      { target: { value: "bots/billing" } },
+    );
+    next();
+
+    expect(screen.getByPlaceholderText("Support agent")).toHaveValue("billing");
+    expect(screen.queryByTestId("env-value-BILLING_KEY")).toBeNull();
+
+    checkState.status = "done";
+    checkState.ready = false;
+    checkState.result = {
+      ready_to_submit: false,
+      checks: [],
+      credentials: {
+        requirements: [
+          {
+            environment_name: "BILLING_KEY",
+            purpose: "API key the agent's code reads",
+            required: true,
+            status: "missing",
+          },
+          {
+            environment_name: "SA_JSON",
+            purpose: "Agent service-account credential file",
+            required: true,
+            status: "missing",
+            kind: "file",
+          },
+        ],
+      },
+    };
+    fireEvent.change(screen.getByPlaceholderText("Support agent"), {
+      target: { value: "Billing" },
+    });
+
+    expect(screen.getByTestId("env-value-BILLING_KEY")).toBeInTheDocument();
+    expect(screen.queryByTestId("env-value-SA_JSON")).toBeNull();
+  });
+
+  const keyReport = (probe, checks = [], requirements = []) => ({
+    ready_to_submit: false,
+    checks: [{ id: "source", status: "passed" }, ...checks],
+    credentials: { requirements, probe, credential_choices: [] },
+  });
+  const xKeyProbe = (flags) => ({
+    provider: "openai",
+    label: "OpenAI",
+    aliases: ["X_KEY"],
+    ok: false,
+    ...flags,
+  });
+  const toDetailsWith = (keys) => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+    checkState.ready = false;
+    checkState.status = "done";
+    checkState.keys = keys;
+    fireEvent.change(screen.getByPlaceholderText("Support agent"), {
+      target: { value: "x agent" },
+    });
+  };
+  const connectButton = () =>
+    screen.getByRole("button", { name: /^Connect agent/ });
+
+  it("connects with a warning when a key could not be checked", () => {
+    toDetailsWith(
+      keyGate(
+        keyReport(
+          [xKeyProbe({ retryable: true })],
+          [{ id: "credentials_valid", status: "failed", missing: [] }],
+        ),
+      ),
+    );
+
+    expect(screen.getByTestId("keys-not-checked")).toHaveTextContent(
+      "Keys not checked: X_KEY. We couldn't verify them with the provider. You can still continue.",
+    );
+    expect(connectButton()).toBeEnabled();
+    expect(connectBody()).toMatchObject({ entry: "x.py", name: "x agent" });
+  });
+
+  it("keeps Connect off and names the key the provider rejected", () => {
+    toDetailsWith(
+      keyGate(
+        keyReport(
+          [xKeyProbe({ rejected: true })],
+          [{ id: "credentials_valid", status: "failed", missing: ["X_KEY"] }],
+        ),
+      ),
+    );
+
+    expect(connectButton()).toBeDisabled();
+    expect(
+      screen.getByText("OpenAI rejected X_KEY. Paste a new value."),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("keys-not-checked")).toBeNull();
+  });
+
+  it("keeps Connect off and names the required key that is missing", () => {
+    toDetailsWith(
+      keyGate(
+        keyReport(
+          [],
+          [
+            {
+              id: "credentials_present",
+              status: "failed",
+              missing: ["X_KEY"],
+            },
+          ],
+          [{ environment_name: "X_KEY", required: true, status: "missing" }],
+        ),
+      ),
+    );
+
+    expect(connectButton()).toBeDisabled();
+    expect(
+      screen.getByText("Add the required keys to connect and build: X_KEY"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("keys-not-checked")).toBeNull();
+  });
+
+  it("connects with no tracing project when None is chosen", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+    const line = screen.getByTestId("connect-tracing-project-line");
+    fireEvent.click(within(line).getByRole("button", { name: "Change" }));
+    fireEvent.click(
+      within(line).getByRole("radio", { name: /No tracing project/ }),
+    );
+
+    expect(line).toHaveTextContent("None. You can link one later");
+    const body = connectBody();
+    expect(body.reserve_project).toBeUndefined();
+    expect(body.production_project_id).toBeUndefined();
+    expect(body.production_project_name).toBeUndefined();
+  });
+
   it("drops a scan of a repository that was changed while it ran", () => {
     startAt({ mode: "link", link: "acme/one", stage: "pick" });
     const [scanned, callbacks] = mockStartScan.mock.calls[0];
@@ -178,6 +555,33 @@ describe("GitHubConnectFlow", () => {
 
     expect(screen.queryByTestId("found-agent-x")).toBeNull();
     expect(continueButton()).toBeDisabled();
+  });
+
+  it("stops a scan that comes back after the repository changed", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+    const [, first] = mockStartScan.mock.calls[0];
+
+    const linkBox = screen.getByPlaceholderText(
+      "https://github.com/owner/repo",
+    );
+    fireEvent.change(linkBox, { target: { value: "acme/two" } });
+    fireEvent.blur(linkBox);
+    act(() => first.onSuccess({ id: "scan-1" }));
+
+    expect(mockStopScan).toHaveBeenCalledWith("scan-1");
+
+    act(() => mockStartScan.mock.calls[1][1].onSuccess({ id: "scan-2" }));
+    expect(mockStopScan).not.toHaveBeenCalledWith("scan-2");
+  });
+
+  it("keeps the scan of the repository still shown", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+
+    scanState.data = TWO_AGENTS;
+    act(() => mockStartScan.mock.calls[0][1].onSuccess({ id: "scan-1" }));
+
+    expect(mockStopScan).not.toHaveBeenCalled();
+    expect(screen.getByTestId("found-agent-x")).toBeInTheDocument();
   });
 
   it("waits for Enter, a paste or leaving the field before reading a typed link", () => {
@@ -476,6 +880,39 @@ describe("GitHubConnectFlow", () => {
     });
   });
 
+  it("drops one agent's preflight-required values once another is picked", () => {
+    scanState.data = TWO_AGENTS;
+    checkState.result = {
+      ready_to_submit: false,
+      credentials: {
+        requirements: [
+          { environment_name: "ONLY_FOR_X", required: true, status: "missing" },
+        ],
+        probe: [],
+      },
+    };
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "details",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+      picked: TWO_AGENTS.agents[0],
+      name: "x",
+      named: JSON.stringify([SCANNED, "scan-1", "", "x.py", false]),
+    });
+    expect(screen.getByTestId("env-row-ONLY_FOR_X")).toBeInTheDocument();
+    resetClears.on = true;
+
+    fireEvent.click(screen.getAllByText("Change")[0]);
+    expect(checkState.reset).toHaveBeenCalled();
+    pick("y");
+    next();
+
+    expect(screen.getByTestId("env-row-Y_KEY")).toBeInTheDocument();
+    expect(screen.queryByTestId("env-row-ONLY_FOR_X")).toBeNull();
+  });
+
   it("prefills an existing tracing project from Flow D ?projectId and handles 409 move vs active_poller block", () => {
     mockProjects.current = [
       { id: "p-flow-d", name: "existing-prod", linked_agent: null },
@@ -548,5 +985,344 @@ describe("GitHubConnectFlow", () => {
     expect(
       within(hardBlock).queryByRole("button", { name: "Move project here" }),
     ).toBeNull();
+  });
+
+  it("normalizes a manual subfolder for connect and blocks invalid paths", () => {
+    const invalidMessage =
+      "Enter a path inside the repository, like agents/support.";
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    const folderInput = screen.getByPlaceholderText(
+      "agents/support (empty for the repository root)",
+    );
+
+    fireEvent.change(folderInput, { target: { value: "../secret" } });
+    expect(folderInput).toHaveAttribute("aria-invalid", "true");
+    expect(folderInput).toHaveAccessibleDescription(invalidMessage);
+    expect(screen.getAllByText(invalidMessage)).toHaveLength(2);
+    expect(continueButton()).toBeDisabled();
+
+    fireEvent.change(folderInput, { target: { value: " ./agents/support/ " } });
+    expect(folderInput).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByText(invalidMessage)).toBeNull();
+    expect(continueButton()).toBeEnabled();
+    next();
+
+    const body = connectBody();
+    expect(body.subfolder).toBe("agents/support");
+  });
+
+  it("hides the manual subfolder error when editing the link hides the field", () => {
+    const invalidMessage =
+      "Enter a path inside the repository, like agents/support.";
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    const folderInput = screen.getByPlaceholderText(
+      "agents/support (empty for the repository root)",
+    );
+
+    fireEvent.change(folderInput, { target: { value: "../secret" } });
+    expect(screen.getAllByText(invalidMessage)).toHaveLength(2);
+
+    const linkBox = screen.getByPlaceholderText(
+      "https://github.com/owner/repo",
+    );
+    fireEvent.change(linkBox, { target: { value: "acme/two" } });
+
+    expect(
+      screen.queryByPlaceholderText(
+        "agents/support (empty for the repository root)",
+      ),
+    ).toBeNull();
+    expect(screen.queryByText(invalidMessage)).toBeNull();
+    expect(screen.getByText("Pick the agent to connect")).toBeInTheDocument();
+    expect(continueButton()).toBeDisabled();
+  });
+
+  it("marks scanned and preflight-required env values with * and submits them on connect", () => {
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "resilient",
+          subfolder: "",
+          entry: "agent.py",
+          envNames: ["LOG_LEVEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+          requiredEnvNames: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        },
+      ],
+    };
+    checkState.result = {
+      ready_to_submit: true,
+      credentials: {
+        requirements: [
+          {
+            environment_name: "DEEPGRAM_API_KEY",
+            required: true,
+            status: "missing",
+          },
+          {
+            environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+            kind: "file",
+            required: true,
+            status: "missing",
+          },
+        ],
+      },
+    };
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "details",
+      scanId: "scan-req",
+      scanSource: SCANNED,
+      picked: scanState.data.agents[0],
+      name: "resilient",
+      named: JSON.stringify([SCANNED, "scan-req", "", "agent.py", false]),
+    });
+
+    expect(
+      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByTestId(
+        "required-mark",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId(
+        "required-mark",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-DEEPGRAM_API_KEY")).getByTestId(
+        "required-mark",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByTestId(
+        "required-mark",
+      ),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("env-row-GOOGLE_APPLICATION_CREDENTIALS_JSON"),
+    ).toBeNull();
+    expect(screen.getByTestId("env-error-DEEPGRAM_API_KEY")).toHaveTextContent(
+      "Missing required value. Add it before continuing.",
+    );
+    expect(screen.getByTestId("env-missing-summary")).toHaveTextContent(
+      "Missing required: ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPGRAM_API_KEY",
+    );
+
+    // Typing clears preflight in real usage; the remembered preflight-required row stays and submits.
+    fireEvent.change(screen.getByTestId("env-value-DEEPGRAM_API_KEY"), {
+      target: { value: "dg-123" },
+    });
+    expect(screen.queryByTestId("env-error-DEEPGRAM_API_KEY")).toBeNull();
+    expect(screen.getByTestId("env-missing-summary")).toHaveTextContent(
+      "Missing required: ANTHROPIC_API_KEY, OPENAI_API_KEY",
+    );
+    fireEvent.change(screen.getByTestId("env-value-ANTHROPIC_API_KEY"), {
+      target: { value: "sk-ant-1" },
+    });
+
+    expect(connectBody().env_values).toEqual({
+      DEEPGRAM_API_KEY: "dg-123",
+      ANTHROPIC_API_KEY: "sk-ant-1",
+    });
+  });
+
+  it("highlights a provider-rejected env key and clears the error once edited", () => {
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "resilient",
+          subfolder: "",
+          entry: "agent.py",
+          envNames: ["OPENAI_API_KEY"],
+          requiredEnvNames: ["OPENAI_API_KEY"],
+        },
+      ],
+    };
+    checkState.result = {
+      ready_to_submit: false,
+      rejected: ["OPENAI_API_KEY"],
+      credentials: {
+        requirements: [
+          {
+            environment_name: "OPENAI_API_KEY",
+            required: true,
+            status: "configured",
+          },
+        ],
+        probe: [
+          {
+            provider: "openai",
+            label: "OpenAI",
+            aliases: ["OPENAI_API_KEY"],
+            ok: false,
+            rejected: true,
+            retryable: false,
+            message: "Invalid API key",
+          },
+        ],
+      },
+    };
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "details",
+      scanId: "scan-rej",
+      scanSource: SCANNED,
+      picked: scanState.data.agents[0],
+      name: "resilient",
+      named: JSON.stringify([SCANNED, "scan-rej", "", "agent.py", false]),
+    });
+
+    expect(screen.getByTestId("env-error-OPENAI_API_KEY")).toHaveTextContent(
+      "The provider rejected this value. Paste a new one.",
+    );
+
+    checkState.result = null;
+    fireEvent.change(screen.getByTestId("env-value-OPENAI_API_KEY"), {
+      target: { value: "sk-new-valid-key" },
+    });
+    expect(screen.queryByTestId("env-error-OPENAI_API_KEY")).toBeNull();
+  });
+
+  it("uploads a credential file, passes it to preflight, and submits files on connect", () => {
+    const ref = {
+      manager: "platform-vault",
+      key: "harness-google-adc-abc",
+      version: "1",
+      purpose: "target_provider",
+    };
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "vertex-agent",
+          subfolder: "",
+          entry: "agent.py",
+          envNames: ["GEMINI_API_KEY"],
+          requiredEnvNames: ["GEMINI_API_KEY"],
+        },
+      ],
+    };
+    checkState.result = {
+      ready_to_submit: false,
+      credentials: {
+        requirements: [
+          {
+            environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+            kind: "file",
+            required: true,
+            status: "missing",
+          },
+        ],
+      },
+    };
+    mockUploadSecretFile.mockImplementation((_arg, { onSuccess }) =>
+      onSuccess({
+        name: "service-account.json",
+        size: 128,
+        environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        secret_ref: ref,
+      }),
+    );
+
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "details",
+      scanId: "scan-vertex",
+      scanSource: SCANNED,
+      picked: scanState.data.agents[0],
+      name: "vertex-agent",
+      named: JSON.stringify([SCANNED, "scan-vertex", "", "agent.py", false]),
+    });
+
+    expect(screen.getByTestId("credential-file-error")).toHaveTextContent(
+      "Missing required credential file",
+    );
+
+    const file = new File(
+      ['{"type":"service_account"}'],
+      "service-account.json",
+      {
+        type: "application/json",
+      },
+    );
+    fireEvent.change(screen.getByTestId("credential-file-input"), {
+      target: { files: [file] },
+    });
+
+    expect(screen.queryByTestId("credential-file-error")).toBeNull();
+    expect(screen.getByTestId("credential-file-row")).toHaveTextContent(
+      "service-account.json",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Run preflight/ }));
+    expect(checkState.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        secretFiles: [
+          {
+            name: "service-account.json",
+            size: 128,
+            environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+            secret_ref: ref,
+          },
+        ],
+      }),
+    );
+
+    expect(connectBody().files).toEqual([ref]);
+  });
+
+  it("keeps Connect agent in the bottom footer with preflight above it", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+
+    const footer = screen.getByTestId("form-footer");
+    expect(footer).toContainElement(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    );
+    expect(footer.parentElement.lastElementChild).toBe(footer);
+    const preflight = screen.getByTestId("preflight-row");
+    expect(footer).not.toContainElement(preflight);
+    expect(
+      Boolean(
+        preflight.compareDocumentPosition(footer) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(screen.getByTestId("form-source-line")).toHaveTextContent(
+      "acme/one · Change",
+    );
   });
 });

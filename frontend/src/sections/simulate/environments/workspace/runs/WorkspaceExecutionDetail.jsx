@@ -17,8 +17,15 @@ export default function WorkspaceExecutionDetail() {
   // does (see EnvironmentWorkspace's executionMatch branch) — RunDetail needs
   // `backed` to decide which "Add evals" drawer a non-backed env gets, and
   // `onStartRun` to launch a re-run from the run view.
-  const { env, envState, backed, onStartRun, runStarting, creditBanner } =
-    useOutletContext() || {};
+  const {
+    env,
+    envState,
+    backed,
+    onStartRun,
+    trialsInPlan,
+    runStarting,
+    creditBanner,
+  } = useOutletContext() || {};
   const { testId, executionId } = useParams();
 
   if (!env) return null;
@@ -34,6 +41,7 @@ export default function WorkspaceExecutionDetail() {
       testId={testId}
       executionId={executionId}
       onStartRun={onStartRun}
+      trialsInPlan={Boolean(trialsInPlan)}
       runStarting={!!runStarting}
       creditBanner={creditBanner}
     />

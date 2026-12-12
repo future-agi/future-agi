@@ -662,6 +662,8 @@ class TestUpdateVersionContent:
             new_status=GraphVersionStatus.DRAFT,
             commit_message=None,
             node_connections_data=node_connections_data,
+            organization=graph.organization,
+            workspace=graph.workspace,
         )
 
         nodes = Node.no_workspace_objects.filter(graph_version=graph_version)
@@ -727,6 +729,8 @@ class TestUpdateVersionContent:
             new_status=GraphVersionStatus.DRAFT,
             commit_message=None,
             node_connections_data=node_connections_data,
+            organization=graph.organization,
+            workspace=graph.workspace,
         )
 
         edges = Edge.no_workspace_objects.filter(graph_version=graph_version)
@@ -775,6 +779,8 @@ class TestUpdateVersionContent:
             new_status=GraphVersionStatus.DRAFT,
             commit_message=None,
             node_connections_data=node_connections_data,
+            organization=graph.organization,
+            workspace=graph.workspace,
         )
 
         edges = Edge.no_workspace_objects.filter(graph_version=graph_version)
@@ -1297,6 +1303,8 @@ class TestInputMappingsEndToEnd:
             new_status=GraphVersionStatus.DRAFT,
             commit_message=None,
             node_connections_data=node_connections_data,
+            organization=graph.organization,
+            workspace=graph.workspace,
         )
 
         prefetched = prefetch_version_detail(graph_version)

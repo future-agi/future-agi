@@ -33,6 +33,11 @@ type ResolveResult struct {
 	columnsMissing bool
 	mu             sync.RWMutex
 	Projects       map[string]string // project_name → project_id
+	// typedProjects maps project_name → trace_type → project_id for every
+	// live project a lookup found under the name, so a resource that names
+	// its project_type reaches the project of that type
+	// (GetProjectOfTypeInWorkspace).
+	typedProjects map[string]map[string]string
 	// projectTypes maps a project_id to its trace_type ("observe",
 	// "experiment") for the projects whose type resolution learned. A
 	// project missing here has an unknown type.
@@ -113,6 +118,61 @@ func (r *ResolveResult) GetProjectInWorkspace(workspaceID, name string) (string,
 	return r.GetProject(name)
 }
 
+// GetProjectOfTypeInWorkspace returns the project a resource that names name
+// and projectType resolves to. An Experiment resource needs an Experiment
+// project: the one a lookup found for the name, else the name's own project
+// when its recorded type is experiment. An Observe resource takes the Observe
+// project a lookup found for the name, else the name's own project. Any other
+// projectType takes the name's own project (GetProjectInWorkspace).
+func (r *ResolveResult) GetProjectOfTypeInWorkspace(workspaceID, name, projectType string) (string, bool) {
+	if r == nil || workspaceID == "" || workspaceID != r.WorkspaceID {
+		return "", false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	id, ok := r.Projects[name]
+	switch projectType {
+	case ProjectTypeExperiment:
+		if typed := r.typedProjects[name][ProjectTypeExperiment]; typed != "" {
+			return typed, true
+		}
+		if !ok || r.projectTypes[id] != ProjectTypeExperiment {
+			return "", false
+		}
+	case ProjectTypeObserve:
+		if typed := r.typedProjects[name][ProjectTypeObserve]; typed != "" {
+			return typed, true
+		}
+	}
+	return id, ok
+}
+
+// SetTypedProjectsInWorkspace records the project id of each trace_type found
+// for a name, under the same workspace-scope proof as SetProjectsInWorkspace.
+// Empty names, types and ids are skipped.
+func (r *ResolveResult) SetTypedProjectsInWorkspace(workspaceID string, typed map[string]map[string]string) bool {
+	if r == nil || workspaceID == "" || workspaceID != r.WorkspaceID {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, byType := range typed {
+		for traceType, id := range byType {
+			if name == "" || traceType == "" || id == "" {
+				continue
+			}
+			if r.typedProjects == nil {
+				r.typedProjects = make(map[string]map[string]string, len(typed))
+			}
+			if r.typedProjects[name] == nil {
+				r.typedProjects[name] = make(map[string]string, len(byType))
+			}
+			r.typedProjects[name][traceType] = id
+		}
+	}
+	return true
+}
+
 // SetProject sets a single project mapping, thread-safe.
 func (r *ResolveResult) SetProject(name, id string) {
 	r.mu.Lock()
@@ -178,6 +238,17 @@ func (r *ResolveResult) ProjectTypeInWorkspace(workspaceID, projectID string) st
 	return r.projectTypes[projectID]
 }
 
+// projectLookup is what one project lookup found: ids maps name → default
+// project id, byType maps name → trace_type → project id, types maps project
+// id → trace_type and piiRedaction maps project id → setting. A resolver that
+// cannot read types or settings leaves those maps nil.
+type projectLookup struct {
+	ids          map[string]string
+	byType       map[string]map[string]string
+	types        map[string]string
+	piiRedaction map[string]bool
+}
+
 // SetProjectPIIRedactionInWorkspace records PII redaction settings by project
 // id, under the same workspace-scope proof as SetProjectsInWorkspace. A false
 // setting is recorded like a true one.
@@ -228,6 +299,16 @@ func (r *ResolveResult) MissingProjectsInWorkspace(workspaceID string, names []s
 	return r.MissingProjects(names), true
 }
 
+// missingProjectsInWorkspace is MissingProjectsInWorkspace that also returns
+// a cached name whose request the cached projects cannot answer
+// (projectRequest.lookup), under the same workspace-scope proof.
+func (r *ResolveResult) missingProjectsInWorkspace(workspaceID string, names []string, requests map[string]projectRequest) ([]string, bool) {
+	if r == nil || workspaceID == "" || workspaceID != r.WorkspaceID {
+		return nil, false
+	}
+	return r.missingProjects(names, requests), true
+}
+
 // ProjectIDsInWorkspace snapshots the ids of the visible projects that were
 // resolved through this authentication result. The server uses it as an
 // in-memory sidecar proof before handing canonical rows to the optional
@@ -254,6 +335,17 @@ func (r *ResolveResult) projectIDsInWorkspace(workspaceID string, hidden bool) (
 			result[id] = struct{}{}
 		}
 	}
+	// A project reached by its type is resolved through this result as well.
+	for name, byType := range r.typedProjects {
+		if isReservedProjectName(name) != hidden {
+			continue
+		}
+		for _, id := range byType {
+			if id != "" {
+				result[id] = struct{}{}
+			}
+		}
+	}
 	return result, true
 }
 
@@ -261,12 +353,18 @@ func (r *ResolveResult) projectIDsInWorkspace(workspaceID string, hidden bool) (
 // leaving out names whose permanent value failure was less than failedProjectRetry
 // ago.
 func (r *ResolveResult) MissingProjects(names []string) []string {
+	return r.missingProjects(names, nil)
+}
+
+// missingProjects also returns a cached name whose request the cached
+// projects cannot answer (projectRequest.lookup).
+func (r *ResolveResult) missingProjects(names []string, requests map[string]projectRequest) []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	now := time.Now()
 	var missing []string
 	for _, name := range names {
-		if _, ok := r.Projects[name]; ok {
+		if _, ok := r.Projects[name]; ok && !requests[name].lookup {
 			continue
 		}
 		if until, failed := r.failed[sha256.Sum256([]byte(name))]; failed && now.Before(until) {
@@ -287,6 +385,17 @@ func (r *ResolveResult) DeleteProjectByID(projectID string) bool {
 		if id == projectID {
 			delete(r.Projects, name)
 			removed = true
+		}
+	}
+	for name, byType := range r.typedProjects {
+		for traceType, id := range byType {
+			if id == projectID {
+				delete(byType, traceType)
+				removed = true
+			}
+		}
+		if len(byType) == 0 {
+			delete(r.typedProjects, name)
 		}
 	}
 	delete(r.projectTypes, projectID)
@@ -410,8 +519,9 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 		}
 		return nil, fmt.Errorf("validate key: %w", err)
 	}
-	// A coding agent's key reads as an invalid key here, whichever statement read it.
-	if keyType == keyTypeCodingAgent {
+	// A coding agent's or RL trainer's key reads as an invalid key here, whichever
+	// statement read it.
+	if keyType == keyTypeCodingAgent || keyType == keyTypeRLTrainer {
 		return nil, nil
 	}
 
@@ -529,7 +639,8 @@ const insertQ = `
 
 // resolveProjectsQuery also reads a PII redaction setting for each name. The
 // lookup is by name only, so one name can match live projects of several
-// trace_types, and the row the caller keeps among them is arbitrary. The
+// trace_types; the caller keeps the Observe one (lowest id on a tie) for the
+// name, and each of them for its own type (ResolveProjectsByType). The
 // setting read on every row is therefore that of the name, not of the row:
 // true when any live project of that name in the same organization and
 // workspace has redaction on, whichever trace_type it has. The rows returned,
@@ -546,7 +657,8 @@ const resolveProjectsQuery = `
 		)
 		FROM tracer_project p
 		WHERE p.organization_id = $1 AND p.workspace_id = $2
-		  AND p.name = ANY($3) AND p.deleted = false`
+		  AND p.name = ANY($3) AND p.deleted = false
+		ORDER BY p.name, (p.trace_type = 'observe') DESC, p.id`
 
 // ResolvedProject is the project a name resolved to, its trace_type
 // ("observe", "experiment") and the PII redaction setting of its name: on
@@ -581,34 +693,79 @@ func (r *PGResolver) ResolveProjects(
 func (r *PGResolver) ResolveProjectsWithTypes(
 	ctx context.Context, orgID, workspaceID string, names []string,
 ) (map[string]ResolvedProject, error) {
+	result, _, err := r.ResolveProjectsByType(ctx, orgID, workspaceID, names)
+	return result, err
+}
+
+// ResolveProjectsByType is ResolveProjectsWithTypes plus, from the same
+// statement, every live project of each name keyed by trace_type: the
+// unique index on live (name, trace_type) per organization and workspace
+// leaves at most one of each. A resource that names its project_type is
+// stamped with the project of that type, except that an experiment resource
+// whose name has no Experiment project on the read pool or the writer takes
+// the name's own project; one that names none takes the name's project,
+// the Observe one.
+func (r *PGResolver) ResolveProjectsByType(
+	ctx context.Context, orgID, workspaceID string, names []string,
+) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
+	return resolveProjectsByType(ctx, r.read, orgID, workspaceID, names)
+}
+
+// ResolveProjectsByTypeOnPrimary is ResolveProjectsByType on the write pool,
+// the primary, which project auto-create already requires. The read pool may
+// lag behind it: a project it does not show yet is not proof that none exists.
+// It runs the same statement, with the same organization, workspace and name
+// arguments, as ResolveProjectsByType.
+func (r *PGResolver) ResolveProjectsByTypeOnPrimary(
+	ctx context.Context, orgID, workspaceID string, names []string,
+) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
+	return resolveProjectsByType(ctx, r.write, orgID, workspaceID, names)
+}
+
+func resolveProjectsByType(
+	ctx context.Context, q pgQuerier, orgID, workspaceID string, names []string,
+) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
 	for _, name := range names {
 		if err := validateProjectName(name, "project_name"); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if len(names) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if orgID == "" || workspaceID == "" {
-		return nil, fmt.Errorf("resolve projects requires organization and workspace scope")
+		return nil, nil, fmt.Errorf("resolve projects requires organization and workspace scope")
 	}
 
-	rows, err := r.read.Query(ctx, resolveProjectsQuery, orgID, workspaceID, names)
+	rows, err := q.Query(ctx, resolveProjectsQuery, orgID, workspaceID, names)
 	if err != nil {
-		return nil, fmt.Errorf("resolve projects: %w", err)
+		return nil, nil, fmt.Errorf("resolve projects: %w", err)
 	}
 	defer rows.Close()
 
 	result := make(map[string]ResolvedProject, len(names))
+	byType := make(map[string]map[string]ResolvedProject, len(names))
 	for rows.Next() {
 		var id, name, traceType string
 		var piiRedaction bool
 		if err := rows.Scan(&id, &name, &traceType, &piiRedaction); err != nil {
-			return nil, fmt.Errorf("scan project: %w", err)
+			return nil, nil, fmt.Errorf("scan project: %w", err)
 		}
-		result[name] = ResolvedProject{ID: id, TraceType: traceType, PIIRedaction: piiRedaction}
+		p := ResolvedProject{ID: id, TraceType: traceType, PIIRedaction: piiRedaction}
+		if byType[name] == nil {
+			byType[name] = make(map[string]ResolvedProject, 2)
+		}
+		if _, seen := byType[name][traceType]; !seen {
+			byType[name][traceType] = p
+		}
+		// Rows are ordered so the first one per name is the Observe project
+		// (lowest id on a tie); a later duplicate must not replace it.
+		if _, seen := result[name]; seen {
+			continue
+		}
+		result[name] = p
 	}
-	return result, rows.Err()
+	return result, byType, rows.Err()
 }
 
 func (r *PGResolver) resolveDefaultWorkspace(ctx context.Context, orgID string) (string, error) {
@@ -820,8 +977,8 @@ const piiEffectiveQuery = `
 
 // piiNameWideQuery is piiEffectiveQuery without the hidden-project sources,
 // for a schema that lacks a column or table they need. It names no
-// simulation column either, so hidden projects are told by their reserved
-// name, and their setting is unknown.
+// simulation column either. Live projects with a reserved name redact because
+// their source settings cannot be checked.
 const piiNameWideQuery = `
 		SELECT p.id, p.deleted, p.name, false,
 		EXISTS (
@@ -922,7 +1079,7 @@ func readProjectPIIRedaction(ctx context.Context, q pgQuerier, ids []string) (ma
 
 // scanProjectPIIRedaction runs query for ids and records each row it returns
 // in out, only once every row was read. withSources is false for
-// piiNameWideQuery, whose hidden projects are unknown.
+// piiNameWideQuery, which cannot establish that a hidden project is off.
 func scanProjectPIIRedaction(
 	ctx context.Context, q pgQuerier, query string, ids []pgtype.UUID, out map[string]PIIRead, withSources bool,
 ) error {
@@ -938,17 +1095,10 @@ func scanProjectPIIRedaction(
 		if err := rows.Scan(&id, &deleted, &name, &hidden, &enabled); err != nil {
 			return err
 		}
-		read := PIIRead{Enabled: enabled, Known: !deleted, Hidden: hidden}
 		if !withSources {
-			read.Hidden = isReservedProjectName(name)
-			if read.Hidden {
-				read.Known = false
-			}
+			hidden = isReservedProjectName(name)
 		}
-		if !read.Known {
-			read.Enabled = false
-		}
-		found[id] = read
+		found[id] = piiRowSetting(deleted, hidden, enabled, withSources)
 	}
 	if err := rows.Err(); err != nil {
 		return err

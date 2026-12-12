@@ -199,19 +199,34 @@ class HostedHarnessJob(BaseModel):
         related_name="verify_runs",
         db_index=False,
     )
-    # What a fix's check run billed, in US dollars, set once its usage is sealed; until
-    # then the fix holds a worst case for it.
+    # List-rate spend in US dollars once sealed: simulation + AI credits for a fix's
+    # check run, and simulation dimensions only for an ordinary run.
     fix_cost_usd = models.DecimalField(
         max_digits=10, decimal_places=4, null=True, blank=True
     )
     # A run's capability report as it was computed when the run was created, kept so the run's view never moves.
     capability_snapshot = models.JSONField(null=True, blank=True)
-    # What the platform's evals of a fix's check run billed, in US dollars, added as each
-    # one bills. They run after the run's usage is sealed, so they are kept apart.
+    # Platform eval spend in US dollars for this run, accrued as each eval bills.
     # db_default too: a build from before this column inserts jobs without it.
     fix_eval_cost_usd = models.DecimalField(
         max_digits=10, decimal_places=4, default=0, db_default=0
     )
+    # Per-run credit limit at list rates; null means no limit.
+    max_credits = models.PositiveIntegerField(null=True, blank=True)
+    # First time the usage gate refused a call for this run's credit limit;
+    # cleared when the limit is raised and the run continues.
+    limit_reached_at = models.DateTimeField(null=True, blank=True)
+    # Set once every attempt is sealed and grading has settled; reset to null
+    # when a new attempt starts.
+    cost_final_at = models.DateTimeField(null=True, blank=True)
+    # Total list-rate spend in US dollars locked when cost_final_at was set;
+    # later usage moves fix_cost_usd or fix_eval_cost_usd past it and stamps cost_adjusted_at.
+    final_usd = models.DecimalField(
+        max_digits=10, decimal_places=4, null=True, blank=True
+    )
+    # Latest time late usage updated a run's cost after cost_final_at was set;
+    # reset to null when a new attempt starts.
+    cost_adjusted_at = models.DateTimeField(null=True, blank=True)
     # Set on a check run a retry read again from the failed fix it retries: the retry's
     # winner grades it, so its evals count against the retry's limit. Null: its own fix's.
     graded_for = models.ForeignKey(
@@ -299,6 +314,20 @@ class HostedHarnessAttempt(BaseModel):
     terminal_stage = models.CharField(max_length=16, null=True, blank=True)
     terminal_reason = models.CharField(max_length=32, null=True, blank=True)
     terminal_failure = models.JSONField(null=True, blank=True)
+    failure_attribution = models.CharField(
+        max_length=24,
+        choices=[
+            ("outside_scope", "Outside scope"),
+            ("user_actionable", "User actionable"),
+            ("platform_internal", "Platform internal"),
+        ],
+        null=True,
+        blank=True,
+    )
+    failure_signature = models.CharField(
+        max_length=16, null=True, blank=True, db_index=True
+    )
+    incident_ref = models.CharField(max_length=12, null=True, blank=True, unique=True)
     terminal_event_received = models.BooleanField(default=False)
     manifest_acked = models.BooleanField(default=False)
     provider_ref = models.CharField(max_length=255, null=True, blank=True)
@@ -389,6 +418,10 @@ class HostedHarnessScenario(BaseModel):
     keywords = models.JSONField(null=True, blank=True)
     background_noise = models.CharField(max_length=64, blank=True, default="")
     max_turns = models.PositiveIntegerField(null=True, blank=True)
+    surface_kind = models.CharField(
+        max_length=16, blank=True, default="", db_index=True
+    )
+    surface_task = models.JSONField(null=True, blank=True)
     # Archived: out of future selection, identity, runs and evidence kept; restore puts it back.
     archived_at = models.DateTimeField(null=True, blank=True)
     archived_by = models.ForeignKey(

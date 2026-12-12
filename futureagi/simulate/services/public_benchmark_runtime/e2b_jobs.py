@@ -226,6 +226,7 @@ def benchmark_job_payload(
         "action": action,
         "import_id": str(benchmark_import.id),
         "benchmark_id": benchmark_import.benchmark_id,
+        "runner_kind": str(getattr(spec, "runner_kind", "") or "stateful_tool_world"),
         "upstream_revision": benchmark_import.upstream_revision,
         "release_id": benchmark_import.release_id,
         "name": final_name,
@@ -233,6 +234,11 @@ def benchmark_job_payload(
         "upstream_runtime_config": dict(spec.upstream_runtime_config),
         "task_selection_mode": benchmark_import.task_selection_mode,
         "selected_task_ids": list(benchmark_import.selected_task_ids or []),
+        "subset_size": (
+            len(benchmark_import.selected_task_ids or [])
+            if benchmark_import.task_selection_mode == "subset"
+            else None
+        ),
         "repeats": int(benchmark_import.repeats),
         "is_subset": bool(benchmark_import.is_subset),
         "subset_label": benchmark_import.subset_label or "",
@@ -894,6 +900,7 @@ def _validate_parity_result(
             status_code=422,
         )
     from simulate.services.public_benchmark_runtime.grading import (
+        SOURCE_MODE_BUNDLED_SUITE,
         SOURCE_MODE_PINNED_ARCHIVE,
         SOURCE_MODE_UPSTREAM_CHECKOUT,
         VALID_VERIFICATION_MODES,
@@ -906,7 +913,11 @@ def _validate_parity_result(
         or (
             source_mode
             and source_mode
-            not in {SOURCE_MODE_UPSTREAM_CHECKOUT, SOURCE_MODE_PINNED_ARCHIVE}
+            not in {
+                SOURCE_MODE_UPSTREAM_CHECKOUT,
+                SOURCE_MODE_PINNED_ARCHIVE,
+                SOURCE_MODE_BUNDLED_SUITE,
+            }
         )
     ):
         raise HostedHarnessError(
@@ -914,7 +925,7 @@ def _validate_parity_result(
             (
                 f"Parity report cannot be accepted as matched with verification_mode "
                 f"{verification_mode!r} / source_mode {source_mode!r}; real upstream "
-                "live world replay is required."
+                "live world replay or self-contained bundled suite verification is required."
             ),
             status_code=422,
         )

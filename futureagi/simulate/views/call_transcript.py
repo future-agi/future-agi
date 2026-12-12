@@ -262,11 +262,13 @@ class CallBranchAnalysisView(APIView):
                     "expected_path": analysis.expected_path,
                     "analysis_summary": analysis.analysis_summary,
                 }
-                if not call_execution.analysis_data:
-                    call_execution.analysis_data = {}
+                # An unavailable analysis has no path; do not store it.
+                if analysis.current_path:
+                    if not call_execution.analysis_data:
+                        call_execution.analysis_data = {}
 
-                call_execution.analysis_data["branch_analysis"] = analysis_data
-                call_execution.save(update_fields=["analysis_data"])
+                    call_execution.analysis_data["branch_analysis"] = analysis_data
+                    call_execution.save(update_fields=["analysis_data"])
 
             # Format response
             response_data = {

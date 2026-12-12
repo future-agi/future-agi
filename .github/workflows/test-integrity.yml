@@ -30,7 +30,10 @@ jobs:
         with:
           # Annotation lines must match the PR head, not the synthetic merge commit.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Full history for the merge base; blobless, so only the files the
+          # checker reads are fetched.
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       # The self-tests run from the merge result, the same tree this workflow comes
       # from. A PR head that predates a newly added script would otherwise fail on a
@@ -56,4 +59,10 @@ jobs:
       - name: Report test-integrity changes
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha || inputs.base || 'origin/dev' }}
-        run: python3 -I scripts/check_test_integrity.py --base "$BASE_REF"
+        run: |
+          # Blobless checkout: one batched fetch of the changed files' old
+          # contents, not one fetch per file the checker reads.
+          if merge_base=$(git merge-base "$BASE_REF" HEAD); then
+            git diff --numstat "$merge_base" HEAD > /dev/null
+          fi
+          python3 -I scripts/check_test_integrity.py --base "$BASE_REF"

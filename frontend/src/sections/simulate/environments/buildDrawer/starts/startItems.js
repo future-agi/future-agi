@@ -18,7 +18,26 @@ export const FROM_CODE_ITEM = {
   id: "from-code",
   name: "From code",
   icon: "solar:code-linear",
-  setup: { panel: "fromCode", uiOnly: true, flush: true },
+  setup: {
+    panel: "fromCode",
+    flush: true,
+    title: "From code",
+    subtitle:
+      "Build and run environments from the CLI, Python SDK, or your coding agent.",
+  },
+};
+
+export const CONTAINER_IMAGE_ITEM = {
+  id: "container-image",
+  name: "World from your image",
+  icon: "solar:box-minimalistic-linear",
+  setup: {
+    panel: "containerImage",
+    flush: true,
+    title: "World from your image",
+    subtitle:
+      "Supported runtimes only. We inspect it, you review it, and it becomes a private release once it resets and grades.",
+  },
 };
 
 export const MCP_ITEM = {
@@ -56,6 +75,6 @@ export const worldItem = (world, initialTab = "world") => ({
   initialTab,
   setup: {
     panel: "ready",
-    subtitle: `${world.scenarioCount} scenarios · ${world.tools} tools · ${world.rules.length} rules`,
+    subtitle: `${world.scenarioCount} ${world.benchmarkRelease?.isLocked ? (world.scenarioCount === 1 ? "task" : "tasks") : "scenarios"} · ${world.tools} tools · ${world.rules.length} rules`,
   },
 });

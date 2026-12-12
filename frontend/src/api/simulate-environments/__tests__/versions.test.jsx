@@ -25,6 +25,7 @@ const {
   lockPreviewKey,
   useVersionDiff,
   useSuiteMembers,
+  getSuiteMembersPage,
   useRunPlan,
   useMoveDefault,
   useDiscardAgentVersion,
@@ -51,6 +52,9 @@ const {
   nudgeFromApi,
   toNudges,
   canMakeDefault,
+  isReadinessNotApplicable,
+  lockFromApi,
+  lockedVersionFromApi,
   runPlanKey,
   environmentVersionsKey,
   versionDiffKey,
@@ -67,8 +71,14 @@ const {
 const { harnessEnvironmentKey, harnessJobQuery } = await import(
   "../environment"
 );
-const { harnessScenariosListKey } = await import("../scenariosHooks");
+const { harnessScenariosListKey, useHarnessScenarios } = await import(
+  "../scenariosHooks"
+);
 const { sourceSummaryKey } = await import("../sourceImports");
+const { evidenceImportsKey } = await import("../evidenceImports");
+const { INTERACTIVE_REQUEST_TIMEOUT_MS } = await import(
+  "src/config/runtime_limits"
+);
 
 let client;
 const wrapper = ({ children }) => (
@@ -136,6 +146,7 @@ describe("versionFromApi / toVersions", () => {
       label: "v2",
       name: "Refunds 14 days",
       status: "active",
+      candidateState: null,
       isDefault: true,
       createdAt: null,
       createdBy: "Asha",
@@ -146,6 +157,9 @@ describe("versionFromApi / toVersions", () => {
       derivedFromAgentVersionId: "a1",
       scenarioCount: null,
       source: null,
+      sourceKind: null,
+      bundleDigest: null,
+      builtAt: null,
       prompt: null,
       preflightStatus: null,
       preflightReport: null,
@@ -309,6 +323,9 @@ describe("useLockPreview", () => {
       train: 14,
       test: 6,
       testTarget: 6,
+      // Authored: no ready release's split applies.
+      readyRelease: null,
+      comparableWithReady: null,
     });
     expect(lockPreviewKey("env-1")).toEqual([
       ...environmentVersionsKey("env-1"),
@@ -497,6 +514,33 @@ describe("useSuiteMembers", () => {
   });
 });
 
+describe("getSuiteMembersPage", () => {
+  it("resolves a split against the picked environment and agent versions only", async () => {
+    axios.get.mockResolvedValue({ data: { items: [] } });
+    const picks = { agent: "a1", environment: "e1", suite: "s3" };
+    const path =
+      "/simulate/api/harness-environments/env-1/versions/suite/s3/members/page/";
+
+    await getSuiteMembersPage("env-1", "s3", { split: "test", picks });
+    await getSuiteMembersPage("env-1", "s3", { picks });
+
+    expect(axios.get.mock.calls).toEqual([
+      [
+        path,
+        {
+          params: {
+            limit: 50,
+            split: "test",
+            agent_version_id: "a1",
+            environment_version_id: "e1",
+          },
+        },
+      ],
+      [path, { params: { limit: 50 } }],
+    ]);
+  });
+});
+
 describe("useRunPlan", () => {
   const PLAN = {
     versions: {
@@ -548,6 +592,19 @@ describe("useRunPlan", () => {
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
       { params: { scenario_keys: "k1,k2" } },
+    );
+  });
+
+  it("asks with the trials, so the plan counts the run's calls", async () => {
+    axios.get.mockResolvedValue({ data: PLAN });
+    const { result } = renderHook(
+      () => useRunPlan("env-1", {}, { scenarioKeys: ["k1"], trials: 3 }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/run-plan/",
+      { params: { scenario_keys: "k1", trials: 3 } },
     );
   });
 
@@ -831,6 +888,42 @@ describe("canMakeDefault", () => {
     );
     expect(canMakeDefault("agent", version({ status: "draft" }))).toBe(false);
     expect(canMakeDefault("piece", version())).toBe(false);
+  });
+});
+
+describe("a ready release's lock line", () => {
+  it("maps the ready release and whether scores compare with it", () => {
+    const ready = { id: "r-1", name: "Retail returns" };
+
+    expect(
+      lockedVersionFromApi({
+        id: "lv",
+        ready_release: ready,
+        comparable_with_ready: false,
+      }),
+    ).toMatchObject({ readyRelease: ready, comparableWithReady: false });
+    expect(
+      lockFromApi({ ready_release: ready, comparable_with_ready: true }),
+    ).toMatchObject({ readyRelease: ready, comparableWithReady: true });
+    expect(lockFromApi({})).toMatchObject({
+      readyRelease: null,
+      comparableWithReady: null,
+    });
+  });
+
+  it("reads readiness_not_applicable as nothing to check", () => {
+    expect(
+      isReadinessNotApplicable({
+        statusCode: 404,
+        error: "readiness_not_applicable",
+      }),
+    ).toBe(true);
+    expect(
+      isReadinessNotApplicable({
+        statusCode: 404,
+        error: "versioning_disabled",
+      }),
+    ).toBe(false);
   });
 });
 
@@ -1639,8 +1732,13 @@ describe("drafts", () => {
     axios.get.mockResolvedValue({ data: DRAFTS });
     const { result } = renderHook(() => useDrafts("env-1"), { wrapper });
     await waitFor(() => expect(result.current.data?.any).toBe(true));
+    // A hung read must time out, or every later poll waits behind it.
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/drafts/",
+      {
+        signal: expect.any(AbortSignal),
+        timeout: INTERACTIVE_REQUEST_TIMEOUT_MS,
+      },
     );
     expect(client.getQueryData(draftsKey("env-1"))).toEqual(DRAFTS);
 
@@ -1665,14 +1763,130 @@ describe("drafts", () => {
     expect(client.getQueryData(environmentVersionsKey("env-1"))).toEqual(
       RESPONSE,
     );
-    // The versions prefix covers the drafts, the run plan and the nudges.
+    // Scenarios refresh first so saved rows land before versions/drafts flip,
+    // and the versions prefix covers drafts, run plan, and nudges.
     expect(invalidated(spy)).toEqual([
+      { queryKey: harnessScenariosListKey("env-1") },
       { queryKey: environmentVersionsKey("env-1") },
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
-      { queryKey: harnessScenariosListKey("env-1") },
       { queryKey: sourceSummaryKey("env-1") },
+      { queryKey: evidenceImportsKey("env-1") },
     ]);
+  });
+
+  it("awaits active scenarios refetch before settling save so unsaved badges clear atomically", async () => {
+    const unsavedResponse = {
+      data: {
+        count: 2,
+        total_pages: 1,
+        results: [
+          {
+            id: "s-1",
+            scenario_key: "k-1",
+            name: "Imported 1",
+            draft_change: "added",
+            lifecycle: { state: "draft", reason: "in_draft" },
+          },
+          {
+            id: "s-2",
+            scenario_key: "k-2",
+            name: "Imported 2",
+            draft_change: "added",
+            lifecycle: { state: "draft", reason: "in_draft" },
+          },
+        ],
+      },
+    };
+    const savedResponse = {
+      data: {
+        count: 2,
+        total_pages: 1,
+        results: [
+          {
+            id: "s-1",
+            scenario_key: "k-1",
+            name: "Imported 1",
+            lifecycle: { state: "active" },
+          },
+          {
+            id: "s-2",
+            scenario_key: "k-2",
+            name: "Imported 2",
+            lifecycle: { state: "active" },
+          },
+        ],
+      },
+    };
+
+    let resolveRefetch;
+    const deferredRefetch = new Promise((resolve) => {
+      resolveRefetch = resolve;
+    });
+    axios.get
+      .mockResolvedValueOnce(unsavedResponse)
+      .mockReturnValueOnce(deferredRefetch);
+    axios.post.mockResolvedValue({
+      data: { saved: {}, versions: RESPONSE },
+    });
+
+    const { result } = renderHook(
+      () => ({
+        scenarios: useHarnessScenarios({
+          jobId: "env-1",
+          page: 0,
+          pageSize: 25,
+        }),
+        save: useSaveDrafts("env-1"),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() =>
+      expect(result.current.scenarios.data?.rows).toHaveLength(2),
+    );
+    expect(result.current.scenarios.data.rows[0].draftChange).toBe("added");
+
+    const callerOnSuccess = vi.fn();
+    act(() => {
+      result.current.save.mutate(
+        { drafts: PIECES },
+        { onSuccess: callerOnSuccess },
+      );
+    });
+
+    // POST /drafts/save/ has succeeded and triggered the scenarios refetch,
+    // but caller onSuccess (toast + drawer close) and the version pill wait
+    // until fresh saved scenarios are in cache.
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(callerOnSuccess).not.toHaveBeenCalled();
+    expect(
+      client.getQueryData(environmentVersionsKey("env-1")),
+    ).toBeUndefined();
+
+    await act(async () => {
+      resolveRefetch(savedResponse);
+      await deferredRefetch;
+    });
+
+    await waitFor(() => expect(callerOnSuccess).toHaveBeenCalledTimes(1));
+    expect(client.getQueryData(environmentVersionsKey("env-1"))).toEqual(
+      RESPONSE,
+    );
+    expect(result.current.scenarios.data.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "s-1",
+          draftChange: null,
+          lifecycle: { state: "active" },
+        }),
+        expect.objectContaining({
+          id: "s-2",
+          draftChange: null,
+          lifecycle: { state: "active" },
+        }),
+      ]),
+    );
   });
 
   it("leaves out a revision it doesn't know", async () => {
@@ -1959,10 +2173,45 @@ describe("validate before save requests", () => {
     expect(drafts.validation).toEqual({
       state: "failed",
       affectedScenarios: ["refund-1"],
+      droppedScenarios: [],
+      keptAsWrittenScenarios: [],
     });
     expect(drafts.candidates).toEqual({
       environmentVersionId: "e9",
       suiteVersionId: "s9",
+    });
+  });
+
+  it("maps dropped and kept-as-written scenario warnings on ready validation", () => {
+    const drafts = toDrafts({
+      environment: null,
+      suite: null,
+      set_aside: [],
+      validation: {
+        state: "ready",
+        dropped_scenarios: ["drop-1"],
+        kept_as_written_scenarios: [
+          {
+            key: "policy-1",
+            warning: "policy_conflict",
+            warning_text: "Kept as written despite policy conflict.",
+          },
+        ],
+      },
+      candidates: { environment_version_id: "e9", suite_version_id: "s9" },
+    });
+
+    expect(drafts.validation).toEqual({
+      state: "ready",
+      affectedScenarios: [],
+      droppedScenarios: ["drop-1"],
+      keptAsWrittenScenarios: [
+        {
+          key: "policy-1",
+          warning: "policy_conflict",
+          warningText: "Kept as written despite policy conflict.",
+        },
+      ],
     });
   });
 });

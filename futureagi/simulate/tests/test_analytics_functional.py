@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import os
 import uuid
 from collections import Counter
 from datetime import timedelta
@@ -19,7 +20,12 @@ from accounts.models.workspace import Workspace
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate
-from simulate.models import AgentDefinition, Scenarios, SimulateEvalConfig
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    Scenarios,
+    SimulateEvalConfig,
+)
 from simulate.models.agent_optimiser import AgentOptimiser
 from simulate.models.agent_optimiser_run import AgentOptimiserRun
 from simulate.models.hosted_harness import (
@@ -29,7 +35,11 @@ from simulate.models.hosted_harness import (
 )
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
-from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.models.test_execution import (
+    CallExecution,
+    CallExecutionSnapshot,
+    TestExecution,
+)
 from simulate.selectors.debug_failures import connected_call_count
 from simulate.services.run_dashboard_v3 import CHART_BUCKETS
 from simulate.services.run_results_v3_page import CALL_VALUE_FIELDS, group_call_values
@@ -379,6 +389,145 @@ def _make_other_workspace_test_execution(
     return hidden_run_test, hidden_test_execution
 
 
+@pytest.mark.integration
+@pytest.mark.api
+class TestCallReporting:
+    def test_deleting_a_failed_call_updates_run_reports(
+        self, auth_client, run_test, scenario, pass_fail_eval_config
+    ):
+        test_execution = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            total_calls=3,
+            completed_calls=2,
+            failed_calls=1,
+        )
+        first, second, failed = [
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status=call_status,
+                duration_seconds=duration,
+                avg_agent_latency_ms=latency,
+                eval_outputs={
+                    str(pass_fail_eval_config.id): {
+                        "name": pass_fail_eval_config.name,
+                        "output_type": "Pass/Fail",
+                        "output": verdict,
+                    }
+                },
+            )
+            for call_status, verdict, duration, latency in (
+                ("completed", "Passed", 10, 100),
+                ("completed", "Passed", 20, 200),
+                ("failed", "Failed", 100, 1000),
+            )
+        ]
+        CallExecutionSnapshot.objects.create(
+            call_execution=failed,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=failed.status,
+        )
+        kpis_url = f"/simulate/test-executions/{test_execution.id}/kpis/"
+        before = auth_client.get(kpis_url)
+        assert before.status_code == status.HTTP_200_OK
+        assert (before.data["total_calls"], before.data["failed_calls"]) == (3, 1)
+
+        deleted = auth_client.delete(f"/simulate/call-executions/{failed.id}/delete/")
+        assert deleted.status_code == status.HTTP_204_NO_CONTENT
+
+        after = auth_client.get(kpis_url)
+        assert after.status_code == status.HTTP_200_OK
+        assert (after.data["total_calls"], after.data["failed_calls"]) == (2, 0)
+        assert after.data["total_duration"] == 30
+        assert after.data["avg_quality_gate"] == 100
+
+        params = {"execution_id": str(test_execution.id)}
+        analytics = auth_client.get("/sdk/api/v1/simulation/analytics/", params)
+        assert analytics.status_code == status.HTTP_200_OK
+        result = analytics.json()["result"]
+        assert result["system_summary"]["total_calls"] == 2
+        (summary,) = result["eval_results"]
+        assert summary["total_pass_rate"] == 100
+        assert result["eval_averages"]["avg_quality_gate"] == summary["total_pass_rate"]
+
+        metrics = auth_client.get("/sdk/api/v1/simulation/metrics/", params)
+        assert metrics.status_code == status.HTTP_200_OK
+        live_metrics = metrics.json()["result"]["metrics"]
+        calls = live_metrics["calls"]
+        assert (calls["total"], calls["completed"], calls["failed"]) == (2, 2, 0)
+        percentiles = live_metrics["latency"]["percentiles"]
+        assert percentiles == {"p50": 150, "p95": 195, "p99": 199}
+
+        url = f"/simulate/run-tests/{test_execution.run_test_id}/call-executions/"
+        expected_ids = {str(first.id), str(second.id)}
+        # The smaller page would come back short if the deleted call used a slot.
+        for limit in (10, 2):
+            response = auth_client.get(url, {"limit": limit})
+            assert response.status_code == status.HTTP_200_OK
+            page = response.json()
+            assert page["count"] == len(page["results"]) == 2
+            assert {row["id"] for row in page["results"]} == expected_ids
+            assert page["next"] is None
+
+    def test_run_call_list_excludes_deleted_snapshots(
+        self, auth_client, test_execution, scenario
+    ):
+        call = CallExecution.objects.create(
+            test_execution=test_execution, scenario=scenario, status="completed"
+        )
+        live_snapshot = CallExecutionSnapshot.objects.create(
+            call_execution=call,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=call.status,
+        )
+        # The newest snapshot would occupy a page slot if filtered after pagination.
+        CallExecutionSnapshot.objects.create(
+            call_execution=call,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=call.status,
+            deleted=True,
+        )
+
+        url = f"/simulate/run-tests/{test_execution.run_test_id}/call-executions/"
+        expected_ids = {str(call.id), str(live_snapshot.id)}
+        response = auth_client.get(url, {"limit": len(expected_ids)})
+        assert response.status_code == status.HTTP_200_OK
+        page = response.json()
+        assert page["count"] == len(page["results"]) == len(expected_ids)
+        assert {row["id"] for row in page["results"]} == expected_ids
+        assert page["next"] is None
+
+    def test_cancelled_call_keeps_its_execution_failure_count(
+        self, auth_client, run_test, scenario
+    ):
+        from simulate.services.alk_simulate_ingestion import _roll_up_external_execution
+
+        execution = TestExecution.objects.create(
+            run_test=run_test, status=TestExecution.ExecutionStatus.RUNNING
+        )
+        for call_status in (
+            CallExecution.CallStatus.CANCELLED,
+            CallExecution.CallStatus.FAILED,
+        ):
+            CallExecution.objects.create(
+                test_execution=execution, scenario=scenario, status=call_status
+            )
+        _roll_up_external_execution(execution.id)
+
+        response = auth_client.get(
+            "/sdk/api/v1/simulation/metrics/", {"execution_id": str(execution.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        calls = result["metrics"]["calls"]
+        assert result["total_calls"] == calls["total"] == 2
+        assert result["completed_calls"] == calls["completed"] == 0
+        # Only the status-specific KPI excludes cancellations from its failed count.
+        assert result["failed_calls"] == 2
+        assert calls["failed"] == 1
+
+
 # ============================================================================
 # TestExecutionAnalyticsView
 # ============================================================================
@@ -496,18 +645,21 @@ class TestRunResultsV3Views:
             {
                 "name": "Verify identity",
                 "passed": True,
+                "verdict": "passed",
                 "subject_kind": "task",
                 "display_name": "Verify identity",
             },
             {
                 "name": "Create refund",
                 "passed": False,
+                "verdict": "failed",
                 "subject_kind": "task",
                 "display_name": "Create refund",
             },
             {
                 "name": "Lookup stayed read-only",
                 "passed": False,
+                "verdict": "failed",
                 "subject": "worker:order_lookup",
                 "subject_kind": "worker",
                 "worker_id": "order_lookup",
@@ -516,12 +668,14 @@ class TestRunResultsV3Views:
             {
                 "name": "Send confirmation",
                 "passed": None,
+                "verdict": "skipped",
                 "subject_kind": "task",
                 "display_name": "Send confirmation",
             },
             {
                 "name": "Offer upgrade",
                 "passed": None,
+                "verdict": "skipped",
                 "result": "not_applicable",
                 "reason": "Not applicable: x",
                 "subject_kind": "task",
@@ -530,6 +684,7 @@ class TestRunResultsV3Views:
             {
                 "name": "Unmeasured goal",
                 "passed": None,
+                "verdict": "skipped",
                 "subject_kind": "task",
                 "display_name": "Unmeasured goal",
             },
@@ -545,6 +700,267 @@ class TestRunResultsV3Views:
         assert detail.status_code == 200
         assert detail.json()["sub_goal_results"] == expected
         assert detail.json()["sub_goals"] == [goal["name"] for goal in expected]
+
+    def test_sub_goal_verdict_reason_and_cited_turn_in_calls_scenarios_and_detail(
+        self, auth_client, test_execution, scenario
+    ):
+        long_reason = "R" * 600
+        call = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            call_metadata={
+                "harness_scenario_key": "due-date-case",
+                "harness_trial_index": 1,
+                "hosted_harness_receipt": {
+                    "scenario_key": "due-date-case",
+                    "status": "failed",
+                    "sub_goals": [
+                        {
+                            "name": "resolves_due_dates",
+                            "held": False,
+                            "reason": "Agent quoted Friday instead of Tuesday.",
+                            "evidence": ["transcript"],
+                            "cited_turn": 4,
+                        },
+                        {
+                            "name": "assigns_team",
+                            "held": True,
+                            "reason": "",
+                            "evidence": ["world_state"],
+                        },
+                        {
+                            "name": "applies_waiver",
+                            "held": None,
+                            "verdict": "not_applicable",
+                            "reason": "No waiver was requested.",
+                        },
+                    ],
+                },
+            },
+            eval_outputs={
+                "sg-due-dates": {
+                    "name": "resolves_due_dates",
+                    "output": "Failed",
+                    "output_type": "Pass/Fail",
+                    "reason": "Agent quoted Friday instead of Tuesday.",
+                    "status": "completed",
+                    "source": "harness",
+                },
+                "sg-assigns-team": {
+                    "name": "assigns_team",
+                    "output": "Passed",
+                    "output_type": "Pass/Fail",
+                    "reason": "Assigned the ticket to Support.",
+                    "status": "completed",
+                    "source": "harness",
+                },
+                "eval-tone": {
+                    "name": "Tone",
+                    "output": "Failed",
+                    "output_type": "Pass/Fail",
+                    "reason": long_reason,
+                    "status": "completed",
+                    "source": "harness",
+                },
+            },
+        )
+        live_call = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.ANALYZING,
+            call_metadata={
+                "harness_scenario_key": "live-case",
+                "harness_trial_index": 1,
+                "sub_goals": ["resolves_due_dates"],
+            },
+        )
+
+        calls_body = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/calls/"
+        ).json()
+        by_id = {row["id"]: row for row in calls_body["results"]}
+        finished_row = by_id[str(call.id)]
+        assert finished_row["sub_goal_results"] == [
+            {
+                "name": "resolves_due_dates",
+                "passed": False,
+                "verdict": "failed",
+                "reason": "Agent quoted Friday instead of Tuesday.",
+                "evidence": ["transcript"],
+                "cited_turn": 4,
+                "subject_kind": "task",
+                "display_name": "resolves_due_dates",
+            },
+            {
+                "name": "assigns_team",
+                "passed": True,
+                "verdict": "passed",
+                "reason": "Assigned the ticket to Support.",
+                "evidence": ["world_state"],
+                "subject_kind": "task",
+                "display_name": "assigns_team",
+            },
+            {
+                "name": "applies_waiver",
+                "passed": None,
+                "verdict": "skipped",
+                "result": "not_applicable",
+                "reason": "No waiver was requested.",
+                "subject_kind": "task",
+                "display_name": "applies_waiver",
+            },
+        ]
+        evals_by_name = {
+            evaluation["name"]: evaluation for evaluation in finished_row["evaluations"]
+        }
+        assert evals_by_name["resolves_due_dates"]["reason"] == ""
+        assert evals_by_name["assigns_team"]["reason"] == ""
+        assert by_id[str(live_call.id)]["sub_goal_results"] == [
+            {
+                "name": "resolves_due_dates",
+                "passed": None,
+                "verdict": "pending",
+                "subject_kind": "task",
+                "display_name": "resolves_due_dates",
+            }
+        ]
+
+        scenarios_body = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/calls/",
+            {"rows": "scenarios"},
+        ).json()
+        scenario_row = next(
+            row
+            for row in scenarios_body["scenarios"]
+            if row["scenario_key"] == "due-date-case"
+        )
+        scenario_evals = {
+            evaluation["name"]: evaluation for evaluation in scenario_row["evaluations"]
+        }
+        assert scenario_evals["resolves_due_dates"]["reason"] == ""
+        assert scenario_evals["assigns_team"]["reason"] == ""
+        assert scenario_evals["Tone"]["reason"] == "R" * 500
+
+        detail_body = auth_client.get(f"/simulate/v3/call-executions/{call.id}/").json()
+        assert detail_body["sub_goal_results"] == finished_row["sub_goal_results"]
+
+    def test_worker_and_task_evaluation_rows_carry_subject_kind(
+        self, auth_client, test_execution, scenario
+    ):
+        from simulate.views.run_results_v3 import (
+            EvaluationColumnSerializer,
+            EvaluationResultSerializer,
+            ScenarioEvaluationSerializer,
+        )
+
+        call = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            call_metadata={
+                "harness_scenario_key": "worker-read-only-case",
+                "harness_trial_index": 1,
+                "hosted_harness_receipt": {
+                    "scenario_key": "worker-read-only-case",
+                    "status": "failed",
+                    "sub_goals": [
+                        {
+                            "name": "read_only",
+                            "held": True,
+                            "reason": "Task stayed read-only.",
+                            "cited_turn": 5,
+                        },
+                        {
+                            "name": "read_only",
+                            "held": False,
+                            "subject": "worker:order_lookup",
+                            "reason": "Worker mutated state.",
+                            "cited_turn": 2,
+                        },
+                    ],
+                },
+            },
+            eval_outputs={
+                "sg-task-read-only": {
+                    "name": "read_only",
+                    "output": "Passed",
+                    "output_type": "Pass/Fail",
+                    "reason": "Task stayed read-only.",
+                    "status": "completed",
+                    "source": "harness",
+                },
+                "sg-worker-read-only": {
+                    "name": "read_only",
+                    "output": "Failed",
+                    "output_type": "Pass/Fail",
+                    "subject": "worker:order_lookup",
+                    "reason": "Worker mutated state.",
+                    "status": "completed",
+                    "source": "harness",
+                },
+            },
+        )
+
+        calls_body = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/calls/"
+        ).json()
+        columns_by_id = {
+            column["id"]: column for column in calls_body["evaluation_columns"]
+        }
+        assert columns_by_id["sg-worker-read-only"] == {
+            "id": "sg-worker-read-only",
+            "name": "read_only",
+            "kind": "sub_goal",
+            "subject_kind": "worker",
+            "subject": "worker:order_lookup",
+            "worker_id": "order_lookup",
+        }
+        assert columns_by_id["sg-task-read-only"] == {
+            "id": "sg-task-read-only",
+            "name": "read_only",
+            "kind": "sub_goal",
+        }
+        for column in calls_body["evaluation_columns"]:
+            assert EvaluationColumnSerializer(data=column).is_valid()
+
+        row = next(item for item in calls_body["results"] if item["id"] == str(call.id))
+        evals_by_id = {entry["id"]: entry for entry in row["evaluations"]}
+        assert evals_by_id["sg-task-read-only"]["subject_kind"] == "task"
+        assert "subject" not in evals_by_id["sg-task-read-only"]
+        assert "worker_id" not in evals_by_id["sg-task-read-only"]
+        worker_eval = evals_by_id["sg-worker-read-only"]
+        assert worker_eval["subject_kind"] == "worker"
+        assert worker_eval["subject"] == "worker:order_lookup"
+        assert worker_eval["worker_id"] == "order_lookup"
+        assert worker_eval["reason"] == ""
+        for entry in row["evaluations"]:
+            assert EvaluationResultSerializer(data=entry).is_valid()
+
+        scenarios_body = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/calls/",
+            {"rows": "scenarios"},
+        ).json()
+        scenario_row = next(
+            item
+            for item in scenarios_body["scenarios"]
+            if item["scenario_key"] == "worker-read-only-case"
+        )
+        scenario_evals = {entry["id"]: entry for entry in scenario_row["evaluations"]}
+        assert scenario_evals["sg-task-read-only"]["subject_kind"] == "task"
+        worker_scenario_eval = scenario_evals["sg-worker-read-only"]
+        assert worker_scenario_eval["subject_kind"] == "worker"
+        assert worker_scenario_eval["subject"] == "worker:order_lookup"
+        assert worker_scenario_eval["worker_id"] == "order_lookup"
+        for entry in scenario_row["evaluations"]:
+            assert ScenarioEvaluationSerializer(data=entry).is_valid()
+
+        detail_body = auth_client.get(f"/simulate/v3/call-executions/{call.id}/").json()
+        detail_evals = {entry["id"]: entry for entry in detail_body["evaluations"]}
+        worker_detail_eval = detail_evals["sg-worker-read-only"]
+        assert worker_detail_eval["subject_kind"] == "worker"
+        assert worker_detail_eval["subject"] == "worker:order_lookup"
+        assert worker_detail_eval["worker_id"] == "order_lookup"
 
     def test_a_call_reads_cancelled_by_its_outcome_never_by_its_end_reason_text(
         self, test_execution, scenario
@@ -1225,6 +1641,7 @@ class TestRunResultsV3Views:
             {
                 "name": "identity_verified",
                 "passed": True,
+                "verdict": "passed",
                 "subject_kind": "task",
                 "display_name": "identity_verified",
             }
@@ -1486,6 +1903,40 @@ class TestRunResultsV3Views:
             "before worker limits, so its checks were not graded. Rebuild the environment to enforce them."
         )
 
+    def test_check_broken_receipt_reports_grading_domain_and_backend_copy(
+        self, auth_client, test_execution, analytics_call_executions
+    ):
+        call = analytics_call_executions[0]
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {
+            "harness_outcome_status": "errored",
+            "hosted_harness_receipt": {
+                "status": "errored",
+                "sub_goals": [],
+                "failure": {
+                    "domain": "simulator",
+                    "code": "check_broken",
+                    "message": "missing column 'refund_id'",
+                },
+            },
+        }
+        call.eval_outputs = {}
+        call.save(update_fields=["status", "call_metadata", "eval_outputs"])
+
+        row = next(
+            item
+            for item in auth_client.get(
+                f"/simulate/v3/test-executions/{test_execution.id}/calls/"
+            ).json()["results"]
+            if item["id"] == str(call.id)
+        )
+        assert row["failure_domain"] == "grading"
+        assert row["failure_code"] == "check_broken"
+        assert row["outcome_reason"] == (
+            "This scenario can't be graded: missing column 'refund_id'. Fix the scenario's sub-goals."
+        )
+        assert "simulator" not in row["outcome_reason"].lower()
+
     def test_a_call_where_nothing_it_tests_happened_reads_no_score(
         self, auth_client, test_execution, analytics_call_executions
     ):
@@ -1526,6 +1977,7 @@ class TestRunResultsV3Views:
             {
                 "name": "noticed",
                 "passed": None,
+                "verdict": "skipped",
                 "result": "not_applicable",
                 "reason": "Not applicable: the caller never asked to cancel in this call.",
                 "subject_kind": "task",
@@ -1711,6 +2163,7 @@ class TestRunResultsV3Views:
             "score": None,
             "passed": None,
             "required": False,
+            "subject_kind": "task",
         }
         assert _scoring(scoring) == {
             "scoring_status": "pending",
@@ -2869,7 +3322,8 @@ class TestRunResultsV3Views:
         assert reliability["scenarios"] == 3
         assert reliability["consistent_pass"] == 1
         assert reliability["passed_at_least_once"] == 2
-        assert reliability["repeated"] == 2
+        # Every scenario ran twice; the errored trial still counts as a run.
+        assert reliability["repeated"] == 3
         assert reliability["flaky"] == 1
         by_key = {row["scenario"]: row for row in reliability["rows"]}
         assert by_key["flips"]["verdict"] == "flaky"
@@ -3950,7 +4404,7 @@ class TestRunResultsV3Views:
         test_execution.completed_at = timezone.now()
         test_execution.save(update_fields=["status", "completed_at"])
         cache.set(
-            "simulate:v3:harness-eval-columns:v2:"
+            "simulate:v3:harness-eval-columns:v3:"
             f"{test_execution.id}:{test_execution.completed_at.timestamp()}",
             ([], []),
         )
@@ -4069,12 +4523,14 @@ class TestRunResultsV3Views:
             {
                 "name": "pin_verified",
                 "passed": None,
+                "verdict": "skipped",
                 "subject_kind": "task",
                 "display_name": "pin_verified",
             },
             {
                 "name": "exact_greeting",
                 "passed": None,
+                "verdict": "skipped",
                 "subject_kind": "task",
                 "display_name": "exact_greeting",
             },
@@ -4109,6 +4565,7 @@ class TestRunResultsV3Views:
             {
                 "name": "identity_verified",
                 "passed": True,
+                "verdict": "passed",
                 "subject_kind": "task",
                 "display_name": "identity_verified",
             }
@@ -4182,6 +4639,7 @@ class TestRunResultsV3Views:
             {
                 "name": "pin_verified",
                 "passed": None,
+                "verdict": "skipped",
                 "subject_kind": "task",
                 "display_name": "pin_verified",
             }
@@ -4602,10 +5060,181 @@ class TestRunTestEvalSummaryComparisonView:
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
+# ============================================================================
+# Eval summary payload contract
+# ============================================================================
+
+EVAL_SUMMARY_PAYLOADS = Path(__file__).with_name("eval_summary_payloads.json")
+SUMMARY_EXECUTION_ID = uuid.UUID(int=31)
+
+
+@pytest.fixture
+def eval_summary_payload_run(db, organization, run_test, agent_definition, scenario):
+    """One run with a binding of each family, two of them named null and blank.
+
+    Every id that reaches a response is fixed, so the payloads are stable.
+    """
+    version = agent_definition.create_version(
+        description="Payload version",
+        commit_message="Payload version",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    execution = TestExecution.objects.create(
+        id=SUMMARY_EXECUTION_ID,
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        agent_definition=agent_definition,
+    )
+    templates = {
+        "gate": EvalTemplate.objects.create(
+            id=uuid.UUID(int=11),
+            name="Payload gate",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+            output_type_normalized="pass_fail",
+        ),
+        "score": EvalTemplate.objects.create(
+            id=uuid.UUID(int=12),
+            name="Payload score",
+            organization=organization,
+            config={"output": "score"},
+            output_type_normalized="percentage",
+        ),
+        "choice": EvalTemplate.objects.create(
+            id=uuid.UUID(int=13),
+            name="Payload choice",
+            organization=organization,
+            config={"output": "choices"},
+        ),
+    }
+    bindings = [
+        (21, None, "gate"),
+        (22, "", "gate"),
+        (23, "Score", "score"),
+        (24, "Mood", "choice"),
+    ]
+    ids = {}
+    for number, name, template in bindings:
+        config = SimulateEvalConfig.objects.create(
+            id=uuid.UUID(int=number),
+            name=name,
+            eval_template=templates[template],
+            run_test=run_test,
+        )
+        ids[number] = str(config.id)
+
+    def cell(output, output_type, status="completed"):
+        return {"status": status, "output": output, "output_type": output_type}
+
+    for outputs in (
+        {
+            ids[21]: cell("Passed", "Pass/Fail"),
+            ids[22]: cell("Passed", "Pass/Fail"),
+            ids[23]: cell(0.8, "score"),
+            ids[24]: cell("warm", "choices"),
+        },
+        {
+            ids[21]: cell("Failed", "Pass/Fail"),
+            ids[22]: cell("Not applicable", "Pass/Fail"),
+            ids[23]: cell(0.2, "score", status="skipped"),
+            ids[24]: cell("cold", "choices", status="skipped"),
+        },
+    ):
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            agent_version=version,
+            status="completed",
+            eval_outputs=outputs,
+        )
+    return execution, version
+
+
+def _canonical_summary(templates):
+    """Templates and their bindings in id order; the views list them by age."""
+    return sorted(
+        (
+            {**template, "result": sorted(template["result"], key=lambda b: b["id"])}
+            for template in templates
+        ),
+        key=lambda template: template["id"],
+    )
+
+
+def _assert_serializer_keeps_every_key(serializer_class, body):
+    serializer = serializer_class(data=body)
+    assert serializer.is_valid(), serializer.errors
+    results = body["result"]
+    validated = serializer.validated_data["result"]
+    if isinstance(results, dict):
+        pairs = [(results[key], validated[key]) for key in results]
+    else:
+        pairs = [(results, validated)]
+    for sent, kept in pairs:
+        for template, kept_template in zip(sent, kept, strict=True):
+            assert set(kept_template) == set(template)
+            for binding, kept_binding in zip(
+                template["result"], kept_template["result"], strict=True
+            ):
+                assert set(kept_binding) == set(binding)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("endpoint", ["run_test", "comparison", "agent_version"])
+def test_eval_summary_payload_matches_its_serializer(
+    auth_client, run_test, agent_definition, eval_summary_payload_run, endpoint
+):
+    from simulate.serializers.response.run_test_evals import (
+        EvalSummaryComparisonResponseSerializer,
+        EvalSummaryResponseSerializer,
+    )
+
+    execution, version = eval_summary_payload_run
+    if endpoint == "run_test":
+        response = auth_client.get(
+            f"/simulate/run-tests/{run_test.id}/eval-summary/",
+            {"execution_id": str(execution.id)},
+        )
+    elif endpoint == "comparison":
+        response = auth_client.get(
+            f"/simulate/run-tests/{run_test.id}/eval-summary-comparison/",
+            {"execution_ids": json.dumps([str(execution.id)])},
+        )
+    else:
+        response = auth_client.get(
+            f"/simulate/agent-definitions/{agent_definition.id}"
+            f"/versions/{version.id}/eval-summary/"
+        )
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+
+    serializer_class = (
+        EvalSummaryComparisonResponseSerializer
+        if endpoint == "comparison"
+        else EvalSummaryResponseSerializer
+    )
+    _assert_serializer_keeps_every_key(serializer_class, body)
+
+    if endpoint == "comparison":
+        body["result"] = {
+            key: _canonical_summary(value) for key, value in body["result"].items()
+        }
+    else:
+        body["result"] = _canonical_summary(body["result"])
+    if output_dir := os.environ.get("EVAL_SUMMARY_PAYLOAD_DIR"):
+        (Path(output_dir) / f"{endpoint}.json").write_text(
+            json.dumps(body), encoding="utf-8"
+        )
+    payloads = json.loads(EVAL_SUMMARY_PAYLOADS.read_text(encoding="utf-8"))
+    assert body == payloads[endpoint]
+
+
 @pytest.mark.django_db
 def test_the_aggregate_average_leaves_out_results_that_are_neither_a_pass_nor_a_fail(
     test_execution, scenario
 ):
+    from simulate.services.run_results_v3_scoring import live_eval_specs
     from simulate.utils.test_execution import calculate_aggregate_metrics
 
     for index, value in enumerate(
@@ -4621,7 +5250,8 @@ def test_the_aggregate_average_leaves_out_results_that_are_neither_a_pass_nor_a_
             },
         )
     metrics = calculate_aggregate_metrics(
-        CallExecution.objects.filter(test_execution=test_execution)
+        CallExecution.objects.filter(test_execution=test_execution),
+        live_evals=live_eval_specs(test_execution.run_test_id),
     )
     assert metrics["avg_noticed"] == 50.0
 
@@ -4672,20 +5302,26 @@ def test_row_charts_total_the_rows_they_count(
     from simulate.services import run_dashboard_v3
 
     # The omitted third call has its own CSAT and turns, so averaging it shows.
+    calls = []
     for index, (csat, turns) in enumerate([(9, 2), (None, 5), (3, 11)]):
-        CallExecution.objects.create(
-            test_execution=test_execution,
-            scenario=scenario,
-            status="completed",
-            simulation_call_type="voice",
-            phone_number=f"+940000000{index}",
-            conversation_metrics_data={"turn_count": turns, "csat_score": csat},
+        calls.append(
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                simulation_call_type="voice",
+                phone_number=f"+940000000{index}",
+                conversation_metrics_data={"turn_count": turns, "csat_score": csat},
+            )
         )
+    omitted_id = calls[2].id
     read_rows = run_dashboard_v3.dashboard_call_rows
     monkeypatch.setattr(
         run_dashboard_v3,
         "dashboard_call_rows",
-        lambda **kwargs: read_rows(**kwargs)[:2],
+        lambda **kwargs: [
+            row for row in read_rows(**kwargs) if row["id"] != omitted_id
+        ],
     )
 
     response = auth_client.get(
@@ -4780,8 +5416,93 @@ def test_cold_analytics_get_runs_a_fixed_number_of_queries(
 ):
     """Pins the cold analytics read's query budget; a new query must update it."""
     cache.clear()
-    with django_assert_num_queries(21):
+    with django_assert_num_queries(20):
         response = auth_client.get(
             f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
         )
     assert response.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_missing_transcript_skipped_required_eval_agrees_across_calls_and_analytics(
+    auth_client, test_execution, scenario, settings
+):
+    from simulate.services.run_results_v3 import call_outcome
+
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    template = EvalTemplate.objects.create(
+        name="Conversation hallucination",
+        config={"required_keys": ["conversation"], "output": "Pass/Fail"},
+        organization=test_execution.run_test.organization,
+        output_type_normalized="pass_fail",
+    )
+    required = SimulateEvalConfig.objects.create(
+        name="Conversation hallucination",
+        eval_template=template,
+        run_test=test_execution.run_test,
+        mapping={"conversation": "transcript"},
+        config={"required": True},
+    )
+    reason = "Call transcript is unavailable, so processing was skipped."
+    call = CallExecution.objects.create(
+        test_execution=test_execution,
+        scenario=scenario,
+        status="completed",
+        duration_seconds=51,
+        call_metadata={
+            "harness_outcome_status": "passed",
+            "processing_skipped": True,
+            "processing_skip_reason": reason,
+            "eval_started": True,
+            "eval_completed": True,
+            "csat_status": "skipped",
+            "csat_error": "Nothing to score: the call has no transcript or recording.",
+        },
+        eval_outputs={
+            str(required.id): {
+                "output": None,
+                "reason": reason,
+                "output_type": None,
+                "name": required.name,
+                "status": "skipped",
+                "skipped": True,
+            }
+        },
+    )
+    test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+    test_execution.save(update_fields=["status"])
+
+    assert call_outcome(call, {str(required.id): required}) == "inconclusive"
+    assert (
+        run_calls_queryset(test_execution).get(pk=call.pk).result_outcome
+        == "inconclusive"
+    )
+
+    base = f"/simulate/v3/test-executions/{test_execution.id}"
+    calls_body = auth_client.get(f"{base}/calls/").json()
+    assert calls_body["results"][0]["outcome"] == "inconclusive"
+    assert calls_body["results"][0]["evaluations"][0]["status"] == "skipped"
+    assert calls_body["summary"]["outcomes"]["passed"] == 0
+    assert calls_body["summary"]["outcomes"]["inconclusive"] == 1
+    assert calls_body["summary"]["pass_rate"] is None
+    assert (
+        auth_client.get(
+            f"{base}/calls/", {"filters": json.dumps({"status": ["passed"]})}
+        ).json()["count"]
+        == 0
+    )
+    assert (
+        auth_client.get(
+            f"{base}/calls/", {"filters": json.dumps({"status": ["inconclusive"]})}
+        ).json()["count"]
+        == 1
+    )
+
+    analytics = auth_client.get(f"{base}/analytics/").json()
+    assert analytics["summary"]["outcomes"]["passed"] == 0
+    assert analytics["summary"]["outcomes"]["inconclusive"] == 1
+    assert analytics["summary"]["measured"] == 0
+    assert analytics["summary"]["pass_rate"] is None
+    assert analytics["reliability"]["inconclusive"] == 1
+    assert analytics["reliability"]["consistent_pass"] == 0
+    assert analytics["reliability"]["not_scored"] == 1

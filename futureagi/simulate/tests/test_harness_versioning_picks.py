@@ -370,6 +370,7 @@ class TestNoPicks:
             "versions",
             "warnings",
             "selection",
+            "max_credits",
         }
         assert body["versions"] == {
             "agent": {"id": str(environment.agent_version_id), "label": "v1"},
@@ -1112,6 +1113,60 @@ class TestWarnings:
             }
         ]
 
+    def test_the_checks_a_run_will_not_measure_are_named_before_it_starts(
+        self, user, workspace, storage
+    ):
+        from simulate.models import HarnessSuiteMember
+
+        environment = _environment(user, workspace, "pk-w-unmeasured", storage)
+        keys = sorted(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version=environment.suite_version
+            ).values_list("scenario_key", flat=True)
+        )
+        # The agent runs `post_reply` itself, so validation could only assume it and excused both checks.
+        kept = {
+            "format": 2,
+            "proved": False,
+            "kept_as_written": True,
+            "blocked_reason": "solution_assumed",
+            "assumed": ["post_reply"],
+            "excused": ["reply_posted", "thread_holds_reply"],
+            "evidence": {
+                "reply_posted": ["tool_calls"],
+                "thread_holds_reply": ["world_state"],
+            },
+        }
+        validation = HarnessSuiteValidation.no_workspace_objects.create(
+            suite_version=environment.suite_version,
+            environment_version=environment.environment_version,
+            status="partial",
+            proved_at=timezone.now(),
+            proofs={keys[0]: kept},
+        )
+
+        (warning,) = [
+            one
+            for one in self._warnings(environment)
+            if one["code"] == "checks_not_measured"
+        ]
+
+        # Only the check the run cannot grade is named, with the tool that left it unconfirmed and its scenario.
+        assert warning["piece"] == "suite"
+        assert warning["scenario_keys"] == [keys[0]]
+        assert "thread_holds_reply" in warning["message"]
+        assert "post_reply" in warning["message"]
+        assert "reply_posted" not in warning["message"]
+
+        # Once every excused check reads the agent's calls alone, the run grades them all: nothing to warn about.
+        kept["evidence"]["thread_holds_reply"] = ["tool_calls"]
+        validation.proofs = {keys[0]: kept}
+        validation.save(update_fields=["proofs"])
+
+        assert "checks_not_measured" not in {
+            one["code"] for one in self._warnings(environment)
+        }
+
     def test_a_version_without_a_number_is_never_named_none(
         self, user, workspace, storage
     ):
@@ -1239,6 +1294,17 @@ class TestWarnings:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
 
 
@@ -1281,7 +1347,32 @@ class TestRunPlan:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "trials": 1,
+            "calls": 1,
+            "max_executions": 4000,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
+
+    def test_run_plan_reports_the_configured_cap(
+        self, auth_client, user, workspace, storage, settings
+    ):
+        settings.HARNESS_MAX_EXECUTIONS_PER_RUN = 321
+        environment = _environment(user, workspace, "pk-plan-cap", storage)
+
+        response = self._plan(auth_client, environment)
+
+        assert response.status_code == 200, response.content
+        assert response.json()["max_executions"] == 321
 
     def test_a_pick_writes_nothing(
         self, auth_client, user, workspace, storage, settings
@@ -1348,6 +1439,20 @@ class TestRunPlan:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "trials": 1,
+            "calls": 1,
+            "max_executions": 4000,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
         assert picked.status_code == 404
         assert picked.json()["error"] == "versioning_disabled"
@@ -1861,6 +1966,170 @@ class TestRunPlanVerdict:
         )
 
         assert response.status_code == 400
+
+
+def _reads_as_browser(*agent_version_ids):
+    """Each named version's stored reading needs a browser; any other reads as chat."""
+    needs = {str(one) for one in agent_version_ids}
+    return patch(
+        "simulate.services.agent_contracts.stored_version_contract",
+        side_effect=lambda version_id: (
+            {"modality": "chat", "environment_needs": ["browser"]}
+            if str(version_id) in needs
+            else {"modality": "chat"}
+        ),
+    )
+
+
+class TestABrowserAgentRunsOnlyWithSites:
+    def test_a_picked_browser_agent_is_refused_where_the_environment_names_no_sites(
+        self, user, workspace, storage
+    ):
+        environment = _environment(user, workspace, "pk-browser-none", storage)
+        a2 = _second_agent(environment)
+        _ready(
+            environment,
+            a2.id,
+            environment.environment_version,
+            environment.suite_version,
+        )
+
+        with _reads_as_browser(a2.id):
+            refusal = _refusal(environment, VersionPicks(agent_version_id=a2.id))
+
+        assert refusal.code == "browser_environment_required"
+
+    def test_the_default_agent_is_held_to_the_same_rule(self, user, workspace, storage):
+        environment = _environment(user, workspace, "pk-browser-default", storage)
+
+        with _reads_as_browser(environment.agent_version_id):
+            refusal = _refusal(environment, None)
+
+        assert refusal.code == "browser_environment_required"
+
+    def test_a_browser_agent_runs_where_the_environment_names_sites(
+        self, user, workspace, storage
+    ):
+        environment = _environment(user, workspace, "pk-browser-sites", storage)
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload={
+                **environment.payload,
+                "browser": {"allowed_sites": ["shop.example.com"]},
+            }
+        )
+        environment.refresh_from_db()
+        a2 = _second_agent(environment)
+        _ready(
+            environment,
+            a2.id,
+            environment.environment_version,
+            environment.suite_version,
+        )
+
+        with _reads_as_browser(a2.id):
+            run = _create(environment, VersionPicks(agent_version_id=a2.id))
+
+        assert run.agent_version_id == a2.id
+
+    def test_a_chat_agent_runs_where_the_environment_names_sites(
+        self, user, workspace, storage
+    ):
+        environment = _environment(user, workspace, "pk-chat-sites", storage)
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload={
+                **environment.payload,
+                "browser": {"allowed_sites": ["shop.example.com"]},
+            }
+        )
+        environment.refresh_from_db()
+
+        with _reads_as_browser():
+            run = _create(environment)
+
+        assert run.agent_version_id == environment.agent_version_id
+
+    def test_a_run_reads_the_agent_s_contract_before_the_lock_only(
+        self, user, workspace, storage
+    ):
+        # The read goes to storage, so a run makes it before the environment's lock,
+        # however often its pins are resolved: once for the values the test environment
+        # makes, once for the browser check.
+        environment = _environment(user, workspace, "pk-browser-read-once", storage)
+
+        with _reads_as_browser() as reads:
+            _create(environment)
+
+        assert reads.call_count == 2
+
+    def test_pins_that_move_before_the_lock_are_checked_again(
+        self, user, workspace, storage, monkeypatch
+    ):
+        from simulate.services import hosted_harness
+
+        environment = _environment(user, workspace, "pk-browser-moved", storage)
+        # Early check sees sites on the environment; before the lock the environment pin moves
+        # and its sites are removed (same agent, different environment_version -> _same_pair False).
+        e1 = _older_environment(environment, environment.agent_version_id)
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload={
+                **environment.payload,
+                "browser": {"allowed_sites": ["shop.example.com"]},
+            }
+        )
+        environment.refresh_from_db()
+        resolve = hosted_harness.resolve_run_pins
+        calls = []
+
+        def moving(env, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 3:
+                env.payload = {k: v for k, v in env.payload.items() if k != "browser"}
+                kwargs["picks"] = VersionPicks(environment_version_id=e1.id)
+            return resolve(env, **kwargs)
+
+        monkeypatch.setattr(hosted_harness, "resolve_run_pins", moving)
+
+        with _reads_as_browser(environment.agent_version_id) as reads:
+            refusal = _refusal(environment, None)
+
+        assert len(calls) == 3
+        assert refusal.code == "browser_environment_required"
+        # Values gate before lock + re-check under lock once the pin moved.
+        assert reads.call_count == 2
+
+    def test_the_pair_is_checked_before_the_lock_when_readiness_cannot_be_read(
+        self, user, workspace, storage, monkeypatch
+    ):
+        from simulate.services import hosted_harness
+
+        environment = _environment(user, workspace, "pk-browser-no-plan", storage)
+
+        def unreadable(*_args, **_kwargs):
+            raise HostedHarnessError(
+                "readiness_unavailable", "readiness could not be read", status_code=503
+            )
+
+        monkeypatch.setattr(hosted_harness, "_readiness_plan", unreadable)
+
+        with _reads_as_browser(environment.agent_version_id):
+            refusal = _refusal(environment, None)
+
+        assert refusal.code == "browser_environment_required"
+
+    def test_the_run_preview_is_refused_as_the_run_would_be(
+        self, user, workspace, storage
+    ):
+        from simulate.services.harness_versioning.run_warnings import preview_run
+
+        environment = _environment(user, workspace, "pk-browser-preview", storage)
+
+        with (
+            _reads_as_browser(environment.agent_version_id),
+            pytest.raises(HostedHarnessError) as caught,
+        ):
+            preview_run(environment)
+
+        assert caught.value.code == "browser_environment_required"
 
 
 class TestSplitRuns:

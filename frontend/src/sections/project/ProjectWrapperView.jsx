@@ -18,6 +18,7 @@ import { getRequestErrorMessage } from "src/utils/errorUtils";
 
 import ExperimentListView from "./ExperimentListView";
 import ObserveListView from "./ObserveListView";
+import useObserveProjectPermissions from "./useObserveProjectPermissions";
 import ProjectObserveContextProvider from "./context/ProjectObserveContextProvider";
 import ProjectExperimentContextProvider from "./context/ProjectExperimentContextProvider";
 import ProjectRightSection from "./RightSection/ProjectRightSection";
@@ -51,6 +52,9 @@ const ProjectWrapperView = () => {
   const location = useLocation();
   const gridRef = useRef(null);
   const currentTab = location.pathname.split("/").pop();
+  const observePermissions = useObserveProjectPermissions();
+  // Only prototype projects skip the Observe role check.
+  const canDelete = currentTab === "prototype" || observePermissions.canDelete;
   const { enqueueSnackbar } = useSnackbar();
   const queryClient = useQueryClient();
   const { data, isLoading, isError, error, refetch } = useQuery(
@@ -235,15 +239,20 @@ const ProjectWrapperView = () => {
           <Box
             sx={{
               display: "flex",
+              flexWrap: "wrap",
               justifyContent: hideListControls ? "flex-end" : "space-between",
               alignItems: "center",
+              gap: 1,
             }}
           >
             <Box
               sx={{
                 display: hideListControls ? "none" : "flex",
+                flexWrap: "wrap",
                 alignItems: "center",
                 gap: 1,
+                minWidth: 0,
+                maxWidth: "100%",
               }}
             >
               <FormSearchField
@@ -252,7 +261,9 @@ const ProjectWrapperView = () => {
                 searchQuery={searchQuery}
                 onChange={handleSearchChange}
                 sx={{
-                  minWidth: "250px",
+                  minWidth: { xs: 0, sm: "250px" },
+                  flex: { xs: "1 1 160px", sm: "0 0 auto" },
+                  maxWidth: "100%",
                   "& .MuiOutlinedInput-root": { height: "30px" },
                 }}
               />
@@ -288,6 +299,10 @@ const ProjectWrapperView = () => {
                     label: "Delete",
                     icon: "solar:trash-bin-trash-linear",
                     onClick: handleDelete,
+                    disabled: !canDelete,
+                    tooltip: canDelete
+                      ? undefined
+                      : "Only workspace or organization admins can delete projects.",
                   },
                 ]}
               />
@@ -332,7 +347,7 @@ const ProjectWrapperView = () => {
             />
           )}
           <ConfirmDialog
-            open={deleteModalOpen}
+            open={canDelete && deleteModalOpen}
             onClose={() => setDeleteModalOpen(false)}
             title="Delete Project"
             content={

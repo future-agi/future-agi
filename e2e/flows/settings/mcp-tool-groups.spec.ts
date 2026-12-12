@@ -1,3 +1,4 @@
+import type { Response } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { ApiError } from '../../lib/api-client';
 import { flowAnnotation } from '../../lib/flow-meta';
@@ -68,9 +69,29 @@ test('SET-E2E-001: admin restricts MCP tool groups for connected clients', {
     await datasetsRow.getByRole('checkbox').click();
     await expect(datasetsRow.getByRole('checkbox')).not.toBeChecked({ timeout: UI_READY });
 
-    await page.getByRole('button', { name: 'Save changes' }).click();
+    // The PUT is the proof the selection was sent. A click can land while the
+    // panel re-renders and send nothing; the button then stays, so click it
+    // once more and record that it took a second click.
+    const saveButton = page.getByRole('button', { name: 'Save changes' });
+    const isSave = (r: Response) =>
+      r.request().method() === 'PUT' && new URL(r.url()).pathname.endsWith(TOOL_GROUPS_PATH);
+    let saved = page.waitForResponse(isSave, { timeout: 15_000 });
+    await saveButton.click();
+    let response = await saved.catch(() => null);
+    if (!response) {
+      // A slow first save shows "Saving..." instead; then only wait for it.
+      saved = page.waitForResponse(isSave, { timeout: UI_READY });
+      if (await saveButton.isVisible()) {
+        testInfo.annotations.push({ type: 'save-reclick', description: 'no PUT after the first click' });
+        await saveButton.click();
+      }
+      response = await saved;
+    }
+    expect(response.status(), `PUT ${TOOL_GROUPS_PATH}: ${await response.text()}`)
+      .toBeLessThan(300);
     await expect(page.getByText('Tool groups updated successfully'))
-      .toBeVisible({ timeout: UI_READY });
+      .toBeVisible({ timeout: 10_000 });
+    await expect(saveButton).toBeHidden({ timeout: UI_READY });
   });
 
   await test.step('API: tool-groups and tool list match the saved selection', async () => {

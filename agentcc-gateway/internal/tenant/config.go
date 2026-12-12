@@ -5,6 +5,8 @@
 // the org that owns the API key.
 package tenant
 
+import "github.com/futureagi/agentcc-gateway/internal/config"
+
 // OrgConfig holds the merged configuration for a single organization.
 type OrgConfig struct {
 	Providers     map[string]*ProviderConfig `json:"providers,omitempty"`
@@ -23,7 +25,19 @@ type OrgConfig struct {
 	A2A           *A2AOrgConfig              `json:"a2a,omitempty"`
 	ModelDatabase *ModelDatabaseOrgConfig    `json:"model_database,omitempty"`
 	ModelMap      map[string]string          `json:"model_map,omitempty"`
+
+	// unbuilt is set only by the store's sync (see Unbuilt). It is never read
+	// from or written to JSON.
+	unbuilt bool
 }
+
+// Unbuilt reports whether cfg is what the store keeps of an org whose config
+// the control plane could not build at the last sync: the org's other
+// settings, without its providers. No provider serves such an org's requests,
+// neither its own nor the gateway's configured ones in their place, until a
+// config that could be built arrives. It is false for a nil config and for
+// any config the control plane or an admin write supplied.
+func (cfg *OrgConfig) Unbuilt() bool { return cfg != nil && cfg.unbuilt }
 
 // ProviderConfig holds per-org provider settings.
 type ProviderConfig struct {
@@ -49,6 +63,27 @@ type ProviderConfig struct {
 // HasCredentials returns true if the provider has any form of authentication configured.
 func (p *ProviderConfig) HasCredentials() bool {
 	return p.APIKey != "" || p.ServiceAccountJSON != "" || (p.AWSAccessKeyID != "" && p.AWSSecretAccessKey != "")
+}
+
+// ProviderSecrets lists the credential values of the org's providers, for
+// removal from the error text the gateway records about the org's requests.
+// It returns nil for a nil config.
+func (cfg *OrgConfig) ProviderSecrets() []string {
+	if cfg == nil {
+		return nil
+	}
+	var secrets []string
+	for _, p := range cfg.Providers {
+		if p == nil {
+			continue
+		}
+		for _, s := range []string{p.APIKey, p.AWSSecretAccessKey, p.AWSSessionToken, config.ServiceAccountPrivateKey(p.ServiceAccountJSON)} {
+			if s != "" {
+				secrets = append(secrets, s)
+			}
+		}
+	}
+	return secrets
 }
 
 // GuardrailConfig holds per-org guardrail pipeline settings.
@@ -81,7 +116,7 @@ type KeyGuardrailPolicy struct {
 // legacy org/static checks do not opt into this validation.
 type GuardrailCheck struct {
 	Enabled             bool                   `json:"enabled"`
-	Action              string                 `json:"action,omitempty"` // "block", "warn", "mask", "log"
+	Action              string                 `json:"action,omitempty"` // "block", "warn", "log"
 	ConfidenceThreshold float64                `json:"confidence_threshold,omitempty"`
 	ConfigurationError  string                 `json:"configuration_error,omitempty"`
 	Config              map[string]interface{} `json:"config,omitempty"` // check-specific settings
@@ -213,7 +248,9 @@ type RetryConfig struct {
 	OnTimeout     bool    `json:"on_timeout,omitempty"`
 }
 
-// MirrorConfig controls traffic mirroring per org.
+// MirrorConfig is accepted in an org's routing config but not used: the
+// gateway mirrors traffic only by its own routing.mirror config, and nothing
+// reads RoutingConfig.Mirror.
 type MirrorConfig struct {
 	Enabled bool         `json:"enabled"`
 	Rules   []MirrorRule `json:"rules,omitempty"`

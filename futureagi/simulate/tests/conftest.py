@@ -32,8 +32,34 @@ def temporal_test_server_options():
 
 
 @pytest.fixture(autouse=True)
+def _allow_fix_my_agent_in_simulate_tests(monkeypatch):
+    """Allow FIX_MY_AGENT through tfc.ee_gating for simulate unit tests.
+
+    Tests that exercise the Epoch license gate explicitly patch
+    ``check_ee_feature`` or configure ``tfc.capabilities.service``.
+    """
+    from tfc import ee_gating
+
+    real_check = ee_gating.check_ee_feature
+
+    def _check(feature, *args, **kwargs):
+        if ee_gating._feature_name(feature) == ee_gating.EEFeature.FIX_MY_AGENT.value:
+            return None
+        return real_check(feature, *args, **kwargs)
+
+    monkeypatch.setattr(ee_gating, "check_ee_feature", _check)
+
+
+@pytest.fixture(autouse=True)
 def set_integration_encryption_key(settings):
     settings.INTEGRATION_ENCRYPTION_KEY = TEST_INTEGRATION_ENCRYPTION_KEY
+
+
+@pytest.fixture(autouse=True)
+def stored_values_not_probed(monkeypatch):
+    monkeypatch.setattr(
+        "simulate.services.harness_agent_versions._probe_values", lambda values: []
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -96,6 +122,23 @@ def moves_without_validation(monkeypatch):
 
 
 @pytest.fixture
+def lock(user, workspace, storage, monkeypatch):
+    """An RL trainer's environment: locked and published as sealed releases."""
+    from simulate.tests.test_rl_front_door import published_lock
+
+    return published_lock(user, workspace, storage, monkeypatch)
+
+
+# Every RL route takes a person's key and an RL trainer key alike.
+@pytest.fixture(params=["user", "rl_trainer"])
+def trainer(request, user, workspace):
+    """An RL trainer's stock client, holding an API key of ``workspace``."""
+    from simulate.tests.test_rl_front_door import trainer_client
+
+    return trainer_client(user, workspace, request.param)
+
+
+@pytest.fixture
 def source_tasks_async():
     """Opt out of source_review_tasks_inline: preparation and acceptance stay queued."""
 
@@ -132,3 +175,15 @@ def source_review_tasks_inline(request, monkeypatch):
         tasks.accept_environment_source_review,
     ):
         monkeypatch.setattr(task, "apply_async", run_inline(task))
+
+
+@pytest.fixture
+def signed_in_client(user, workspace):
+    """API client carrying the user's own sign-in, as the web app sends it.
+
+    ``auth_client`` forces the user in with no token, the way a connected app's
+    call reaches the API, so endpoints that need the user's own sign-in refuse it.
+    """
+    from tfc.tests.sign_in import password_sign_in
+
+    return password_sign_in(user, workspace)

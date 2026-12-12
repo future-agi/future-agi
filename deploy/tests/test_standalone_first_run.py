@@ -8,6 +8,7 @@ running stack."""
 
 from __future__ import annotations
 
+import configparser
 import contextlib
 import importlib.util
 import io
@@ -15,6 +16,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -187,8 +189,20 @@ class BootSummaryTest(RunDir):
         )
 
     def test_telemetry(self):
+        # Telemetry is opt-in (off by default); FUTURE_AGI_TELEMETRY_DISABLED=false alone does not opt in.
         self.assertEqual(
             self.row("Telemetry"),
+            "off: one registration ping (instance id, version, deployment type, "
+            "timestamp) only",
+        )
+        self.assertEqual(
+            self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="false"),
+            "off: one registration ping (instance id, version, deployment type, "
+            "timestamp) only",
+        )
+        # Opting in via FUTURE_AGI_ANALYTICS=true turns full usage telemetry on.
+        self.assertEqual(
+            self.row("Telemetry", FUTURE_AGI_ANALYTICS="true"),
             "on: owner, admin and staff emails once, then usage counts every 6 h, "
             "never content, to api.futureagi.com. FUTURE_AGI_TELEMETRY_DISABLED=true "
             "turns it off",
@@ -197,18 +211,28 @@ class BootSummaryTest(RunDir):
         for hours, shown in (("12", "12 h"), ("5", "6 h"), ("often", "6 h")):
             self.assertIn(
                 f"every {shown},",
-                self.row("Telemetry", FUTURE_AGI_TELEMETRY_INTERVAL_HOURS=hours),
+                self.row(
+                    "Telemetry",
+                    FUTURE_AGI_ANALYTICS="true",
+                    FUTURE_AGI_TELEMETRY_INTERVAL_HOURS=hours,
+                ),
                 hours,
             )
         self.assertIn(
             "to t.example.com:8443.",
             self.row(
-                "Telemetry", FUTURE_AGI_TELEMETRY_URL="https://t.example.com:8443/in/"
+                "Telemetry",
+                FUTURE_AGI_ANALYTICS="true",
+                FUTURE_AGI_TELEMETRY_URL="https://t.example.com:8443/in/",
             ),
         )
-        # What the opt-out still sends (wire_reference.toml [opt_out], the telemetry page).
+        # Explicit opt-out still wins over FUTURE_AGI_ANALYTICS=true.
         self.assertEqual(
-            self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="true"),
+            self.row(
+                "Telemetry",
+                FUTURE_AGI_ANALYTICS="true",
+                FUTURE_AGI_TELEMETRY_DISABLED="true",
+            ),
             "off: one registration ping (instance id, version, deployment type, "
             "timestamp) only",
         )
@@ -576,6 +600,143 @@ class NginxStartingPageTest(unittest.TestCase):
         conf = (STANDALONE / "supervisord.conf").read_text()
         web = conf.split("[program:web]", 1)[1].split("[", 1)[0]
         self.assertIn("priority=10", web)
+
+
+class SplitWorkerSupervisorTests(unittest.TestCase):
+    """deploy/standalone/bin/start keeps the shipped supervisord.conf untouched
+    on default installs and generates /run/futureagi/supervisord.conf only when
+    split-worker mode is requested."""
+
+    START_SCRIPT = STANDALONE / "bin" / "start"
+    STOCK_CONF = STANDALONE / "supervisord.conf"
+
+    def run_start_helper(
+        self, script: str, *args: str, env_overrides: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "LC_ALL": "C",
+        }
+        if env_overrides:
+            env.update(env_overrides)
+        return subprocess.run(
+            [
+                "bash",
+                "-euo",
+                "pipefail",
+                "-c",
+                script,
+                "test",
+                str(self.START_SCRIPT),
+                *args,
+            ],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def test_default_and_split_worker_mode_resolution(self):
+        probe = (
+            'source "$1"; resolve_standalone_worker_mode; '
+            'printf "%s %s %s\\n" "$SPLIT_WORKER" "$GRANIAN_WORKERS" "$FI_EMBEDDED_TEMPORAL_WORKER"'
+        )
+        cases = [
+            ({}, "false 1 true"),
+            (
+                {"GRANIAN_WORKERS": "1", "FI_EMBEDDED_TEMPORAL_WORKER": "true"},
+                "false 1 true",
+            ),
+            ({"GRANIAN_WORKERS": "2"}, "true 2 false"),
+            (
+                {"GRANIAN_WORKERS": "2", "FI_EMBEDDED_TEMPORAL_WORKER": "1"},
+                "true 2 false",
+            ),
+            (
+                {"GRANIAN_WORKERS": "2", "FI_EMBEDDED_TEMPORAL_WORKER": " ON "},
+                "true 2 false",
+            ),
+            ({"FI_EMBEDDED_TEMPORAL_WORKER": "false"}, "true 1 false"),
+            ({"FI_EMBEDDED_TEMPORAL_WORKER": "0"}, "true 1 false"),
+            ({"FI_EMBEDDED_TEMPORAL_WORKER": "FALSE"}, "true 1 false"),
+            (
+                {"GRANIAN_WORKERS": "2", "FI_EMBEDDED_TEMPORAL_WORKER": "off"},
+                "true 2 false",
+            ),
+        ]
+        for overrides, expected in cases:
+            with self.subTest(env=overrides):
+                result = self.run_start_helper(probe, env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
+        for bad in (
+            {"GRANIAN_WORKERS": "0"},
+            {"GRANIAN_WORKERS": "abc"},
+            {"FI_EMBEDDED_TEMPORAL_WORKER": "maybe"},
+        ):
+            with self.subTest(invalid=bad):
+                result = self.run_start_helper(probe, env_overrides=bad)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("[start]", result.stderr)
+
+    def test_split_worker_config_rewrites_only_api_and_appends_worker(self):
+        with tempfile.TemporaryDirectory(prefix="standalone-supervisor-") as tmp:
+            dst = Path(tmp) / "run" / "futureagi" / "supervisord.conf"
+            result = self.run_start_helper(
+                'source "$1"; write_split_worker_supervisor_conf "$2" "$3" "$4"',
+                str(self.STOCK_CONF),
+                str(dst),
+                "2",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(dst.is_file())
+
+            stock = configparser.RawConfigParser()
+            stock.read(self.STOCK_CONF, encoding="utf-8")
+            generated = configparser.RawConfigParser()
+            generated.read(dst, encoding="utf-8")
+
+            self.assertEqual(
+                set(generated.sections()),
+                set(stock.sections()) | {"program:worker"},
+            )
+            api = generated["program:api"]
+            self.assertIn("--workers 2 ", api["command"])
+            self.assertNotIn("--workers 1", api["command"])
+            self.assertEqual(api["environment"], 'FI_EMBEDDED_TEMPORAL_WORKER="false"')
+            # Only [program:api] changes; [program:sandbox] keeps --workers 1.
+            self.assertIn("--workers 1 ", generated["program:sandbox"]["command"])
+
+            worker = generated["program:worker"]
+            self.assertEqual(
+                worker["command"],
+                "/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker",
+            )
+            self.assertNotIn("environment", worker)
+            self.assertEqual(worker["directory"], "/app/backend")
+            self.assertEqual(worker["priority"], "35")
+            self.assertEqual(worker["autostart"], "true")
+            self.assertEqual(worker["autorestart"], "true")
+            self.assertEqual(worker["stopwaitsecs"], "50")
+            self.assertEqual(worker["stopasgroup"], "true")
+            self.assertEqual(worker["killasgroup"], "true")
+            self.assertEqual(worker["stdout_logfile"], "/dev/stdout")
+            self.assertEqual(worker["redirect_stderr"], "true")
+
+    def test_split_worker_config_fails_closed_if_api_template_changes(self):
+        with tempfile.TemporaryDirectory(prefix="standalone-supervisor-bad-") as tmp:
+            bad_src = Path(tmp) / "bad.conf"
+            bad_src.write_text("[program:api]\ncommand=granian\n", encoding="utf-8")
+            dst = Path(tmp) / "out.conf"
+            result = self.run_start_helper(
+                'source "$1"; write_split_worker_supervisor_conf "$2" "$3" "$4"',
+                str(bad_src),
+                str(dst),
+                "2",
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("failed to rewrite [program:api]", result.stderr)
 
 
 if __name__ == "__main__":

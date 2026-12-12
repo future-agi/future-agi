@@ -17,13 +17,38 @@ BUFFER_RETENTION_DAYS = 30
 REGISTRATION_CLAIM_TIMEOUT_SECONDS = 10 * 60
 
 
+_ON_VALUES = {"1", "true", "yes", "on"}
+_OFF_VALUES = {"0", "false", "no", "off"}
+
+
+def _env(name: str) -> str:
+    return (os.getenv(name) or "").strip().lower()
+
+
 def telemetry_is_disabled() -> bool:
-    return os.getenv("FUTURE_AGI_TELEMETRY_DISABLED", "false").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
+    """Whether deployment telemetry is off. Opt-in by default; any off signal wins.
+
+    Off by default when unset. Any explicit off signal (DO_NOT_TRACK other than
+    "0", FUTURE_AGI_TELEMETRY_DISABLED set to a truthy value, or
+    FUTURE_AGI_ANALYTICS set to anything other than an on value) keeps telemetry
+    disabled. Opt in explicitly with FUTURE_AGI_ANALYTICS=true (or 1/yes/on).
+    When off, nothing is sent.
+    """
+    do_not_track = _env("DO_NOT_TRACK")
+    if bool(do_not_track) and do_not_track != "0":
+        return True
+
+    disabled_flag = _env("FUTURE_AGI_TELEMETRY_DISABLED")
+    if disabled_flag in _ON_VALUES:
+        return True
+
+    analytics = _env("FUTURE_AGI_ANALYTICS")
+    if analytics:
+        return analytics not in _ON_VALUES
+
+    # Default off (opt-in): even FUTURE_AGI_TELEMETRY_DISABLED=false does not
+    # implicitly opt in when FUTURE_AGI_ANALYTICS is unset.
+    return True
 
 
 def get_telemetry_interval_hours() -> int:

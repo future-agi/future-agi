@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -20,6 +21,11 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { BUILD_STOPPED_COPY } from "../workspace.constants";
 
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, enqueueSnackbar: vi.fn() };
+});
+
 // getHarnessJob resolves the harness-backed environment; listHarnessJobs is
 // exported for parity with the other consumers of this module.
 vi.mock("src/api/harness/harness", () => ({
@@ -34,6 +40,7 @@ vi.mock("src/utils/axios", async (importOriginal) => {
   return { ...actual, default: { get: vi.fn(), post: vi.fn() } };
 });
 
+const { enqueueSnackbar } = await import("notistack");
 const { getHarnessJob } = await import("src/api/harness/harness");
 const axiosMod = await import("src/utils/axios");
 const axios = axiosMod.default;
@@ -265,18 +272,14 @@ describe("EnvironmentWorkspace route shell", () => {
       await screen.findByText("Refund Copilot", { selector: "p" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Ready")).toBeInTheDocument();
-    [
-      "Overview",
-      "World & tools",
-      "Contract",
-      "Scenarios",
-      "Evaluations",
-      "Settings",
-    ].forEach((label) =>
+    ["Overview", "World", "Scenarios", "Evaluations"].forEach((label) =>
       expect(
         screen.getByRole("tab", { name: new RegExp(label) }),
       ).toBeInTheDocument(),
     );
+    expect(
+      screen.getByRole("button", { name: "Settings" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /Runs/ })).toBeNull();
   });
 
@@ -793,7 +796,8 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText(/verify_identity/)).toBeNull();
   });
 
-  it("keeps checked scenarios available after cancelling the run plan", async () => {
+  // A versioned environment with three scenarios, whose runs go through the run plan.
+  const mockPlannedRows = () => {
     const rows = SAMPLE_ROWS.slice(0, 3);
     getHarnessJob.mockResolvedValue({
       ...COMPLETED_JOB,
@@ -823,6 +827,35 @@ describe("EnvironmentWorkspace route shell", () => {
       }
       return base(url, config);
     });
+  };
+
+  it("brings a folded run plan back as it was from the header's Run", async () => {
+    mockPlannedRows();
+    const user = userEvent.setup();
+    renderWorkspace("/dashboard/simulate/environments/job-done?tab=scenarios");
+    const table = await screen.findByRole("table");
+    const [, first, second] = within(table).getAllByRole("checkbox");
+    await user.click(first);
+    await user.click(second);
+    await user.click(screen.getByText("Run selected", { selector: "button" }));
+    const plan = await screen.findByRole("complementary", { name: "Run plan" });
+    expect(
+      await within(plan).findByText("Runs 2 selected scenarios."),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Collapse run plan" }));
+    await user.click(screen.getByRole("tab", { name: /Overview/ }));
+    await user.click(screen.getByRole("button", { name: /Run simulation/ }));
+    await user.click(screen.getByRole("menuitem", { name: /^Run here/ }));
+    expect(
+      within(screen.getByRole("complementary", { name: "Run plan" })).getByText(
+        "Runs 2 selected scenarios.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("keeps checked scenarios available after cancelling the run plan", async () => {
+    mockPlannedRows();
     const user = userEvent.setup();
     renderWorkspace("/dashboard/simulate/environments/job-done?tab=scenarios");
 
@@ -840,7 +873,7 @@ describe("EnvironmentWorkspace route shell", () => {
       await screen.findByRole("complementary", { name: "Run plan" }),
     );
     expect(await dialog.findByText("Runs 2 selected scenarios.")).toBeVisible();
-    await user.click(dialog.getByRole("button", { name: "Edit" }));
+    await user.click(dialog.getByTestId("run-seed"));
     // Browsers can commit Cancel's update at the portal (body) before the
     // same click reaches the document. jsdom otherwise batches past that point.
     document.body.addEventListener("click", () => flushSync(() => {}), {
@@ -883,7 +916,7 @@ describe("EnvironmentWorkspace route shell", () => {
     ).toBeDisabled();
   });
 
-  it("shows the active design request and four design stages in the normal building workspace", async () => {
+  it("shows an approved design's request and its design steps in the build strip", async () => {
     getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,
       job: {
@@ -899,12 +932,17 @@ describe("EnvironmentWorkspace route shell", () => {
       },
     });
     renderWorkspace("/dashboard/simulate/environments/job-build");
+    const strip = await screen.findByTestId("build-strip");
     expect(
-      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
+      within(strip).getByText(
+        "Requested environment: Handle disputed refunds.",
+      ),
     ).toBeInTheDocument();
-    expect(screen.getByText("Handle disputed refunds.")).toBeInTheDocument();
-    expect(screen.getByText("2 of 4")).toBeInTheDocument();
-    expect(screen.getByText("Sealed as your environment")).toBeInTheDocument();
+    expect(within(strip).getByText(/3 of 4/)).toBeInTheDocument();
+    expect(
+      within(strip).getByText("Now: Writing and proving scenarios"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
     expect(
       screen.getByRole("button", { name: "Rename environment" }),
     ).toBeInTheDocument();
@@ -966,9 +1004,7 @@ describe("EnvironmentWorkspace route shell", () => {
       }),
     );
     renderWorkspace("/dashboard/simulate/environments/job-build");
-    expect(
-      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId("build-strip")).toBeInTheDocument();
     expect(screen.queryByText("Drafting the design")).toBeNull();
     cleanup();
 
@@ -982,9 +1018,7 @@ describe("EnvironmentWorkspace route shell", () => {
       }),
     );
     renderWorkspace("/dashboard/simulate/environments/job-build");
-    expect(
-      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId("build-strip")).toBeInTheDocument();
     expect(screen.queryByText("Drafting the design")).toBeNull();
     cleanup();
 
@@ -1049,6 +1083,22 @@ describe("EnvironmentWorkspace route shell", () => {
 
   const SOURCED_REVIEWS = {
     reading: { state: "reading", draft_digest: null, preview: {} },
+    adding: {
+      state: "accepting",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      preview: { sources: [], diagnostics: [] },
+    },
+    accepted: {
+      state: "accepted",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      preview: { sources: [], diagnostics: [] },
+    },
+    addFailed: {
+      state: "ready",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      acceptance_error: "source_acceptance_failed",
+      preview: { sources: [], diagnostics: [] },
+    },
     read: {
       state: "ready",
       draft_digest: `sha256:${"b".repeat(64)}`,
@@ -1074,7 +1124,11 @@ describe("EnvironmentWorkspace route shell", () => {
     failed: "Couldn't read",
   };
 
-  const mockSourcedBuild = (agentReading, sourceState, { pending } = {}) => {
+  const mockSourcedBuild = (
+    agentReading,
+    sourceState,
+    { pending, approved, reviewError } = {},
+  ) => {
     getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,
       job: {
@@ -1082,7 +1136,11 @@ describe("EnvironmentWorkspace route shell", () => {
         metadata: {
           ...BUILDING_JOB.job.metadata,
           design_review: {
-            status: agentReading ? "reading" : "awaiting_approval",
+            status: approved
+              ? "approved"
+              : agentReading
+                ? "reading"
+                : "awaiting_approval",
           },
           source_review: {
             id: "review-1",
@@ -1095,23 +1153,32 @@ describe("EnvironmentWorkspace route shell", () => {
         },
       },
       status: {
-        stage: agentReading ? "understanding_agent" : "awaiting_approval",
+        stage: approved
+          ? "awaiting_source_review"
+          : agentReading
+            ? "understanding_agent"
+            : "awaiting_approval",
         created_at: NOW,
       },
     });
     const fallback = axios.get.getMockImplementation();
     axios.get.mockImplementation((url) => {
-      if (url === "/simulate/api/harness-source-reviews/review-1/")
-        return pending
-          ? new Promise(() => {})
-          : Promise.resolve({
-              data: {
-                id: "review-1",
-                scope: { id: "job-build", kind: "build_job" },
-                revision: 2,
-                ...SOURCED_REVIEWS[sourceState],
-              },
-            });
+      if (url === "/simulate/api/harness-source-reviews/review-1/") {
+        if (pending) return new Promise(() => {});
+        if (reviewError) {
+          return Promise.reject(
+            Object.assign(new Error("Server error"), { statusCode: 500 }),
+          );
+        }
+        return Promise.resolve({
+          data: {
+            id: "review-1",
+            scope: { id: "job-build", kind: "build_job" },
+            revision: 2,
+            ...SOURCED_REVIEWS[sourceState],
+          },
+        });
+      }
       if (url.endsWith("/design-review/"))
         return pending
           ? new Promise(() => {})
@@ -1144,14 +1211,20 @@ describe("EnvironmentWorkspace route shell", () => {
       expect(screen.getAllByText("Reading the agent").length).toBeGreaterThan(
         0,
       );
+      // The build screen folds Sources to one line; the files show once opened.
       expect(
-        await screen.findByText(SOURCED_BADGE[sourceState]),
+        await screen.findByText(
+          `1 ${SOURCED_BADGE[sourceState].toLowerCase()}`,
+        ),
       ).toBeInTheDocument();
-      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+      expect(screen.queryByText("policy.pdf")).toBeNull();
+      const sourcesToggle = screen.getByRole("button", { name: /^Sources/ });
       expect(
-        strip.compareDocumentPosition(screen.getByText("policy.pdf")) &
+        strip.compareDocumentPosition(sourcesToggle) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
+      fireEvent.click(sourcesToggle);
+      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
       expect(screen.queryByText("Review the design")).toBeNull();
       expect(
         screen.queryByRole("button", { name: "Approve and build" }),
@@ -1166,17 +1239,10 @@ describe("EnvironmentWorkspace route shell", () => {
       renderWorkspace("/dashboard/simulate/environments/job-build");
       expect(await screen.findByText("Review the design")).toBeInTheDocument();
       expect(await screen.findByText("Greet the caller.")).toBeInTheDocument();
-      if (sourceState === "read") {
-        expect((await screen.findAllByText("Sources")).length).toBeGreaterThan(
-          0,
-        );
-        expect(screen.queryByText(SOURCED_BADGE.read)).toBeNull();
-      } else {
-        expect(
-          await screen.findByText(SOURCED_BADGE[sourceState]),
-        ).toBeInTheDocument();
-        expect(screen.getByText("policy.pdf")).toBeInTheDocument();
-      }
+      expect(
+        await screen.findByText(SOURCED_BADGE[sourceState]),
+      ).toBeInTheDocument();
+      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
       expect(screen.getAllByText("Awaiting approval").length).toBeGreaterThan(
         0,
       );
@@ -1186,6 +1252,42 @@ describe("EnvironmentWorkspace route shell", () => {
       expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
     },
   );
+
+  it("goes straight to the build view once the design is approved, with the sources being added", async () => {
+    mockSourcedBuild(false, "adding", { approved: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    // The build screen folds Sources to one line; the file shows once opened.
+    expect(await screen.findByText("1 adding")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Sources/ }));
+    expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+    expect(screen.queryByText("Review the design")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Approve and build" }),
+    ).toBeNull();
+  });
+
+  it("brings the review back with its retry when the approved sources couldn't be added", async () => {
+    mockSourcedBuild(false, "addFailed", { approved: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Review the design")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Approve and build" }),
+    ).toBeInTheDocument();
+  });
+
+  it("stays on the build view while an accepted source review hands off to the build", async () => {
+    mockSourcedBuild(false, "accepted", { approved: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("1 added")).toBeInTheDocument();
+    expect(screen.queryByText("Review the design")).toBeNull();
+  });
+
+  it("falls back to the review page instead of sticking on adding when the source review lookup fails", async () => {
+    mockSourcedBuild(false, "adding", { approved: true, reviewError: true });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(await screen.findByText("Review the design")).toBeInTheDocument();
+    expect(screen.queryByText("Adding the sources")).toBeNull();
+  });
 
   it("shows the same loading as a build without sources while the review loads", async () => {
     mockSourcedBuild(false, "read", { pending: true });
@@ -1291,6 +1393,34 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText("Building")).toBeNull();
     expect(strip).toHaveTextContent(BUILD_STOPPED_COPY.sentence.ours);
     expect(strip).toHaveTextContent("Stopped at Understanding agent");
+    expect(screen.queryByText("Environment is still being built")).toBeNull();
+    expect(screen.queryByText(/The build is running\./)).toBeNull();
+    expect(
+      screen.getAllByText("Build stopped. Retry the build to continue.").length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("holds composer submission with 'Chat opens when the build finishes.' during a running build", async () => {
+    const user = userEvent.setup();
+    axios.post.mockClear();
+    enqueueSnackbar.mockClear();
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      status: { stage: "generating_environment", created_at: NOW },
+    });
+
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+
+    const composer = await screen.findByPlaceholderText(
+      "Chat opens when the build finishes.",
+    );
+    await user.type(composer, "change the prompt{Enter}");
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Chat opens when the build finishes.",
+      { variant: "info" },
+    );
+    expect(composer).toHaveValue("change the prompt");
   });
 
   it("keeps the build strip through the release checks", async () => {
@@ -1590,6 +1720,35 @@ describe("EnvironmentWorkspace unsaved changes", () => {
     expect(
       await screen.findByRole("dialog", { name: "Review changes" }),
     ).toBeInTheDocument();
+  });
+
+  it("brings the run plan back when a review opened over it closes", async () => {
+    const user = userEvent.setup();
+    getHarnessJob.mockResolvedValue(VERSIONED);
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    await saveButton();
+    await user.click(screen.getByRole("button", { name: /Run simulation/ }));
+    await user.click(screen.getByRole("menuitem", { name: /^Run here/ }));
+    await screen.findByRole("complementary", { name: "Run plan" });
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const review = await screen.findByRole("dialog", {
+      name: "Review changes",
+    });
+    expect(
+      screen.getByRole("button", { name: "Expand run plan" }),
+    ).toBeInTheDocument();
+    expect(review).toBeInTheDocument();
+    // The review's own Close, not the folded plan's.
+    await user.click(
+      screen
+        .getAllByRole("button", { name: "Close" })
+        .find((one) => !one.closest('[aria-label="Run plan"]')),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Expand run plan" }),
+      ).toBeNull(),
+    );
   });
 
   it("shows no bar without drafts", async () => {

@@ -25,6 +25,7 @@ import structlog
 from django.core.cache import cache
 
 from simulate.models import (
+    AgentVersion,
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
@@ -36,6 +37,9 @@ from simulate.services.harness_releases import (
     _visible,
     adaptation_of,
     archive_files,
+    connects,
+    is_public_benchmark_suite,
+    open_adaptation_recovery,
     open_approval,
     organization_agent_version,
     scenario_documents,
@@ -163,14 +167,16 @@ def _solution_tools(
     )
 
 
-def agent_of(agent_version) -> dict[str, Any]:
+def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any]:
     """The agent as its provider defines it: its own tools (bindable), its platform actions,
     its instructions and the digest of the profile they were read from. A code agent is defined
     by the reading of its code."""
     from simulate.services import harness_code_agents
 
     if harness_code_agents.is_code_agent(agent_version):
-        return harness_code_agents.agent_of(agent_version)
+        return harness_code_agents.agent_of(
+            agent_version, allow_empty_tools=allow_empty_tools
+        )
     definition = agent_version.agent_definition
     connector = str(definition.provider or "").strip().lower()
     provider = CONNECTOR_PROVIDERS.get(connector)
@@ -313,6 +319,8 @@ def model_pairing(
 ) -> dict[str, str | None]:
     """World tool → agent tool, as the model pairs them, or by names when it can't answer. The
     same names always pair."""
+    if not world_tools or not agent["tools"]:
+        return {tool["name"]: None for tool in world_tools}
     # v2: one agent tool may pair with several world tools.
     key = f"harness-fit:pairing:v2:{agent['digest']}:{world_digest}"
     found = cache.get(key)
@@ -419,7 +427,14 @@ def release_conflicts(suite, agent_version) -> dict[str, Any]:
 
 
 def _world_tools(suite) -> list[dict[str, Any]]:
-    return list({t["name"]: t for r in _chain(suite) for t in r.tools}.values())
+    return list(
+        {
+            t["name"]: t
+            for r in _chain(suite)
+            for t in (r.tools or [])
+            if isinstance(t, dict) and t.get("name")
+        }.values()
+    )
 
 
 def resolved_pairing(
@@ -478,9 +493,10 @@ def release_fit(
     """The pairing table, the cases it can measure and the agent's platform actions. `pairing`
     is the person's edits over the suggestion (`resolved_pairing`), or, with `frozen`, the
     complete map an adaptation stored, shown as it was reviewed and never suggested again."""
-    agent = agent_of(agent_version)
-    agent_tools, platform_actions = agent["tools"], agent["platform_actions"]
     world_tools = _world_tools(suite)
+    allow_empty_tools = is_public_benchmark_suite(suite)
+    agent = agent_of(agent_version, allow_empty_tools=allow_empty_tools)
+    agent_tools, platform_actions = agent["tools"], agent["platform_actions"]
     names = {tool["name"] for tool in agent_tools}
     paired = (_frozen_pairing(pairing, world_tools, names) if frozen else None) or (
         resolved_pairing(suite, agent_version, pairing, agent=agent)
@@ -489,7 +505,30 @@ def release_fit(
     scenarios = _solution_tools(
         suite.object_key, json.dumps(suite.manifest, sort_keys=True)
     )
+    from simulate.models import HarnessReleaseLock
+
+    published = HarnessReleaseLock._base_manager.filter(suite=suite).first()
+    split_coverage = None
+    if published is not None:
+        measurable = {
+            key
+            for key, _name, routes in scenarios
+            if any(route <= reached for route in routes)
+        }
+        assignments = published.document["splits"]
+        split_coverage = {
+            split: {
+                "runnable": sum(
+                    key in measurable
+                    for key, assigned in assignments.items()
+                    if assigned == split
+                ),
+                "total": sum(assigned == split for assigned in assignments.values()),
+            }
+            for split in ("train", "test")
+        }
     return {
+        "split_coverage": split_coverage,
         "agent": {
             "name": agent_version.agent_definition.agent_name,
             "version": agent_version.version_name or f"v{agent_version.version_number}",
@@ -522,7 +561,83 @@ def release_fit(
     }
 
 
-def adaptation_design(job) -> dict[str, Any]:
+def adaptation_state(job: HostedHarnessJob) -> str:
+    """Where an adaptation stands (`ADAPTATION_STATES`). A binding recorded but not composed
+    (`conversation_only`) made no environment, so it reads as failed."""
+    result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
+    if job.state in _TERMINAL_FAILED or (
+        job.state == HostedHarnessJob.State.COMPLETED and result.get("compose")
+    ):
+        return "failed"
+    if job.state == HostedHarnessJob.State.COMPLETED:
+        return "ready"
+    if open_adaptation_recovery(job) is not None:
+        return "needs_input"
+    if open_approval(job) is not None:
+        return "awaiting_approval"
+    return "building" if (adaptation_of(job) or {}).get("approved_at") else "checking"
+
+
+def adaptation_failure(
+    job: HostedHarnessJob, *, audience: str = "customer"
+) -> dict[str, Any] | None:
+    """Why a failed adaptation failed: its job's failure, or why its binding wasn't composed."""
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_failure,
+        public_failure_for_dict,
+    )
+
+    result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
+    raw = job.failure or result.get("compose")
+    if attribution_enabled() and audience != "staff" and raw:
+        return (
+            public_failure(job)
+            if job.failure
+            else public_failure_for_dict(raw, can_retry=False)
+        )
+    return raw
+
+
+def connect_status(
+    environment: HostedHarnessJob, *, audience: str = "customer"
+) -> dict[str, Any] | None:
+    """The newest connect of an agent onto `environment`, so a closed connect drawer can be
+    found again. Only a Build from scratch environment takes one (`connect_target`)."""
+    if not isinstance(
+        ((environment.payload or {}).get("metadata") or {}).get("design"), dict
+    ):
+        return None
+    job = connects(environment).order_by("-created_at", "-id").first()
+    if job is None:
+        return None
+    state = adaptation_state(job)
+    version_id = (adaptation_of(job) or {}).get("agent_version_id")
+    version = (
+        AgentVersion._base_manager.filter(id=version_id)
+        .select_related("agent_definition")
+        .first()
+        if version_id
+        else None
+    )
+    return {
+        "job_id": str(job.id),
+        "state": state,
+        "agent": {
+            "id": str(version.agent_definition_id),
+            "name": version.agent_definition.agent_name or None,
+            "version_id": str(version.id),
+            "version": version.version_name or f"v{version.version_number}",
+        }
+        if version is not None
+        else None,
+        "failure": (
+            adaptation_failure(job, audience=audience) if state == "failed" else None
+        ),
+    }
+
+
+def adaptation_design(job, *, audience: str = "customer") -> dict[str, Any]:
     """Review the design: what an adaptation takes from the ready world, the pairing the person
     chose and the cases it measures, and where it stands. Nothing is built until it's approved."""
     adaptation = adaptation_of(job) or {}
@@ -535,22 +650,17 @@ def adaptation_design(job) -> dict[str, Any]:
     catalogue = (environment.manifest.get("metadata") or {}).get("catalogue") or {}
     rules = (environment.policy or {}).get("rules") or []
     result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
+    state = adaptation_state(job)
     question = open_approval(job)
-    state = (
-        "ready"
-        if job.state == HostedHarnessJob.State.COMPLETED
-        else "failed"
-        if job.state in _TERMINAL_FAILED
-        else "awaiting_approval"
-        if question is not None
-        else "building"
-        if adaptation.get("approved_at")
-        else "checking"
-    )
+    recovery = open_adaptation_recovery(job)
     return {
         "state": state,
-        "failure": job.failure if state == "failed" else None,
+        "failure": (
+            adaptation_failure(job, audience=audience) if state == "failed" else None
+        ),
         "composition_id": result.get("composition_id"),
+        "recovery": recovery if state == "needs_input" else None,
+        "ready_environment_id": str(environment.id),
         "agent": {
             "name": agent_version.agent_definition.agent_name,
             "version": agent_version.version_name or f"v{agent_version.version_number}",

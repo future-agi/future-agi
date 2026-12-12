@@ -369,6 +369,70 @@ func TestBatch_TraceDedupWithinBatch(t *testing.T) {
 	}
 }
 
+// The traces RMT is keyed (project_id, id), so the same trace id exported to two
+// projects must keep one row per project, first occurrence per project winning.
+func TestBatch_TraceDedupPerProject(t *testing.T) {
+	b := NewBatch()
+	b.AddTrace(Trace{ID: "t-1", ProjectID: "p-A", Name: "a-first"})
+	b.AddTrace(Trace{ID: "t-1", ProjectID: "p-B", Name: "b-first"})
+	b.AddTrace(Trace{ID: "t-1", ProjectID: "p-A", Name: "a-dup-loses"})
+	b.AddTrace(Trace{ID: "t-1", ProjectID: "p-B", Name: "b-dup-loses"})
+
+	ts := b.Traces()
+	if len(ts) != 2 {
+		t.Fatalf("traces per project: got %d want 2 (%+v)", len(ts), ts)
+	}
+	if ts[0].ProjectID != "p-A" || ts[0].Name != "a-first" {
+		t.Errorf("row 0: got %+v want project p-A name a-first", ts[0])
+	}
+	if ts[1].ProjectID != "p-B" || ts[1].Name != "b-first" {
+		t.Errorf("row 1: got %+v want project p-B name b-first", ts[1])
+	}
+}
+
+// A true duplicate (same project, same id) still collapses to one row.
+func TestBatch_TraceSameProjectSameIDDedups(t *testing.T) {
+	b := NewBatch()
+	b.AddTrace(Trace{ID: "t-1", ProjectID: "p-A", Name: "first"})
+	b.AddTrace(Trace{ID: "t-1", ProjectID: "p-A", Name: "dup-loses"})
+
+	ts := b.Traces()
+	if len(ts) != 1 {
+		t.Fatalf("same (project, id): got %d rows want 1 (%+v)", len(ts), ts)
+	}
+	if ts[0].ProjectID != "p-A" || ts[0].Name != "first" {
+		t.Errorf("first-occurrence-wins violated: %+v", ts[0])
+	}
+}
+
+// The drain path folds per-payload batches through Merge; a trace id seen under
+// two projects across two payloads must still land as one row per project.
+func TestBatch_Merge_TraceDedupPerProject(t *testing.T) {
+	a := NewBatch()
+	a.AddTrace(Trace{ID: "t-1", ProjectID: "p-A", Name: "a-first"})
+	other := NewBatch()
+	other.AddTrace(Trace{ID: "t-1", ProjectID: "p-B", Name: "b-first"})
+	// Same (project, id) as a's row: must lose to it.
+	other.AddTrace(Trace{ID: "t-1", ProjectID: "p-A", Name: "a-dup-loses"})
+	other.AddTrace(Trace{ID: "t-2", ProjectID: "p-B", Name: "t2"})
+	a.Merge(other)
+
+	ts := a.Traces()
+	if len(ts) != 3 {
+		t.Fatalf("Merge per-project traces: got %d want 3 (%+v)", len(ts), ts)
+	}
+	want := []struct{ id, project, name string }{
+		{"t-1", "p-A", "a-first"},
+		{"t-1", "p-B", "b-first"},
+		{"t-2", "p-B", "t2"},
+	}
+	for i, w := range want {
+		if ts[i].ID != w.id || ts[i].ProjectID != w.project || ts[i].Name != w.name {
+			t.Errorf("row %d: got %+v want id=%s project=%s name=%s", i, ts[i], w.id, w.project, w.name)
+		}
+	}
+}
+
 func TestBatch_TraceContributesToNonEmpty(t *testing.T) {
 	b := NewBatch()
 	if !b.Empty() {

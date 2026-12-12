@@ -125,12 +125,16 @@ export default function useGitHubInstallWindow({ onFinished } = {}) {
   };
 
   const open = () => {
-    const win = window.open("", GITHUB_INSTALL_WINDOW_NAME, WINDOW_FEATURES);
+    const nextToken = newToken();
+    const win = window.open(
+      "",
+      `${GITHUB_INSTALL_WINDOW_NAME}-${nextToken}`,
+      WINDOW_FEATURES,
+    );
     if (!win) {
       setStatus("blocked");
       return;
     }
-    const nextToken = newToken();
     writeWindowToken(win, nextToken);
     try {
       win.opener = null;

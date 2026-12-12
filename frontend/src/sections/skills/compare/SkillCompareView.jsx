@@ -6,6 +6,7 @@ import {
   List,
   ListItemButton,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 
@@ -24,6 +25,8 @@ import VersionSelect from "src/sections/skills/components/VersionSelect";
 import { usePreviewState } from "src/sections/skills/components/SkillsStatePreview";
 import IdentityChip from "../components/IdentityChip";
 import RestoreVersionDialog from "../versions/RestoreVersionDialog";
+import { useSkillsAccess } from "../utils/access";
+import { VIEWER_RESTORE_REASON } from "../utils/terms";
 
 function parseRef(value, fallback) {
   if (value == null) return fallback;
@@ -48,6 +51,8 @@ export default function SkillCompareView() {
   const router = useRouter();
   const [params, setParams] = useSearchParams();
   const preview = usePreviewState();
+  // Restore is a write: disabled until canWrite, with the reason for a known viewer (as in VersionsTab).
+  const { isViewer, canWrite } = useSkillsAccess();
   const requestedReturn = params.get('returnTo');
   const returnTo = requestedReturn?.startsWith(`${paths.dashboard.skills.reviews}?`) ? requestedReturn : `${paths.dashboard.skills.detail(skillId)}?tab=versions`;
   const returnLabel = returnTo === requestedReturn ? 'Return to review' : 'Back to versions';
@@ -121,7 +126,7 @@ export default function SkillCompareView() {
         crumbs={[{ label: "Skills", to: paths.dashboard.skills.root }, { label: skill.data?.name || "Skill", to: paths.dashboard.skills.detail(skillId) }, { label: "Compare" }]}
         title="Compare versions"
         purpose="Review file changes before choosing a version."
-        actions={<><Button variant="text" onClick={() => router.push(returnTo)}>{returnLabel}</Button>{!showLoading && !showError && !showEmpty && skill.data && [...new Set([resolvedFrom, resolvedTo])].filter((ref) => typeof ref === "number" && ref !== latest).map((number) => <Button key={number} variant="outlined" onClick={() => setRestore(number)}>Restore v{number} as new version</Button>)}</>}
+        actions={<><Button variant="text" onClick={() => router.push(returnTo)}>{returnLabel}</Button>{!showLoading && !showError && !showEmpty && skill.data && [...new Set([resolvedFrom, resolvedTo])].filter((ref) => typeof ref === "number" && ref !== latest).map((number) => <Tooltip key={number} title={isViewer ? VIEWER_RESTORE_REASON : ""}><span><Button variant="outlined" disabled={!canWrite} onClick={() => setRestore(number)}>Restore v{number} as new version</Button></span></Tooltip>)}</>}
       />
       {skill.data && (
         <Stack
