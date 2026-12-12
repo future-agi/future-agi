@@ -1,9 +1,18 @@
 from rest_framework import serializers
 
+from agentcc.services.org_config_secrets import mask_url
 from ee.falcon_ai.models import MCPConnector
 
 
-class MCPConnectorListSerializer(serializers.ModelSerializer):
+class _MCPConnectorSerializerBase(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "server_url" in data:
+            data["server_url"] = mask_url(data["server_url"])
+        return data
+
+
+class MCPConnectorListSerializer(_MCPConnectorSerializerBase):
     tool_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -26,7 +35,7 @@ class MCPConnectorListSerializer(serializers.ModelSerializer):
         return len(obj.enabled_tool_names or [])
 
 
-class MCPConnectorDetailSerializer(serializers.ModelSerializer):
+class MCPConnectorDetailSerializer(_MCPConnectorSerializerBase):
     class Meta:
         model = MCPConnector
         fields = [
