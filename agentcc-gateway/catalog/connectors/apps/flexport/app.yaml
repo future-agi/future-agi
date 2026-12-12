@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "flexport"
+version: "1.0.0"
+name: "Flexport"
+description: "Manage ocean and air freight shipments, commercial invoices, customs filings, and POs in Flexport."
+vendor:
+  name: "Flexport"
+  domains:
+    - "flexport.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "freight"
+  - "ocean-shipping"
+  - "customs"
+tags:
+  - "flexport"
+  - "forwarding"
+  - "containers"
+  - "hts"
+docsUrl: "https://apidocs.flexport.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.flexport.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

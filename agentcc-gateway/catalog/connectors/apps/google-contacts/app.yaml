@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "google-contacts"
+version: "1.0.0"
+name: "Google Contacts"
+description: "List, search, create, update, and delete Google Workspace contacts via the Google People REST."
+vendor:
+  name: "Google Contacts"
+  domains:
+    - "googleapis.com"
+    - "google.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "productivity"
+  - "crm"
+tags:
+  - "crm"
+  - "productivity"
+docsUrl: "https://developers.google.com/people/api/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.google.com/people/api/rest"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developers.google.com/people/api/rest"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

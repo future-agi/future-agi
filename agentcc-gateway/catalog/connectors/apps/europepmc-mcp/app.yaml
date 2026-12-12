@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "europepmc-mcp"
+version: "1.0.0"
+name: "Europe PMC MCP"
+description: "Mine 44M+ biomedical full-text articles, text-mined gene entities, and grants via Europe PMC MCP."
+vendor:
+  name: "EMBL-EBI"
+  domains:
+    - "europepmc.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "biomedical"
+  - "literature"
+  - "mcp"
+tags:
+  - "europepmc"
+  - "fulltext"
+  - "annotations"
+  - "mcp"
+docsUrl: "https://europepmc.org/RestfulWebService"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://europepmc.org/RestfulWebService"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

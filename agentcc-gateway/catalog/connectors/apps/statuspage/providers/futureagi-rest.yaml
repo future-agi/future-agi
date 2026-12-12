@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "statuspage"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/statuspage/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Atlassian Statuspage API credential"
+      help: "Credential from your Atlassian Statuspage developer dashboard."
+      helpUrl: "https://developer.statuspage.io/"
+  verify:
+    tool: "list_pages"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.statuspage.io/"
+    format: "openapi-3"
+    sha256: "95a9caa1e310bb50d56c4906512539cfc6c023019aa2ad721bc5f46ad044e5ba"
+    licence: "Vendor API specification at statuspage.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.statuspage.io/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "klaus-qa"
+version: "1.0.0"
+name: "Klaus"
+description: "Customer support quality assurance platform for conversation reviews, scorecards, and coaching."
+vendor:
+  name: "Zendesk"
+  domains:
+    - "klausapp.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "support-qa"
+  - "conversation-review"
+  - "cx"
+tags:
+  - "qa"
+  - "scorecards"
+  - "coaching"
+  - "calibration"
+docsUrl: "https://support.klausapp.com/en/articles/2281915-klaus-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.klausapp.com/en/articles/2281915-klaus-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

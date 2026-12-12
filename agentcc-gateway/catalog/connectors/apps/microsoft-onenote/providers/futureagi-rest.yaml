@@ -1,0 +1,70 @@
+schema: "connector-manifest/v1#provider"
+app: "microsoft-onenote"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/microsoft-onenote/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "user"
+auth:
+  kind: "oauth2"
+  help: "Supply a Microsoft OneNote OAuth2 access token."
+  oauth2:
+    authorizeUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
+    tokenUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+    scopes:
+      - "Notes.ReadWrite"
+    pkce: true
+    tokenBody: "form"
+    clientAuth: "body"
+  verify:
+    tool: "list_notebooks"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview"
+    format: "openapi-3"
+    sha256: "ff00eb6f832f947dc7c5ab53a08ca846e51767cc4bfbb208293d91e5eb3d2c4c"
+    licence: "Vendor API specification at graph.microsoft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.authorizeUrl"
+    url: "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.tokenUrl"
+    url: "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.scopes"
+    url: "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

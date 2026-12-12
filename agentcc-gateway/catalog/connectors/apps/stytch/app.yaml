@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "stytch"
+version: "1.0.0"
+name: "Stytch"
+description: "Developer-first B2B and consumer authentication API with passkeys, magic links, and sessions."
+vendor:
+  name: "Stytch"
+  domains:
+    - "stytch.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ciam"
+  - "iam"
+  - "authentication"
+tags:
+  - "stytch"
+  - "passkeys"
+  - "b2b-auth"
+  - "fraud"
+docsUrl: "https://stytch.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://stytch.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

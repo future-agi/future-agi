@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "planet-labs"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/planet-labs/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Planet Labs API key"
+      help: "API credential from your Planet Labs developer settings."
+      helpUrl: "https://developers.planet.com/docs/apis/"
+  verify:
+    tool: "list_saved_aoi_searches"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.planet.com/docs/apis/"
+    format: "openapi-3"
+    sha256: "63ac7686488b8fbaec29acc2cc33b0dc1317e44daedbe4e43eadebb5c2c8919d"
+    licence: "Vendor API specification at planet.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.planet.com/docs/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

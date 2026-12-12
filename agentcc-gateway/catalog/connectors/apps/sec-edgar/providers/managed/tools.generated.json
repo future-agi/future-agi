@@ -1,0 +1,535 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.sec.gov/edgar/sec-api-documentation",
+    "sha256": "c02437bb36979c80b4743893e4d3dc93239e10f0ccde00356fe9715ad20cde29"
+  },
+  "tools": [
+    {
+      "name": "list_edgar_submissions",
+      "title": "List SEC EDGAR edgar submissions",
+      "description": "Retrieve a paginated list of edgar submissions from SEC EDGAR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/submissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum edgar submissions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_edgar_submission",
+      "title": "Get SEC EDGAR edgar submission",
+      "description": "Fetch full details for one SEC EDGAR edgar submission by cik.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/submissions/{cik}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cik": {
+            "type": "string",
+            "description": "SEC EDGAR edgar submission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov",
+        "required": [
+          "cik"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_edgar_submissions",
+      "title": "Search SEC EDGAR edgar submissions",
+      "description": "Search and filter SEC EDGAR edgar submissions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/submissions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for edgar submissions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_company_facts",
+      "title": "List SEC EDGAR company facts",
+      "description": "Retrieve a paginated list of company facts from SEC EDGAR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xbrl/companyfacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum company facts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_company_fact",
+      "title": "Get SEC EDGAR company fact",
+      "description": "Fetch full details for one SEC EDGAR company fact by cik.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xbrl/companyfacts/{cik}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cik": {
+            "type": "string",
+            "description": "SEC EDGAR company fact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov",
+        "required": [
+          "cik"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_company_facts",
+      "title": "Search SEC EDGAR company facts",
+      "description": "Search and filter SEC EDGAR company facts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xbrl/companyfacts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for company facts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xbrl_frames",
+      "title": "List SEC EDGAR xbrl frames",
+      "description": "Retrieve a paginated list of xbrl frames from SEC EDGAR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xbrl/frames"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xbrl frames per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xbrl_frame",
+      "title": "Get SEC EDGAR xbrl frame",
+      "description": "Fetch full details for one SEC EDGAR xbrl frame by frame_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xbrl/frames/{frame_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "frame_id": {
+            "type": "string",
+            "description": "SEC EDGAR xbrl frame identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov",
+        "required": [
+          "frame_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_xbrl_frames",
+      "title": "Search SEC EDGAR xbrl frames",
+      "description": "Search and filter SEC EDGAR xbrl frames by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xbrl/frames/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for xbrl frames"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_company_concepts",
+      "title": "List SEC EDGAR company concepts",
+      "description": "Retrieve a paginated list of company concepts from SEC EDGAR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xbrl/companyconcept"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum company concepts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_company_concept",
+      "title": "Get SEC EDGAR company concept",
+      "description": "Fetch full details for one SEC EDGAR company concept by concept_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xbrl/companyconcept/{concept_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "concept_id": {
+            "type": "string",
+            "description": "SEC EDGAR company concept identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov",
+        "required": [
+          "concept_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_company_concepts",
+      "title": "Search SEC EDGAR company concepts",
+      "description": "Search and filter SEC EDGAR company concepts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xbrl/companyconcept/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for company concepts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cik_submissions",
+      "title": "Fetch SEC entity filing history",
+      "description": "Retrieve full 10-K, 10-Q, S-1, and 8-K accession history for a company CIK.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/submissions/CIK{cik}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cik": {
+            "type": "string",
+            "description": "10-digit zero-padded SEC CIK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov",
+        "required": [
+          "cik"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_xbrl_companyfacts",
+      "title": "Fetch all XBRL financial facts",
+      "description": "Download complete structured US-GAAP balance sheet and income statement facts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xbrl/companyfacts/CIK{cik}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cik": {
+            "type": "string",
+            "description": "10-digit zero-padded SEC CIK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov",
+        "required": [
+          "cik"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cross_company_frame",
+      "title": "Compare GAAP metric across issuers",
+      "description": "Pull a single US-GAAP line item across all reporting companies for one quarter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xbrl/frames/us-gaap/{tag}/{unit}/{period}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "description": "US-GAAP metric e.g. OperatingIncomeLoss"
+          },
+          "unit": {
+            "type": "string",
+            "description": "USD or shares"
+          },
+          "period": {
+            "type": "string",
+            "description": "Frame e.g. CY2024Q3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov",
+        "required": [
+          "tag",
+          "unit",
+          "period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ticker_cik_map",
+      "title": "Resolve stock ticker to SEC CIK",
+      "description": "Look up official SEC CIK numbers, tickers, and exchange listings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/files/company_tickers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://data.sec.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "treasury-prime"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/treasury-prime/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Treasury Prime API key"
+      help: "API credential from your Treasury Prime developer settings."
+      helpUrl: "https://developers.treasuryprime.com/docs"
+  verify:
+    tool: "list_tp_bank_accounts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.treasuryprime.com/docs"
+    format: "openapi-3"
+    sha256: "d999eaae2f145dc61fa979d277cc27dab70b6b73048887356ee4f76b28cafd14"
+    licence: "Vendor API specification at treasuryprime.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.treasuryprime.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

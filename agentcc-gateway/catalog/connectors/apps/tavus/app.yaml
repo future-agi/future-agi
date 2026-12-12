@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: tavus
+version: 1.0.0
+name: Tavus
+description: "Build and test Tavus conversational video avatars (PALs), conversations and deployments."
+vendor:
+  name: Tavus
+  domains: [tavus.io]
+eeCategory: developer
+group: other
+categories: [ai, machine-learning]
+tags: [agents, voice]
+docsUrl: https://docs.tavus.io/sections/agent-tools/mcp-server.md
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.tavus.io/sections/agent-tools/mcp-server.md
+    fetchedAt: 2026-11-21

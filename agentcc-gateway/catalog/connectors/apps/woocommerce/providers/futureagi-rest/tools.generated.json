@@ -1,0 +1,217 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://woocommerce.github.io/woocommerce-rest-api-docs/",
+    "sha256": "70daa0d2aa3513091015ea735e81f2fb8374539967896c906ba2895edcdc734e"
+  },
+  "tools": [
+    {
+      "name": "list_products",
+      "title": "List WooCommerce products",
+      "description": "List products in a WooCommerce storefront.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wp-json/wc/v3/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Product search term"
+          },
+          "sku": {
+            "type": "string",
+            "description": "SKU filter"
+          },
+          "per_page": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-store.woocommerce.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_product",
+      "title": "Create WooCommerce product",
+      "description": "Create a new product in WooCommerce.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/wp-json/wc/v3/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "type": {
+            "type": "string",
+            "description": "Product type",
+            "enum": [
+              "simple",
+              "grouped",
+              "external",
+              "variable"
+            ]
+          },
+          "regular_price": {
+            "type": "string",
+            "description": "Price string"
+          },
+          "description": {
+            "type": "string",
+            "description": "HTML description"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "x-origin": "https://your-store.woocommerce.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_orders",
+      "title": "List WooCommerce orders",
+      "description": "List customer orders filtered by status.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wp-json/wc/v3/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Order status",
+            "enum": [
+              "any",
+              "pending",
+              "processing",
+              "completed",
+              "refunded",
+              "cancelled"
+            ]
+          },
+          "per_page": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-store.woocommerce.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_order",
+      "title": "Update WooCommerce order",
+      "description": "Update fulfillment status or notes on a WooCommerce order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/wp-json/wc/v3/orders/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Order ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "New order status"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "x-origin": "https://your-store.woocommerce.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_customers",
+      "title": "List WooCommerce customers",
+      "description": "List registered store customers in WooCommerce.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wp-json/wc/v3/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Email filter"
+          },
+          "per_page": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-store.woocommerce.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

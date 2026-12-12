@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "eqs-integrity"
+version: "1.0.0"
+name: "EQS Integrity Line"
+description: "Enterprise EU Whistleblowing Directive hotline, ethics case management, and policy governance."
+vendor:
+  name: "EQS Group"
+  domains:
+    - "eqs.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ethics"
+  - "whistleblowing"
+  - "grc"
+tags:
+  - "eqs"
+  - "whistleblowing"
+  - "compliance-cockpit"
+  - "policy"
+docsUrl: "https://www.eqs.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.eqs.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

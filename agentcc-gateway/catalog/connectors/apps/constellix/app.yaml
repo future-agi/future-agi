@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "constellix"
+version: "1.0.0"
+name: "Constellix DNS"
+description: "Manage Constellix authoritative GeoDNS domains, record pools, IP filters, and Sonar failover checks."
+vendor:
+  name: "Tiggee"
+  domains:
+    - "constellix.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "dns"
+  - "traffic-steering"
+  - "networking"
+tags:
+  - "constellix"
+  - "geodns"
+  - "sonar"
+  - "failover"
+docsUrl: "https://api.dns.constellix.com/v4/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.dns.constellix.com/v4/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

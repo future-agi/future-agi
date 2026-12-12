@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "air-inc"
+version: "1.0.0"
+name: "Air"
+description: "Run visual creative operations, Kanban asset boards, and feedback threads in Air."
+vendor:
+  name: "Air"
+  domains:
+    - "air.inc"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "creative-ops"
+  - "dam"
+  - "collaboration"
+tags:
+  - "air"
+  - "boards"
+  - "creative-review"
+  - "kanban"
+docsUrl: "https://developers.air.inc/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.air.inc/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
