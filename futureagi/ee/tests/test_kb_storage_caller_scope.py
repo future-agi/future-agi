@@ -12,6 +12,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from agentic_eval.core.llm.llm import LLM
 from ee.agenthub.deterministic_agent.deterministic_agent import DeterministicAgent
+from ee.agenthub.eval_orchestrator.orchestrator import EvalConfig, EvalOrchestrator
 from ee.agenthub.text_eval_agent.eval_text_llm import EvalTextLLM
 from ee.evals.futureagi.eval_deterministic.evaluator import DeterministicEvaluator
 from evaluations.engine.instance import create_eval_instance
@@ -284,3 +285,45 @@ def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
     own_client.list_objects.assert_called_once()
     _, call_kwargs = own_client.list_objects.call_args
     assert call_kwargs["prefix"] == f"knowledge-base/{org_kbs.kb_a.id}/"
+
+
+def test_eval_orchestrator_search_kb_reads_only_the_callers_org_kb(org_kbs):
+    # The orchestrator only reads available_resources from the brief here.
+    scout_brief = {"available_resources": {}}
+
+    def make_orchestrator(kb_id):
+        config = EvalConfig(
+            criteria="Is the response polite?",
+            input_scope="span",
+            source_id="span-x",
+            kb_id=kb_id,
+            organization_id=str(org_kbs.org_a.id),
+            workspace=org_kbs.ws_a,
+        )
+        return EvalOrchestrator(eval_config=config, scout_brief=scout_brief)
+
+    # Media preloading reads the source span and plays no part in KB search.
+    with patch.object(EvalOrchestrator, "_preload_media"):
+        foreign = make_orchestrator(str(org_kbs.kb_b.id))
+        own = make_orchestrator(str(org_kbs.kb_a.id))
+
+    assert foreign._org_id == str(org_kbs.org_a.id)
+    assert own._org_id == str(org_kbs.org_a.id)
+
+    # A KB owned by another organization reads as not found, even when it is
+    # the one connected on the config, and the index is never searched.
+    with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+        result = foreign._tool_search_kb(query="policy", kb_id=str(org_kbs.kb_b.id))
+
+    assert result == {"error": "Knowledge base not found.", "chunks": []}
+    indexer.return_value.search.assert_not_called()
+
+    # The caller's own connected KB is searched by its id.
+    with patch("model_hub.utils.kb_indexer.KBIndexer") as own_indexer:
+        own_indexer.return_value.search.return_value = [{"chunk_text": "policy"}]
+        own_result = own._tool_search_kb(query="policy", kb_id=str(org_kbs.kb_a.id))
+
+    assert own_result["chunks"] == [{"chunk_text": "policy"}]
+    own_indexer.return_value.search.assert_called_once_with(
+        kb_id=str(org_kbs.kb_a.id), query="policy", top_k=5
+    )
