@@ -1,4 +1,5 @@
 import { groupFlattenedMessageAttrs } from "./flattenedMessageAttrs";
+import { parseNativeGenAIMessages } from "./nativeGenAIMessages";
 import { normalizeMessageRole } from "src/utils/message-role";
 import { serializeMessageValue } from "src/utils/message-text";
 
@@ -87,7 +88,16 @@ export function getLlmData(flatResponse = {}, type = "input") {
   const attributes = getSpanAttributes(flatResponse);
   const data = flatResponse[type] || null;
 
-  const message = extractMessages(attributes, type);
+  // A present column is authoritative, even when empty or redacted. The
+  // unindexed native attribute is only read when the column is absent.
+  const nativeMessages = parseNativeGenAIMessages(
+    flatResponse[type] !== undefined
+      ? flatResponse[type]
+      : attributes[`gen_ai.${type}.messages`],
+  );
+  const message = nativeMessages.length
+    ? nativeMessages
+    : extractMessages(attributes, type);
 
   return type === "input"
     ? { inputMessage: message, input: data }
