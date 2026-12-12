@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import math
@@ -516,14 +517,14 @@ def provisional_sim_usage_batch(
         by_job[row["job_id"]] = row
     out: dict[UUID, dict[str, Decimal]] = {}
     for job in jobs:
-        row = by_job.get(job.id)
-        if row is not None:
+        job_row = by_job.get(job.id)
+        if job_row is not None:
             sbx = _sandbox_compute_usage_from_observations(
-                job, row.get("sandbox_runtimes") or ()
+                job, job_row.get("sandbox_runtimes") or ()
             )
             out[job.id] = {
-                "text_sim_tokens": Decimal(row["text_sim_tokens"] or 0),
-                "voice_sim_minutes": Decimal(row["voice_sim_minutes"] or 0),
+                "text_sim_tokens": Decimal(job_row["text_sim_tokens"] or 0),
+                "voice_sim_minutes": Decimal(job_row["voice_sim_minutes"] or 0),
                 **sbx,
             }
             continue
@@ -1929,7 +1930,8 @@ def _compute_run_sim_usd(job: HostedHarnessJob) -> Decimal | None:
     """Compute list-rate simulation + sandbox compute spend for ``job`` without mutating the DB."""
     if is_oss() or not _is_run_job(job):
         return None
-    return rated_run_cost(job, provisional=False)["sim_usd"]
+    sim_usd = rated_run_cost(job, provisional=False)["sim_usd"]
+    return Decimal(sim_usd) if sim_usd is not None else None
 
 
 def price_run(job_id: Any) -> Decimal | None:
@@ -2558,8 +2560,9 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
         if should_signal_cancel:
             target_job_id = str(job.id)
             transaction.on_commit(
-                lambda _jid=target_job_id: _cancel_sandbox_workflow_after_credit_cap(
-                    _jid
+                functools.partial(
+                    _cancel_sandbox_workflow_after_credit_cap,
+                    target_job_id,
                 )
             )
         return True
@@ -2634,11 +2637,10 @@ def record_sandbox_runtime(
 
         wall_seconds = max(0.0, (now - began).total_seconds())
         active_seconds = max(0.0, (effective_end - began).total_seconds())
-        prev_scheduled = float(
-            observation.get("scheduled_billed_seconds")
-            if observation.get("scheduled_billed_seconds") is not None
-            else (observation.get("billed_seconds") or 0.0)
-        )
+        raw_prev_scheduled = observation.get("scheduled_billed_seconds")
+        if raw_prev_scheduled is None:
+            raw_prev_scheduled = observation.get("billed_seconds") or 0.0
+        prev_scheduled = float(raw_prev_scheduled)
 
         if final and _is_platform_infra_failure(current):
             billable_total = prev_scheduled

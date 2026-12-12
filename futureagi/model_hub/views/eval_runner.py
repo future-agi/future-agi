@@ -1507,8 +1507,16 @@ class EvaluationRunner:
             if raw_llm_cost is None and _pricing_source == "unknown":
                 logger.warning(
                     "eval_unknown_model_pricing",
-                    eval_id=str(self.user_eval_metric.id),
-                    model=self.user_eval_metric.model,
+                    eval_id=(
+                        str(self.user_eval_metric.id)
+                        if self.user_eval_metric is not None
+                        else ""
+                    ),
+                    model=(
+                        self.user_eval_metric.model
+                        if self.user_eval_metric is not None
+                        else ""
+                    ),
                     pricing_source="unknown",
                 )
 
