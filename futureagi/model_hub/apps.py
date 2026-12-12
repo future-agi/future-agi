@@ -70,6 +70,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "requeue_investigations",
         "register_harness_release",
         "register_temporal_schedules",
+        "reconcile_oss_upgrade_data",
         "seed_system_evals",
         # Pricing V2 / ee.cloud billing operator commands (hosted bootstrap/operator mode).
         "backfill_usage_summary",
@@ -330,6 +331,14 @@ def _seed_prompt_labels_after_migrate(sender, **kwargs):
             )
     except Exception:
         logger.exception("default_prompt_base_template_seed_failed")
+
+    try:
+        from tfc.management.commands.reconcile_oss_upgrade_data import reconcile_all
+
+        summary = reconcile_all()
+        logger.info("oss_upgrade_data_reconciled", summary=summary)
+    except Exception:
+        logger.exception("oss_upgrade_data_reconcile_failed")
 
 
 class ModelHubConfig(AppConfig):
