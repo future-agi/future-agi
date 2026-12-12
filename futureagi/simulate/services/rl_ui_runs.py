@@ -788,9 +788,11 @@ def list_workspace_runs(
         if not entries:
             dated_rows.append((locks[0].locked_at, {**shown, "run": None}))
 
-    for environment in rl_sessions.rl_environments(request).filter(
-        environment_version__isnull=False
-    ).exclude(id__in=locks_by_environment.keys()):
+    for environment in (
+        rl_sessions.rl_environments(request)
+        .filter(environment_version__isnull=False)
+        .exclude(id__in=locks_by_environment.keys())
+    ):
         dated_rows.append(
             (
                 environment.created_at,
