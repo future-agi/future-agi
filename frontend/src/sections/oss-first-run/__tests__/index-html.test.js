@@ -7,6 +7,13 @@ import { createElement } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import {
+  ONE_TIME_PARAM_PREFIXES,
+  ONE_TIME_PARAMS,
+  PAGE_PARAMS,
+  pageParamEntries,
+  TAG_MANAGER_PARAMS,
+} from "src/utils/analytics-url";
 
 // The page every self-hosted user loads first, before any React code runs.
 const indexHtmlSource = readFileSync(resolve(cwd(), "index.html"), "utf8");
@@ -44,6 +51,105 @@ function googleUrls(env, url) {
 
 const origin = "https://app.example.test";
 const taggedBuild = { VITE_GTM_ID: "GTM-TEST" };
+
+// index.html's address check, from one document whose scripts ran.
+const addressAllowed = new JSDOM(build({}), {
+  runScripts: "dangerously",
+  url: `${origin}/`,
+}).window.__analyticsUrlAllowed;
+
+// A literal array in index.html's address check (`var <name> = [...];`),
+// evaluated on its own.
+const inlineArray = (name) => {
+  const match = indexHtmlSource.match(
+    new RegExp(`var ${name} = (\\[[\\s\\S]*?\\]);\\s`),
+  );
+  if (!match) throw new Error(`index.html has no ${name} list`);
+  return runInNewContext(`(${match[1]})`);
+};
+
+// Pages of each PAGE_PARAMS entry: every MCP route, the workspace page, path
+// prefixes, capitals, trailing slashes, encoded slashes and double slashes.
+const PAGE_PATHS = {
+  "support-sign-in": ["/sos", "/sos/", "/SOS", "/sos//", "/%73os"],
+  "mcp-authorization": [
+    "/api/mcp/oauth/approve-info/",
+    "/mcp/authorize",
+    "/console/mcp/authorize/",
+    "/mcp/oauth/authorize/",
+    "/mcp/oauth/approve",
+    "/mcp/oauth/consent/",
+    "/backend/v1/mcp/oauth/token/",
+    "/MCP/OAuth/Token",
+    "/mcp%2Fauthorize",
+    "/mcp//oauth//token/",
+  ],
+  "sso-callback": [
+    "/backend/saml2_auth/complete/",
+    "/saml2_auth/github/callback/",
+    "/saml2_auth",
+    "/SAML2_AUTH/complete/",
+    "/%53AML2_auth/complete/",
+    "/backend/saml2_auth%2Fcomplete/",
+    "/backend//saml2_auth//complete/",
+  ],
+  "connector-callback": [
+    "/falcon-ai/mcp-connectors/c-1/oauth/callback/",
+    "/mcp-connectors/oauth/callback",
+    "/integrations/slack/callback",
+    "/Falcon-AI/MCP-Connectors/c-1/OAuth/Callback",
+    "/Integrations/Slack/Callback/",
+    "/integrations%2Fslack%2Fcallback",
+    "/mcp-connectors%2Fc-1%2Foauth%2Fcallback",
+    "/falcon-ai//mcp-connectors//c-1//oauth//callback//",
+  ],
+  "github-install-return": [
+    "/dashboard/settings/workspace/ws-1/integrations",
+    "/dashboard/settings/workspace/ws-1/integrations/",
+    "/dashboard/settings/integrations",
+    "/dashboard/settings/integrations/",
+    "/Dashboard/Settings/Integrations",
+    "/dashboard/settings/WORKSPACE/ws-1/Integrations/",
+    "/dashboard%2Fsettings%2Fintegrations",
+    "/dashboard//settings//workspace//ws-1//integrations",
+  ],
+};
+
+// Paths close to those pages that belong to none of them.
+const NEAR_MISS_PATHS = [
+  "/sosx",
+  "/sos/x",
+  "/dashboard/sos",
+  "/mcp/authorize-help",
+  "/mcp/authorize/x",
+  "/xmcp/authorize",
+  "/mcp/approve",
+  "/mcp/oauth/tokens",
+  "/mcp/oauth/token/x",
+  "/mcp/oauth/settings",
+  "/saml2_authentication/complete/",
+  "/saml2/auth",
+  "/integrations/slack",
+  "/integrations/slack/callback/x",
+  "/mcp-connectors/c-1/oauth",
+  "/mcp-connectors/c-1/oauth/callback/x",
+  "/dashboard/integrations",
+  "/dashboard/settings/general",
+  "/dashboard/settings/integrations/conn-1",
+  "/dashboard/settings/workspace/integrations",
+  "/dashboard/settings/workspace/ws-1/integrations/conn-1",
+  // Encoded twice, or a slash encoded inside the workspace id: both copies
+  // decode a path once and split it on its slashes.
+  "/mcp%252Fauthorize",
+  "/saml2_auth%252Fcomplete",
+  "/integrations%252Fslack%252Fcallback",
+  "/dashboard/settings/workspace/ws%2F1/integrations",
+];
+
+// The path index.html's check reads a page's pattern against (`restriction`):
+// the address's path, percent-decoded once, with repeated slashes as one.
+const indexHtmlPath = (pathname) =>
+  decodeURIComponent(pathname).replace(/\/{2,}/g, "/");
 const consent = "/mcp/authorize?request_id=example";
 const loginReturningTo = (path) =>
   `/auth/jwt/login?${new URLSearchParams({ returnTo: path })}`;
@@ -121,6 +227,19 @@ describe("index.html third-party requests", () => {
     "https://app.example.test/%73hared/token-1",
     "https://app.example.test//shared/token-1",
     "https://app.example.test/auth/jwt/%76erify/uuid-1/token-1",
+    // The OpenID token, and any marketplace sign-up name (onboarding_*), in
+    // the query or the fragment.
+    "https://app.example.test/dashboard?id_token=a",
+    "https://app.example.test/auth/jwt/login#id_token=a",
+    "https://app.example.test/auth/jwt/register?onboarding_partner_token=a",
+    "https://app.example.test/auth/jwt/register#ONBOARDING_PARTNER_TOKEN=a",
+    // Authorization values on the MCP OAuth routes, also under a path prefix,
+    // and the GitHub install return's state.
+    "https://app.example.test/mcp/oauth/consent/?state=a",
+    "https://app.example.test/api/mcp/oauth/approve-info/?request_id=a",
+    "https://app.example.test/console/mcp/authorize?request_id=a",
+    "https://app.example.test/dashboard/settings/integrations?github=complete&state=a&installation_id=1",
+    "https://app.example.test/dashboard/settings/workspace/ws-1/integrations?github=complete&state=a",
   ])("does not load Tag Manager on %s", (url) => {
     expect(googleUrls({ VITE_GTM_ID: "GTM-TEST" }, url)).toEqual([]);
   });
@@ -130,6 +249,8 @@ describe("index.html third-party requests", () => {
     "https://app.example.test/auth/jwt/verify",
     "https://app.example.test/dashboard/develop?utm_source=x",
     "https://app.example.test/sosx",
+    "https://app.example.test/auth/jwt/register?onboarding=1",
+    "https://app.example.test/dashboard/settings/integrations?github=complete&installation_id=1",
   ])("loads Tag Manager on %s", (url) => {
     expect(googleUrls({ VITE_GTM_ID: "GTM-TEST" }, url)).toEqual([
       "https://www.googletagmanager.com/gtm.js?id=GTM-TEST",
@@ -484,5 +605,171 @@ describe("index.html third-party requests", () => {
 
   it("leaves reCAPTCHA to the app when the build sets a site key", () => {
     expect(googleUrls({ VITE_GOOGLE_SITE_KEY: "site-key" })).toEqual([]);
+  });
+});
+
+describe("index.html one-time sign-in names", () => {
+  it("copies the one-time names and prefixes from analytics-url.js", () => {
+    expect([...inlineArray("oneTimeParams")].sort()).toEqual(
+      [...ONE_TIME_PARAMS].sort(),
+    );
+    expect([...inlineArray("oneTimePrefixes")]).toEqual([
+      ...ONE_TIME_PARAM_PREFIXES,
+    ]);
+  });
+
+  it("copies the names that keep Tag Manager off from analytics-url.js", () => {
+    expect([...inlineArray("tagParams")].sort()).toEqual(
+      [...TAG_MANAGER_PARAMS].sort(),
+    );
+  });
+
+  it.each(TAG_MANAGER_PARAMS)(
+    "does not load Tag Manager for %s on any page",
+    (name) => {
+      for (const url of [
+        `${origin}/dashboard/develop?${name}=a`,
+        `${origin}/dashboard/develop#${name}=a`,
+        `${origin}/dashboard/develop?${name.toUpperCase()}=a`,
+      ]) {
+        expect(googleUrls(taggedBuild, url)).toEqual([]);
+      }
+    },
+  );
+
+  it("copies each page's own parameters from analytics-url.js", () => {
+    const byId = (entries) =>
+      Object.fromEntries(entries.map(({ id, params }) => [id, [...params]]));
+    expect(byId(inlineArray("pageParams"))).toEqual(byId(PAGE_PARAMS));
+  });
+
+  // Each copy reads the path of the address: analytics-url.js as the URL
+  // parser gives it, index.html as indexHtmlPath reads it.
+  const pathnameOf = (path) => new URL(path, origin).pathname;
+  const idsOf = (path) =>
+    pageParamEntries(pathnameOf(path)).map(({ id }) => id);
+  const pagePatterns = () =>
+    Object.fromEntries(
+      inlineArray("pageParams").map(({ id, path }) => [id, path]),
+    );
+
+  it("matches the same pages with each path pattern as analytics-url.js", () => {
+    const patterns = pagePatterns();
+    const samples = [...Object.values(PAGE_PATHS).flat(), ...NEAR_MISS_PATHS];
+
+    expect(Object.keys(PAGE_PATHS).sort()).toEqual(
+      PAGE_PARAMS.map(({ id }) => id).sort(),
+    );
+    expect(NEAR_MISS_PATHS.filter((path) => idsOf(path).length)).toEqual([]);
+    for (const [id, paths] of Object.entries(PAGE_PATHS)) {
+      for (const path of paths) {
+        expect([path, idsOf(path)]).toEqual([path, [id]]);
+      }
+    }
+    for (const { id } of PAGE_PARAMS) {
+      for (const path of samples) {
+        const indexPath = indexHtmlPath(pathnameOf(path));
+        expect([id, path, patterns[id].test(indexPath)]).toEqual([
+          id,
+          path,
+          idsOf(path).includes(id),
+        ]);
+      }
+    }
+  });
+
+  it("reads a path that repeats the connector segment many times", () => {
+    const pattern = pagePatterns()["connector-callback"];
+    const repeated = "/mcp-connectors".repeat(100000);
+    for (const [path, matches] of [
+      [`${repeated}/oauth/callback`, true],
+      [`${repeated}/oauth/x`, false],
+      [`${repeated}/`, false],
+    ]) {
+      expect(pattern.test(path)).toBe(matches);
+      expect(idsOf(path)).toEqual(matches ? ["connector-callback"] : []);
+      expect(addressAllowed(`${origin}${path}?state=a`)).toBe(!matches);
+    }
+  });
+
+  it.each([
+    ...ONE_TIME_PARAMS,
+    ...ONE_TIME_PARAM_PREFIXES.map((prefix) => `${prefix}partner_token`),
+  ])(
+    "keeps tags off for %s in the query, the fragment, capitals and encoded",
+    (name) => {
+      for (const url of [
+        `${origin}/dashboard?${name}=a`,
+        `${origin}/dashboard#${name}=a`,
+        `${origin}/dashboard?${name.toUpperCase()}=a`,
+        `${origin}/dashboard?${name.replace("_", "%5F")}=a`,
+      ]) {
+        expect(addressAllowed(url)).toBe(false);
+      }
+    },
+  );
+
+  it.each(PAGE_PARAMS.map(({ id, params }) => [id, params]))(
+    "keeps tags off for each of the %s page's own parameters",
+    (id, params) => {
+      expect(PAGE_PATHS[id]).toBeDefined();
+      for (const path of PAGE_PATHS[id]) {
+        for (const name of params) {
+          const url = `${origin}${path}?${name}=a`;
+          expect([url, addressAllowed(url)]).toEqual([url, false]);
+        }
+      }
+    },
+  );
+
+  it.each([
+    "/mcp/oauth/token/?state=a",
+    "/backend/v1/mcp/authorize/?state=a",
+    "/integrations/slack/callback/?state=a",
+    "/saml2_auth/github/callback/?c=a",
+    "/dashboard/settings/integrations/?state=a",
+    "/dashboard/settings/workspace/ws-1/integrations?state=a",
+  ])("keeps tags off for %s", (path) => {
+    expect(addressAllowed(`${origin}${path}`)).toBe(false);
+  });
+
+  it.each([
+    "/mcp/oauth/consent/?state=S",
+    "/api/mcp/oauth/approve-info/?request_id=S",
+    "/saml2_auth/complete/?token=S",
+    "/dashboard/settings/workspace/ws-1/integrations?state=S",
+  ])("classes a sign-in return to %s as a new document", (page) => {
+    const { window } = runHead("/auth/jwt/login");
+    const target = loginReturningTo(page);
+    // The page itself only keeps tags off; a return to it needs a new
+    // document, as a return to registration or consent does.
+    expect(window.__analyticsUrlAllowed(origin + page)).toBe(false);
+    expect(window.__analyticsNeedsFreshDocument(origin + page)).toBe(false);
+    expect(window.__analyticsNeedsFreshDocument(origin + target)).toBe(true);
+    window.history.pushState(null, "", target);
+    expect(window.location.replace).toHaveBeenCalledWith(origin + target);
+    expect(window.location.href).toBe(`${origin}/auth/jwt/login`);
+  });
+
+  it.each([
+    "/dashboard/gateway/logs?request_id=req-1",
+    "/dashboard/develop?state=open&c=3",
+    "/dashboard/settings/integrations/conn-1?state=open",
+    "/dashboard/settings/workspace/ws-1/integrations/conn-1?state=open",
+    "/dashboard/settings/general?state=open",
+    "/mcp/authorize-help?state=open",
+    "/mcp/oauth/tokens?state=open",
+    "/auth/jwt/register?onboarding=1",
+    "/auth/jwt/register?onboardingtoken=1",
+  ])("leaves tags on for the ordinary address %s", (path) => {
+    expect(addressAllowed(`${origin}${path}`)).toBe(true);
+  });
+
+  it("uses a new document for any marketplace sign-up name", () => {
+    const { window } = runHead("/auth/jwt/login");
+    const target = "/auth/jwt/register?onboarding_partner_token=example";
+    window.history.pushState(null, "", target);
+    expect(window.location.replace).toHaveBeenCalledWith(origin + target);
+    expect(window.location.href).toBe(`${origin}/auth/jwt/login`);
   });
 });
