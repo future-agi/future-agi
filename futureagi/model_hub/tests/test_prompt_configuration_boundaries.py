@@ -1,7 +1,7 @@
 """Prompt configuration failures keep their actionable run-boundary messages."""
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from asgiref.sync import async_to_sync
@@ -11,6 +11,7 @@ from agentic_eval.core_evals.run_prompt import litellm_response as prompt_module
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
+    unavailable_model_message,
 )
 from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Dataset, Row
@@ -240,12 +241,272 @@ def test_template_catalog_miss_reports_actionable_selection_once(
             ws_manager=ws,
         )
 
-    ws.send_error_message.assert_called_once()
-    message = ws.send_error_message.call_args.kwargs["error"]
-    assert f"Model '{model}' is not available" in message
-    assert "choose a supported model" in message
+    expected_message = unavailable_model_message(model)
+    if async_mode:
+        ws.send_error_message.assert_awaited_once_with(
+            template_id=str(prompt_template.id),
+            version=prompt_version.template_version,
+            error=expected_message,
+            result_index=0,
+            num_results=1,
+            output_format="string",
+        )
+    else:
+        ws.send_error_message.assert_called_once_with(
+            template_id=str(prompt_template.id),
+            version=prompt_version.template_version,
+            error=expected_message,
+            result_index=0,
+            num_results=1,
+        )
+    assert f"Model '{model}' is not available" in expected_message
+    assert "choose a supported model" in expected_message
     prompt_version.refresh_from_db()
-    assert prompt_version.output == [message]
+    assert prompt_version.output == [expected_message]
     warnings = [e["event"] for e in logs if e["log_level"] == "warning"]
     assert warnings.count("prompt_model_unavailable") == 1
     assert not any(e["log_level"] in {"error", "exception", "critical"} for e in logs)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_sync_indexed_first_run_saves_unavailable_model_guidance_once(
+    prompt_template, prompt_version, workspace
+):
+    model = "synthetic-retired-prompt-model"
+    prompt_version.prompt_config_snapshot["configuration"]["model"] = model
+    prompt_version.output = None
+    prompt_version.metadata = None
+    prompt_version.variable_names = {"topic": ["first"]}
+    prompt_version.save(
+        update_fields=["prompt_config_snapshot", "output", "metadata", "variable_names"]
+    )
+    ws = MagicMock()
+
+    with capture_logs() as logs:
+        PromptTemplateViewSet().run(
+            template=prompt_template,
+            execution=prompt_version,
+            organization_id=workspace.organization_id,
+            version_to_run=prompt_version.template_version,
+            is_run="prompt",
+            run_index=0,
+            workspace=workspace,
+            ws_manager=ws,
+        )
+
+    expected_message = unavailable_model_message(model)
+    ws.send_error_message.assert_called_once_with(
+        template_id=str(prompt_template.id),
+        version=prompt_version.template_version,
+        error=expected_message,
+        result_index=0,
+        num_results=1,
+    )
+    prompt_version.refresh_from_db()
+    assert prompt_version.output == [expected_message]
+    warnings = [e["event"] for e in logs if e["log_level"] == "warning"]
+    assert warnings.count("prompt_model_unavailable") == 1
+    assert not any(e["log_level"] in {"error", "exception", "critical"} for e in logs)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("run_index", [None, 1], ids=["all_rows", "added_row"])
+def test_async_rerun_with_expanded_rows_reports_and_persists_guidance(
+    prompt_template, prompt_version, workspace, run_index
+):
+    model = "synthetic-retired-prompt-model"
+    prompt_version.prompt_config_snapshot["configuration"]["model"] = model
+    prompt_version.output = ["prior row 0"]
+    prompt_version.metadata = [{"usage": {"total_tokens": 5}}]
+    prompt_version.variable_names = {"topic": ["row-0", "row-1"]}
+    prompt_version.save(
+        update_fields=["prompt_config_snapshot", "output", "metadata", "variable_names"]
+    )
+    ws = AsyncMock()
+
+    with capture_logs() as logs:
+        async_to_sync(run_template_async)(
+            template=prompt_template,
+            execution=prompt_version,
+            organization_id=workspace.organization_id,
+            version_to_run=prompt_version.template_version,
+            is_run="prompt",
+            run_index=run_index,
+            workspace=workspace,
+            ws_manager=ws,
+        )
+
+    expected_message = unavailable_model_message(model)
+    prompt_version.refresh_from_db()
+    warnings = [e["event"] for e in logs if e["log_level"] == "warning"]
+    if run_index is None:
+        assert ws.send_error_message.await_args_list == [
+            call(
+                template_id=str(prompt_template.id),
+                version=prompt_version.template_version,
+                error=expected_message,
+                result_index=0,
+                num_results=2,
+                output_format="string",
+            ),
+            call(
+                template_id=str(prompt_template.id),
+                version=prompt_version.template_version,
+                error=expected_message,
+                result_index=1,
+                num_results=2,
+                output_format="string",
+            ),
+        ]
+        assert prompt_version.output == [expected_message, expected_message]
+        assert warnings.count("prompt_model_unavailable") == 2
+    else:
+        ws.send_error_message.assert_awaited_once_with(
+            template_id=str(prompt_template.id),
+            version=prompt_version.template_version,
+            error=expected_message,
+            result_index=1,
+            num_results=2,
+            output_format="string",
+        )
+        assert prompt_version.output == ["prior row 0", expected_message]
+        assert warnings.count("prompt_model_unavailable") == 1
+    assert not any(e["log_level"] in {"error", "exception", "critical"} for e in logs)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+def test_image_template_unavailable_model_reports_guidance_without_fetching_image(
+    prompt_template, prompt_version, workspace, async_mode, monkeypatch
+):
+    model = "synthetic-retired-prompt-model"
+    prompt_version.prompt_config_snapshot = {
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Describe this image"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "https://example.com/photo.png"},
+                    },
+                ],
+            }
+        ],
+        "configuration": {"model": model},
+    }
+    prompt_version.save(update_fields=["prompt_config_snapshot"])
+    fetch_image = MagicMock(side_effect=AssertionError("image fetch should not run"))
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.convert_image_from_url_to_base64",
+        fetch_image,
+    )
+    ws = AsyncMock() if async_mode else MagicMock()
+    run = (
+        async_to_sync(run_template_async) if async_mode else PromptTemplateViewSet().run
+    )
+
+    with capture_logs() as logs:
+        run(
+            template=prompt_template,
+            execution=prompt_version,
+            organization_id=workspace.organization_id,
+            version_to_run=prompt_version.template_version,
+            is_run="prompt",
+            run_index=None,
+            workspace=workspace,
+            ws_manager=ws,
+        )
+
+    expected_message = unavailable_model_message(model)
+    fetch_image.assert_not_called()
+    if async_mode:
+        ws.send_error_message.assert_awaited_once_with(
+            template_id=str(prompt_template.id),
+            version=prompt_version.template_version,
+            error=expected_message,
+            result_index=0,
+            num_results=1,
+            output_format="string",
+        )
+    else:
+        ws.send_error_message.assert_called_once_with(
+            template_id=str(prompt_template.id),
+            version=prompt_version.template_version,
+            error=expected_message,
+            result_index=0,
+            num_results=1,
+        )
+    prompt_version.refresh_from_db()
+    assert prompt_version.output == [expected_message]
+    warnings = [e["event"] for e in logs if e["log_level"] == "warning"]
+    assert warnings.count("prompt_model_unavailable") == 1
+    assert not any(e["log_level"] in {"error", "exception", "critical"} for e in logs)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+def test_image_template_non_vision_catalog_model_preserves_modality_error(
+    prompt_template, prompt_version, workspace, async_mode, monkeypatch
+):
+    model = "o3-mini"
+    prompt_version.prompt_config_snapshot = {
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Describe this image"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "https://example.com/photo.png"},
+                    },
+                ],
+            }
+        ],
+        "configuration": {"model": model},
+    }
+    prompt_version.save(update_fields=["prompt_config_snapshot"])
+    fetch_image = MagicMock(side_effect=AssertionError("image fetch should not run"))
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.convert_image_from_url_to_base64",
+        fetch_image,
+    )
+    ws = AsyncMock() if async_mode else MagicMock()
+    run = (
+        async_to_sync(run_template_async) if async_mode else PromptTemplateViewSet().run
+    )
+
+    with capture_logs() as logs:
+        run(
+            template=prompt_template,
+            execution=prompt_version,
+            organization_id=workspace.organization_id,
+            version_to_run=prompt_version.template_version,
+            is_run="prompt",
+            run_index=None,
+            workspace=workspace,
+            ws_manager=ws,
+        )
+
+    expected_error = f"Model {model} does not support image input."
+    fetch_image.assert_not_called()
+    if async_mode:
+        ws.send_error_message.assert_awaited_once_with(
+            template_id=str(prompt_template.id),
+            version=prompt_version.template_version,
+            error=expected_error,
+            result_index=0,
+            num_results=1,
+            output_format="string",
+        )
+    else:
+        ws.send_error_message.assert_called_once_with(
+            template_id=str(prompt_template.id),
+            version=prompt_version.template_version,
+            error=expected_error,
+            result_index=0,
+            num_results=1,
+        )
+    prompt_version.refresh_from_db()
+    assert prompt_version.output == [expected_error]
+    assert not any(e.get("event") == "prompt_model_unavailable" for e in logs)
