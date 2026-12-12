@@ -92,11 +92,25 @@ def collect_heartbeat_usage() -> dict:
         return {}
 
 
+def _configured_license_key() -> str | None:
+    from ee.licensing.activation_client import _get_configured_license_key
+
+    license_key = _get_configured_license_key()
+    if not license_key or not license_key.strip():
+        logger.debug("enterprise_heartbeat_skipped_no_license_key")
+        return None
+    return license_key
+
+
 def send_heartbeat() -> bool:
     if not is_heartbeat_enabled():
         return False
 
     try:
+        # Checked before any DB work, and again right before the POST.
+        if not _configured_license_key():
+            return False
+
         from ee.licensing.activation_client import _get_configured_license_key
         from ee.licensing.state import get_snapshot
         from ee.licensing.validator import derive_heartbeat_key
@@ -125,6 +139,13 @@ def send_heartbeat() -> bool:
             deployment_type=detect_deployment_type(),
             usage_data=collect_heartbeat_usage(),
         )
+
+        # The lookups and usage collection above can block; a key removed
+        # meanwhile must stop the check-in.
+        license_key = _get_configured_license_key()
+        if not license_key:
+            return False
+        heartbeat_secret = derive_heartbeat_key(license_key)
 
         import httpx
 

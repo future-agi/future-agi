@@ -336,7 +336,7 @@ class ModelServingClient:
 
         External http(s):// URLs are pre-fetched through the SSRF guard here
         and encoded as data URIs so model serving never fetches untrusted
-        URLs directly (OME-1954).
+        URLs directly.
         """
         if isinstance(image, str):
             stripped = image.strip()
@@ -388,7 +388,7 @@ class ModelServingClient:
 
         External http(s):// URLs are pre-fetched through the SSRF guard with
         a strict size cap so model serving never performs unguarded or
-        unbounded outbound audio downloads (OME-1954).
+        unbounded outbound audio downloads.
         """
         if isinstance(audio_data, str):
             stripped = audio_data.strip()

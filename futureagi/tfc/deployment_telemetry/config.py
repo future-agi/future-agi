@@ -26,25 +26,28 @@ def _env(name: str) -> str:
 
 
 def telemetry_is_disabled() -> bool:
-    """Whether usage analytics is off. Opt-in (OFF by default) on self-hosted installs.
+    """Whether deployment telemetry is off. Opt-in by default; any off signal wins.
 
-    Any explicit opt-out wins: DO_NOT_TRACK (other than "0"), FUTURE_AGI_ANALYTICS
-    set to a non-on value, or FUTURE_AGI_TELEMETRY_DISABLED set to an on value.
-    Otherwise telemetry is enabled only when explicitly opted in via
-    FUTURE_AGI_ANALYTICS in {"1","true","yes","on"} or
-    FUTURE_AGI_TELEMETRY_DISABLED in {"0","false","no","off"}.
+    Off by default when unset. Any explicit off signal (DO_NOT_TRACK other than
+    "0", FUTURE_AGI_TELEMETRY_DISABLED set to a truthy value, or
+    FUTURE_AGI_ANALYTICS set to anything other than an on value) keeps telemetry
+    disabled. Opt in explicitly with FUTURE_AGI_ANALYTICS=true (or 1/yes/on).
+    When off, nothing is sent.
     """
     do_not_track = _env("DO_NOT_TRACK")
-    analytics = _env("FUTURE_AGI_ANALYTICS")
-    legacy_disabled = _env("FUTURE_AGI_TELEMETRY_DISABLED")
-    if (
-        (bool(do_not_track) and do_not_track != "0")
-        or (bool(analytics) and analytics not in _ON_VALUES)
-        or legacy_disabled in _ON_VALUES
-    ):
+    if bool(do_not_track) and do_not_track != "0":
         return True
-    if analytics in _ON_VALUES or legacy_disabled in _OFF_VALUES:
-        return False
+
+    disabled_flag = _env("FUTURE_AGI_TELEMETRY_DISABLED")
+    if disabled_flag in _ON_VALUES:
+        return True
+
+    analytics = _env("FUTURE_AGI_ANALYTICS")
+    if analytics:
+        return analytics not in _ON_VALUES
+
+    # Default off (opt-in): even FUTURE_AGI_TELEMETRY_DISABLED=false does not
+    # implicitly opt in when FUTURE_AGI_ANALYTICS is unset.
     return True
 
 

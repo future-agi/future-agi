@@ -4,9 +4,9 @@ import pytest
 
 from tfc.deployment_telemetry.config import (
     detect_deployment_type,
-    get_event_flush_seconds,
     get_telemetry_interval_hours,
     get_telemetry_jitter_seconds,
+    get_event_flush_seconds,
     get_version,
     is_self_hosted_deployment,
     telemetry_is_disabled,
@@ -21,9 +21,8 @@ from tfc.deployment_telemetry.config import (
         ("true", None, None, True),
         ("false", "on", None, True),
         ("0", None, None, True),
-        (" 0 ", None, None, True),
+        (" 0 ", "true", None, False),
         ("", None, None, True),
-        ("0", "on", None, False),
         (None, "off", None, True),
         (None, "0", None, True),
         (None, "false", None, True),
@@ -39,7 +38,7 @@ from tfc.deployment_telemetry.config import (
         (None, None, " TRUE ", True),
         (None, None, "yes", True),
         (None, None, "on", True),
-        (None, None, "false", False),
+        (None, None, "false", True),
     ],
 )
 def test_telemetry_is_disabled(monkeypatch, do_not_track, analytics, legacy, expected):

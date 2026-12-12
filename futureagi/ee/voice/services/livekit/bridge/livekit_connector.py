@@ -14,6 +14,7 @@ Flow:
 import asyncio
 import json
 import logging
+from typing import TYPE_CHECKING
 
 import aiohttp
 from livekit import rtc
@@ -28,17 +29,30 @@ from livekit.api import (
 
 from ee.voice.services.livekit.bridge.audio_utils import resample_pcm
 from ee.voice.services.livekit.bridge.connector import ProviderConnector
-from tfc.utils.ssrf_guard import assert_url_host_public
+from tfc.utils.ssrf_guard import SsrfBlocked, assert_url_host_public
+
+if TYPE_CHECKING:
+    from ee.voice.services.livekit.bridge.connector import ConnectorConfig
 
 logger = logging.getLogger(__name__)
 
+_FIXED_LIVEKIT_CONNECT_ERROR = (
+    "Failed to connect to LiveKit agent. Verify your LiveKit server URL, "
+    "credentials, and running agent worker."
+)
+
 
 class _NoRedirectClientSession(aiohttp.ClientSession):
-    """aiohttp session that unconditionally disables HTTP redirects (OME-1905)."""
+    """aiohttp session that refuses HTTP 3xx redirects."""
 
-    async def _request(self, method, str_or_url, **kwargs):
+    async def _request(self, method, str_or_url, *args, **kwargs):
         kwargs["allow_redirects"] = False
-        return await super()._request(method, str_or_url, **kwargs)
+        return await super()._request(method, str_or_url, *args, **kwargs)
+
+
+def _no_redirect_session() -> aiohttp.ClientSession:
+    """Create an aiohttp session that refuses HTTP 3xx redirects."""
+    return _NoRedirectClientSession()
 
 
 class LiveKitBridgeConnector(ProviderConnector):
@@ -58,7 +72,6 @@ class LiveKitBridgeConnector(ProviderConnector):
         self._agent_disconnected = asyncio.Event()
         self._agent_track_acquired = asyncio.Event()
         self._lkapi: LiveKitAPI | None = None
-        self._http_session: aiohttp.ClientSession | None = None
         self._sample_rate_warned = False
 
     @property
@@ -77,25 +90,32 @@ class LiveKitBridgeConnector(ProviderConnector):
 
     async def connect(self) -> None:
         """Create room, dispatch agent, and join the customer's LiveKit room."""
-        http_url = self._http_url()
-        # Validate customer LiveKit URL against SSRF rules before any outbound
-        # HTTP or WebSocket connection (OME-1905).
-        assert_url_host_public(http_url)
-
         logger.info(
-            "lk_connector.connect_start call_id=%s room=%s agent_name=%s",
+            "lk_connector.connect_start call_id=%s url=%s room=%s agent_name=%s",
             self._call_id,
+            self._livekit_url,
             self._room_name,
             self._agent_name,
         )
-        # 1. Validate credentials by creating room on customer's server using a
-        # session that refuses HTTP redirects.
-        self._http_session = _NoRedirectClientSession()
+        # 1. SSRF-check the LiveKit endpoint and disable HTTP redirects.
+        http_url = self._http_url()
+        try:
+            assert_url_host_public(http_url)
+        except SsrfBlocked as exc:
+            logger.warning(
+                "lk_connector.ssrf_blocked call_id=%s room=%s err=%s",
+                self._call_id,
+                self._room_name,
+                exc,
+            )
+            raise RuntimeError(_FIXED_LIVEKIT_CONNECT_ERROR) from None
+
+        # Validate credentials by creating room on customer's server
         self._lkapi = LiveKitAPI(
             url=http_url,
             api_key=self._api_key,
             api_secret=self._api_secret,
-            session=self._http_session,
+            session=_no_redirect_session(),
         )
         try:
             room_request = CreateRoomRequest(
@@ -104,29 +124,14 @@ class LiveKitBridgeConnector(ProviderConnector):
             )
             await self._lkapi.room.create_room(room_request)
             logger.info("lk_connector.room_created room=%s", self._room_name)
-        except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError):
-            logger.error(
-                "lk_connector.room_create_failed call_id=%s room=%s",
-                self._call_id,
-                self._room_name,
-            )
+        except Exception:  # noqa: BLE001 - external LiveKit RPC boundary
+            logger.exception("lk_connector.room_create_failed room=%s", self._room_name)
             try:
                 await self._lkapi.aclose()
-            except (aiohttp.ClientError, OSError, RuntimeError):
-                logger.debug("lk_connector.api_close_failed room=%s", self._room_name)
-            if self._http_session is not None and not self._http_session.closed:
-                try:
-                    await self._http_session.close()
-                except (aiohttp.ClientError, OSError, RuntimeError):
-                    logger.debug(
-                        "lk_connector.http_session_close_failed room=%s",
-                        self._room_name,
-                    )
+            except Exception:  # noqa: BLE001 - best-effort cleanup
+                pass
             self._lkapi = None
-            self._http_session = None
-            raise RuntimeError(
-                "Failed to connect to the configured LiveKit server."
-            ) from None
+            raise RuntimeError(_FIXED_LIVEKIT_CONNECT_ERROR) from None
 
         # 2. Dispatch customer's agent
         dispatch_meta = json.dumps(
@@ -148,17 +153,11 @@ class LiveKitBridgeConnector(ProviderConnector):
                 self._room_name,
                 getattr(dispatch, "id", "?"),
             )
-        except Exception as e:
-            logger.error(
-                "lk_connector.agent_dispatch_failed agent=%s err=%s",
-                self._agent_name,
-                e,
+        except Exception:  # noqa: BLE001 - external LiveKit RPC boundary
+            logger.exception(
+                "lk_connector.agent_dispatch_failed agent=%s", self._agent_name
             )
-            raise RuntimeError(
-                f"Failed to dispatch agent '{self._agent_name}' — "
-                f"make sure an agent worker with this name is running "
-                f"on {self._livekit_url}. Error: {e}"
-            ) from e
+            raise RuntimeError(_FIXED_LIVEKIT_CONNECT_ERROR) from None
 
         # 3. Generate token and join room
         token = AccessToken(self._api_key, self._api_secret)
@@ -343,15 +342,6 @@ class LiveKitBridgeConnector(ProviderConnector):
                 await self._lkapi.aclose()
             except Exception:
                 pass
-        if self._http_session is not None and not self._http_session.closed:
-            try:
-                await self._http_session.close()
-            except (aiohttp.ClientError, OSError, RuntimeError):
-                logger.debug(
-                    "lk_connector.http_session_close_failed room=%s",
-                    self._room_name,
-                )
-            self._http_session = None
 
     @property
     def is_connected(self) -> bool:

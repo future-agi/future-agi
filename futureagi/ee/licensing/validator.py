@@ -132,7 +132,7 @@ def hash_key(license_key: str) -> str:
 
 
 def derive_heartbeat_key(license_key: str) -> bytes:
-    """Derive a domain-separated heartbeat HMAC key from the license key (OME-1917).
+    """Derive a domain-separated heartbeat HMAC key from the license key.
 
     Distinct from the stored ``sha256(license_key)`` lookup verifier so exposing
     the stored verifier alone cannot forge a v2 heartbeat HMAC.

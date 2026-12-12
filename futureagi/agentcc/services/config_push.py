@@ -481,18 +481,33 @@ def _transform_guardrails(
     raw_checks = guardrails_data.get("checks")
     rules = guardrails_data.get("rules")
 
-    # Checks as list (from guardrail_sync — merged policies)
+    # Checks as list (from guardrail_sync — merged policies).
+    # When org-wide rules also exist in guardrails["rules"], combine them so
+    # global policy checks never drop standalone org-wide rules.
     if isinstance(raw_checks, list) and raw_checks:
+        combined_list = list(raw_checks)
+        if isinstance(rules, list) and rules:
+            policy_canonical = {
+                _RULE_TO_REGISTRY.get(r.get("name", ""), r.get("name", ""))
+                for r in raw_checks
+                if isinstance(r, dict)
+            }
+            for rule in rules:
+                if not isinstance(rule, dict):
+                    continue
+                reg = _RULE_TO_REGISTRY.get(rule.get("name", ""), rule.get("name", ""))
+                if reg not in policy_canonical:
+                    combined_list.append(rule)
         _refuse_colliding_checks(
-            (rule.get("name") for rule in raw_checks if isinstance(rule, dict)),
+            (rule.get("name") for rule in combined_list if isinstance(rule, dict)),
             refuse_collisions,
         )
         # Inject decrypted guardrail credentials (replaces __encrypted__ sentinels)
-        _inject_guardrail_credentials(raw_checks, org_id, policies=policies)
+        _inject_guardrail_credentials(combined_list, org_id, policies=policies)
 
         list_groups: dict[str, list[dict[str, Any]]] = {}
         list_spellings: dict[str, list[str]] = {}
-        for rule in raw_checks:
+        for rule in combined_list:
             rule_name = rule.get("name", "")
             registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
             list_spellings.setdefault(registry_name, []).append(rule_name)
@@ -610,11 +625,57 @@ def _transform_guardrails(
     return result
 
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
 def _normalize_url(url):
     """Strip trailing slash and lowercase scheme+host for comparison."""
     if not url or not isinstance(url, str):
         return ""
     return url.strip().rstrip("/").lower()
+
+
+def _urls_match_local(url_a, url_b) -> bool:
+    """Return True when two URLs match, treating loopback host aliases as equal.
+
+    Self-hosted stacks frequently run Django with BASE_URL=http://localhost:8000
+    and the Go gateway with FI_BASE_URL=http://127.0.0.1:8000. Treating
+    localhost / 127.0.0.1 / ::1 with matching scheme, port, and path as the
+    same local platform origin prevents false mismatches (OME-1802).
+    """
+    norm_a = _normalize_url(url_a)
+    norm_b = _normalize_url(url_b)
+    if not norm_a or not norm_b:
+        return False
+    if norm_a == norm_b:
+        return True
+    try:
+        from urllib.parse import urlsplit
+
+        pa = urlsplit(norm_a)
+        pb = urlsplit(norm_b)
+        if pa.scheme != pb.scheme or pa.path.rstrip("/") != pb.path.rstrip("/"):
+            return False
+        default_port = 443 if pa.scheme == "https" else 80
+        port_a = pa.port or default_port
+        port_b = pb.port or default_port
+        if port_a != port_b:
+            return False
+        host_a = (pa.hostname or "").lower()
+        host_b = (pb.hostname or "").lower()
+        return host_a in _LOOPBACK_HOSTS and host_b in _LOOPBACK_HOSTS
+    except ValueError:
+        return False
+
+
+def _platform_eval_base_url() -> str:
+    """Return the operator-preferred eval base URL for local Future AGI checks."""
+    import os
+
+    env_base = (os.environ.get("FI_BASE_URL") or "").strip()
+    if env_base:
+        return env_base
+    return str(getattr(django_settings, "BASE_URL", "") or "").strip()
 
 
 _FI_EVAL_PROVIDERS = (None, "", "futureagi")
@@ -665,12 +726,18 @@ def _inject_fi_credentials(checks, org_id):
         return
 
     cfg.setdefault("call_type", "protect")
-    cfg.setdefault("base_url", django_settings.BASE_URL)
+    platform_base = _platform_eval_base_url()
+    if not str(cfg.get("base_url") or "").strip() and platform_base:
+        cfg["base_url"] = platform_base
     fi_check["config"] = cfg
 
-    targets_local_platform = _normalize_url(cfg.get("base_url")) == _normalize_url(
-        django_settings.BASE_URL
-    )
+    targets_local_platform = _urls_match_local(
+        cfg.get("base_url"), django_settings.BASE_URL
+    ) or _urls_match_local(cfg.get("base_url"), platform_base)
+    if targets_local_platform and platform_base:
+        # Align loopback aliases (e.g. localhost vs 127.0.0.1) to the operator's
+        # FI_BASE_URL so gateway service-auth origin checks always match.
+        cfg["base_url"] = platform_base
     if not targets_local_platform:
         logger.info(
             "fi_credentials_skipped_cross_env",
@@ -1543,12 +1610,27 @@ def _transport_key_configs(org_id, payload, key_policies):
     return _serialize_org_payload(org_id, payload)
 
 
+def _load_metadata_properties(org_id):
+    from agentcc.models.custom_property import AgentccCustomPropertySchema
+
+    try:
+        org_id = str(uuid.UUID(str(org_id)))
+    except ValueError:
+        return []
+    return list(
+        AgentccCustomPropertySchema.no_workspace_objects.filter(
+            organization_id=org_id, deleted=False, project__isnull=True
+        ).values("name", "property_type", "required", "allowed_values")
+    )
+
+
 def _build_payload(org_id, config, *, refuse_collisions=False):
     """Build the config payload for the gateway, assembling providers from credentials.
 
     A save passes ``refuse_collisions`` so a guardrails section naming one check
     twice is refused; stored data is built with the colliding entries merged.
     """
+    properties = _load_metadata_properties(org_id)
     policies = _load_guardrail_policies(org_id)
     guardrails = _transform_guardrails(
         config.guardrails,
@@ -1560,6 +1642,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
     if key_policies:
         guardrails = {**(guardrails or {"checks": {}}), "key_policies": key_policies}
     payload = {
+        "metadata_schema": {"properties": properties},
         "providers": _assemble_providers(org_id),
         "guardrails": guardrails,
         # config.routing stays as saved; active policies apply only here.

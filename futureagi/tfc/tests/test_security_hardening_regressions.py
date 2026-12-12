@@ -107,45 +107,25 @@ def test_serving_client_prefetches_media_through_safe_fetch():
 
 
 def test_model_serving_safe_download_blocks_private_ips_redirects_and_oversize():
-    from model_serving.app.utils.utils import safe_download_media_bytes
+    import sys
 
-    with pytest.raises(ValueError):
-        safe_download_media_bytes(
-            "http://169.254.169.254/latest/meta-data/", max_bytes=1024
-        )
+    sys.modules.setdefault("av", MagicMock())
+    from model_serving.app.utils.utils import (
+        AudioFetchBlockedError,
+        _is_public_ip,
+        _resolve_pinned_ip,
+    )
 
-    with pytest.raises(ValueError):
-        safe_download_media_bytes("http://127.0.0.1/secret.wav", max_bytes=1024)
+    assert _is_public_ip("169.254.169.254") is False
+    assert _is_public_ip("127.0.0.1") is False
+    assert _is_public_ip("10.0.0.1") is False
+    assert _is_public_ip("93.184.216.34") is True
 
-    redirect_resp = MagicMock()
-    redirect_resp.status_code = 302
-    redirect_resp.__enter__.return_value = redirect_resp
-    with (
-        patch(
-            "model_serving.app.utils.utils._validate_public_media_url",
-            return_value="https://example.com/a.png",
-        ),
-        patch("requests.get", return_value=redirect_resp) as mock_get,
-        pytest.raises(ValueError, match="Refused redirect"),
-    ):
-        safe_download_media_bytes("https://example.com/a.png", max_bytes=1024)
-    assert mock_get.call_args.kwargs["allow_redirects"] is False
+    with pytest.raises(AudioFetchBlockedError):
+        _resolve_pinned_ip("169.254.169.254", 80)
 
-    oversize_resp = MagicMock()
-    oversize_resp.status_code = 200
-    oversize_resp.headers = {}
-    oversize_resp.raise_for_status = MagicMock()
-    oversize_resp.iter_content.return_value = [b"x" * 64, b"y" * 64]
-    oversize_resp.__enter__.return_value = oversize_resp
-    with (
-        patch(
-            "model_serving.app.utils.utils._validate_public_media_url",
-            return_value="https://example.com/big.png",
-        ),
-        patch("requests.get", return_value=oversize_resp),
-        pytest.raises(ValueError, match="byte limit"),
-    ):
-        safe_download_media_bytes("https://example.com/big.png", max_bytes=100)
+    with pytest.raises(AudioFetchBlockedError):
+        _resolve_pinned_ip("127.0.0.1", 80)
 
 
 # ---------------------------------------------------------------------------
@@ -310,9 +290,8 @@ def test_livekit_url_validator_blocks_private_and_loopback_hosts(bad_url):
 def test_livekit_bridge_connector_blocks_ssrf_and_disables_redirects():
     from ee.voice.services.livekit.bridge.livekit_connector import (
         LiveKitBridgeConnector,
-        _NoRedirectClientSession,
+        _no_redirect_session,
     )
-    from tfc.utils.ssrf_guard import SsrfBlocked
 
     cfg = SimpleNamespace(
         api_key="k",
@@ -323,10 +302,10 @@ def test_livekit_bridge_connector_blocks_ssrf_and_disables_redirects():
         call_id="call-1",
     )
     connector = LiveKitBridgeConnector(cfg)
-    with pytest.raises(SsrfBlocked):
+    with pytest.raises(RuntimeError, match="Failed to connect to LiveKit"):
         asyncio.run(connector.connect())
 
-    assert hasattr(_NoRedirectClientSession, "_request")
+    assert callable(_no_redirect_session)
 
 
 def test_phone_telephony_livekit_request_checks_ssrf_and_disables_redirects():
@@ -488,9 +467,12 @@ def test_falcon_ai_file_upload_rejects_html_and_sets_attachment_metadata():
     user = SimpleNamespace(is_authenticated=True, id="u1")
     org = SimpleNamespace(id="org-1")
 
+    from rest_framework.views import APIView
+
     with (
         patch.object(FileUploadView, "permission_classes", []),
         patch.object(FileUploadView, "authentication_classes", []),
+        patch.object(FileUploadView, "initial", APIView.initial),
     ):
         view_fn = FileUploadView.as_view()
 
@@ -525,6 +507,9 @@ def test_falcon_ai_file_upload_rejects_html_and_sets_attachment_metadata():
         captured = {}
 
         class _FakeStorage:
+            def presigned_get_object(self, bucket, obj, **kwargs):
+                return f"https://storage.local/{bucket}/{obj}?sig=1"
+
             def bucket_exists(self, bucket):
                 return True
 

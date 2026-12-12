@@ -1,4 +1,4 @@
-"""Fail-closed Omega EE deployment ownership check before Observe linking (OME-1924, OME-1956).
+"""Fail-closed Omega EE deployment ownership check before Observe linking.
 
 Before Future AGI creates an Observe project or default alert monitors for a
 deployment id, it must verify with Omega EE that:

@@ -60,7 +60,7 @@ _BLOCKED_LIVEKIT_HOSTS = frozenset(
 
 
 def _check_livekit_host_ssrf(hostname: str) -> None:
-    """Reject private, loopback, link-local, metadata, or internal LiveKit hosts (OME-1905)."""
+    """Reject private, loopback, link-local, metadata, or internal LiveKit hosts."""
     import ipaddress
     import socket
 

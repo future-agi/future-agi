@@ -1,4 +1,4 @@
-"""DRF parser and content-negotiation hardening (OME-1911).
+"""DRF parser and content-negotiation hardening.
 
 - ``SafeJSONParser`` restricts JSON body decoding to strict UTF-8 / ASCII
   charsets (blocking Python byte-transform codecs such as ``unicode_escape``,

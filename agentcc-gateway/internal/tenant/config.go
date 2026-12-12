@@ -9,22 +9,23 @@ import "github.com/futureagi/agentcc-gateway/internal/config"
 
 // OrgConfig holds the merged configuration for a single organization.
 type OrgConfig struct {
-	Providers     map[string]*ProviderConfig `json:"providers,omitempty"`
-	Guardrails    *GuardrailConfig           `json:"guardrails,omitempty"`
-	Routing       *RoutingConfig             `json:"routing,omitempty"`
-	Cache         *CacheConfig               `json:"cache,omitempty"`
-	RateLimiting  *RateLimitConfig           `json:"rate_limiting,omitempty"`
-	Budgets       *BudgetsConfig             `json:"budgets,omitempty"`
-	CostTracking  *CostTrackingConfig        `json:"cost_tracking,omitempty"`
-	IPACL         *IPACLConfig               `json:"ip_acl,omitempty"`
-	Alerting      *AlertingConfig            `json:"alerting,omitempty"`
-	Privacy       *PrivacyConfig             `json:"privacy,omitempty"`
-	ToolPolicy    *ToolPolicyConfig          `json:"tool_policy,omitempty"`
-	MCP           *MCPOrgConfig              `json:"mcp,omitempty"`
-	Audit         *AuditOrgConfig            `json:"audit,omitempty"`
-	A2A           *A2AOrgConfig              `json:"a2a,omitempty"`
-	ModelDatabase *ModelDatabaseOrgConfig    `json:"model_database,omitempty"`
-	ModelMap      map[string]string          `json:"model_map,omitempty"`
+	MetadataSchema *MetadataSchema            `json:"metadata_schema,omitempty"`
+	Providers      map[string]*ProviderConfig `json:"providers,omitempty"`
+	Guardrails     *GuardrailConfig           `json:"guardrails,omitempty"`
+	Routing        *RoutingConfig             `json:"routing,omitempty"`
+	Cache          *CacheConfig               `json:"cache,omitempty"`
+	RateLimiting   *RateLimitConfig           `json:"rate_limiting,omitempty"`
+	Budgets        *BudgetsConfig             `json:"budgets,omitempty"`
+	CostTracking   *CostTrackingConfig        `json:"cost_tracking,omitempty"`
+	IPACL          *IPACLConfig               `json:"ip_acl,omitempty"`
+	Alerting       *AlertingConfig            `json:"alerting,omitempty"`
+	Privacy        *PrivacyConfig             `json:"privacy,omitempty"`
+	ToolPolicy     *ToolPolicyConfig          `json:"tool_policy,omitempty"`
+	MCP            *MCPOrgConfig              `json:"mcp,omitempty"`
+	Audit          *AuditOrgConfig            `json:"audit,omitempty"`
+	A2A            *A2AOrgConfig              `json:"a2a,omitempty"`
+	ModelDatabase  *ModelDatabaseOrgConfig    `json:"model_database,omitempty"`
+	ModelMap       map[string]string          `json:"model_map,omitempty"`
 
 	// unbuilt is set only by the store's sync (see Unbuilt). It is never read
 	// from or written to JSON.
@@ -486,10 +487,73 @@ type MCPOrgConfig struct {
 
 // MCPServerOrgConfig configures a single upstream MCP server for an org.
 type MCPServerOrgConfig struct {
-	URL           string            `json:"url,omitempty"`
-	Transport     string            `json:"transport,omitempty"` // "http" or "stdio"
-	Auth          *MCPAuthOrgConfig `json:"auth,omitempty"`
-	ToolsCacheTTL string            `json:"tools_cache_ttl,omitempty"` // duration string e.g. "5m"
+	URL       string `json:"url,omitempty"`
+	Transport string `json:"transport,omitempty"` // "http", or "sse" for a 2024-11-05 upstream
+	Era       string `json:"era,omitempty"`       // "auto" (default) or a protocol revision
+
+	Credential *MCPServerCredential `json:"credential,omitempty"`
+	// Auth is the legacy inline credential; it parses until the vault migration moves it
+	// into the credential vault.
+	Auth *MCPAuthOrgConfig `json:"auth,omitempty"`
+
+	TrustedAnnotations   *bool    `json:"trusted_annotations,omitempty"`
+	TimeoutMs            *int     `json:"timeout_ms,omitempty"`
+	ToolsCacheTTL        string   `json:"tools_cache_ttl,omitempty"` // duration string e.g. "5m"
+	ToolsCacheTTLSeconds *int     `json:"tools_cache_ttl_seconds,omitempty"`
+	ForwardHeaders       []string `json:"forward_headers,omitempty"`
+	PropagateDepth       *bool    `json:"propagate_depth,omitempty"`
+	Enabled              *bool    `json:"enabled,omitempty"`
+
+	OAuth  *MCPServerOAuthConfig `json:"oauth,omitempty"`
+	Labels []string              `json:"labels,omitempty"` // private_data, untrusted_input, egress
+
+	// CatalogRef is the connector catalog record the server was added from,
+	// <app>/<provider>@<semver>.
+	CatalogRef   string            `json:"catalog_ref,omitempty"`
+	URLVariables map[string]string `json:"url_variables,omitempty"`
+	PartValues   map[string]string `json:"part_values,omitempty"`
+}
+
+// MCPServerCredential is a server's upstream credential.
+type MCPServerCredential struct {
+	Mode            string               `json:"mode,omitempty"`
+	CredentialID    string               `json:"credential_id,omitempty"`
+	Header          string               `json:"header,omitempty"`
+	State           string               `json:"state,omitempty"`
+	ExpiresAt       string               `json:"expires_at,omitempty"`
+	Revision        int64                `json:"revision,omitempty"`
+	Secret          *MCPCredentialSecret `json:"secret,omitempty"`
+	Kind            string               `json:"kind,omitempty"`
+	Vendor          string               `json:"vendor,omitempty"`
+	IdentityBinding *MCPIdentityBinding  `json:"identity_binding,omitempty"`
+}
+
+// MCPCredentialSecret is a static upstream secret (push-only).
+type MCPCredentialSecret struct {
+	Type   string                    `json:"type"`
+	Header string                    `json:"header,omitempty"`
+	Value  string                    `json:"value"`
+	In     string                    `json:"in,omitempty"`
+	Name   string                    `json:"name,omitempty"`
+	Parts  []MCPCredentialSecretPart `json:"parts,omitempty"`
+}
+
+// MCPCredentialSecretPart is one more secret part of a pushed credential.
+type MCPCredentialSecretPart struct {
+	In    string `json:"in"`
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// MCPIdentityBinding is where a vendor_end_user server takes the end user's id.
+type MCPIdentityBinding struct {
+	In   string `json:"in"`
+	Name string `json:"name"`
+}
+
+// MCPServerOAuthConfig selects the upstream OAuth adapter.
+type MCPServerOAuthConfig struct {
+	Adapter string `json:"adapter,omitempty"`
 }
 
 // MCPAuthOrgConfig holds auth settings for an upstream MCP server.
@@ -598,4 +662,15 @@ type CapabilityOverrideOrg struct {
 	SystemMessages    *bool `json:"system_messages,omitempty"`
 	PromptCaching     *bool `json:"prompt_caching,omitempty"`
 	Reasoning         *bool `json:"reasoning,omitempty"`
+}
+
+// MetadataSchema is nil until a schema has synced; an empty Properties list is a valid schema.
+type MetadataSchema struct {
+	Properties []MetadataPropertySchema `json:"properties"`
+}
+type MetadataPropertySchema struct {
+	Name          string `json:"name"`
+	PropertyType  string `json:"property_type"`
+	Required      bool   `json:"required"`
+	AllowedValues []any  `json:"allowed_values,omitempty"`
 }

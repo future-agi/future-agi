@@ -89,7 +89,7 @@ from a variable defined earlier. A user's POD_IP keeps this place. */ -}}
 in-cluster callers use, and the pod's IP, the Host of load balancers that
 health-check pods directly: an AWS ALB with target-type ip, GKE), an explicit
 "*", or, when empty, localhost + in-cluster service names + the API host (never
-wildcard "*" by default — OME-1921 / OME-1942). */ -}}
+wildcard "*" by default). */ -}}
 {{- $allowedHosts := $v.config.allowedHosts | toString -}}
 {{- if ne $allowedHosts "*" -}}
 {{- /* [$(POD_IP)]: on an IPv6 pod Django matches the bracketed address. */ -}}
@@ -102,6 +102,7 @@ wildcard "*" by default — OME-1921 / OME-1942). */ -}}
 {{- if $v.config.extraCsrfOrigins }}{{ $csrf = append $csrf $v.config.extraCsrfOrigins }}{{ end -}}
 {{- $redisHost := include "futureagi.redis.host" $root -}}
 {{- $objectsEndpoint := include "futureagi.objectStorage.endpoint" $root -}}
+{{- $telemetryEnabled := and $v.config.telemetry (ne (toString $v.global.airgap) "true") -}}
 {{- $plain := dict
       "ENV_TYPE" $v.config.envType
       "DEBUG" "false"
@@ -112,7 +113,8 @@ wildcard "*" by default — OME-1921 / OME-1942). */ -}}
       "FI_CDC_MODE" $v.config.cdcMode
       "FUTURE_AGI_VERSION" ($v.backend.image.tag | default $v.image.tag | default $root.Chart.AppVersion)
       "APP_VERSION" ($v.backend.image.tag | default $v.image.tag | default $root.Chart.AppVersion)
-      "FUTURE_AGI_TELEMETRY_DISABLED" (ternary "false" "true" (and $v.config.telemetry (ne (toString $v.global.airgap) "true")))
+      "FUTURE_AGI_TELEMETRY_DISABLED" (ternary "false" "true" $telemetryEnabled)
+      "FUTURE_AGI_ANALYTICS" (ternary "true" "false" $telemetryEnabled)
       "OTEL_ENABLED" (toString $v.config.otel)
       "RECAPTCHA_ENABLED" (toString $v.config.recaptcha)
       "ALLOWED_HOSTS" $allowedHosts
@@ -178,7 +180,7 @@ wildcard "*" by default — OME-1921 / OME-1942). */ -}}
 -}}
 {{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves it unset (every
 origin); empty derives the UI's origin (public URL or default local UI origin)
-plus extraCsrfOrigins rather than allowing all origins (OME-1921 / OME-1942). */ -}}
+plus extraCsrfOrigins rather than allowing all origins (security-hardening / security-hardening). */ -}}
 {{- $cors := $v.config.corsAllowedOrigins | toString | trim -}}
 {{- if not $cors -}}
 {{- $defaultAppOrigin := include "futureagi.urlOrigin" ($appUrl | default "http://localhost:3000") -}}
@@ -356,6 +358,15 @@ fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_USERNAME" "observed_catalog_writer" -}}
 {{- end -}}
 {{- if not $redisTls }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}
+{{- /* Match backend/worker REDIS_URL DB so collector usage:events reach the billing consumer in every mode. */ -}}
+{{- $usageRedisUrl := dig "extraEnv" "REDIS_URL" "" ($v.worker | default dict) -}}
+{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.backend | default dict) -}}{{- end -}}
+{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.config | default dict) -}}{{- end -}}
+{{- if not $usageRedisUrl }}{{- $usageRedisUrl = include "futureagi.redis.url" (dict "root" $root "db" 0) -}}{{- end -}}
+{{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (toString $usageRedisUrl) "" -}}
+{{- $usageRedisDbMatch := regexFind "/[0-9]+$" $usageRedisNoQuery -}}
+{{- $billingDB := ternary (trimPrefix "/" $usageRedisDbMatch) "0" (ne $usageRedisDbMatch "") -}}
+{{- $_ := set $plain "FI_AUTH_REDIS_DB" (toString $billingDB) -}}
 {{- /* With fiCollector.persistence the volume outlives the pod: each pod keeps its
 files in a directory named after itself (POD_NAME, set in the Deployment), which
 the collector creates. */ -}}
@@ -439,6 +450,15 @@ redis.external.tls. */}}
 {{- end -}}
 {{- if $g.gcpCredentials.existingSecret -}}
 {{- $_ := set $plain "GOOGLE_APPLICATION_CREDENTIALS" "/var/run/secrets/futureagi/gcp/credentials.json" -}}
+{{- end -}}
+{{- if $g.hostedMcpQualification -}}
+{{- $_ := set $plain "AGENTCC_HOSTED_MCP_QUALIFICATION" (toString $g.hostedMcpQualification) -}}
+{{- end -}}
+{{- if $g.hostedToolsQualification -}}
+{{- $_ := set $plain "AGENTCC_HOSTED_TOOLS_QUALIFICATION" (toString $g.hostedToolsQualification) -}}
+{{- end -}}
+{{- if $g.deploymentEnvironment -}}
+{{- $_ := set $plain "AGENTCC_DEPLOYMENT_ENVIRONMENT" (toString $g.deploymentEnvironment) -}}
 {{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "gateway") | fromYaml) $overrides -}}
 {{- if $g.tls.enabled -}}

@@ -1,7 +1,7 @@
 import json
 import math
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import structlog
@@ -15,7 +15,7 @@ logger = structlog.get_logger(__name__)
 BUDGET_ERROR_CODES = frozenset({"budget_exceeded", "org_budget_exceeded"})
 
 # Internal retention/control metadata keys that callers must never be able to
-# inject via x-agentcc-metadata or request body metadata (OME-1961).
+# inject via x-agentcc-metadata or request body metadata.
 RESERVED_LOG_METADATA_KEYS = frozenset({"gateway_log_storage_mode"})
 
 
@@ -117,7 +117,9 @@ def _dispatch_webhook_events(org, logs):
             # says separately whether the match was Monitor-only.
             "guardrail_triggered": bool(entry.get("guardrail_triggered", False)),
             "guardrail_monitored": _monitor_only(entry),
-            "cost": float(entry.get("cost", 0) or 0),
+            "cost": 0.0
+            if bool(entry.get("cache_hit", False))
+            else float(entry.get("cost", 0) or 0),
         }
 
         for event_type in _event_types(entry):
@@ -167,7 +169,7 @@ def _send_email_alerts(org, logs):
     from agentcc.models import AgentccEmailAlert
     from agentcc.services.email_sender import send_alert_email_activity
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     alerts = AgentccEmailAlert.no_workspace_objects.filter(
         organization=org, is_active=True, deleted=False
     )
@@ -270,6 +272,14 @@ def _compute_cost(entry):
     metadata = entry.get("metadata") or {}
     if not isinstance(metadata, dict):
         metadata = {}
+
+    # Gateway cache hits made no upstream call, so incurred cost is always 0
+    # and must never be re-priced from the cached response's token usage.
+    if (
+        bool(entry.get("cache_hit", False))
+        or metadata.get("cost_source") == "cache_hit"
+    ):
+        return 0
 
     # The gateway recorded what the provider itself said the request cost.
     # That is the cost even when it is 0 (free tiers exist), so it is never
@@ -430,11 +440,70 @@ def _database_error_fields(exc: Exception) -> dict[str, str | None]:
     }
 
 
+def _gateway_log_storage_mode(org) -> str:
+    """Resolve the organization's gateway_log_storage_mode.
+
+    - Defaults to ``"raw_050"`` (store / standard retention) for every fresh or
+      upgraded organization without an explicit retention policy row, and when
+      the retention policy model is not installed (e.g. OSS builds), so Logs,
+      Analytics, and Overview populate immediately on the first LLM call.
+    - Returns ``"off"`` when the organization explicitly opted into Zero Data
+      Retention (``"off"`` / ``"zdr"``) OR when the policy lookup fails
+      unexpectedly (fail-closed so a DB fault never silently stores ZDR
+      payloads).
+    - Returns the configured storage mode (e.g. ``"raw_050"``, ``"observe_100"``)
+      when explicitly configured.
+    """
+    try:
+        from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+    except ImportError:
+        return "raw_050"
+    try:
+        policy = (
+            OrganizationRetentionPolicy.objects.filter(
+                organization=org,
+                data_type="gateway_logs",
+                deleted=False,
+            )
+            .only("gateway_log_storage_mode")
+            .first()
+        )
+        if policy is None:
+            return "raw_050"
+        raw_mode = getattr(policy, "gateway_log_storage_mode", "") or ""
+        mode = str(raw_mode).strip().lower()
+        if mode in ("off", "zdr"):
+            return "off"
+        return mode or "raw_050"
+    except Exception:
+        logger.warning(
+            "gateway_log_storage_mode_lookup_failed_failing_closed",
+            org_id=str(getattr(org, "id", "")),
+            exc_info=True,
+        )
+        return "off"
+
+
 def _ingest_org_logs(org, logs):
+    storage_mode = _gateway_log_storage_mode(org)
+    if storage_mode == "off":
+        logger.info(
+            "gateway_request_logs_skipped_zdr_off",
+            org_id=str(getattr(org, "id", "")),
+            log_count=len(logs),
+        )
+        return 0
+
     objects = []
     entries = []
     for entry in logs:
         try:
+            is_cache_hit = bool(entry.get("cache_hit", False))
+            raw_metadata = entry.get("metadata")
+            metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+            if is_cache_hit and not metadata.get("cost_source"):
+                metadata["cost_source"] = "cache_hit"
+
             obj = AgentccRequestLog(
                 organization=org,
                 request_id=entry.get("request_id", ""),
@@ -458,14 +527,14 @@ def _ingest_org_logs(org, logs):
                 is_error=bool(entry.get("is_error", False))
                 or int(entry.get("status_code", 0)) >= 400,
                 error_message=entry.get("error_message", ""),
-                cache_hit=bool(entry.get("cache_hit", False)),
+                cache_hit=is_cache_hit,
                 fallback_used=bool(entry.get("fallback_used", False)),
                 guardrail_triggered=bool(entry.get("guardrail_triggered", False)),
                 api_key_id=entry.get("auth_key_id") or entry.get("api_key_id") or "",
                 user_id=entry.get("user_id", ""),
                 session_id=_sanitize_session_id(entry.get("session_id", "")),
                 routing_strategy=entry.get("routing_strategy", ""),
-                metadata=_sanitize_entry_metadata(entry.get("metadata")),
+                metadata=_sanitize_entry_metadata(metadata),
                 request_body=_truncate_json(entry.get("request_body")),
                 response_body=_truncate_json(entry.get("response_body")),
                 request_headers=_sanitize_headers(entry.get("request_headers")),
@@ -493,7 +562,9 @@ def _ingest_org_logs(org, logs):
                 id__in=[obj.id for obj in objects]
             ).values_list("id", flat=True)
         )
-        entries = [e for o, e in zip(objects, entries) if o.id in saved_ids]
+        entries = [
+            e for o, e in zip(objects, entries, strict=True) if o.id in saved_ids
+        ]
         objects = [o for o in objects if o.id in saved_ids]
 
     try:
@@ -561,7 +632,7 @@ def _ingest_org_logs(org, logs):
         and (entry.get("api_key_id") or entry.get("auth_key_id"))
     }
     if api_key_ids:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         AgentccAPIKey.no_workspace_objects.filter(
             gateway_key_id__in=api_key_ids,
         ).update(last_used_at=now)

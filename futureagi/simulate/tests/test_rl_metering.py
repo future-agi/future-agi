@@ -28,6 +28,14 @@ _REFUSED = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _explicit_integration_encryption_key(settings):
+    from cryptography.fernet import Fernet
+
+    settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+
+
 @pytest.fixture
 def out_of_credits(monkeypatch):
     """The organization's plan refuses a call, as the usage service answers it."""
@@ -314,7 +322,9 @@ def test_cleaning_up_a_sandbox_charges_nothing(
     RlSession.no_workspace_objects.filter(id=session.id).update(
         state=RlSession.State.CLOSED, ended_at=timezone.now(), provider_ref="sbx-1"
     )
-    monkeypatch.setattr(rl_sessions, "_delete_sandbox", lambda session_id: True)
+    monkeypatch.setattr(
+        rl_sessions, "_delete_sandbox", lambda session_id, **_kwargs: True
+    )
     with django_capture_on_commit_callbacks(execute=True):
         rl_sessions.sweep_sessions()
     assert charges == []

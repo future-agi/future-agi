@@ -11,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai.models import Conversation, FalconFile, Message
 from ee.falcon_ai.serializers import (
     ConversationDetailSerializer,
@@ -76,7 +77,7 @@ def _storage_unavailable(error):
     )
 
 
-class StreamStatusView(APIView):
+class StreamStatusView(FalconAILicenseRequired, APIView):
     """Check if there is an active or recent agent stream for a conversation."""
 
     permission_classes = [IsAuthenticated]
@@ -124,7 +125,7 @@ class StreamStatusView(APIView):
         )
 
 
-class ConversationListView(APIView):
+class ConversationListView(FalconAILicenseRequired, APIView):
     """List and create conversations."""
 
     permission_classes = [IsAuthenticated]
@@ -233,7 +234,7 @@ class ConversationListView(APIView):
         )
 
 
-class ConversationDetailView(APIView):
+class ConversationDetailView(FalconAILicenseRequired, APIView):
     """Get, update, or delete a conversation."""
 
     permission_classes = [IsAuthenticated]
@@ -313,7 +314,7 @@ class ConversationDetailView(APIView):
         return Response({"status": True}, status=status.HTTP_204_NO_CONTENT)
 
 
-class MessageFeedbackView(APIView):
+class MessageFeedbackView(FalconAILicenseRequired, APIView):
     """Update feedback on a message."""
 
     permission_classes = [IsAuthenticated]
@@ -354,7 +355,7 @@ class MessageFeedbackView(APIView):
         return Response({"status": True, "result": {"feedback": message.feedback}})
 
 
-class FileUploadView(APIView):
+class FileUploadView(FalconAILicenseRequired, APIView):
     """Upload a file for use in Falcon AI conversations."""
 
     permission_classes = [IsAuthenticated]
@@ -383,7 +384,7 @@ class FileUploadView(APIView):
         "application/json",
     }
 
-    # Extensions that browsers may execute as active HTML/SVG/script content (OME-1941).
+    # Extensions that browsers may execute as active HTML/SVG/script content.
     BLOCKED_EXTENSIONS = frozenset(
         {".html", ".htm", ".xhtml", ".shtml", ".svg", ".svgz", ".js", ".mjs", ".xml"}
     )
@@ -463,7 +464,7 @@ class FileUploadView(APIView):
         if content_type not in self.ALLOWED_TYPES:
             return _gm.bad_request("File type not allowed")
 
-        # Reject active HTML/SVG payloads even if mislabeled as text/plain (OME-1941).
+        # Reject active HTML/SVG payloads even if mislabeled as text/plain.
         head_lower = file_bytes[:512].lstrip().lower()
         if any(
             head_lower.startswith(marker)
@@ -526,6 +527,14 @@ class FileUploadView(APIView):
                 metadata={
                     "Content-Disposition": f'attachment; filename="{safe_disp_name}"',
                     "X-Content-Type-Options": "nosniff",
+                },
+            )
+            presigned_url = storage_client.get_presigned_object_url(
+                UPLOAD_BUCKET_NAME,
+                object_key,
+                response_headers={
+                    "response-content-disposition": f'attachment; filename="{file_name}"',
+                    "response-content-type": content_type,
                 },
             )
         except (MinioException, StorageTransportError) as error:
@@ -623,7 +632,7 @@ class FileUploadView(APIView):
             text_content=text_content,
         )
 
-        return Response(
+        response = Response(
             {
                 "status": True,
                 "result": {
@@ -631,8 +640,10 @@ class FileUploadView(APIView):
                     "name": falcon_file.name,
                     "size": falcon_file.size,
                     "content_type": falcon_file.content_type,
-                    "url": storage_url,
+                    "url": presigned_url,
                 },
             },
             status=201,
         )
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
