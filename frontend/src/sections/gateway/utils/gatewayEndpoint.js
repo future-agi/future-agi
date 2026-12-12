@@ -24,8 +24,20 @@
 // - Otherwise the placeholder (snippetBaseUrl's "placeholder" or
 //   "unavailable"), which the page labels as one. Hosted and unconfirmed
 //   deployments never derive an address.
-import { reportedBaseUrl } from "../overview/quickstart";
 import { snippetBaseUrl, trimBaseUrl } from "./snippetBaseUrl";
+
+export function reportedBaseUrl(baseUrl) {
+  const url = trimBaseUrl(baseUrl);
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "";
+  }
+  if (!["http:", "https:"].includes(parsed.protocol)) return "";
+  if (parsed.hostname.toLowerCase() === "your_gateway_url") return "";
+  return url;
+}
 
 export const REPORTED_ENDPOINT_NOTE =
   "As reported by the gateway. It may answer only on the gateway's own machine or network; if your applications reach it at another address, use that one.";
@@ -167,5 +179,23 @@ export function gatewayEndpoint(
 export function requestBaseUrl(baseUrl, options = {}) {
   const endpoint = gatewayEndpoint(baseUrl, options);
   if (endpoint.derived) return { kind: "configured", url: endpoint.url };
+  if (
+    endpoint.asReported &&
+    options.hosted === false &&
+    options.deploymentModeConfirmed === true
+  ) {
+    const defaults = browserDefaults();
+    const derived = derivedBaseUrl(endpoint.url, {
+      location:
+        options.location === undefined ? defaults.location : options.location,
+      publishedPort:
+        options.publishedPort === undefined
+          ? defaults.publishedPort
+          : options.publishedPort,
+    });
+    if (derived && derived === endpoint.url) {
+      return { kind: "configured", url: endpoint.url };
+    }
+  }
   return snippetBaseUrl(baseUrl, options);
 }

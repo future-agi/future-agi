@@ -6,12 +6,11 @@ import {
   Box,
   Button,
   DialogTitle,
-  IconButton,
   Link,
   Typography,
   useTheme,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
 
 const InfoWorkbenchModal = ({ open, onClose }) => {
@@ -23,25 +22,22 @@ const InfoWorkbenchModal = ({ open, onClose }) => {
       fullWidth
       maxWidth={false}
       PaperProps={{
-        width: "720px",
-        maxWidth: "none",
+        sx: {
+          width: "720px",
+          maxWidth: "none",
+        },
       }}
     >
       <Box sx={{ padding: 2 }}>
         <DialogTitle sx={{ padding: 0, margin: 0 }}>
-          <Box display="flex" justifyContent={"space-between"}>
-            <Typography
-              // @ts-ignore
-              variant="m1"
-              fontWeight={"fontWeightSemiBold"}
-              color="text.primary"
-            >
-              Steps to use Workbench
-            </Typography>
-            <IconButton onClick={onClose}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
-          </Box>
+          <Typography
+            // @ts-ignore
+            variant="m1"
+            fontWeight={"fontWeightSemiBold"}
+            color="text.primary"
+          >
+            Steps to use Workbench
+          </Typography>
         </DialogTitle>
         <Box
           sx={{

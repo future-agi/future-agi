@@ -129,6 +129,33 @@ export const useCompleteGitHubInstall = () =>
       axios.post(endpoints.integrations.github.installComplete, handoff),
   });
 
+export const useGitHubInstallRequest = (options = {}) =>
+  useQuery({
+    queryKey: [...integrationKeys.connections(), "github-install-request"],
+    queryFn: () => axios.get(endpoints.integrations.github.installRequest),
+    select: (response) => response.data?.result ?? null,
+    refetchInterval: (query) =>
+      query.state.data?.data?.result?.requested ? 30_000 : false,
+    ...options,
+  });
+
+export const useCancelGitHubInstallRequest = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      axios.delete(endpoints.integrations.github.installRequest),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: integrationKeys.connections(),
+      }),
+    onError: (error) =>
+      enqueueSnackbar(
+        getErrorMessage(error, "Could not cancel the GitHub request."),
+        { variant: "error" },
+      ),
+  });
+};
+
 export const useGitHubConnection = (options = {}) =>
   useQuery({
     queryKey: [...integrationKeys.connections(), "github"],

@@ -16,14 +16,25 @@ import { ACCESS } from "./catalogRows";
 const listOf = (value) => (Array.isArray(value) ? value : []);
 const providerLabel = (p) => p?.display_name || p?.name || p?.id || "";
 
+export function listedModelId(entry) {
+  if (typeof entry === "string") return entry.trim();
+  if (entry && typeof entry === "object") {
+    const raw = entry.id ?? entry.name ?? entry.model;
+    return typeof raw === "string" ? raw.trim() : "";
+  }
+  return "";
+}
+
 // Whether a provider of id `providerId` that lists `listed` serves `id`.
 function serves(providerId, listed, id) {
-  if (listed === id) return true;
+  const modelId = listedModelId(listed);
+  if (!modelId) return false;
+  if (modelId === id) return true;
   const at = id.indexOf("/");
   return (
     at > 0 &&
     id.slice(0, at).toLowerCase() === providerId.toLowerCase() &&
-    listed === id.slice(at + 1)
+    modelId === id.slice(at + 1)
   );
 }
 
@@ -37,8 +48,9 @@ export function orgServedRoutes(providers, id) {
   return listOf(providers).flatMap((p) => {
     const providerId = String(p?.id || p?.name || "");
     if (!providerId) return [];
-    const listed = listOf(p.models).find((m) => serves(providerId, m, id));
-    if (listed == null) return [];
+    const matched = listOf(p.models).find((m) => serves(providerId, m, id));
+    const listed = listedModelId(matched);
+    if (!listed) return [];
     return [
       {
         providerId,
@@ -59,24 +71,80 @@ export function orgServedRoutes(providers, id) {
  * page with a route and Try it.
  */
 export function orgModelPageId(providers, providerId, model) {
-  if (!providerId || typeof model !== "string" || !model) return null;
-  const id = `${providerId}/${model}`;
+  const modelId = listedModelId(model);
+  if (!providerId || !modelId) return null;
+  const id = `${providerId}/${modelId}`;
   return orgServedRoutes(providers, id).length ? id : null;
+}
+
+function nonNegativeNumber(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return null;
+}
+
+function perTokenToPerMillion(value) {
+  const perToken = nonNegativeNumber(value);
+  if (perToken === null) return null;
+  return Number((perToken * 1_000_000).toPrecision(12));
+}
+
+/**
+ * Extract scalar USD-per-1M-token pricing and token limits reported by the
+ * gateway `/v1/models` entry, when present.
+ */
+export function extractGatewayModelPricing(gatewayModel) {
+  if (!gatewayModel || typeof gatewayModel !== "object") {
+    return { input: null, output: null, context: null, maxOutput: null };
+  }
+  const pricing =
+    gatewayModel.pricing && typeof gatewayModel.pricing === "object"
+      ? gatewayModel.pricing
+      : null;
+  const input =
+    nonNegativeNumber(gatewayModel.input_per_mtok) ??
+    nonNegativeNumber(gatewayModel.billed_input_per_mtok) ??
+    nonNegativeNumber(pricing?.input_per_million) ??
+    nonNegativeNumber(pricing?.input) ??
+    perTokenToPerMillion(gatewayModel.input_cost_per_token) ??
+    perTokenToPerMillion(pricing?.prompt);
+  const output =
+    nonNegativeNumber(gatewayModel.output_per_mtok) ??
+    nonNegativeNumber(gatewayModel.billed_output_per_mtok) ??
+    nonNegativeNumber(pricing?.output_per_million) ??
+    nonNegativeNumber(pricing?.output) ??
+    perTokenToPerMillion(gatewayModel.output_cost_per_token) ??
+    perTokenToPerMillion(pricing?.completion);
+  const context =
+    nonNegativeNumber(gatewayModel.context_length) ??
+    nonNegativeNumber(gatewayModel.max_input_tokens);
+  const maxOutput = nonNegativeNumber(gatewayModel.max_output_tokens);
+  return { input, output, context, maxOutput };
 }
 
 /**
  * The model page's row (catalogRows.js buildCatalogRows' shape) for `id`
- * when an org provider serves it; null when none does. The catalog knows
- * nothing more about it, so only its routes are filled in.
+ * when an org provider serves it; null when none does. Preserves pricing and
+ * token limits reported by the gateway `/v1/models` payload when provided.
  */
-export function orgServedRow(id, providers) {
+export function orgServedRow(id, providers, gatewayModel = null) {
   const ownRoutes = orgServedRoutes(providers, id);
   if (!ownRoutes.length) return null;
   const at = id.indexOf("/");
   const callable = ownRoutes.some((r) => r.pushed !== false);
+  const reported = extractGatewayModelPricing(gatewayModel);
+  const modelRecord =
+    gatewayModel && typeof gatewayModel === "object"
+      ? { ...gatewayModel, id }
+      : { id };
   return {
     id,
-    model: { id },
+    model: modelRecord,
     name: at > 0 ? id.slice(at + 1) : id,
     vendor: "",
     vendorName: ownRoutes.map((r) => r.providerName).join(", "),
@@ -90,10 +158,10 @@ export function orgServedRow(id, providers) {
     accessReason: callable ? "" : "This provider is not synced to the gateway. Review it under Providers.",
     managedOn: false,
     ownRoutes,
-    input: null,
-    output: null,
-    context: null,
-    maxOutput: null,
+    input: reported.input,
+    output: reported.output,
+    context: reported.context,
+    maxOutput: reported.maxOutput,
     released: null,
     retirement: null,
     capabilities: [],

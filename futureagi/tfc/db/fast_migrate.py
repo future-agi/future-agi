@@ -9,7 +9,7 @@ models inside ``StateApps``. Across ~880 migrations that quadratic work
 dominates cold ``migrate`` wall time.
 
 This module installs a fail-open optimization scoped strictly to forward
-``Migration.apply`` execution on Django 5.1:
+``Migration.apply`` execution on Django 5.2:
 
 - For provably single-model operations (creating a plain concrete model,
   adding/removing/altering non-PK/non-M2M/unreferenced fields, and
@@ -79,7 +79,7 @@ from django.db.transaction import atomic
 logger = logging.getLogger(__name__)
 
 ENV_VAR = "FI_FAST_MIGRATE"
-SUPPORTED_DJANGO_MINOR: tuple[int, int] = (5, 1)
+SUPPORTED_DJANGO_MINOR: tuple[int, int] = (5, 2)
 _DISABLED_VALUES = frozenset({"0", "false", "no", "off"})
 _DEFAULT_MODEL_BASES: tuple[type[models.Model] | str, ...] = (models.Model,)
 
@@ -573,7 +573,7 @@ def install_fast_migrate() -> bool:
     """Install the scoped reload hooks on Django's forward migration path.
 
     Returns True when active, or False when disabled by ``FI_FAST_MIGRATE`` or
-    when the running Django release does not match the verified 5.1 internals
+    when the running Django release does not match the verified 5.2 internals
     (fail-open to stock Django).
     """
     if not is_enabled():

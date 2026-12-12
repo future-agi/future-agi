@@ -218,14 +218,56 @@ function fieldHasEffectiveValue(field, value) {
   return isSet(typeof value === "string" ? value.trim() : value);
 }
 
+function inputValidationError(meta, fields) {
+  if (meta?.name !== "input-validation") return null;
+  const parseLen = (raw) => {
+    if (!isSet(raw)) return null;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0) return NaN;
+    return n;
+  };
+  const minLen = parseLen(fields.min_message_length);
+  const maxLen = parseLen(fields.max_message_length);
+  const maxTotal = parseLen(fields.max_total_length);
+  if (Number.isNaN(minLen) || Number.isNaN(maxLen) || Number.isNaN(maxTotal)) {
+    return "Length limits must be whole numbers of 0 or more bytes.";
+  }
+  if (minLen > 0 && maxLen > 0 && minLen > maxLen) {
+    return "Min message length cannot exceed max message length.";
+  }
+  if (minLen > 0 && maxTotal > 0 && minLen > maxTotal) {
+    return "Min message length cannot exceed max total length.";
+  }
+  if (maxLen > 0 && maxTotal > 0 && maxLen > maxTotal) {
+    return "Max message length cannot exceed max total length.";
+  }
+  const patterns = [
+    ...parseLineList(fields.deny_patterns),
+    ...parseLineList(fields.require_patterns),
+  ];
+  for (const pattern of patterns) {
+    // Strip Go RE2 inline flags like (?i) before checking basic JS regex syntax.
+    const normalized = pattern.replace(/^\(\?[imsU-]+\)/, "");
+    try {
+      // eslint-disable-next-line no-new
+      new RegExp(normalized);
+    } catch {
+      return `Invalid regex pattern: ${pattern}`;
+    }
+  }
+  return null;
+}
+
 /**
  * Why a check's form cannot be saved, for the checks that say so: Topic
  * Restriction with both topic lists empty, Script Detection with no
- * allowed script, Input Validation with no patterns or length limits.
- * null when the form names no reason.
+ * allowed script, Input Validation with no patterns or length limits or
+ * conflicting byte bounds / invalid regex. null when the form names no reason.
  */
 export function incompleteReason(meta, values) {
   const fields = values?.fields || {};
+  const validationErr = inputValidationError(meta, fields);
+  if (validationErr) return validationErr;
   const empty = (meta?.fields || []).find(
     (field) =>
       field.emptyReason &&
@@ -248,6 +290,7 @@ export function incompleteReason(meta, values) {
 /** True when every required field has a value (a stored credential counts). */
 export function formIsComplete(meta, values) {
   const fields = values?.fields || {};
+  if (inputValidationError(meta, fields)) return false;
   const filled = (field) => {
     if (field.type === "password") {
       return (

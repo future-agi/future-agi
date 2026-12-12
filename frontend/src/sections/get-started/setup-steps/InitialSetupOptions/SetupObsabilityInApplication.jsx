@@ -1,4 +1,3 @@
-import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
 import { Box, Button } from "@mui/material";
 import React, { useState } from "react";
 import HeaderContent from "./HeaderContent";
@@ -29,13 +28,13 @@ const SetupObsabilityInApplication = ({ setCurrentLabel }) => {
     <Box sx={{ width: "100%" }}>
       <Box sx={{ display: "flex", justifyContent: "space-between" }}>
         <HeaderContent
-          title="Send your first trace"
-          description="Send traces from your application so you can follow each request and spot problems in production."
+          title="Set observability in application"
+          description="This tour will guide you through the key features and functionalities"
         />
         <Button
           variant="text"
           size="small"
-          sx={{ color: "text.secondary" }}
+          sx={{ color: "text.disabled" }}
           onClick={() => setCurrentLabel("inviteTeamMembers")}
         >
           Skip
@@ -57,13 +56,13 @@ const SetupObsabilityInApplication = ({ setCurrentLabel }) => {
       <GetStartedDemoVideo
         showDemoModal={showDemoModal}
         handleClose={handleClose}
-        headingTitle={`Video`}
+        headingTitle={`Demo`}
         viewDockAction={() => {
           window.open(viewDocLink);
           handleOnDocsClicked("get_started_observe_demo_modal");
         }}
         viewDocTitle="View docs"
-        buttonTitle="Close"
+        buttonTitle="Start observing"
         buttonAction={handleClose}
         videoComponent={
           <div
@@ -74,7 +73,7 @@ const SetupObsabilityInApplication = ({ setCurrentLabel }) => {
               width: "100%",
             }}
           >
-            <ExternalContentFrame
+            <iframe
               src={iframeVideo}
               title="Observe: Future AGI"
               frameBorder="0"
