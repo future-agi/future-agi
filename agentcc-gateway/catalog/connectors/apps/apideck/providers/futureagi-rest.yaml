@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "apideck"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/apideck/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Apideck API key"
+      help: "API credential from your Apideck developer settings."
+      helpUrl: "https://developers.apideck.com"
+  verify:
+    tool: "list_vault_connections"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.apideck.com"
+    format: "openapi-3"
+    sha256: "a68a2698fc3f6203de919f1bf85883eda70be1bac40625801c679cd4646250cd"
+    licence: "Vendor API specification at apideck.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.apideck.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

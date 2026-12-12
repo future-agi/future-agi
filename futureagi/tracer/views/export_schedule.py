@@ -1,0 +1,253 @@
+import uuid
+
+import structlog
+from django.db import transaction
+from django.http import Http404
+from django.shortcuts import get_object_or_404
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
+from rest_framework.views import APIView
+
+from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
+from accounts.utils import get_request_organization
+from integrations.permissions import INTEGRATION_ADMIN_MESSAGE, can_manage_integrations
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tracer.models.export_schedule import ExportSchedule
+from tracer.serializers.export_schedule import (
+    ExportConnectionResultSerializer,
+    ExportConnectionTestSerializer,
+    ExportScheduleListQuerySerializer,
+    ExportScheduleListSerializer,
+    ExportSchedulePatchSerializer,
+    ExportScheduleReadSerializer,
+    ExportScheduleWriteSerializer,
+    destination_type,
+)
+from tracer.utils.workspace_scope import project_queryset_for_request
+
+logger = structlog.get_logger(__name__)
+
+ERROR_RESPONSES = dict.fromkeys((400, 401, 403, 404), ApiErrorResponseSerializer)
+
+
+def _scoped_schedules(request):
+    return ExportSchedule.objects.filter(
+        project__in=project_queryset_for_request(request)
+    )
+
+
+def _is_integration_admin(request):
+    return can_manage_integrations(
+        request.user,
+        get_request_organization(request),
+        getattr(request, "workspace", None),
+    )
+
+
+def _require_integration_admin(request):
+    """Defence in depth behind CanManageExportSchedules: writes need an
+    organization Owner or Admin, or an Admin of the workspace."""
+    if not _is_integration_admin(request):
+        raise PermissionDenied(INTEGRATION_ADMIN_MESSAGE)
+
+
+class CanManageExportSchedules(BasePermission):
+    """Reads stay open to every member. Creating, changing, removing or testing
+    a scheduled export needs an organization Owner or Admin, or an Admin of the
+    workspace. DRF checks permissions before the view's request body is
+    validated, so a refused role gets a 403, never a 400 that depends on the
+    project's fields or the destination, and no validator runs for it."""
+
+    message = INTEGRATION_ADMIN_MESSAGE
+
+    def has_permission(self, request, view):
+        if request.method in SAFE_METHODS:
+            return True
+        schedule_id = view.kwargs.get("schedule_id")
+        if (
+            schedule_id is not None
+            and not _scoped_schedules(request).filter(pk=schedule_id).exists()
+        ):
+            # Not found before the role or the body is checked, so neither a
+            # 403 nor a 400 tells a caller that a schedule exists outside its scope.
+            raise Http404
+        if schedule_id is None and request.method == "POST":
+            # Create and connection test name a project in the body. One out of
+            # scope is not found before the body is validated, so validation
+            # errors cannot reveal that project's export columns.
+            project_id = (
+                request.data.get("project_id") if hasattr(request.data, "get") else None
+            )
+            if project_id:
+                try:
+                    uuid.UUID(str(project_id))
+                except ValueError:
+                    pass  # left to the serializer
+                else:
+                    if (
+                        not project_queryset_for_request(request)
+                        .filter(pk=project_id)
+                        .exists()
+                    ):
+                        raise Http404
+        return _is_integration_admin(request)
+
+
+def _audit_change(request, schedule, change, changed_fields=None):
+    """One audit row per change, written in the change's transaction so a failed
+    write undoes the change (``log_audit`` logs and swallows a failure). It
+    records the kind of change, the destination type, whether the schedule is
+    enabled, its cadence and, for an update, the sorted names of the fields the
+    request set; never a URL, host, bucket, credential, header or field value."""
+    metadata = {
+        "change": change,
+        "destination_type": destination_type(schedule.destination),
+        "enabled": schedule.enabled,
+        "cadence": schedule.interval,
+    }
+    if changed_fields is not None:
+        metadata["changed_fields"] = sorted(changed_fields)
+    AuditLog.objects.create(
+        organization_id=schedule.project.organization_id,
+        actor=request.user,
+        action=AuditAction.EXPORT_SCHEDULE_CHANGED,
+        scope=AuditScope.WORKSPACE,
+        target_id=schedule.id,
+        metadata=metadata,
+    )
+
+
+class ExportScheduleListView(APIView):
+    permission_classes = [IsAuthenticated, CanManageExportSchedules]
+
+    @validated_request(
+        query_serializer=ExportScheduleListQuerySerializer,
+        responses={200: ExportScheduleListSerializer, **ERROR_RESPONSES},
+    )
+    def get(self, request):
+        project = get_object_or_404(
+            project_queryset_for_request(request),
+            pk=request.validated_query_data["project_id"],
+        )
+        schedules = _scoped_schedules(request).filter(project=project)
+        return Response(
+            {"results": ExportScheduleReadSerializer(schedules, many=True).data}
+        )
+
+    @validated_request(
+        request_serializer=ExportScheduleWriteSerializer,
+        responses={201: ExportScheduleReadSerializer, **ERROR_RESPONSES},
+    )
+    def post(self, request):
+        _require_integration_admin(request)
+        get_object_or_404(
+            project_queryset_for_request(request),
+            pk=request.validated_data["project_id"],
+        )
+        with transaction.atomic():
+            schedule = request.validated_serializer.save(created_by=request.user)
+            _audit_change(request, schedule, "created")
+        return Response(ExportScheduleReadSerializer(schedule).data, status=201)
+
+
+class ExportScheduleDetailView(APIView):
+    permission_classes = [IsAuthenticated, CanManageExportSchedules]
+
+    @validated_request(responses={200: ExportScheduleReadSerializer, **ERROR_RESPONSES})
+    def get(self, request, schedule_id):
+        schedule = get_object_or_404(_scoped_schedules(request), pk=schedule_id)
+        return Response(ExportScheduleReadSerializer(schedule).data)
+
+    @validated_request(
+        request_serializer=ExportSchedulePatchSerializer,
+        partial_request_validation=True,
+        responses={200: ExportScheduleReadSerializer, **ERROR_RESPONSES},
+    )
+    def patch(self, request, schedule_id):
+        _require_integration_admin(request)
+        with transaction.atomic():
+            schedule = get_object_or_404(
+                _scoped_schedules(request).select_for_update(), pk=schedule_id
+            )
+            serializer = ExportScheduleWriteSerializer(
+                schedule, data=request.validated_data, partial=True
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            _audit_change(
+                request,
+                schedule,
+                "updated",
+                changed_fields=request.validated_data.keys(),
+            )
+        return Response(ExportScheduleReadSerializer(schedule).data)
+
+    @validated_request(responses={204: None, **ERROR_RESPONSES})
+    def delete(self, request, schedule_id):
+        _require_integration_admin(request)
+        with transaction.atomic():
+            schedule = get_object_or_404(
+                _scoped_schedules(request).select_for_update(), pk=schedule_id
+            )
+            _audit_change(request, schedule, "removed")
+            schedule.delete()
+        return Response(status=204)
+
+
+class ExportConnectionTestThrottle(UserRateThrottle):
+    """Each test makes outbound requests from a web worker."""
+
+    scope = "export_connection_test"
+    rate = "20/min"
+
+
+class ExportScheduleConnectionTestView(APIView):
+    """Check warehouse credentials before saving; returns only safe messages."""
+
+    permission_classes = [IsAuthenticated, CanManageExportSchedules]
+    throttle_classes = [ExportConnectionTestThrottle]
+
+    @validated_request(
+        request_serializer=ExportConnectionTestSerializer,
+        responses={200: ExportConnectionResultSerializer, **ERROR_RESPONSES},
+    )
+    def post(self, request):
+        _require_integration_admin(request)
+        from tracer.services.export_destination import (
+            ExportConfigurationError,
+            build_destination,
+        )
+
+        data = request.validated_data
+        get_object_or_404(project_queryset_for_request(request), pk=data["project_id"])
+        try:
+            check = getattr(
+                build_destination(data["destination"], data["credentials"]),
+                "test_connection",
+                None,
+            )
+            if check is None:
+                return Response(
+                    {
+                        "ok": False,
+                        "error": "Connection tests are available for BigQuery and Snowflake.",
+                    }
+                )
+            check()
+        except ExportConfigurationError as exc:
+            return Response({"ok": False, "error": str(exc)})
+        except Exception as exc:
+            # Vendor responses and client errors may quote credentials or data.
+            logger.warning(
+                "export_connection_test_failed", error_class=type(exc).__name__
+            )
+            return Response(
+                {
+                    "ok": False,
+                    "error": "Could not connect to the destination. Check the settings and retry.",
+                }
+            )
+        return Response({"ok": True, "error": None})

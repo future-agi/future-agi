@@ -7,13 +7,17 @@ Usage:
     if not check.allowed:
         return Response({"error": check.reason}, status=403)
 
-Synchronous. Redis-only (no DB queries). < 2ms.
+Synchronous. The usage counters are Redis-only. The ledger's balance check
+reads its Redis cache and, on a cache miss (once per org per 5 minutes) or
+while Redis is down, the org's ManagedCreditAccount row in Postgres.
 """
 
 from __future__ import annotations
 
 import os
 from datetime import datetime
+from types import SimpleNamespace
+from typing import Any
 
 import structlog
 from redis.exceptions import NoScriptError, RedisError
@@ -125,10 +129,96 @@ def _get_cached_billing_status(org_id: str) -> str:
     return status
 
 
+def _check_cloud_v2_usage_admission(
+    org_id: str,
+    dimension: str,
+    amount: float,
+    period: str,
+) -> CheckResult | None:
+    """Delegate hard-cap/Developer admission to Cloud V2 when ``ee.cloud`` is installed.
+
+    Returns ``None`` on self-hosted/OSS builds without ``ee.cloud``.
+    """
+    try:
+        from ee.cloud.billing.entitlements_v2 import check_v2_usage_admission
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return None
+
+    org_ref: Any = SimpleNamespace(id=org_id, pk=org_id)
+    try:
+        from accounts.models.organization import Organization
+
+        found = Organization.objects.filter(pk=org_id).first()
+        if found is not None:
+            org_ref = found
+    except Exception:  # noqa: BLE001 - unit-test / DB-less fallback
+        logger.debug(
+            "check_usage_v2_org_lookup_fallback",
+            org_id=org_id,
+            exc_info=True,
+        )
+
+    v2_res = check_v2_usage_admission(
+        org_ref,
+        dimension,
+        amount=amount,
+        period=period,
+    )
+    if v2_res.get("allowed"):
+        return CheckResult(allowed=True, dimension=dimension)
+
+    return CheckResult(
+        allowed=False,
+        error_code=str(v2_res.get("error_code") or "FREE_TIER_LIMIT"),
+        reason=str(v2_res.get("reason") or f"Usage limit reached for {dimension}"),
+        dimension=dimension,
+        current_usage=float(v2_res.get("current_usage") or 0.0),
+        limit=float(v2_res.get("free_allowance") or 0.0),
+        upgrade_cta=UpgradeCTA(
+            text="Upgrade to Team for pay-as-you-go usage",
+            plan="team",
+        ),
+    )
+
+
+def _configured_free_allowance(config: Any, dimension: str, plan: str) -> Any:
+    """Resolve explicit free allowance (distinguishing 0 from unconfigured None)."""
+    if isinstance(config, BillingConfig):
+        return config.get_free_allowance_or_none(dimension, plan)
+    return config.get_free_allowance(dimension, plan)
+
+
+def _budget_pause_refusal(org_id: str, scope: str) -> CheckResult | None:
+    """Read the EE budget flag on every admission; an unreadable flag is not an allow."""
+    try:
+        paused = get_redis().get(f"pause:{org_id}:{scope}")
+    except Exception:
+        logger.exception("check_usage_budget_check_failed", org_id=org_id, scope=scope)
+        return CheckResult(
+            allowed=False,
+            error_code="BUDGET_CHECK_UNAVAILABLE",
+            reason="Budget status is unavailable. Retry when the check is restored.",
+            dimension=scope,
+        )
+    if paused and isinstance(paused, (str, bytes, bytearray, int, bool)):
+        return CheckResult(
+            allowed=False,
+            error_code="BUDGET_PAUSED",
+            reason=f"Usage paused — you set a budget limit for {scope}",
+            dimension=scope,
+        )
+    return None
+
+
 def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
     """Pre-check: can this org perform this billable action?
 
-    Synchronous. Redis-only. < 2ms.
+    Synchronous. The usage counters are Redis-only; the ledger's balance
+    check reads Postgres on a balance-cache miss or while Redis is down.
 
     Args:
         org_id: Organization ID.
@@ -138,7 +228,28 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
     Returns:
         CheckResult with allowed=True/False and details.
     """
+    # EE's total-spend enforcement writes pause:{org}:total_spend. Check it
+    # before every early return, including unknown event types and quota errors.
+    refusal = _budget_pause_refusal(org_id, "total_spend")
+    if refusal is not None:
+        return refusal
+
     config = BillingConfig.get()
+
+    # The ledger's zero-balance check (PLAN 1.4): a prepaid_only dimension
+    # (gateway_managed_spend), or a prepaid-only org on the ledger path, is
+    # refused at or below zero. It runs first because an unknown call type is
+    # allowed below. It never raises into the caller: a failure logs and falls
+    # through, and the gateway's own 402 still guards managed model calls.
+    try:
+        from ee.usage.services.balance_cache import admission_refusal
+
+        refusal = admission_refusal(org_id, event_type)
+    except Exception:
+        logger.exception("check_usage_balance_check_failed", org_id=org_id)
+        refusal = None
+    if refusal is not None:
+        return refusal
 
     # Resolve event_type → dimension + amount
     try:
@@ -152,6 +263,9 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
         )  # Unknown type — don't block, log for investigation
 
     dimension = call_type_config.dimension
+    refusal = _budget_pause_refusal(org_id, dimension)
+    if refusal is not None:
+        return refusal
 
     # Stripe exhausted its retry window (grace period) without payment.
     # past_due stays soft — the grace period itself never blocks.
@@ -183,13 +297,19 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
 
     # Check free tier hard cap
     if plan_config.usage_caps == "hard":
-        dim_config = config.get_dimension(dimension)
-        free_allowance = config.get_free_allowance(dimension, plan)
-        free_allowance_native = float(
-            free_allowance * dim_config.native_to_display_divisor
+        v2_result = _check_cloud_v2_usage_admission(
+            org_id, dimension, resolved_amount, period
         )
+        if v2_result is not None:
+            return v2_result
 
-        if free_allowance_native > 0:
+        dim_config = config.get_dimension(dimension)
+        configured_allowance = _configured_free_allowance(config, dimension, plan)
+
+        if configured_allowance is not None and float(configured_allowance) >= 0:
+            free_allowance_native = float(
+                configured_allowance * dim_config.native_to_display_divisor
+            )
             usage_key = f"usage:{org_id}:{dimension}:{period}"
             result = _eval_check_quota(
                 usage_key, free_allowance_native, resolved_amount
@@ -197,7 +317,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             current = float(result)
 
             if current == -1:
-                # Over limit
+                # Over limit (includes explicit 0 allowance on hard-cap plans)
                 actual_current = float(get_redis().get(usage_key) or 0)
                 return CheckResult(
                     allowed=False,
@@ -210,20 +330,10 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
                     current_usage=actual_current,
                     limit=free_allowance_native,
                     upgrade_cta=UpgradeCTA(
-                        text="Upgrade to Pay-as-you-go for unlimited usage",
-                        plan="payg",
+                        text="Upgrade to Team for pay-as-you-go usage",
+                        plan="team",
                     ),
                 )
-
-    # Check budget pause flag (set by budget enforcement in Phase 4)
-    pause_key = f"pause:{org_id}:{dimension}"
-    if get_redis().get(pause_key):
-        return CheckResult(
-            allowed=False,
-            error_code="BUDGET_PAUSED",
-            reason=f"Usage paused — you set a budget limit for {dimension}",
-            dimension=dimension,
-        )
 
     return CheckResult(allowed=True, dimension=dimension)
 
@@ -244,9 +354,14 @@ def publish_quotas_for_org(org_id: str) -> None:
 
     for dim_key, dim_config in config.get_all_dimensions().items():
         if plan_config.usage_caps == "hard":
-            free_allowance = config.get_free_allowance(dim_key, plan)
-            limit_native = float(free_allowance * dim_config.native_to_display_divisor)
+            configured_allowance = _configured_free_allowance(config, dim_key, plan)
+            if configured_allowance is None or float(configured_allowance) < 0:
+                limit_native = -1.0
+            else:
+                limit_native = float(
+                    configured_allowance * dim_config.native_to_display_divisor
+                )
         else:
-            limit_native = -1
+            limit_native = -1.0
 
         publish_quota(org_id, dim_key, limit_native)

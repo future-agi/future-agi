@@ -23,6 +23,7 @@ from simulate.constants.harness_environment import (
     STATUS_COMPLETED,
     STATUS_DESIGNING,
     STATUS_FAILED,
+    STATUS_NEEDS_INPUT,
     STATUS_READING,
     STATUS_RUNNING,
     WORKER_REASON_CODES,
@@ -49,7 +50,9 @@ from simulate.serializers.harness_image_world import (
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
     HarnessAgentConfigChangeSerializer,
+    HarnessBuildSecretFileRefSerializer,
     HarnessCapabilityScopeSerializer,
+    HarnessCredentialProbeResultSerializer,
     HarnessRunHeldBackSerializer,
     HarnessRunPinnedVersionsSerializer,
     HarnessRunWarningSerializer,
@@ -121,6 +124,7 @@ class HarnessEnvironmentListQuerySerializer(serializers.Serializer):
         choices=(
             STATUS_READING,
             STATUS_AWAITING_APPROVAL,
+            STATUS_NEEDS_INPUT,
             STATUS_BUILDING,
             STATUS_RUNNING,
             STATUS_COMPLETED,
@@ -322,6 +326,7 @@ class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
             STATUS_BUILDING,
             STATUS_DESIGNING,
             STATUS_AWAITING_APPROVAL,
+            STATUS_NEEDS_INPUT,
             STATUS_RUNNING,
             STATUS_COMPLETED,
             STATUS_FAILED,
@@ -426,6 +431,7 @@ class HarnessEnvironmentSerializer(HarnessEnvironmentFieldsSerializer):
 class HarnessEnvironmentStatusCountsSerializer(serializers.Serializer):
     reading = serializers.IntegerField()
     awaiting_approval = serializers.IntegerField()
+    needs_input = serializers.IntegerField()
     building = serializers.IntegerField()
     running = serializers.IntegerField()
     completed = serializers.IntegerField()
@@ -1335,12 +1341,68 @@ class HarnessEnvironmentSuggestedEvalSerializer(
     pass_threshold = serializers.FloatField(min_value=0, max_value=1)
 
 
+class HarnessEnvironmentBuildRetryRequestSerializer(serializers.Serializer):
+    """Optional options when retrying a stopped environment build."""
+
+    start_over = serializers.BooleanField(required=False, default=False)
+
+
 class HarnessEnvironmentBuildRetrySerializer(serializers.Serializer):
     """A stopped build queued again, and where it starts."""
 
     environment_id = serializers.UUIDField()
     state = serializers.CharField()
-    resume_from = serializers.ChoiceField(choices=("start", "checks"))
+    resume_from = serializers.ChoiceField(
+        choices=("start", "world", "scenarios", "validation", "checks")
+    )
+
+
+class HarnessEnvironmentBuildResumeRequestSerializer(serializers.Serializer):
+    """User-supplied inputs to validate and resume a paused or stopped build."""
+
+    secret_values = serializers.DictField(
+        child=serializers.CharField(allow_blank=True),
+        required=False,
+        default=dict,
+    )
+    env_values = serializers.DictField(
+        child=serializers.CharField(allow_blank=True),
+        required=False,
+        default=dict,
+    )
+    secret_files = serializers.DictField(
+        child=HarnessBuildSecretFileRefSerializer(),
+        required=False,
+        default=dict,
+    )
+    agent_config = serializers.DictField(
+        child=JsonValueField(),
+        required=False,
+        default=dict,
+    )
+    answers = serializers.DictField(
+        child=serializers.CharField(allow_blank=True),
+        required=False,
+        default=dict,
+    )
+    start_over = serializers.BooleanField(required=False, default=False)
+
+
+class HarnessEnvironmentBuildResumeResponseSerializer(serializers.Serializer):
+    """Result of validating inputs and resuming an environment build."""
+
+    environment_id = serializers.UUIDField()
+    state = serializers.CharField()
+    resume_from = serializers.ChoiceField(
+        choices=("start", "world", "scenarios", "validation", "checks")
+    )
+    new_agent_version_id = serializers.UUIDField(allow_null=True, required=False)
+    new_agent_version_number = serializers.IntegerField(allow_null=True, required=False)
+    probes = HarnessCredentialProbeResultSerializer(
+        many=True,
+        required=False,
+        default=list,
+    )
 
 
 class HarnessEnvironmentEvalRequirementSerializer(serializers.Serializer):
@@ -3770,6 +3832,15 @@ class HarnessRunCostEstimateSerializer(serializers.Serializer):
     )
 
 
+class HarnessRunPlanSelectionSerializer(serializers.Serializer):
+    """Ready-release cases admitted by the saved binding proof."""
+
+    requested = serializers.IntegerField(min_value=0)
+    running = serializers.IntegerField(min_value=0)
+    held_back = HarnessRunHeldBackSerializer()
+    reasons = serializers.DictField(child=serializers.CharField())
+
+
 class HarnessRunPlanSerializer(serializers.Serializer):
     """What a run of the picked versions would use and should be warned about."""
 
@@ -3802,14 +3873,18 @@ class HarnessRunPlanSerializer(serializers.Serializer):
     held_back = serializers.IntegerField(
         min_value=0,
         help_text=(
-            "Selected scenarios held back by blocked tools or readiness when the"
-            " run would be refused; 0 when it runs."
+            "Selected scenarios held back by the ready release's binding proof, or"
+            " by blocked tools or readiness when the run would be refused."
         ),
     )
     scenario_keys = serializers.ListField(
         child=serializers.CharField(),
         required=False,
-        help_text="The scenarios a run of the split would run, in suite order; absent without a split.",
+        help_text="The scenarios a split or ready-release run would run, in suite order.",
+    )
+    selection = HarnessRunPlanSelectionSerializer(
+        required=False,
+        help_text="For ready-release environments, runnable cases and the binding proof's held-back reasons.",
     )
     trials = serializers.IntegerField(help_text="Trials per scenario, as asked.")
     calls = serializers.IntegerField(
@@ -3964,6 +4039,16 @@ class HarnessNudgeVariablesSerializer(serializers.Serializer):
     )
 
 
+class HarnessNudgeReuseSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=("checking", "keep", "start_over"))
+    runs_again_from = serializers.ChoiceField(
+        choices=("start", "world", "scenarios", "validation", "checks"),
+        allow_null=True,
+    )
+    steps_again = serializers.ListField(child=serializers.CharField())
+    reason = serializers.CharField()
+
+
 class HarnessNudgeFactsSerializer(serializers.Serializer):
     """What changed: an environment nudge's agent facts, or a suite nudge's environment
     diff. Names, paths, statuses and counts; never a value or a patch."""
@@ -3995,6 +4080,17 @@ class HarnessNudgeFactsSerializer(serializers.Serializer):
     agent_default_moved = serializers.BooleanField(
         required=False,
         help_text="Whether the agent version is already this environment's default.",
+    )
+    first_build = serializers.BooleanField(
+        required=False,
+        help_text="An offer to try a stopped first build again on a newer version.",
+    )
+    reuse = HarnessNudgeReuseSerializer(
+        required=False,
+        help_text=(
+            "What a first build tried again on the version keeps: checking while the"
+            " version is read, keep to resume from runs_again_from, or start_over."
+        ),
     )
     environment_diff = serializers.JSONField(required=False, allow_null=True)
     environment_summary = serializers.CharField(required=False, allow_blank=True)

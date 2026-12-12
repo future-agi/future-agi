@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "blynk-cloud"
+version: "1.0.0"
+name: "Blynk"
+description: "Read and write IoT virtual pin datastreams, device metadata, and alerts via Blynk.Cloud."
+vendor:
+  name: "Blynk"
+  domains:
+    - "blynk.io"
+    - "blynk.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "smart-devices"
+  - "prototyping"
+tags:
+  - "blynk"
+  - "datastreams"
+  - "esp32"
+  - "virtual-pins"
+docsUrl: "https://docs.blynk.io/en/blynk.cloud/https-api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.blynk.io/en/blynk.cloud/https-api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

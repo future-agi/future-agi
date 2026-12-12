@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dnanexus"
+version: "1.0.0"
+name: "DNAnexus"
+description: "Run petabyte-scale precision medicine genomic cohorts, applets, and Variant databases on DNAnexus."
+vendor:
+  name: "DNAnexus"
+  domains:
+    - "dnanexus.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "genomics"
+  - "biotech"
+  - "bioinformatics"
+tags:
+  - "dnanexus"
+  - "uk-biobank"
+  - "precision-medicine"
+  - "vcf"
+docsUrl: "https://documentation.dnanexus.com/developer/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.dnanexus.com/developer/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

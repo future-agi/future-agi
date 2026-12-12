@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "eppo"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/eppo/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Eppo-Token"
+      secret: true
+      label: "Eppo API key"
+      help: "API credential from your Eppo developer settings."
+      helpUrl: "https://docs.geteppo.com"
+  verify:
+    tool: "list_eppo_experiments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.geteppo.com"
+    format: "openapi-3"
+    sha256: "45ca13f7d333ce5e744fdece5b66f8b25fb92f67a2935a3c83cc085711ed63b6"
+    licence: "Vendor API specification at geteppo.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.geteppo.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

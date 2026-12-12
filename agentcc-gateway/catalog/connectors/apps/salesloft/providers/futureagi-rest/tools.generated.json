@@ -1,0 +1,175 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.salesloft.com/docs/api/",
+    "sha256": "07c51df812c9b937e4f9b1e4d18ed14340b1f347d4b73e149843ec2457734021"
+  },
+  "tools": [
+    {
+      "name": "list_people",
+      "title": "List Salesloft people",
+      "description": "List prospect people in Salesloft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "default"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v2/people.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_addresses[]": {
+            "type": "array",
+            "description": "Email filters",
+            "items": {
+              "type": "string"
+            }
+          },
+          "per_page": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesloft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_person",
+      "title": "Create Salesloft person",
+      "description": "Create a new prospect person in Salesloft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "default"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v2/people.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_address": {
+            "type": "string",
+            "description": "Prospect email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "email_address"
+        ],
+        "x-origin": "https://api.salesloft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cadences",
+      "title": "List Salesloft cadences",
+      "description": "List sales engagement cadences in Salesloft.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "default"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v2/cadences.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "per_page": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesloft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_person_to_cadence",
+      "title": "Add person to Salesloft cadence",
+      "description": "Enroll a person in a Salesloft sales cadence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "default"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v2/cadence_memberships.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "integer",
+            "description": "Person ID"
+          },
+          "cadence_id": {
+            "type": "integer",
+            "description": "Cadence ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "person_id",
+          "cadence_id"
+        ],
+        "x-origin": "https://api.salesloft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

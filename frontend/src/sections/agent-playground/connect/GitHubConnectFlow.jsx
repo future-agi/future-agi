@@ -25,13 +25,16 @@ import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { paths } from "src/routes/paths";
 import { useDebounce } from "src/hooks/use-debounce";
+import { fToNow } from "src/utils/format-time";
 import {
   useGitHubConnection,
+  useGitHubInstallRequest,
   useSourceBranches,
   useSourceRepositories,
 } from "src/api/integrations";
 import {
   useAgentScan,
+  useStopReplacedScan,
   useConnectAgent,
   useStartScan,
 } from "src/api/agents/agentConnect";
@@ -40,6 +43,7 @@ import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";
+import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
 import {
   FormFooter,
   PreflightRow,
@@ -57,8 +61,16 @@ import {
 } from "src/sections/simulate/environments/panels/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
+import EntryPicker from "./EntryPicker";
+import {
+  REPO_ENTRY_HELP,
+  entryError,
+  entryOptionsOf,
+  pickedEntry,
+} from "./entryFile";
 import useSoleAgentPick from "./useSoleAgentPick";
 import { githubSource } from "./githubSource";
+import { choiceNames, choicesPayload, mergeChoices } from "./envChoices";
 import {
   clearConnectDraft,
   credentialFileRefs,
@@ -67,6 +79,7 @@ import {
   preflightMissingFileNames,
   preflightMissingNames,
   preflightRejectedNames,
+  preflightChoiceGroups,
   preflightRequiredNames,
   readConnectDraft,
   saveConnectDraft,
@@ -176,7 +189,8 @@ InstallWindowNote.propTypes = {
   connectedBefore: PropTypes.bool,
 };
 
-function InstallApp({ onInstall, onPaste, canInstall, waiting }) {
+function InstallApp({ onInstall, onPaste, canInstall, waiting, requestedAt }) {
+  const requested = Boolean(requestedAt);
   return (
     <Box>
       <Stack
@@ -193,15 +207,23 @@ function InstallApp({ onInstall, onPaste, canInstall, waiting }) {
         <LogoTile icon="simple-icons:github" size={32} />
         <Box flex={1} minWidth={0}>
           <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-            Install the GitHub App to pick the agent
+            {requested
+              ? "Connection requested"
+              : "Install the GitHub App to pick the agent"}
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            Read only. We find the agents in the repositories you choose.
+            {requested
+              ? `Waiting for a GitHub organization owner to approve. Requested ${fToNow(requestedAt)}.`
+              : "Read only. We find the agents in the repositories you choose."}
           </Typography>
         </Box>
         <CustomTooltip
-          show={!canInstall}
-          title="You don't have permission to connect GitHub."
+          show={!canInstall || requested}
+          title={
+            requested
+              ? "A GitHub organization owner needs to approve the request first."
+              : "You don't have permission to connect GitHub."
+          }
           placement="top"
           arrow
           size="small"
@@ -211,7 +233,7 @@ function InstallApp({ onInstall, onPaste, canInstall, waiting }) {
               size="small"
               variant="outlined"
               color="inherit"
-              disabled={!canInstall || waiting}
+              disabled={!canInstall || waiting || requested}
               onClick={onInstall}
               startIcon={<Iconify icon="simple-icons:github" width={14} />}
               sx={{ flexShrink: 0, borderColor: "divider" }}
@@ -232,6 +254,7 @@ InstallApp.propTypes = {
   onPaste: PropTypes.func.isRequired,
   canInstall: PropTypes.bool.isRequired,
   waiting: PropTypes.bool,
+  requestedAt: PropTypes.string,
 };
 
 function PickFromGitHub({
@@ -493,6 +516,7 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
       >
         <Box sx={{ flex: 1, minWidth: 0, width: "100%" }}>
           <Field
+            id={PREFLIGHT_FIELD.repo}
             label="Repository link"
             required
             mono
@@ -583,6 +607,18 @@ export default function GitHubConnectFlow({
   const { enqueueSnackbar } = useSnackbar();
   const github = useGitHubConnection({ refetchOnWindowFocus: true });
   const connection = github.data;
+  const { data: installRequest } = useGitHubInstallRequest({
+    enabled: github.isSuccess && !connection,
+  });
+  const requestedAt = installRequest?.requested
+    ? installRequest.requested_at
+    : null;
+  const wasRequested = useRef(false);
+  const refetchGitHub = github.refetch;
+  useEffect(() => {
+    if (wasRequested.current && !requestedAt) refetchGitHub();
+    wasRequested.current = Boolean(requestedAt);
+  }, [requestedAt, refetchGitHub]);
   const keepsDraft = !onComplete || !!draftKey;
   const [draft] = useState(
     () => (keepsDraft && readConnectDraft(undefined, draftKey)) || {},
@@ -607,6 +643,7 @@ export default function GitHubConnectFlow({
   const [picked, setPicked] = useState(draft.picked || null);
   const [manual, setManual] = useState(!!draft.manual);
   const [subfolder, setSubfolder] = useState(draft.subfolder || "");
+  const [entryPick, setEntryPick] = useState(draft.entryPick || null);
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
   const [held, setHeld] = useState(null);
@@ -638,6 +675,7 @@ export default function GitHubConnectFlow({
       picked,
       manual,
       subfolder,
+      entryPick,
       name,
       named,
       tracingProject,
@@ -662,12 +700,14 @@ export default function GitHubConnectFlow({
     picked,
     manual,
     subfolder,
+    entryPick,
     name,
     named,
     tracingProject,
   ]);
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
+  const stopScan = useStopReplacedScan(scanId);
   const connect = useConnectAgent();
   useEffect(() => {
     onBusyChange?.(connect.isPending);
@@ -726,7 +766,10 @@ export default function GitHubConnectFlow({
     setManual(false);
     startScan.mutate(scanned, {
       onSuccess: (data) => {
-        if (currentSource.current !== scannedFor) return;
+        if (currentSource.current !== scannedFor) {
+          stopScan(data.id);
+          return;
+        }
         setScanSource(scanned);
         setScanId(data.id);
       },
@@ -766,7 +809,22 @@ export default function GitHubConnectFlow({
   const chosenFolder = normalizeSubfolder(
     manual ? subfolder : picked?.subfolder,
   );
-  const chosenEntry = manual ? "" : picked?.entry || "";
+  const scanEntry = manual ? "" : picked?.entry || "";
+  const entryOptions = manual ? [] : entryOptionsOf(picked);
+  const entryKey = JSON.stringify([
+    scanId,
+    manual,
+    manual ? "" : picked?.name,
+    manual ? "" : picked?.subfolder,
+    scanEntry,
+  ]);
+  const typedEntry = entryPick?.key === entryKey ? entryPick.path : scanEntry;
+  const chosenEntry = pickedEntry(typedEntry, scanEntry);
+  const entryProblem = entryError(typedEntry, {
+    folder: chosenFolder,
+    options: entryOptions,
+  });
+  const pickEntry = (path) => setEntryPick({ key: entryKey, path });
   const scannedAgents = scan.data?.agents;
   const folderEnvNames = useMemo(
     () => (manual ? scannedEnvNames(scannedAgents, chosenFolder) : []),
@@ -774,11 +832,14 @@ export default function GitHubConnectFlow({
   );
   const [learnedEnv, setLearnedEnv] = useState(null);
   const scanRequiredEnvNames = manual ? [] : picked?.requiredEnvNames || [];
+  const scanRequiredEnvChoices = choicesPayload(
+    manual ? [] : picked?.requiredEnvChoices,
+  );
   const selection = selectionKey(
     scanSource,
     scanId,
     chosenFolder,
-    chosenEntry,
+    scanEntry,
     manual,
   );
   let envNames = picked?.envNames || [];
@@ -850,12 +911,24 @@ export default function GitHubConnectFlow({
       ...preflightRejectedNames(checkResult),
     ]),
   ];
-  const allEnvNames = [...new Set([...envNames, ...requiredEnvNames])];
+  const allEnvNames = [
+    ...new Set([
+      ...envNames,
+      ...requiredEnvNames,
+      ...choiceNames(
+        mergeChoices(
+          scanRequiredEnvChoices,
+          preflightChoiceGroups(checkResult),
+        ),
+      ),
+    ]),
+  ];
   const credentials = credentialsOf(held, selection);
   const credentialFileMissing =
     missingFileNames.length > 0 && credentials.secretFiles.length === 0;
   const checkedInputs = JSON.stringify([
     selection,
+    chosenEntry,
     name,
     credentials.values,
     credentials.extra,
@@ -891,8 +964,10 @@ export default function GitHubConnectFlow({
           ...(scan.data?.commitSha ? { commitSha: scan.data.commitSha } : {}),
         },
         entry: chosenEntry,
+        entryOptions,
         envNames,
         requiredEnvNames: scanRequiredEnvNames,
+        requiredEnvChoices: scanRequiredEnvChoices,
         connectedAgentId: manual ? null : picked?.connectedAgentId || null,
         name: defaultName(
           manual ? { subfolder: chosenFolder } : picked,
@@ -926,6 +1001,12 @@ export default function GitHubConnectFlow({
         ...(scan.data?.commitSha ? { commit_sha: scan.data.commitSha } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, allEnvNames),
+        ...(requiredEnvNames.length
+          ? { required_env_names: requiredEnvNames }
+          : {}),
+        ...(scanRequiredEnvChoices.length
+          ? { required_env_choices: scanRequiredEnvChoices }
+          : {}),
         ...(files.length ? { files } : {}),
         ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
@@ -988,6 +1069,7 @@ export default function GitHubConnectFlow({
         onPaste={() => setMode("link")}
         canInstall={canInstall}
         waiting={installWindow.status === "waiting"}
+        requestedAt={requestedAt}
       />
     );
   } else if (connection.status !== "active") {
@@ -1045,6 +1127,9 @@ export default function GitHubConnectFlow({
           onSubfolder={setSubfolder}
           onBack={() => setManual(false)}
           error={subfolderError}
+          entry={typedEntry}
+          onEntry={pickEntry}
+          entryError={subfolderError ? null : entryProblem}
         />
       );
     } else if (scanCurrent || (scanKey && startScan.isPending)) {
@@ -1122,7 +1207,8 @@ export default function GitHubConnectFlow({
         {found}
       </>
     );
-    const ready = scanCurrent && (manual ? !subfolderError : !!picked);
+    const ready =
+      scanCurrent && (manual ? !subfolderError && !entryProblem : !!picked);
     actionDisabled = !ready || !canConnect;
     if (!canConnect) {
       hint = "You don't have permission to connect agents";
@@ -1131,6 +1217,8 @@ export default function GitHubConnectFlow({
         mode === "app" ? "Choose a repository" : "Paste the repository link";
     } else if (subfolderError) {
       hint = subfolderError;
+    } else if (manual && scanCurrent && entryProblem) {
+      hint = entryProblem;
     } else if (!ready) {
       hint = "Pick the agent to connect";
     } else {
@@ -1155,8 +1243,17 @@ export default function GitHubConnectFlow({
     body = (
       <>
         <SourceLine
-          where={`${scanSource?.repository || ""}${scanSource?.ref ? ` at ${scanSource.ref}` : ""}${chosenFolder ? ` · ${chosenFolder}/` : ""}`}
+          where={`${scanSource?.repository || ""}${scanSource?.ref ? ` at ${scanSource.ref}` : ""}${chosenFolder ? ` · ${chosenFolder}/` : ""}${chosenEntry ? ` · ${chosenEntry}` : ""}`}
           onChange={backToPick}
+        />
+        <EntryPicker
+          value={typedEntry}
+          onChange={pickEntry}
+          options={entryOptions}
+          error={entryProblem}
+          placeholder={chosenFolder ? `${chosenFolder}/main.py` : "main.py"}
+          helper={REPO_ENTRY_HELP}
+          disabled={connect.isPending}
         />
         <AgentDetails
           name={name}
@@ -1165,6 +1262,8 @@ export default function GitHubConnectFlow({
           requiredEnvNames={requiredEnvNames}
           missingEnvNames={missingEnvNames}
           rejectedEnvNames={rejectedEnvNames}
+          choiceGroups={preflightChoiceGroups(checkResult)}
+          requiredChoices={scanRequiredEnvChoices}
           values={credentials.values}
           onValue={(envName, value) => {
             setPreflightFeedback((prev) =>
@@ -1221,9 +1320,17 @@ export default function GitHubConnectFlow({
               error: check.error,
               readyToSubmit: check.ready,
             }}
-            canRun={!!name.trim() && canConnect}
-            blockedReason={name.trim() ? null : NAME_FIRST_REASON}
+            canRun={!!name.trim() && !entryProblem && canConnect}
+            blockedReason={
+              entryProblem || (name.trim() ? null : NAME_FIRST_REASON)
+            }
             onRun={() => check.run(checkSource())}
+            onSelectSubfolder={(folder) => {
+              setManual(true);
+              setSubfolder(folder);
+              setPicked(null);
+              check.reset();
+            }}
             readyTitle="Ready to connect"
           />
           {!check.ready &&
@@ -1234,18 +1341,21 @@ export default function GitHubConnectFlow({
         </Stack>
       </>
     );
-    hint = !name.trim()
-      ? "Name the agent"
-      : projectMissing
-        ? "Pick a tracing project"
-        : !connectable
-          ? check.keys?.blocked
-            ? check.keys.reason
-            : check.status === "done" || check.status === "error"
-              ? "Fix what preflight found, then run it again"
-              : "Run preflight first"
-          : "We read the agent once it's connected";
-    const connectBlocked = !name.trim() || projectMissing || !connectable;
+    hint = entryProblem
+      ? entryProblem
+      : !name.trim()
+        ? "Name the agent"
+        : projectMissing
+          ? "Pick a tracing project"
+          : !connectable
+            ? check.keys?.blocked
+              ? check.keys.reason
+              : check.status === "done" || check.status === "error"
+                ? "Fix what preflight found, then run it again"
+                : "Run preflight first"
+            : "We read the agent once it's connected";
+    const connectBlocked =
+      !!entryProblem || !name.trim() || projectMissing || !connectable;
     const connectDisabled =
       connectBlocked ||
       !canConnect ||

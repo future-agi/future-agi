@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "exoscale"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/exoscale/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "EXO2-HMAC-SHA256 "
+      secret: true
+      label: "Exoscale API key"
+      help: "API credential from your Exoscale developer settings."
+      helpUrl: "https://openapi-v2.exoscale.com/"
+  verify:
+    tool: "list_exo_instances"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://openapi-v2.exoscale.com/"
+    format: "openapi-3"
+    sha256: "76998a1d775b980311ca484d98c2a6ada0a80eafef272ffced58395511f6c6b4"
+    licence: "Vendor API specification at exoscale.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://openapi-v2.exoscale.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

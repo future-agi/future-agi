@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "abnormal-security"
+version: "1.0.0"
+name: "Abnormal Security"
+description: "Behavioral AI email security detecting BEC, vendor email compromise, and account takeovers."
+vendor:
+  name: "Abnormal AI"
+  domains:
+    - "abnormalsecurity.com"
+    - "abnormalplatform.com"
+    - "swaggerhub.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "email-security"
+  - "ai-security"
+  - "security"
+tags:
+  - "abnormal"
+  - "bec"
+  - "phishing"
+  - "account-takeover"
+docsUrl: "https://app.swaggerhub.com/apis/abnormal-security/abx/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://app.swaggerhub.com/apis/abnormal-security/abx/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

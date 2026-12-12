@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "synthetic-dotcom"
+version: "1.0.0"
+name: "Dotcom-Monitor"
+description: "Configure Dotcom-Monitor web monitoring devices, task probes, alert templates, and SLA reports."
+vendor:
+  name: "Dotcom-Monitor"
+  domains:
+    - "dotcom-monitor.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "synthetic-monitoring"
+  - "uptime-monitoring"
+  - "observability"
+tags:
+  - "dotcom-monitor"
+  - "devices"
+  - "uptime"
+  - "sla"
+docsUrl: "https://www.dotcom-monitor.com/wiki/knowledge-base/rest-api-overview/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.dotcom-monitor.com/wiki/knowledge-base/rest-api-overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

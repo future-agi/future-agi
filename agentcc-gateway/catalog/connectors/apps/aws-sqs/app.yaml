@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "aws-sqs"
+version: "1.0.0"
+name: "AWS SQS"
+description: "List queues, send messages, receive batches, and delete processed messages via Amazon SQS JSON."
+vendor:
+  name: "AWS SQS"
+  domains:
+    - "amazonaws.com"
+    - "aws.amazon.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-infrastructure"
+  - "messaging"
+tags:
+  - "cloud-infrastructure"
+  - "engineering"
+  - "messaging"
+docsUrl: "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/Welcome.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/Welcome.html"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/Welcome.html"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

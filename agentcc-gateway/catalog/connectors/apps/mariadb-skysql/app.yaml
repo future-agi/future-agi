@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mariadb-skysql"
+version: "1.0.0"
+name: "MariaDB SkySQL"
+description: "Provision MariaDB SkySQL serverless and replicated SQL services, allowlists, backups, and schedules."
+vendor:
+  name: "SkySQL"
+  domains:
+    - "skysql.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "relational-db"
+  - "mariadb"
+  - "databases"
+tags:
+  - "mariadb"
+  - "skysql"
+  - "maxscale"
+  - "columnstore"
+docsUrl: "https://skysql.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://skysql.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

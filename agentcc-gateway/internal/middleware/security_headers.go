@@ -8,11 +8,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 )
 
-// securityHeaders are sent on every response. The gateway serves JSON, event
-// streams and media, never a page, so none of them changes what a client
-// receives: content types are not sniffed, responses are not shown in a
-// frame, no referrer is sent from them and a response opened as a document
-// may load nothing.
 var securityHeaders = [...][2]string{
 	{"X-Content-Type-Options", "nosniff"},
 	{"X-Frame-Options", "DENY"},
@@ -20,15 +15,13 @@ var securityHeaders = [...][2]string{
 	{"Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"},
 }
 
-// SecurityHeaders sets the baseline response headers before the request
-// reaches the rest of the chain, so error responses written by later
-// middleware (key checks, unknown routes, timeouts, recovered panics) carry
-// them too. A handler that sets one of them keeps its own value.
-//
-// Strict-Transport-Security is sent only on a request that reached the
-// gateway over HTTPS: on its own TLS listener, or through a proxy that says
-// so in X-Forwarded-Proto.
-func SecurityHeaders(cfg config.SecurityHeadersConfig) func(http.Handler) http.Handler {
+// SecurityHeaders sets baseline response security headers. When called with
+// no config argument, defaults (enabled, HSTS max-age 1y over HTTPS) apply.
+func SecurityHeaders(cfgs ...config.SecurityHeadersConfig) func(http.Handler) http.Handler {
+	cfg := config.SecurityHeadersConfig{HSTSMaxAge: config.DefaultHSTSMaxAge}
+	if len(cfgs) > 0 {
+		cfg = cfgs[0]
+	}
 	if !cfg.On() {
 		return func(next http.Handler) http.Handler { return next }
 	}
@@ -47,9 +40,6 @@ func SecurityHeaders(cfg config.SecurityHeadersConfig) func(http.Handler) http.H
 	}
 }
 
-// hstsValue renders Strict-Transport-Security, or "" when it is off. A
-// max-age under a second is off rather than max-age=0, which would tell a
-// browser to forget the policy.
 func hstsValue(cfg config.SecurityHeadersConfig) string {
 	seconds := int64(cfg.HSTSMaxAge.Seconds())
 	if seconds <= 0 {
@@ -65,9 +55,6 @@ func hstsValue(cfg config.SecurityHeadersConfig) string {
 	return v
 }
 
-// requestIsHTTPS reports whether the request arrived over TLS, directly or
-// at the proxy in front: the first X-Forwarded-Proto value is the scheme the
-// client used.
 func requestIsHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
 		return true

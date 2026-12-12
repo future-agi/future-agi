@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "woocommerce"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/woocommerce/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      prefix: "Bearer "
+      label: "WooCommerce API credential"
+      help: "Credential from your WooCommerce developer dashboard."
+      helpUrl: "https://woocommerce.github.io/woocommerce-rest-api-docs/"
+    - in: "header"
+      name: "X-WooCommerce-Store-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "woocommerce.com"
+      hostMatch: "subdomain"
+      placeholder: "https://your-store.woocommerce.com"
+      label: "WooCommerce store URL"
+      help: "Your WooCommerce store URL under woocommerce.com, e.g. https://your-store.woocommerce.com."
+      helpUrl: "https://woocommerce.github.io/woocommerce-rest-api-docs/"
+  verify:
+    tool: "list_products"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://woocommerce.github.io/woocommerce-rest-api-docs/"
+    format: "openapi-3"
+    sha256: "70daa0d2aa3513091015ea735e81f2fb8374539967896c906ba2895edcdc734e"
+    licence: "Vendor API specification at woocommerce.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://woocommerce.github.io/woocommerce-rest-api-docs/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

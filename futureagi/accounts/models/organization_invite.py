@@ -242,6 +242,24 @@ class OrganizationInvite(BaseModel):
             self.accepted_by = user
             self.save(update_fields=["status", "accepted_by"])
 
+            # 5. Record audit entry for invite acceptance with the accepting user as actor
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=self.organization,
+                action=AuditAction.INVITE_ACCEPTED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=user.id,
+                changes={
+                    "invite_id": str(self.id),
+                    "email": user.email,
+                    "level": self.level,
+                    "workspace_access": self.workspace_access,
+                },
+                actor=user,
+            )
+
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------

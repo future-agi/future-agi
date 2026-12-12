@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fibery"
+version: "1.0.0"
+name: "Fibery"
+description: "Connected product discovery, feedback linking, and customizable work databases."
+vendor:
+  name: "Fibery"
+  domains:
+    - "fibery.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "work-management"
+  - "product-discovery"
+  - "knowledge-base"
+tags:
+  - "fibery"
+  - "entities"
+  - "spaces"
+  - "discovery"
+docsUrl: "https://the.fibery.io/@public/User_Guide"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://the.fibery.io/@public/User_Guide"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,640 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.referralcandy.com/api",
+    "sha256": "e140480469b2b3dae84173bfc54bcd3a3a800d1f85c722dfe52294de3590ff2c"
+  },
+  "tools": [
+    {
+      "name": "list_rc_advocates",
+      "title": "List ReferralCandy rc advocates",
+      "description": "Retrieve a paginated list of rc advocates from ReferralCandy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc advocates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_advocate",
+      "title": "Get ReferralCandy rc advocate",
+      "description": "Fetch full details for one ReferralCandy rc advocate by contact_email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/contacts/{contact_email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_email": {
+            "type": "string",
+            "description": "ReferralCandy rc advocate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "contact_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_advocate",
+      "title": "Create ReferralCandy rc advocate",
+      "description": "Create a new rc advocate record in ReferralCandy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer advocate email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "email",
+          "first_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rc_advocate",
+      "title": "Update ReferralCandy rc advocate",
+      "description": "Update fields on an existing ReferralCandy rc advocate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/contacts/{contact_email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_email": {
+            "type": "string",
+            "description": "ReferralCandy rc advocate identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer advocate email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "contact_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_purchases",
+      "title": "List ReferralCandy rc purchases",
+      "description": "Retrieve a paginated list of rc purchases from ReferralCandy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/purchases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc purchases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_purchase",
+      "title": "Get ReferralCandy rc purchase",
+      "description": "Fetch full details for one ReferralCandy rc purchase by purchase_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/purchases/{purchase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_id": {
+            "type": "string",
+            "description": "ReferralCandy rc purchase identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "purchase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_purchase",
+      "title": "Create ReferralCandy rc purchase",
+      "description": "Create a new rc purchase record in ReferralCandy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/purchases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Buyer email"
+          },
+          "order_timestamp": {
+            "type": "integer",
+            "description": "Unix order timestamp"
+          },
+          "invoice_amount": {
+            "type": "number",
+            "description": "Order value"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "email",
+          "order_timestamp",
+          "invoice_amount",
+          "currency_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rc_purchase",
+      "title": "Delete ReferralCandy rc purchase",
+      "description": "Permanently delete a rc purchase from ReferralCandy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/purchases/{purchase_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_id": {
+            "type": "string",
+            "description": "ReferralCandy rc purchase identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "purchase_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_referral_rewards",
+      "title": "List ReferralCandy referral rewards",
+      "description": "Retrieve a paginated list of referral rewards from ReferralCandy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/rewards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum referral rewards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_referral_reward",
+      "title": "Get ReferralCandy referral reward",
+      "description": "Fetch full details for one ReferralCandy referral reward by reward_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/rewards/{reward_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reward_id": {
+            "type": "string",
+            "description": "ReferralCandy referral reward identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "reward_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_referral_reward",
+      "title": "Create ReferralCandy referral reward",
+      "description": "Create a new referral reward record in ReferralCandy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/rewards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advocate_email": {
+            "type": "string",
+            "description": "Advocate email"
+          },
+          "reward_type": {
+            "type": "string",
+            "description": "coupon or cash"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "advocate_email",
+          "reward_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_referral_reward",
+      "title": "Update ReferralCandy referral reward",
+      "description": "Update fields on an existing ReferralCandy referral reward.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/rewards/{reward_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reward_id": {
+            "type": "string",
+            "description": "ReferralCandy referral reward identifier"
+          },
+          "advocate_email": {
+            "type": "string",
+            "description": "Advocate email"
+          },
+          "reward_type": {
+            "type": "string",
+            "description": "coupon or cash"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "reward_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_invitations",
+      "title": "List ReferralCandy rc invitations",
+      "description": "Retrieve a paginated list of rc invitations from ReferralCandy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/invitations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc invitations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_invitation",
+      "title": "Get ReferralCandy rc invitation",
+      "description": "Fetch full details for one ReferralCandy rc invitation by invitation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/invitations/{invitation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invitation_id": {
+            "type": "string",
+            "description": "ReferralCandy rc invitation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "invitation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_invitation",
+      "title": "Create ReferralCandy rc invitation",
+      "description": "Create a new rc invitation record in ReferralCandy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/invitations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email to invite"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rc_invitation",
+      "title": "Delete ReferralCandy rc invitation",
+      "description": "Permanently delete a rc invitation from ReferralCandy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/invitations/{invitation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invitation_id": {
+            "type": "string",
+            "description": "ReferralCandy rc invitation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "invitation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_referralcandy_link",
+      "title": "Fetch ReferralCandy advocate link",
+      "description": "Retrieve or generate a customer's personal referral sharing link and portal URL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/referral_link.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_referralcandy_account",
+      "title": "Get ReferralCandy program summary",
+      "description": "Verify referral campaign status and aggregate referral revenue metrics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/verify.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://my.referralcandy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

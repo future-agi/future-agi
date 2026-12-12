@@ -1,0 +1,740 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.airship.com/api/ua/",
+    "sha256": "3d56d268edfe2abb3792acf75effb1e49e8e4e75fc9ece68e6142aa80684aed1"
+  },
+  "tools": [
+    {
+      "name": "list_as_schedules",
+      "title": "List Airship as schedules",
+      "description": "Retrieve a paginated list of as schedules from Airship.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum as schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_as_schedule",
+      "title": "Get Airship as schedule",
+      "description": "Fetch full details for one Airship as schedule by schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "Airship as schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_as_schedule",
+      "title": "Create Airship as schedule",
+      "description": "Create a new as schedule record in Airship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Scheduled push campaign title"
+          },
+          "schedule": {
+            "type": "object",
+            "description": "Scheduled UTC time"
+          },
+          "push": {
+            "type": "object",
+            "description": "Audience and notification spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "name",
+          "schedule",
+          "push"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_as_schedule",
+      "title": "Update Airship as schedule",
+      "description": "Update fields on an existing Airship as schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "Airship as schedule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Scheduled push campaign title"
+          },
+          "schedule": {
+            "type": "object",
+            "description": "Scheduled UTC time"
+          },
+          "push": {
+            "type": "object",
+            "description": "Audience and notification spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_as_schedule",
+      "title": "Delete Airship as schedule",
+      "description": "Permanently delete a as schedule from Airship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "Airship as schedule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_named_users",
+      "title": "List Airship named users",
+      "description": "Retrieve a paginated list of named users from Airship.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/named_users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum named users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_named_user",
+      "title": "Get Airship named user",
+      "description": "Fetch full details for one Airship named user by named_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/named_users/{named_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "named_user_id": {
+            "type": "string",
+            "description": "Airship named user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "named_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_named_user",
+      "title": "Create Airship named user",
+      "description": "Create a new named user record in Airship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/named_users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "description": "Device channel UUID"
+          },
+          "named_user_id": {
+            "type": "string",
+            "description": "App customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "channel_id",
+          "named_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_named_user",
+      "title": "Update Airship named user",
+      "description": "Update fields on an existing Airship named user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/named_users/{named_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "named_user_id": {
+            "type": "string",
+            "description": "App customer ID"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Device channel UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "named_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_as_segments",
+      "title": "List Airship as segments",
+      "description": "Retrieve a paginated list of as segments from Airship.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum as segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_as_segment",
+      "title": "Get Airship as segment",
+      "description": "Fetch full details for one Airship as segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Airship as segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_as_segment",
+      "title": "Create Airship as segment",
+      "description": "Create a new as segment record in Airship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Mobile audience segment"
+          },
+          "criteria": {
+            "type": "object",
+            "description": "Tag/location criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "display_name",
+          "criteria"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_as_segment",
+      "title": "Update Airship as segment",
+      "description": "Update fields on an existing Airship as segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Airship as segment identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Mobile audience segment"
+          },
+          "criteria": {
+            "type": "object",
+            "description": "Tag/location criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_as_segment",
+      "title": "Delete Airship as segment",
+      "description": "Permanently delete a as segment from Airship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Airship as segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_as_templates",
+      "title": "List Airship as templates",
+      "description": "Retrieve a paginated list of as templates from Airship.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum as templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_as_template",
+      "title": "Get Airship as template",
+      "description": "Fetch full details for one Airship as template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Airship as template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_as_template",
+      "title": "Create Airship as template",
+      "description": "Create a new as template record in Airship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Push notification template"
+          },
+          "push": {
+            "type": "object",
+            "description": "Templated alert body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "name",
+          "push"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_as_template",
+      "title": "Delete Airship as template",
+      "description": "Permanently delete a as template from Airship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Airship as template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_airship_push",
+      "title": "Send Airship instant mobile push",
+      "description": "Dispatch an immediate targeted push notification to iOS, Android, or web channels.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/push"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audience": {
+            "type": "object",
+            "description": "Target named user or tag expression"
+          },
+          "notification": {
+            "type": "object",
+            "description": "Alert title and body"
+          },
+          "device_types": {
+            "type": "array",
+            "description": "ios, android, or web",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "audience",
+          "notification",
+          "device_types"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_airship_push",
+      "title": "Validate Airship push payload",
+      "description": "Dry-run validate a complex Airship push payload before live dispatch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/push/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audience": {
+            "type": "object",
+            "description": "Audience selector"
+          },
+          "notification": {
+            "type": "object",
+            "description": "Notification object"
+          },
+          "device_types": {
+            "type": "array",
+            "description": "Device types",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://go.urbanairship.com",
+        "required": [
+          "audience",
+          "notification",
+          "device_types"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "basware"
+version: "1.0.0"
+name: "Basware"
+description: "Global touchless invoice automation and Peppol e-invoicing network for enterprise finance teams."
+vendor:
+  name: "Basware"
+  domains:
+    - "basware.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ap-automation"
+  - "e-invoicing"
+  - "enterprise"
+tags:
+  - "basware"
+  - "peppol"
+  - "p2p"
+  - "touchless-ap"
+docsUrl: "https://developers.basware.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.basware.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
