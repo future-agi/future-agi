@@ -431,11 +431,15 @@ def download_document_from_url(doc_url, max_retries=5, timeout=20):
             # Permanent rejection (private IP, bad scheme, redirect to blocked
             # target). Retrying will not help — surface immediately.
             safe_err = redact_media_error(e, raw_url=doc_url)
-            logger.warning(f"SSRF-blocked URL, not retrying: {safe_err}")
+            logger.warning("document_download_ssrf_blocked", error=safe_err)
             raise ValueError(f"ERROR_DOWNLOADING_DOCUMENT: {safe_err}") from e
         except RequestException as e:
             safe_err = redact_media_error(e, raw_url=doc_url)
-            logger.error(f"Attempt {attempt + 1} failed with error: {safe_err}")
+            logger.error(
+                "document_download_attempt_failed",
+                attempt=attempt + 1,
+                error=safe_err,
+            )
             if attempt < max_retries - 1:
                 time.sleep(2**attempt)
 
@@ -1036,12 +1040,15 @@ def download_image_from_url(image_url, max_retries=5, timeout=20):
     }
 
     redacted_url = redact_media_url(image_url)
-    logger.info(f"[DEBUG] download_image_from_url called with URL: {redacted_url}")
+    logger.info("download_image_from_url_started", url=redacted_url)
 
     for attempt in range(max_retries):
         try:
             logger.info(
-                f"[DEBUG] Attempt {attempt + 1}/{max_retries} for URL: {redacted_url}"
+                "download_image_attempt",
+                attempt=attempt + 1,
+                max_retries=max_retries,
+                url=redacted_url,
             )
             with _ssrf_safe_get(
                 image_url,
@@ -1050,8 +1057,9 @@ def download_image_from_url(image_url, max_retries=5, timeout=20):
                 max_bytes=MAX_IMAGE_FILE_SIZE,
             ) as response:
                 logger.info(
-                    f"[DEBUG] Response status: {response.status_code}, "
-                    f"URL: {redacted_url}"
+                    "download_image_response",
+                    status_code=response.status_code,
+                    url=redacted_url,
                 )
 
                 if response.status_code == 200:
@@ -1076,8 +1084,9 @@ def download_image_from_url(image_url, max_retries=5, timeout=20):
                     time.sleep(2**attempt)
                 else:
                     logger.error(
-                        f"[DEBUG] Unexpected status code {response.status_code} "
-                        f"for URL: {redacted_url}"
+                        "download_image_unexpected_status",
+                        status_code=response.status_code,
+                        url=redacted_url,
                     )
                     raise ValueError(
                         f"Unable to process link. Status Code: {response.status_code}"
@@ -1085,17 +1094,19 @@ def download_image_from_url(image_url, max_retries=5, timeout=20):
 
         except SsrfBlocked as e:
             safe_err = redact_media_error(e, raw_url=image_url)
-            logger.warning(f"SSRF-blocked URL, not retrying: {safe_err}")
+            logger.warning("image_download_ssrf_blocked", error=safe_err)
             raise ValueError(f"ERROR_DOWNLOADING_IMAGE: {safe_err}") from e
         except RequestException as e:
             safe_err = redact_media_error(e, raw_url=image_url)
             logger.error(
-                f"[DEBUG] Attempt {attempt + 1} failed with "
-                f"RequestException: {safe_err}, URL: {redacted_url}"
+                "download_image_attempt_failed",
+                attempt=attempt + 1,
+                error=safe_err,
+                url=redacted_url,
             )
             time.sleep(2**attempt)  # Exponential backoff
 
-    logger.error(f"[DEBUG] Max retries exceeded for URL: {redacted_url}")
+    logger.error("download_image_max_retries_exceeded", url=redacted_url)
     raise ValueError("ERROR_DOWNLOADING_IMAGE: Max retries exceeded")
 
 
@@ -1136,11 +1147,15 @@ def convert_image_from_url_to_base64(image_url, max_retries=5, timeout=120):
 
         except SsrfBlocked as e:
             safe_err = redact_media_error(e, raw_url=image_url)
-            logger.warning(f"SSRF-blocked URL, not retrying: {safe_err}")
+            logger.warning("image_base64_download_ssrf_blocked", error=safe_err)
             raise ValueError(f"ERROR_DOWNLOADING_IMAGE: {safe_err}") from e
         except RequestException as e:
             safe_err = redact_media_error(e, raw_url=image_url)
-            logger.error(f"Attempt {attempt + 1} failed with error: {safe_err}")
+            logger.error(
+                "image_base64_download_attempt_failed",
+                attempt=attempt + 1,
+                error=safe_err,
+            )
             time.sleep(2**attempt)  # Exponential backoff
 
     raise ValueError("ERROR_DOWNLOADING_IMAGE: Max retries exceeded")
@@ -1597,9 +1612,10 @@ def download_audio_from_url(
                         # Connection aborted during streaming - log and re-raise to trigger retry
                         safe_err = redact_media_error(stream_error, raw_url=audio_url)
                         logger.warning(
-                            "connection_error_during_streaming - "
-                            f"Attempt {attempt + 1}, audio_url={redacted_url}, "
-                            f"error={safe_err}"
+                            "connection_error_during_streaming",
+                            attempt=attempt + 1,
+                            audio_url=redacted_url,
+                            error=safe_err,
                         )
                         # Reset audio_data since streaming was incomplete
                         audio_data = b""
@@ -1735,13 +1751,16 @@ def download_audio_from_url(
 
         except SsrfBlocked as e:
             safe_err = redact_media_error(e, raw_url=audio_url)
-            logger.warning(f"SSRF-blocked audio URL, not retrying: {safe_err}")
+            logger.warning("audio_download_ssrf_blocked", error=safe_err)
             raise ValueError(f"ERROR_DOWNLOADING_AUDIO: {safe_err}") from e
         except RequestException as e:
             safe_err = redact_media_error(e, raw_url=audio_url)
             logger.error(
-                f"download_audio_retry - Attempt {attempt + 1}/{max_retries}, "
-                f"audio_url={redacted_url}, error={safe_err}"
+                "download_audio_retry",
+                attempt=attempt + 1,
+                max_retries=max_retries,
+                audio_url=redacted_url,
+                error=safe_err,
             )
             # Don't sleep on the last attempt
             if attempt < max_retries - 1:
@@ -2106,7 +2125,8 @@ def open_image_from_url(image_url, save_as=None):
 
     except Exception as e:
         logger.error(
-            f"Error opening image from URL: {redact_media_error(e, raw_url=image_url)}"
+            "open_image_from_url_failed",
+            error=redact_media_error(e, raw_url=image_url),
         )
         return None
 
@@ -2143,9 +2163,10 @@ def open_audio_from_url(audio_url):
 
         return audio_waveform, sampling_rate
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - best-effort open; no URL traceback
         logger.error(
-            f"Error opening audio from URL: {redact_media_error(e, raw_url=audio_url)}"
+            "open_audio_from_url_failed",
+            error=redact_media_error(e, raw_url=audio_url),
         )
         return None
 

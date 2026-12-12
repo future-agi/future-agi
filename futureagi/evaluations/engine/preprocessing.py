@@ -191,7 +191,11 @@ def preprocess_inputs(eval_name, inputs):
         # Fail the eval with the reason, not a score computed without data.
         raise
     except Exception as e:
-        logger.warning(f"Preprocessing failed for {eval_name}: {redact_media_error(e)}")
+        logger.warning(
+            "eval_preprocessing_failed",
+            eval_name=eval_name,
+            error=redact_media_error(e),
+        )
         return inputs
 
 
@@ -282,8 +286,8 @@ def _preprocess_clip(inputs):
         # the eval body will see no embeddings and return its standard
         # "preprocessing required" error, which is the right UX.
         logger.warning(
-            "CLIP preprocessing failed (eval will return preprocessing-required "
-            f"error): {redact_media_error(e)}"
+            "clip_preprocessing_failed",
+            error=redact_media_error(e),
         )
 
     return inputs
@@ -363,7 +367,10 @@ def _preprocess_fid(inputs):
     except ImportError as e:
         logger.warning(f"FID preprocessing requires torch/torchmetrics: {e}")
     except Exception as e:
-        logger.warning(f"FID preprocessing failed: {redact_media_error(e)}")
+        logger.warning(
+            "fid_preprocessing_failed",
+            error=redact_media_error(e),
+        )
 
     return inputs
 
@@ -527,7 +534,7 @@ def _preprocess_audio_signal_metrics(inputs):
             min_duration_seconds=None,
             pad_silence=False,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - best-effort load; no URL traceback
         logger.warning(
             "audio_metrics_preprocess_load_failed",
             error=redact_media_error(exc, raw_url=audio_value),

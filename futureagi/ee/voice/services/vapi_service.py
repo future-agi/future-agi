@@ -1771,23 +1771,35 @@ class VapiService(VoiceServiceBlueprint):
             hostname = parsed.hostname or ""
         except ValueError:
             logger.warning(
-                f"{input.url_type} URL could not be parsed: {redacted_source}"
+                "vapi_audio_url_unparseable",
+                url_type=input.url_type,
+                url=redacted_source,
             )
             return audio_url
 
         # Already on S3
         if hostname.endswith(".amazonaws.com"):
-            logger.info(f"{input.url_type} URL is already S3: {redacted_source}")
+            logger.info(
+                "vapi_audio_url_already_s3",
+                url_type=input.url_type,
+                url=redacted_source,
+            )
             return audio_url
 
         # Not a VAPI URL
         if not hostname.endswith("vapi.ai"):
-            logger.info(f"{input.url_type} URL is not a Vapi URL: {redacted_source}")
+            logger.info(
+                "vapi_audio_url_not_vapi",
+                url_type=input.url_type,
+                url=redacted_source,
+            )
             return audio_url
 
         try:
             logger.info(
-                f"Converting {input.url_type} URL from Vapi to S3: {redacted_source}"
+                "vapi_audio_converting_to_s3",
+                url_type=input.url_type,
+                url=redacted_source,
             )
 
             audio_bytes = None
@@ -1817,15 +1829,17 @@ class VapiService(VoiceServiceBlueprint):
             s3_url = upload_audio_to_s3(audio_data, object_key=object_key)
 
             logger.info(
-                f"Successfully converted {input.url_type} URL to S3: "
-                f"{redact_media_url(s3_url)}"
+                "vapi_audio_converted_to_s3",
+                url_type=input.url_type,
+                url=redact_media_url(s3_url),
             )
             return s3_url
 
         except Exception as e:
             logger.error(
-                f"Error converting {input.url_type} URL to S3: "
-                f"{redact_media_error(e, raw_url=audio_url)}"
+                "vapi_audio_s3_conversion_failed",
+                url_type=input.url_type,
+                error=redact_media_error(e, raw_url=audio_url),
             )
             return audio_url
 

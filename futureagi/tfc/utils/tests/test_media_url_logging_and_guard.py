@@ -38,11 +38,7 @@ _VAPI_DOWNLOAD_SYNC = (
     "tracer.utils.vapi_recording.VapiRecordingService.download_artifact_sync"
 )
 _MODEL_SERVING_UTILS_PATH = (
-    Path(__file__).resolve().parents[3]
-    / "model_serving"
-    / "app"
-    / "utils"
-    / "utils.py"
+    Path(__file__).resolve().parents[3] / "model_serving" / "app" / "utils" / "utils.py"
 )
 
 

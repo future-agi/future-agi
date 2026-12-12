@@ -450,8 +450,9 @@ def download_audio_from_url(audio_url, max_retries=5, timeout=200):
 
             elif 500 <= response.status_code < 600:
                 logger.error(
-                    f"Server error (status {response.status_code}). "
-                    f"Retrying in {2**attempt} seconds..."
+                    "audio_download_server_error",
+                    status_code=response.status_code,
+                    retry_delay_seconds=2**attempt,
                 )
                 time.sleep(2**attempt)
             else:

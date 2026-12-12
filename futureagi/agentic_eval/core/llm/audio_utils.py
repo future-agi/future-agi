@@ -247,7 +247,8 @@ def preprocess_messages_for_provider(messages: Messages, provider: str) -> Messa
                             except Exception as e:
                                 safe_err = redact_media_error(e, raw_url=url)
                                 logger.warning(
-                                    f"Failed to download audio URL for OpenAI/Azure, skipping: {safe_err}"
+                                    "openai_audio_url_download_failed",
+                                    error=safe_err,
                                 )
                                 # Skip this audio block since we can't process it
                                 pass
