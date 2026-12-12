@@ -1,8 +1,9 @@
 import io
 import uuid
+import zlib
 from types import SimpleNamespace
 from unittest.mock import Mock
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -608,6 +609,141 @@ class TestFileUploadView:
         doc.save(buf)
         return buf.getvalue()
 
+    def test_commented_xlsx_counts_vml_bytes_but_parses_only_xml(
+        self, auth_client, monkeypatch, storage
+    ):
+        from openpyxl import Workbook
+        from openpyxl.comments import Comment
+
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        book = Workbook()
+        sheet = book.active
+        assert sheet is not None
+        sheet["A1"] = "Quarterly total"
+        sheet["A1"].comment = Comment("Approved", "Finance")
+        buf = io.BytesIO()
+        book.save(buf)
+        book.close()
+        raw = buf.getvalue()
+        with ZipFile(io.BytesIO(raw)) as archive:
+            parts = archive.infolist()
+            vml = [p for p in parts if p.filename.endswith(".vml")]
+            assert len(vml) == 1
+            expanded = sum(p.file_size for p in parts)
+
+        parse = Mock(wraps=falcon_views.iterparse)
+        monkeypatch.setattr(falcon_views, "iterparse", parse)
+        upload = SimpleUploadedFile(
+            "report.xlsx",
+            raw,
+            content_type=falcon_views.FileUploadView.XLSX_CONTENT_TYPE,
+        )
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+        assert resp.status_code == 201
+        saved = FalconFile.objects.get(id=resp.data["result"]["id"])
+        assert "Quarterly total" in saved.text_content
+        parsed = {call.args[0].name for call in parse.call_args_list}
+        assert vml[0].filename not in parsed
+        assert any("comment" in name and name.endswith(".xml") for name in parsed)
+
+        with pytest.raises(falcon_views._OfficeArchiveError, match="expanded size"):
+            falcon_views._prepare_office_archive(
+                raw,
+                max_expanded_bytes=expanded - vml[0].file_size,
+                max_parts=len(parts),
+                max_xml_elements=500_000,
+                max_xml_depth=128,
+            )
+
+    @pytest.mark.parametrize(
+        "declaration",
+        ['Default Extension="part"', 'Override PartName="/xl/data.part"'],
+    )
+    def test_manifest_assigns_worksheet_budget_by_type(self, declaration):
+        namespace = "http://schemas.openxmlformats.org/package/2006/content-types"
+        manifest = (
+            f'<Types xmlns="{namespace}">'
+            f'<{declaration} ContentType="{falcon_views._WORKSHEET_TYPE}"/>'
+            "</Types>"
+        )
+        raw = self._minimal_zip_bytes(
+            {
+                "xl/data.part": b"<worksheet><sheetData><row/></sheetData></worksheet>",
+                "[Content_Types].xml": manifest.encode(),
+            }
+        )
+        limits = {
+            "max_expanded_bytes": 1024,
+            "max_parts": 2,
+            "max_xml_depth": 3,
+            "max_xml_elements": 2,
+        }
+        with falcon_views._prepare_office_archive(
+            raw, max_worksheet_elements=3, **limits
+        ) as verified:
+            with ZipFile(verified) as archive:
+                assert "xl/data.part" in archive.namelist()
+        with pytest.raises(falcon_views._OfficeArchiveError, match="element limit"):
+            falcon_views._prepare_office_archive(
+                raw, max_worksheet_elements=2, **limits
+            )
+
+    def test_archive_directory_limits(self):
+        first = ZipInfo("word/document.xml")
+        second = ZipInfo("word/styles.xml")
+        validate = falcon_views._validate_office_parts
+        error = falcon_views._OfficeArchiveError
+        with pytest.raises(error, match="too many archive entries"):
+            validate([first, second], max_parts=1, max_expanded_bytes=1024)
+        with pytest.raises(error, match="duplicate archive entries"):
+            validate([first, first], max_parts=2, max_expanded_bytes=1024)
+        second.compress_type = ZIP_BZIP2
+        with pytest.raises(error, match="compression"):
+            validate([second], max_parts=1, max_expanded_bytes=1024)
+
+    def test_workbook_reads_each_sheet_part_once_within_row_budget(self):
+        sheet = Mock(_worksheet_path="xl/worksheets/sheet1.xml")
+        sheet.iter_rows.return_value = [("one",)]
+        next_sheet = Mock(_worksheet_path="xl/worksheets/sheet2.xml")
+        next_sheet.iter_rows.return_value = [("two",)]
+        last = Mock(_worksheet_path="xl/worksheets/sheet3.xml")
+        sheets = {"One": sheet, "Alias": sheet, "Two": next_sheet, "Three": last}
+        book = Mock(sheetnames=list(sheets))
+        book.__getitem__ = Mock(side_effect=sheets.__getitem__)
+
+        text = falcon_views._extract_xlsx_text(
+            book, max_chars=1000, max_rows_per_sheet=10, max_total_rows=2, max_sheets=4
+        )
+
+        assert text == "## Sheet: One\none\n\n## Sheet: Two\ntwo"
+        sheet.iter_rows.assert_called_once_with(max_row=2, values_only=True)
+        next_sheet.iter_rows.assert_called_once_with(max_row=1, values_only=True)
+        last.iter_rows.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("target", "error"),
+        [
+            ("ZipFile", zlib.error()),
+            ("ZipFile", EOFError()),
+            ("ZipFile", LookupError()),
+            ("iterparse", ValueError()),
+        ],
+    )
+    def test_office_read_errors_return_bad_request(
+        self, auth_client, monkeypatch, storage, target, error
+    ):
+        raw = self._minimal_zip_bytes({"[Content_Types].xml": b"<Types/>"})
+        monkeypatch.setattr(falcon_views, target, Mock(side_effect=error))
+        upload = SimpleUploadedFile(
+            "notes.docx",
+            raw,
+            content_type=falcon_views.FileUploadView.DOCX_CONTENT_TYPE,
+        )
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+        assert resp.status_code == 400
+        assert FakeStorageSDK.instances == []
+        assert FalconFile.objects.count() == 0
+
     def test_xlsx_upload_stops_before_later_sheets_once_excerpt_is_full(
         self, auth_client, monkeypatch, storage
     ):
@@ -765,12 +901,12 @@ class TestFileUploadView:
                 return [fake_entry]
 
             def open(self, part):
-                return io.BytesIO(b"a" * 256)
+                return io.BytesIO(b"<worksheet>" + b" " * 256 + b"</worksheet>")
 
         real_zip = ZipFile
 
         def _fake_zip(file_obj, mode="r", *args, **kwargs):
-            if mode == "w":
+            if mode == "w" or not isinstance(file_obj, io.BytesIO):
                 return real_zip(file_obj, mode, *args, **kwargs)
             return _OversizedStreamArchive()
 
@@ -786,6 +922,7 @@ class TestFileUploadView:
         resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
 
         assert resp.status_code == 400
+        assert "expanded size limit" in str(resp.data)
         assert FalconFile.objects.count() == 0
         assert FakeStorageSDK.instances == []
         xlsx_loader.assert_not_called()

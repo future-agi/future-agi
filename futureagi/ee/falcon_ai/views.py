@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import io
 import uuid
+import zlib
 from contextlib import closing
 from tempfile import SpooledTemporaryFile
 from xml.etree.ElementTree import Element, ParseError
-from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, LargeZipFile, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, LargeZipFile, ZipFile, ZipInfo
 
 import structlog
 from defusedxml import DefusedXmlException
@@ -366,38 +367,91 @@ class _OfficeArchiveError(ValueError):
     """Raised when an uploaded Office archive fails safety or resource bounds."""
 
 
+_CONTENT_TYPES = "[Content_Types].xml"
+_WORKSHEET_TYPE = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+)
+_VML_TYPE = "application/vnd.openxmlformats-officedocument.vmldrawing"
+_BINARY_HEADERS = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",  # OLE compound file
+)
+
+
+def _validate_office_parts(
+    parts: list[ZipInfo], *, max_parts: int, max_expanded_bytes: int
+) -> None:
+    if len(parts) > max_parts:
+        raise _OfficeArchiveError("Office file contains too many archive entries")
+    seen_names: set[str] = set()
+    total_declared = 0
+    for part in parts:
+        if part.file_size < 0:
+            raise _OfficeArchiveError("Invalid Office file format")
+        total_declared += part.file_size
+        if total_declared > max_expanded_bytes:
+            raise _OfficeArchiveError("Office file exceeds the expanded size limit")
+        if part.is_dir():
+            continue
+        if part.filename in seen_names:
+            raise _OfficeArchiveError("Office file contains duplicate archive entries")
+        seen_names.add(part.filename)
+        if part.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+            raise _OfficeArchiveError("Unsupported Office archive compression")
+
+
+def _office_part_is_xml(stream, filename: str, content_type: str) -> bool:
+    # Part declarations take precedence over file suffixes. VML is Excel's
+    # legacy drawing format for comments and controls, not an XML document.
+    if content_type.endswith(("+xml", "/xml")):
+        return True
+    if filename.lower().endswith((".xml", ".rels")):
+        return True
+    if content_type == _VML_TYPE or content_type.startswith(
+        ("image/", "audio/", "video/")
+    ):
+        return False
+    if content_type and filename.lower().endswith(".bin"):
+        return False
+    # For unclassified parts only recognize familiar binary signatures.
+    return not stream.peek(8).startswith(_BINARY_HEADERS)
+
+
 def _validate_office_xml_part(
     stream,
-    filename: str,
     *,
-    xml_elements: int,
-    max_xml_elements: int,
+    remaining_elements: int,
     max_xml_depth: int,
+    manifest: dict[str, str] | None = None,
 ) -> int:
-    """Inspect an archive member for DTDs, nesting depth, and element count."""
-    named_xml = filename.lower().endswith((".xml", ".rels"))
+    """Stream an XML part, collecting the package's type declarations once."""
     stack: list[Element] = []
-    root = None
-    try:
-        for event, element in iterparse(stream, ("start", "end"), forbid_dtd=True):
-            if event == "end":
-                stack.pop()
-                if stack:
-                    stack[-1].remove(element)
-                element.clear()
-                continue
-            if not stack:
-                root = element.tag
-            if len(stack) >= max_xml_depth:
-                raise _OfficeArchiveError("Office file XML nesting exceeds limit")
-            xml_elements += 1
-            if xml_elements > max_xml_elements:
-                raise _OfficeArchiveError("Office file exceeds XML element limit")
-            stack.append(element)
-    except ParseError:
-        if root is not None or named_xml:
-            raise
-    return xml_elements
+    for event, element in iterparse(stream, ("start", "end"), forbid_dtd=True):
+        if event == "end":
+            stack.pop()
+            if stack:
+                stack[-1].remove(element)
+            element.clear()
+            continue
+        if len(stack) >= max_xml_depth:
+            raise _OfficeArchiveError("Office file XML nesting exceeds limit")
+        remaining_elements -= 1
+        if remaining_elements < 0:
+            raise _OfficeArchiveError("Office file exceeds XML element limit")
+        if manifest is not None and len(stack) == 1:
+            # Override keys are absolute part names. Default keys are extensions.
+            tag = element.tag.rsplit("}", 1)[-1]
+            if tag == "Override":
+                name = element.attrib["PartName"]
+                manifest[name] = element.attrib["ContentType"].lower()
+            elif tag == "Default":
+                extension = element.attrib["Extension"].lower()
+                manifest[extension] = element.attrib["ContentType"].lower()
+        stack.append(element)
+    return remaining_elements
 
 
 def _prepare_office_archive(
@@ -407,6 +461,7 @@ def _prepare_office_archive(
     max_parts: int,
     max_xml_elements: int,
     max_xml_depth: int,
+    max_worksheet_elements: int = 0,
 ) -> SpooledTemporaryFile[bytes]:
     """Validate an Office ZIP container and return a verified copy for parsing.
 
@@ -419,34 +474,14 @@ def _prepare_office_archive(
         try:
             with ZipFile(io.BytesIO(file_bytes)) as source:
                 parts = source.infolist()
-                if len(parts) > max_parts:
-                    raise _OfficeArchiveError(
-                        "Office file contains too many archive entries"
-                    )
-                total_declared = 0
-                for part in parts:
-                    if part.file_size < 0:
-                        raise _OfficeArchiveError("Invalid Office file format")
-                    total_declared += part.file_size
-                    if total_declared > max_expanded_bytes:
-                        raise _OfficeArchiveError(
-                            "Office file exceeds the expanded size limit"
-                        )
+                _validate_office_parts(
+                    parts, max_parts=max_parts, max_expanded_bytes=max_expanded_bytes
+                )
                 remaining = max_expanded_bytes
-                seen_names: set[str] = set()
                 with ZipFile(checked, "w") as target:
                     for part in parts:
                         if part.is_dir():
                             continue
-                        if part.filename in seen_names:
-                            raise _OfficeArchiveError(
-                                "Office file contains duplicate archive entries"
-                            )
-                        seen_names.add(part.filename)
-                        if part.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
-                            raise _OfficeArchiveError(
-                                "Unsupported Office archive compression"
-                            )
                         with (
                             source.open(part) as src,
                             target.open(part.filename, "w") as dst,
@@ -460,27 +495,52 @@ def _prepare_office_archive(
                                 dst.write(chunk)
         except _OfficeArchiveError:
             raise
-        except (BadZipFile, LargeZipFile, OSError, RuntimeError, ValueError) as exc:
+        except (
+            BadZipFile,
+            LargeZipFile,
+            OSError,
+            RuntimeError,
+            ValueError,
+            EOFError,
+            LookupError,
+            zlib.error,
+        ) as exc:
             raise _OfficeArchiveError("Invalid Office file format") from exc
 
         checked.seek(0)
         try:
-            xml_elements = 0
+            manifest: dict[str, str] = {}
+            xml_left = max_xml_elements
+            worksheet_left = max_worksheet_elements
             with ZipFile(checked) as archive:
-                for part in archive.infolist():
-                    if part.is_dir():
-                        continue
+                # Office writers often append the manifest last.
+                parts = sorted(
+                    archive.infolist(), key=lambda p: p.filename != _CONTENT_TYPES
+                )
+                for part in parts:
+                    name = part.filename
+                    extension = name.rpartition(".")[2].lower()
+                    kind = manifest.get(f"/{name}", manifest.get(extension, ""))
                     with archive.open(part) as stream:
-                        xml_elements = _validate_office_xml_part(
-                            stream,
-                            part.filename,
-                            xml_elements=xml_elements,
-                            max_xml_elements=max_xml_elements,
-                            max_xml_depth=max_xml_depth,
+                        if not _office_part_is_xml(stream, name, kind):
+                            continue
+                        worksheet = (
+                            max_worksheet_elements > 0 and kind == _WORKSHEET_TYPE
                         )
+                        remaining = worksheet_left if worksheet else xml_left
+                        left = _validate_office_xml_part(
+                            stream,
+                            remaining_elements=remaining,
+                            max_xml_depth=max_xml_depth,
+                            manifest=manifest if name == _CONTENT_TYPES else None,
+                        )
+                        if worksheet:
+                            worksheet_left = left
+                        else:
+                            xml_left = left
         except _OfficeArchiveError:
             raise
-        except (DefusedXmlException, ParseError) as exc:
+        except (DefusedXmlException, ParseError, LookupError, ValueError) as exc:
             raise _OfficeArchiveError("Invalid Office XML content") from exc
 
         checked.seek(0)
@@ -505,6 +565,7 @@ def _extract_xlsx_text(
     remaining = max_chars
     total_rows = 0
     has_sheet = False
+    visited: set[str] = set()
 
     def append_text(piece: str) -> bool:
         nonlocal remaining
@@ -524,6 +585,12 @@ def _extract_xlsx_text(
         if sheet_index >= max_sheets:
             break
         ws = wb[sheet_name]
+        # ReadOnlyWorksheet can expose the same package part under two names.
+        part_path = getattr(ws, "_worksheet_path", None)
+        if part_path:
+            if part_path in visited:
+                continue
+            visited.add(part_path)
         row_limit = min(max_rows_per_sheet, max_total_rows - total_rows)
         first_row = True
         for row in ws.iter_rows(max_row=row_limit, values_only=True):
@@ -601,13 +668,19 @@ class FileUploadView(APIView):
 
     MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
     MAX_TEXT_CONTENT_CHARS = 50_000
-    MAX_OFFICE_EXPANDED_BYTES = 32 * 1024 * 1024  # 32MB
+    # Worksheet rows are streamed. Retain the smaller budget for Word, which
+    # materializes the document, and a separate element limit for metadata.
+    MAX_OFFICE_EXPANDED_BYTES = 12 * MAX_FILE_SIZE
+    MAX_DOCX_EXPANDED_BYTES = 32 * 1024 * 1024
     MAX_OFFICE_ARCHIVE_PARTS = 4096
     MAX_OFFICE_XML_ELEMENTS = 500_000
     MAX_OFFICE_XML_DEPTH = 128
+    # Roughly 2.5 million numeric cells (a cell and a value element each),
+    # shared across all worksheet parts of a 10 MiB upload.
+    MAX_XLSX_WORKSHEET_ELEMENTS = MAX_FILE_SIZE // 2
     MAX_XLSX_ROWS_PER_SHEET = 200
     MAX_XLSX_TOTAL_ROWS = 1_000
-    MAX_XLSX_SHEETS = 100
+    MAX_XLSX_SHEETS = 20
     MAX_DOCX_PARAGRAPHS = 5_000
     XLSX_CONTENT_TYPE = (
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -736,13 +809,19 @@ class FileUploadView(APIView):
 
         verified_office_archive: SpooledTemporaryFile[bytes] | None = None
         if is_xlsx or is_docx:
+            expanded_limit = self.MAX_OFFICE_EXPANDED_BYTES
+            if is_docx:
+                expanded_limit = min(expanded_limit, self.MAX_DOCX_EXPANDED_BYTES)
             try:
                 verified_office_archive = _prepare_office_archive(
                     file_bytes,
-                    max_expanded_bytes=self.MAX_OFFICE_EXPANDED_BYTES,
+                    max_expanded_bytes=expanded_limit,
                     max_parts=self.MAX_OFFICE_ARCHIVE_PARTS,
                     max_xml_elements=self.MAX_OFFICE_XML_ELEMENTS,
                     max_xml_depth=self.MAX_OFFICE_XML_DEPTH,
+                    max_worksheet_elements=(
+                        self.MAX_XLSX_WORKSHEET_ELEMENTS if is_xlsx else 0
+                    ),
                 )
             except _OfficeArchiveError as error:
                 return _gm.bad_request(str(error))
