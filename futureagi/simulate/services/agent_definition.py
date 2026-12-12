@@ -1,12 +1,12 @@
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from simulate.models import AgentDefinition, AgentVersion
@@ -21,6 +21,9 @@ ENDPOINT_KEY_NEEDS_REENTRY = (
     "Enter the API key again to change where the endpoint URL connects."
 )
 STORED_KEY_NEEDS_HTTPS = "This endpoint must use https to receive a stored key."
+ENDPOINT_URL_UNREADABLE = "The endpoint URL can't be read. Enter it again."
+# The names a harness credential set holds a chat endpoint's key under.
+ENDPOINT_KEY_ENV_NAMES = ("ALK_RUNNER_TARGET_API_KEY", "API_KEY", "api_key")
 
 
 def is_masked(value: str) -> bool:
@@ -73,7 +76,10 @@ class WebsocketFields(TypedDict, total=False):
 
 
 def _destination(url: str) -> tuple[str, str | None, int | str | None]:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise CredentialsNeedReentry(ENDPOINT_URL_UNREADABLE) from None
     try:
         port: int | str | None = parts.port
     except ValueError:
@@ -88,6 +94,34 @@ def _endpoint(url: str) -> tuple[str, str | None, int | str | None]:
     """Scheme, host and port of a URL, with the scheme's default port filled in."""
     scheme, host, port = _destination(url)
     return scheme, host, _DEFAULT_PORTS.get(scheme) if port is None else port
+
+
+def _ambiguous_url(url: str) -> bool:
+    """Whether parsers may disagree on where a URL connects: it holds a backslash
+    or userinfo (``user:pass@``), or does not parse."""
+    if "\\" in url:
+        return True
+    try:
+        return "@" in urlsplit(url).netloc
+    except ValueError:
+        return True
+
+
+def same_endpoint(url: str | None, other: str | None) -> bool:
+    """Whether two URLs reach the same endpoint: the same scheme, host and port.
+
+    A path change does not count. A URL holding a backslash or userinfo is the
+    same endpoint only as exactly the same text, since parsers disagree on where
+    it connects.
+    """
+    first, second = str(url or "").strip(), str(other or "").strip()
+    if not first or not second:
+        return False
+    if first == second:
+        return True
+    if _ambiguous_url(first) or _ambiguous_url(second):
+        return False
+    return _endpoint(first) == _endpoint(second)
 
 
 def _restore_url(url: str | None, stored: str | None, moved: bool) -> str | None:
@@ -130,6 +164,16 @@ def _restore_headers(
     }
 
 
+def _moved(url: str, stored_url: str) -> bool:
+    """Whether ``url`` connects somewhere other than ``stored_url``. A URL that
+    can't be read counts as moved, so the save that replaces it goes through the
+    re-entry rules instead of failing."""
+    try:
+        return _destination(url) != _destination(stored_url)
+    except CredentialsNeedReentry:
+        return True
+
+
 def merge_websocket_secrets(
     incoming: WebsocketFields,
     stored_url: str | None,
@@ -139,7 +183,7 @@ def merge_websocket_secrets(
     while the URL still points at the same host; otherwise they must be typed again.
     Saved headers are never kept for a new host: they must be sent again or cleared."""
     url = incoming.get("websocket_url", stored_url)
-    moved = bool(stored_url and url and _destination(url) != _destination(stored_url))
+    moved = bool(stored_url and url and _moved(url, stored_url))
     if moved and stored_headers and "websocket_headers" not in incoming:
         raise CredentialsNeedReentry(
             "Enter the websocket header values again, or clear them, to change "
@@ -171,43 +215,136 @@ def refuse_moved_secrets(
     raise CredentialsNeedReentry(SERVER_URL_CHANGE_NEEDS_SECRETS)
 
 
-def _endpoint_key_stored(agent: AgentDefinition) -> bool:
-    """Whether the agent holds a key, on itself or on any of its credential rows."""
-    if str(agent.api_key or "").strip():
-        return True
-    return (
-        ProviderCredentials.no_workspace_objects.filter(
+def _agent_credential_rows(agent: AgentDefinition) -> QuerySet[ProviderCredentials]:
+    """Every credential row of the agent: its legacy row and the rows of all its
+    versions, drafts, archived and deleted ones included, as readers find them."""
+    return ProviderCredentials._base_manager.using("default").filter(
+        Q(agent_definition_id=agent.pk) | Q(agent_version__agent_definition_id=agent.pk)
+    )
+
+
+def _credential_sets_with_endpoint_keys(
+    agent: AgentDefinition, *, lock: bool = False
+) -> Iterator[tuple[Any, Any, list[str]]]:
+    """Each harness credential set of the agent's versions that holds an endpoint
+    key, with its decoded set and the names it holds the key under.
+
+    A set that can't be decoded is passed over and stays as it is, unread: no run
+    can read a key from it either while it can't be decoded.
+    """
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.harness_agent_versions import credential_set
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    runtimes = (
+        HarnessAgentVersionRuntime._base_manager.using("default")
+        .filter(
             Q(agent_definition_id=agent.pk)
             | Q(agent_version__agent_definition_id=agent.pk)
         )
-        .exclude(api_key="")
-        .exists()
+        .exclude(credential_blob__isnull=True)
+        .exclude(credential_blob="")
+        .order_by("pk")
     )
+    if lock:
+        runtimes = runtimes.select_for_update(of=("self",))
+    for runtime in runtimes:
+        try:
+            secret_set = credential_set(runtime)
+        except HostedHarnessError:
+            continue
+        held = [name for name in ENDPOINT_KEY_ENV_NAMES if name in secret_set.env]
+        if held:
+            yield runtime, secret_set, held
+
+
+def _endpoint_key_stored(agent: AgentDefinition) -> bool:
+    """Whether the agent holds a key: on itself, on any of its credential rows, or
+    in any of its versions' harness credential sets."""
+    if str(agent.api_key or "").strip():
+        return True
+    if _agent_credential_rows(agent).exclude(api_key="").exists():
+        return True
+    return next(_credential_sets_with_endpoint_keys(agent), None) is not None
+
+
+def fresh_endpoint_key(incoming: Mapping[str, Any]) -> str:
+    """The key typed in this save; empty for none, a mask or a stored value."""
+    typed_key = str(incoming.get("api_key") or "").strip()
+    if _typed(typed_key) and not typed_key.startswith("enc::"):
+        return typed_key
+    return ""
+
+
+def _sends_no_key(incoming: Mapping[str, Any]) -> bool:
+    """Whether this save sends the key field empty: on an endpoint move, "no key"."""
+    return "api_key" in incoming and not str(incoming.get("api_key") or "").strip()
 
 
 def refuse_moved_endpoint_key(
     agent: AgentDefinition, incoming: Mapping[str, Any]
-) -> None:
-    """A stored key goes only to the endpoint URL it was saved with.
+) -> bool:
+    """A stored key goes only to the endpoint it was saved with.
 
-    Setting the endpoint URL to another scheme, host or port (a path change does
-    not count), or setting one where none was saved, needs the key typed again in
-    the same save. This holds whether or not VOICE_CREDENTIAL_REENTRY_ENFORCED is
-    on. Call it with the agent as stored, before the save changes it.
+    The endpoint is the URL's origin: its scheme, host and port. The path is not
+    part of it, so a path change keeps the stored key. Setting the endpoint URL
+    to another origin, to a URL parsers may read differently, or setting one
+    where none was saved, is a move. A move needs the key typed again in the same
+    save, or the key sent empty to go on with no key. This holds whether or not
+    VOICE_CREDENTIAL_REENTRY_ENFORCED is on. Call it with the agent as stored,
+    before the save changes it, and only for an agent that is not a voice
+    provider after the save: a voice provider's key never goes to this URL.
+
+    Returns whether the save moves the endpoint, so that once it is written the
+    keys stored for the old endpoint are cleared (``clear_moved_endpoint_keys``).
+    An empty key leaves none.
     """
     if "websocket_url" not in incoming:
-        return
+        return False
     new_url = str(incoming.get("websocket_url") or "").strip()
-    if not new_url:
-        return
-    stored_url = str(agent.websocket_url or "").strip()
-    if stored_url and _endpoint(new_url) == _endpoint(stored_url):
-        return
-    typed_key = str(incoming.get("api_key") or "").strip()
-    if _typed(typed_key) and not typed_key.startswith("enc::"):
-        return
-    if _endpoint_key_stored(agent):
+    if not new_url or same_endpoint(new_url, agent.websocket_url):
+        return False
+    if (
+        not fresh_endpoint_key(incoming)
+        and not _sends_no_key(incoming)
+        and _endpoint_key_stored(agent)
+    ):
         raise CredentialsNeedReentry(ENDPOINT_KEY_NEEDS_REENTRY)
+    return True
+
+
+def clear_moved_endpoint_keys(
+    agent: AgentDefinition, *, keep_row_id: Any = None, keep_definition_key: bool
+) -> None:
+    """After the endpoint URL moved, or the agent left a voice provider, clear
+    every key stored for the old destination.
+
+    Clears the key on every credential row of the agent (see
+    ``_agent_credential_rows``) except ``keep_row_id``, the row that took the key
+    typed in this save; the definition's own key unless ``keep_definition_key``
+    (this save set it to the typed key); and the endpoint key entries of every
+    harness credential set of its versions. Every other entry and file of a
+    credential set is kept as it is; a set that can't be decoded stays unread
+    and unchanged. Runs in the save's transaction.
+    """
+    from simulate.services.harness_agent_versions import _encode
+
+    rows = _agent_credential_rows(agent).exclude(api_key="")
+    if keep_row_id is not None:
+        rows = rows.exclude(pk=keep_row_id)
+    rows.update(api_key="", updated_at=timezone.now())
+    if not keep_definition_key:
+        definition = AgentDefinition._base_manager.using("default").filter(pk=agent.pk)
+        definition.exclude(Q(api_key="") | Q(api_key__isnull=True)).update(api_key="")
+        if agent.api_key:
+            agent.api_key = ""
+    for runtime, secret_set, held in _credential_sets_with_endpoint_keys(
+        agent, lock=True
+    ):
+        for name in held:
+            del secret_set.env[name]
+        runtime.credential_blob = _encode(secret_set)
+        runtime.save(update_fields=["credential_blob", "updated_at"])
 
 
 def sync_provider_credentials(version, data: ProviderCredentialsInput):

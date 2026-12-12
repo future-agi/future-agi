@@ -31,13 +31,17 @@ from simulate.serializers.response.run_test_evals import (
     EvalSummaryResponseSerializer,
 )
 from simulate.serializers.test_execution import CallExecutionSerializer
-from simulate.services.agent_definition import CredentialsNeedReentry
+from simulate.services.agent_definition import (
+    CredentialsNeedReentry,
+    fresh_endpoint_key,
+)
 from simulate.services.agent_overview import version_list_context
 from simulate.services.harness_agent_versions import connected_agent
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
+    clear_superseded_keys,
     lock_request_agent,
     merge_definition_identity,
     plan_write,
@@ -195,6 +199,7 @@ class CreateAgentVersionView(APIView):
                     validated, request.data, source.provider or agent.provider or ""
                 )
                 plan = plan_write(source, data, copying=True)
+                typed_key = fresh_endpoint_key(validated)
                 merge_definition_identity(agent, validated, plan)
 
                 # Update agent definition fields directly from validated data
@@ -261,6 +266,9 @@ class CreateAgentVersionView(APIView):
 
                 copy_version_skills(getattr(source, "version", None), version)
                 plan.apply(version)
+                if plan.leaving_voice:
+                    # No version keeps the voice provider's key, drafts included.
+                    clear_superseded_keys(agent, plan, validated, typed_key)
                 version.activate(
                     organization_id=agent.organization_id, workspace=workspace
                 )

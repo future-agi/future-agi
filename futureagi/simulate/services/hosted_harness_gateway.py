@@ -3763,7 +3763,54 @@ class PlatformSecretResolver:
             resolved_secrets[alias] = resolve_secret_reference(
                 job.organization, alias, reference, workspace=job.workspace
             )
+        version_id = agent_version_id or job.agent_version_id
+        if pending_version is not None:
+            version_id = pending_version.id
+        _refuse_misdirected_endpoint_key(job, resolved_secrets, version_id=version_id)
         return resolved_secrets
+
+
+def _refuse_misdirected_endpoint_key(
+    job: HostedHarnessJob, resolved_secrets: Mapping[str, str], *, version_id: Any
+) -> None:
+    """Refuse an HTTP chat target's stored endpoint key unless it goes over https
+    to the agent's own endpoint.
+
+    The job's own ``config.url`` names where the key would go. It must be https,
+    and for an agent whose definition has an endpoint URL (one connected on the
+    Agents page) it must be that endpoint (scheme, host and port). The error is
+    static: it names neither the key nor a URL.
+    """
+    from simulate.models import AgentVersion
+    from simulate.services.agent_definition import (
+        ENDPOINT_KEY_ENV_NAMES,
+        same_endpoint,
+    )
+
+    agent = job.payload.get("agent") or {}
+    connector = str(agent.get("connector") or "").strip().lower()
+    if connector not in {"http", "chat_endpoint"}:
+        return
+    if not any(resolved_secrets.get(name) for name in ENDPOINT_KEY_ENV_NAMES):
+        return
+    config = agent.get("config") or {}
+    url = str(config.get("url") or config.get("endpoint_url") or "").strip()
+    expected = ""
+    if version_id is not None:
+        stored = (
+            AgentVersion.no_workspace_objects.filter(id=version_id)
+            .values_list("agent_definition__websocket_url", flat=True)
+            .first()
+        )
+        expected = str(stored or "").strip()
+    misdirected = bool(expected) and not same_endpoint(url, expected)
+    if not url.startswith("https://") or misdirected:
+        raise HostedHarnessError(
+            "endpoint_key_refused",
+            "A stored endpoint key is sent only over https to the agent's own "
+            "endpoint.",
+            status_code=409,
+        )
 
 
 def resolve_platform_simulator_secrets() -> dict[str, str]:
