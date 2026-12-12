@@ -17192,7 +17192,9 @@ class ExistingKnowledgeBaseView(APIView):
             elif completed_files > 0:
                 kb_status = StatusType.COMPLETED.value
             else:
-                kb_status = kb_obj.status or StatusType.NOT_STARTED.value
+                kb_status = (
+                    kb_obj.status if kb_obj is not None else None
+                ) or StatusType.NOT_STARTED.value
 
             response = {
                 "table_data": table_rows,
