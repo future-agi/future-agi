@@ -1439,6 +1439,7 @@ def source_run_scan(
     for key, result in results.items():
         verdict = scenario_result(outcomes[key])
         result.passed = None if verdict == "not_scored" else verdict == "passed"
+        result.trial_outcomes = outcomes[key]
         if key in all_excused_keys:
             # All authored checks are proof-excused; synthetic markers like
             # duplicate_commits cannot be verified on a fixed agent, so never suggest

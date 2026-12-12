@@ -198,6 +198,25 @@ describe("ChatCallDrawer errored call", () => {
     );
   });
 
+  it("shows a call the usage limit refused as Not started, with its reason as a note", () => {
+    const reason = "This run reached its limit of 300 credits.";
+    render(
+      <ChatCallDrawer
+        task={{
+          id: "call-execution-refused",
+          status: "error",
+          failureCode: "usage_exhausted",
+          outcomeReason: reason,
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByText("Not started").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Error")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+  });
+
   it("shows a reason on a call that did not error as a note, not an error", () => {
     const reason = "Held for review while the scenario is rechecked.";
     render(
@@ -632,7 +651,6 @@ describe("ChatCallDrawer trial picker", () => {
   });
 });
 
-
 describe("ChatCallDrawer visual replay (Browser / CUA)", () => {
   it("opens Replay & Actions by default without rendering transcript underneath and resets cleanly on non-visual call", async () => {
     const user = userEvent.setup();
@@ -645,7 +663,11 @@ describe("ChatCallDrawer visual replay (Browser / CUA)", () => {
         viewport: { width: 1280, height: 800 },
         video_url: "https://cdn.futureagi.com/demo.mp4",
         steps: [{ step: 1, action: "click", x: 880, y: 345, changed: true }],
-        cua_guards: { passed_guards: true, cdp_blocked_count: 0, egress_blocked_count: 0 },
+        cua_guards: {
+          passed_guards: true,
+          cdp_blocked_count: 0,
+          egress_blocked_count: 0,
+        },
       },
     };
     const { rerender } = render(
@@ -654,17 +676,20 @@ describe("ChatCallDrawer visual replay (Browser / CUA)", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getByRole("tab", { name: /Replay & Actions/i })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      screen.getByRole("tab", { name: /Replay & Actions/i }),
+    ).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("visual-replay-pane")).toBeInTheDocument();
     // P1-3 regression guard: transcript must NOT render under replay!
-    expect(screen.queryByText("SECRET_TRANSCRIPT_TURN_MARKER")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("SECRET_TRANSCRIPT_TURN_MARKER"),
+    ).not.toBeInTheDocument();
 
     // Clicking Transcript switches cleanly
     await user.click(screen.getByRole("tab", { name: "Transcript" }));
-    expect(screen.getByText("SECRET_TRANSCRIPT_TURN_MARKER")).toBeInTheDocument();
+    expect(
+      screen.getByText("SECRET_TRANSCRIPT_TURN_MARKER"),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId("visual-replay-pane")).not.toBeInTheDocument();
 
     // Switching back to Replay then moving to a call without visualEvidence coerces back to Transcript
@@ -682,8 +707,13 @@ describe("ChatCallDrawer visual replay (Browser / CUA)", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(screen.queryByRole("tab", { name: /Replay & Actions/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Transcript" })).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.queryByRole("tab", { name: /Replay & Actions/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Transcript" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(screen.getByText("PLAIN_TEXT_CALL_TURN")).toBeInTheDocument();
   });
 
@@ -724,8 +754,12 @@ describe("ChatCallDrawer visual replay (Browser / CUA)", () => {
     expect(screen.queryByText(/Conversation ID :/)).not.toBeInTheDocument();
     expect(screen.getByText("Desktop (Screen)")).toBeInTheDocument();
     expect(screen.queryByText("Chat")).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "CUA telemetry" })).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Chat analytics" })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "CUA telemetry" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "Chat analytics" }),
+    ).not.toBeInTheDocument();
 
     const grid = screen.getByTestId("cua-telemetry-grid");
     expect(grid).toHaveTextContent("10 actions · 3 keyframes");
