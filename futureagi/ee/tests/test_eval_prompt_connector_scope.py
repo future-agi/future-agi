@@ -236,7 +236,7 @@ class TestEvalPromptConnectorScope:
             assert "Allowed default workspace tool" in prompt
             assert "inaccessible_default_tool" not in prompt
             assert "Private second default workspace tool" not in prompt
-        assert "call_mcp_tool" in orchestrator_prompt
+        assert "### call_mcp_tool" in orchestrator_prompt
 
     def test_unscoped_member_omits_inaccessible_connector(self, user, workspace):
         org = user.organization
@@ -328,7 +328,7 @@ class TestEvalPromptConnectorScope:
         for prompt in (scout_prompt, orchestrator_prompt):
             assert "sibling_only_tool" not in prompt
             assert "Sibling only connector tool" not in prompt
-        assert "call_mcp_tool" not in orchestrator_prompt
+        assert "### call_mcp_tool" not in orchestrator_prompt
 
     @pytest.mark.parametrize(
         "revocation",
@@ -383,7 +383,7 @@ class TestEvalPromptConnectorScope:
         for prompt in (scout_prompt, orchestrator_prompt):
             assert "restricted_ws_tool" not in prompt
             assert "Restricted connector tool" not in prompt
-        assert "call_mcp_tool" not in orchestrator_prompt
+        assert "### call_mcp_tool" not in orchestrator_prompt
 
     def test_disabled_tool_absent_while_enabled_tool_listed(self, user, workspace):
         org = user.organization
@@ -408,7 +408,7 @@ class TestEvalPromptConnectorScope:
             assert "Enabled evaluation helper" in prompt
             assert "disabled_eval_tool" not in prompt
             assert "Disabled internal helper" not in prompt
-        assert "call_mcp_tool" in orchestrator_prompt
+        assert "### call_mcp_tool" in orchestrator_prompt
 
     def test_connector_with_no_enabled_tools_hides_mcp_tool(self, user, workspace):
         org = user.organization
@@ -429,7 +429,7 @@ class TestEvalPromptConnectorScope:
         for prompt in (scout_prompt, orchestrator_prompt):
             assert "disabled_only_tool" not in prompt
             assert "Only disabled tool" not in prompt
-        assert "call_mcp_tool" not in orchestrator_prompt
+        assert "### call_mcp_tool" not in orchestrator_prompt
 
     def test_prompt_uses_shared_enabled_tool_schemas_helper(
         self, user, workspace, monkeypatch
@@ -465,7 +465,7 @@ class TestEvalPromptConnectorScope:
             assert "Allowed by shared schema helper" in prompt
             assert "disabled_by_helper" not in prompt
             assert "Filtered by shared schema helper" not in prompt
-        assert "call_mcp_tool" in orchestrator_prompt
+        assert "### call_mcp_tool" in orchestrator_prompt
 
     def test_gather_resources_without_user_fails_closed(self, user, workspace):
         org = user.organization
@@ -507,7 +507,7 @@ class TestEvalPromptConnectorScope:
         assert "MCP Tools: none connected" in scout_prompt
         for prompt in (scout_prompt, orchestrator_prompt):
             assert "blocked_tool" not in prompt
-        assert "call_mcp_tool" not in orchestrator_prompt
+        assert "### call_mcp_tool" not in orchestrator_prompt
 
     def test_other_organization_connector_absent(self, user, workspace):
         org = user.organization
@@ -530,4 +530,4 @@ class TestEvalPromptConnectorScope:
         for prompt in (scout_prompt, orchestrator_prompt):
             assert "foreign_org_tool" not in prompt
             assert "Foreign organization connector tool" not in prompt
-        assert "call_mcp_tool" not in orchestrator_prompt
+        assert "### call_mcp_tool" not in orchestrator_prompt
