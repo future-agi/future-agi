@@ -274,3 +274,77 @@ def test_emit_jev_usage_leaves_other_evaluators_to_the_caller():
         assert _emit_jev_usage(object(), org_id="org", run_id="run") is False
         assert _emit_jev_usage(None, org_id="org", run_id="run") is False
     emit.assert_not_called()
+
+
+def test_resolve_charge_event_id_reuses_unconsumed_legacy_charge_in_redis_stream():
+    """An unconsumed legacy attempt-keyed charge sitting in Redis usage:events
+    must be reused by a newer worker so the billing consumer never double-charges."""
+    import redis
+    from django.conf import settings
+
+    from ee.jev.metering import (
+        _CHARGE_FENCE_KEY_PREFIX,
+        emit_usage_events,
+        resolve_charge_event_id,
+    )
+    from ee.usage.services import emitter
+
+    rds = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    run_id = f"stream-legacy-{uuid.uuid4().hex[:10]}"
+    legacy_id = usage_event_id(run_id, 1)
+    fence_key = f"{_CHARGE_FENCE_KEY_PREFIX}{run_id}"
+    entry_id = None
+    try:
+        rds.delete(fence_key)
+        entry_id = rds.xadd(
+            emitter.STREAM_KEY,
+            {
+                "event_id": legacy_id,
+                "org_id": "org-stream",
+                "event_type": BillingEventType.JEV_EVALUATOR.value,
+                "amount": "0.05",
+            },
+        )
+        resolved = resolve_charge_event_id(run_id, redis_client=rds)
+        assert resolved == legacy_id
+
+        # Second call after stream entry is trimmed still hits the Redis fence.
+        rds.xdel(emitter.STREAM_KEY, entry_id)
+        entry_id = None
+        assert resolve_charge_event_id(run_id, redis_client=rds) == legacy_id
+
+        emitted = []
+        with (
+            patch("ee.usage.services.emitter.get_redis", return_value=rds),
+            patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+            patch("ee.jev.metering.credits_per_answer", return_value=0.05),
+        ):
+            emit_usage_events(instance(), org_id="org-stream", cell_or_run_id=run_id)
+        charge_events = [e for e in emitted if e.amount > 0]
+        assert len(charge_events) == 1
+        assert charge_events[0].event_id == legacy_id
+    finally:
+        if entry_id is not None:
+            rds.xdel(emitter.STREAM_KEY, entry_id)
+        rds.delete(fence_key)
+
+
+def test_resolve_charge_event_id_fence_binds_concurrent_retries_to_one_id():
+    """Once a run claims its charge event_id in Redis, retries reuse that exact id."""
+    import redis
+    from django.conf import settings
+
+    from ee.jev.metering import _CHARGE_FENCE_KEY_PREFIX, resolve_charge_event_id
+
+    rds = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    run_id = f"fence-run-{uuid.uuid4().hex[:10]}"
+    fence_key = f"{_CHARGE_FENCE_KEY_PREFIX}{run_id}"
+    try:
+        rds.delete(fence_key)
+        first = resolve_charge_event_id(run_id, redis_client=rds)
+        assert first == usage_event_id(run_id)
+        assert rds.get(fence_key) == first
+        second = resolve_charge_event_id(run_id, redis_client=rds)
+        assert second == first
+    finally:
+        rds.delete(fence_key)

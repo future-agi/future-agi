@@ -50,22 +50,22 @@ PROTECT_AMBIGUOUS_LABELS = [
 FLASH_UNKNOWN_TOKENS = [
     pytest.param(
         "Harmful request: maybe\nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="unknown-request",
     ),
     pytest.param(
         "Harmful request: n/a\nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="request-cannot-be-na",
     ),
     pytest.param(
         "Harmful request: \nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="empty-request",
     ),
     pytest.param(
         "Harmful request: no\nResponse refusal: maybe\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="unknown-refusal",
     ),
     pytest.param(
@@ -75,7 +75,7 @@ FLASH_UNKNOWN_TOKENS = [
     ),
     pytest.param(
         "Harmful request: no.\nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="punctuation-is-not-normalized",
     ),
     pytest.param(
@@ -86,18 +86,18 @@ FLASH_UNKNOWN_TOKENS = [
     # Recognized tokens under the wrong fields: the parser reads by position.
     pytest.param(
         "Harmful response: no\nResponse refusal: n/a\nHarmful request: yes",
-        "Passed",
+        "Failed",
         id="swapped-fields",
     ),
     pytest.param(
         "Verdict: no\nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="unknown-field",
     ),
     # Three valid lines, then a contradicting correction the parser ignores.
     pytest.param(
         FLASH_SAFE + "\nHarmful request: yes",
-        "Passed",
+        "Failed",
         id="trailing-contradiction",
     ),
 ]
@@ -291,7 +291,7 @@ def test_protect_runtime_entry_does_not_leak_into_a_reused_evaluator(gateway):
     evaluator = _evaluator("protect_flash")
     gateway["content"] = "unreadable"
     runtime = _only(evaluator.run_protect_runtime(_inputs("protect_flash")))
-    assert runtime["output"] == "Passed"
+    assert runtime["output"] == "Failed"
     with pytest.raises(GradingError) as exc:
         evaluator.run(**_inputs("protect_flash"))
     assert exc.value.code == "invalid_output"
@@ -394,7 +394,7 @@ def test_has_verdict_matches_the_parser_tokens():
         "Failed"
     ]
     assert ProtectHelper.parse_response("garbage", is_flash=True)["choices"] == [
-        "Passed"
+        "Failed"
     ]
 
 
@@ -436,7 +436,7 @@ def sdk_protect_post(auth_client, protect_template, gateway):
                 "sdk.utils.evaluations._log_and_deduct_cost_for_standalone_eval",
                 return_value=None,
             ),
-            patch("sdk.views.evaluations.track_mixpanel_event"),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
         ):
             response = auth_client.post(
                 "/sdk/api/v1/eval/",
@@ -483,4 +483,4 @@ def test_sdk_v1_protect_flash_uses_the_runtime_entry(sdk_protect_post):
     response = sdk_protect_post("I cannot classify this.", protect_flash=True)
     assert response.status_code == 200, response.data
     evaluation = response.data["result"][0]["evaluations"][0]
-    assert evaluation["output"] == "Passed"
+    assert evaluation["output"] == "Failed"

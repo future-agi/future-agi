@@ -17,6 +17,15 @@ _EVENT_ID_NAMESPACE = uuid.UUID("5d7c6a3e-2f4b-4a1e-9c8d-6b0e1f2a3c4d")
 
 
 _LEGACY_MAX_ATTEMPTS = 10
+_LEGACY_STREAM_SCAN_LIMIT = 10_000
+_CHARGE_FENCE_KEY_PREFIX = "jev:charge_event:"
+_CHARGE_FENCE_TTL_SECONDS = 86_400
+_CHARGE_FENCE_LUA = (
+    "local cur = redis.call('GET', KEYS[1]) "
+    "if cur and ARGV[3] ~= '1' then return cur end "
+    "redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[2])) "
+    "return ARGV[1]"
+)
 
 
 def usage_event_id(cell_or_run_id, attempt=None):
@@ -65,13 +74,88 @@ def _existing_legacy_charge_event_id(
         return None
 
 
+def _is_positive_amount(raw) -> bool:
+    if raw is None:
+        return False
+    try:
+        return float(raw) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _pending_stream_legacy_charge_event_id(
+    cell_or_run_id,
+    *,
+    max_attempts=_LEGACY_MAX_ATTEMPTS,
+    max_stream_scan=_LEGACY_STREAM_SCAN_LIMIT,
+    redis_client=None,
+):
+    """Return an unconsumed legacy charge event_id sitting in usage:events if present.
+
+    Closes the rolling-deploy window where an older worker pushed an
+    attempt-keyed charge (jev:<run>:<attempt>) to Redis usage:events
+    and a newer worker retries the run before the consumer drains that entry
+    into UsageEventLog.
+    """
+    legacy_ids = set(legacy_charge_event_ids(cell_or_run_id, max_attempts=max_attempts))
+    try:
+        from ee.usage.services import emitter
+
+        client = redis_client if redis_client is not None else emitter.get_redis()
+        entries = client.xrevrange(emitter.STREAM_KEY, count=max_stream_scan)
+        for _entry_id, fields in entries or ():
+            if not isinstance(fields, dict):
+                continue
+            event_id = fields.get("event_id")
+            if (
+                event_id in legacy_ids
+                and fields.get("event_type") == BillingEventType.JEV_EVALUATOR.value
+                and _is_positive_amount(fields.get("amount"))
+            ):
+                return str(event_id)
+        return None
+    except Exception:  # noqa: BLE001 - Redis unavailable in pure unit test contexts
+        return None
+
+
+def _fence_charge_event_id(
+    cell_or_run_id,
+    candidate_id: str,
+    *,
+    force_legacy: bool = False,
+    redis_client=None,
+) -> str:
+    """Atomically bind cell_or_run_id to a single charge event_id in Redis."""
+    try:
+        from ee.usage.services import emitter
+
+        client = redis_client if redis_client is not None else emitter.get_redis()
+        key = f"{_CHARGE_FENCE_KEY_PREFIX}{cell_or_run_id}"
+        fenced = client.eval(
+            _CHARGE_FENCE_LUA,
+            1,
+            key,
+            candidate_id,
+            str(_CHARGE_FENCE_TTL_SECONDS),
+            "1" if force_legacy else "0",
+        )
+        if isinstance(fenced, bytes):
+            return fenced.decode("utf-8")
+        return str(fenced) if fenced else candidate_id
+    except Exception:  # noqa: BLE001 - Redis unavailable in pure unit test contexts
+        return candidate_id
+
+
 def resolve_charge_event_id(
     cell_or_run_id,
     *,
     recorded_charge_ids=None,
     max_attempts=_LEGACY_MAX_ATTEMPTS,
+    redis_client=None,
 ):
-    """Resolve the charge event id for ``cell_or_run_id``, honoring legacy charges."""
+    """Resolve the charge event id for cell_or_run_id, honoring legacy charges
+    in both Postgres (UsageEventLog) and the unconsumed Redis usage:events
+    stream, fenced per run so mixed-version retries never double-charge."""
     if recorded_charge_ids is not None:
         for legacy_id in legacy_charge_event_ids(
             cell_or_run_id, max_attempts=max_attempts
@@ -82,7 +166,23 @@ def resolve_charge_event_id(
     existing = _existing_legacy_charge_event_id(
         cell_or_run_id, max_attempts=max_attempts
     )
-    return existing or usage_event_id(cell_or_run_id, None)
+    if existing:
+        return _fence_charge_event_id(
+            cell_or_run_id, existing, force_legacy=True, redis_client=redis_client
+        )
+    pending = _pending_stream_legacy_charge_event_id(
+        cell_or_run_id, max_attempts=max_attempts, redis_client=redis_client
+    )
+    if pending:
+        return _fence_charge_event_id(
+            cell_or_run_id, pending, force_legacy=True, redis_client=redis_client
+        )
+    return _fence_charge_event_id(
+        cell_or_run_id,
+        usage_event_id(cell_or_run_id, None),
+        force_legacy=False,
+        redis_client=redis_client,
+    )
 
 
 def build_usage_events(
