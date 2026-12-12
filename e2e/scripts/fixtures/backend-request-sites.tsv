@@ -128,6 +128,12 @@ flows/observe/native-session-accounting-navigation.spec.ts	binding page,request,
 flows/observe/native-trace-desktop-detail.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/observed-catalog.spec.ts	factory req=request	1	collector
 flows/observe/openrouter-usage.parts.ts	factory req=request	1	collector
+flows/observe/project-list-add.spec.ts	factory req=request	1	collector
+flows/observe/project-list-bulk-delete.spec.ts	factory req=request	1	collector
+flows/observe/project-list-filter.spec.ts	factory req=request	1	collector
+flows/observe/project-list-pagination.spec.ts	factory req=request	1	collector
+flows/observe/project-list-sort.spec.ts	factory req=request	1	collector
+flows/observe/project-list-tags.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-bookmark-dates.parts.ts	factory req=request	1	collector
 flows/observe/saved-view-duplicate-name.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-preset-dates-sessions-users.spec.ts	factory req=request	1	collector
