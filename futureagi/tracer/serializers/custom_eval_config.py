@@ -101,6 +101,17 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        if self.instance is not None and "project" in attrs:
+            current_project_id = getattr(self.instance, "project_id", None)
+            new_project = attrs.get("project")
+            if (
+                current_project_id is not None
+                and new_project is not None
+                and new_project.pk != current_project_id
+            ):
+                raise serializers.ValidationError(
+                    {"project": "Project cannot be changed for an existing config."}
+                )
         eval_template = attrs.get("eval_template") or getattr(
             self.instance, "eval_template", None
         )
