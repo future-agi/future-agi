@@ -173,7 +173,7 @@ class TraceExplorerTool(BaseTool):
 
         # Live DB actions — work without pre-loaded spans
         if params.action == "list_trace_spans":
-            return self._list_trace_spans(params.query, params.limit)
+            return self._list_trace_spans(params.query, params.limit, context=context)
 
         # DB-backed fallback: lets session-level evals drill into specific
         # spans by id when no spans are pre-loaded in the in-memory context.
@@ -183,9 +183,7 @@ class TraceExplorerTool(BaseTool):
                     "Provide a span ID in `query` to fetch span detail."
                 )
             try:
-                from tfc.middleware.workspace_context import get_current_organization
-
-                org = get_current_organization()
+                org = _resolve_scope_org(context)
                 if not org:
                     logger.warning(
                         "span_detail (DB-backed) called without organization context; refusing"
@@ -195,7 +193,13 @@ class TraceExplorerTool(BaseTool):
                     )
                 # A read that fails raises (answered below as unavailable);
                 # ``None`` is a span that is not there.
-                full_span = _fetch_full_span(params.query, raise_unavailable=True)
+                full_span = (
+                    _fetch_full_span(
+                        params.query, raise_unavailable=True, context=context
+                    )
+                    if _has_tool_scope(context)
+                    else _fetch_full_span(params.query, raise_unavailable=True)
+                )
                 if not full_span:
                     return ToolResult.error(f"Span '{params.query}' not found")
                 # Render using the same format as _span_detail's tail.
@@ -240,7 +244,7 @@ class TraceExplorerTool(BaseTool):
                 error_code="NO_SPANS",
             )
         if params.action == "span_detail":
-            return self._span_detail(spans, params.query)
+            return self._span_detail(spans, params.query, context=context)
         elif params.action == "errors":
             return self._errors(spans, params.limit)
         elif params.action == "slow_spans":
@@ -549,7 +553,7 @@ class TraceExplorerTool(BaseTool):
 
         return ToolResult(content="\n".join(lines), data={"matches": len(matches)})
 
-    def _span_detail(self, spans, span_id):
+    def _span_detail(self, spans, span_id, context: ToolContext | None = None):
         """Get full details of a specific span.
 
         If the span data in the store is a lightweight summary (from enriched
@@ -580,7 +584,11 @@ class TraceExplorerTool(BaseTool):
         # the full span from DB for detailed inspection.
         if target.get("id") and "input" not in target and "output" not in target:
             try:
-                full_span = _fetch_full_span(target["id"])
+                full_span = (
+                    _fetch_full_span(target["id"], context=context)
+                    if _has_tool_scope(context)
+                    else _fetch_full_span(target["id"])
+                )
                 if full_span:
                     target = full_span
             except Exception as exc:  # noqa: BLE001 - Use the loaded span summary.
@@ -721,25 +729,23 @@ class TraceExplorerTool(BaseTool):
             data={"matches": len(matches), "field": field, "value": value},
         )
 
-    def _list_trace_spans(self, trace_id, limit):
+    def _list_trace_spans(self, trace_id, limit, context: ToolContext | None = None):
         """Fetch spans for a specific trace from DB on demand.
 
         Useful when exploring session context — the agent sees trace
         summaries and drills into a specific trace to see its spans.
 
-        Data isolation: scoped by project → organization via request context.
+        Data isolation: scoped by project → organization via tool or request context.
         """
         if not trace_id:
             return ToolResult.error("Provide a trace_id in `query` to list its spans.")
         try:
-            from tfc.middleware.workspace_context import get_current_organization
-            from tracer.models.project import Project
             from tracer.services.clickhouse.v2 import get_reader
 
             # Org scoping is the only authorization check between an
             # agent-supplied trace_id and the DB. If we don't have an org
             # context, refuse rather than running an unscoped query.
-            org = get_current_organization()
+            org = _resolve_scope_org(context)
             if not org:
                 logger.warning(
                     "_list_trace_spans called without organization context; refusing"
@@ -755,14 +761,18 @@ class TraceExplorerTool(BaseTool):
             # orders by start_time, id; we hydrate to dicts in the same
             # shape Django's .values() produced so the tree-building
             # downstream is unchanged. Org-tenant scope: the read is pinned to
-            # the org's projects (the same trace id can exist in another
-            # organization), and each span's project is checked again below.
+            # the caller's scoped projects (the same trace id can exist in
+            # another organization or workspace), and each span's project is
+            # checked again below.
+            project_qs = _scoped_projects_queryset(org, context=context)
             org_project_id_list = [
-                str(p)
-                for p in Project.objects.filter(organization=org).values_list(
-                    "id", flat=True
-                )
+                str(p) for p in project_qs.values_list("id", flat=True)
             ]
+            if not org_project_id_list:
+                return ToolResult(
+                    content=f"No spans found for trace `{trace_id}`.",
+                    data={"span_count": 0},
+                )
             with get_reader() as reader:
                 ch_spans_raw = reader.list_by_trace(
                     str(trace_id), project_ids=org_project_id_list
@@ -770,11 +780,9 @@ class TraceExplorerTool(BaseTool):
             if ch_spans_raw:
                 project_ids = {s.project_id for s in ch_spans_raw if s.project_id}
                 if project_ids:
+                    matched = project_qs.filter(id__in=list(project_ids))
                     org_project_ids = {
-                        str(p)
-                        for p in Project.objects.filter(
-                            id__in=list(project_ids), organization=org
-                        ).values_list("id", flat=True)
+                        str(p) for p in matched.values_list("id", flat=True)
                     }
                     ch_spans_raw = [
                         s for s in ch_spans_raw if s.project_id in org_project_ids
@@ -1027,14 +1035,79 @@ def _snippet_around(blob: str, needle: str, width: int = 120) -> str:
     return blob[start:end]
 
 
-def _fetch_full_span(span_id: str, *, raise_unavailable: bool = False) -> dict | None:
+def _has_tool_scope(context: ToolContext | None) -> bool:
+    return context is not None and (
+        context.user is not None
+        or context.organization is not None
+        or context.workspace is not None
+    )
+
+
+def _resolve_scope_org(context: ToolContext | None):
+    from tfc.middleware.workspace_context import get_current_organization
+
+    if context is not None and context.organization is not None:
+        return context.organization
+    return get_current_organization()
+
+
+def _scoped_projects_queryset(org, context: ToolContext | None = None):
+    """Return the Project queryset visible to ``context`` (or ambient context).
+
+    When a tool context (or ambient user with no workspace) is present, project
+    scope follows ``ai_tools.tools.tracing._scope.project_scope_q``: a workspace
+    narrows to that workspace's scope, while ``workspace=None`` grants
+    organization scope only to an organization Admin or Owner (and no projects
+    to anyone else). Background/internal callers without a tool context or
+    ambient user keep ``Project.objects.filter(organization=org)``.
+    """
+    from ai_tools.tools.tracing._scope import project_scope_q
+    from tfc.middleware.workspace_context import (
+        get_current_user,
+        get_current_workspace,
+    )
+    from tracer.models.project import Project
+
+    if context is not None and _has_tool_scope(context):
+        effective = ToolContext(
+            user=context.user,
+            organization=org,
+            workspace=context.workspace,
+        )
+        return Project.no_workspace_objects.filter(
+            project_scope_q(effective, project_prefix=""),
+            deleted=False,
+        )
+
+    ambient_user = get_current_user()
+    ambient_workspace = get_current_workspace()
+    if ambient_user is not None and ambient_workspace is None:
+        effective = ToolContext(
+            user=ambient_user,
+            organization=org,
+            workspace=None,
+        )
+        return Project.no_workspace_objects.filter(
+            project_scope_q(effective, project_prefix=""),
+            deleted=False,
+        )
+
+    return Project.objects.filter(organization=org)
+
+
+def _fetch_full_span(
+    span_id: str,
+    *,
+    raise_unavailable: bool = False,
+    context: ToolContext | None = None,
+) -> dict | None:
     """Fetch full span details from DB for on-demand drill-down.
 
     Called when the agent requests span_detail on a lightweight summary
     (from enriched trace/session context that only has id/name/status/latency).
     Returns a rich dict matching the format of _build_span_context().
 
-    Data isolation: scoped by project → organization via the request context.
+    Data isolation: scoped by project → organization via tool or request context.
     Org scoping is mandatory — if no org is in context (e.g. background worker
     without the workspace middleware), the call refuses rather than running
     an unscoped query against an LLM-supplied span_id.
@@ -1051,13 +1124,11 @@ def _fetch_full_span(span_id: str, *, raise_unavailable: bool = False) -> dict |
         from model_hub.utils.eval_playground_span_context import (
             TRACE_SPAN_EVIDENCE_WALL_MS,
         )
-        from tfc.middleware.workspace_context import get_current_organization
-        from tracer.models.project import Project
         from tracer.services import simulation_recordings as recordings
         from tracer.services.clickhouse.read_budget import ReadDeadline
         from tracer.services.clickhouse.v2 import get_reader
 
-        org = get_current_organization()
+        org = _resolve_scope_org(context)
         if not org:
             logger.warning(
                 "_fetch_full_span called without organization context; refusing"
@@ -1065,22 +1136,20 @@ def _fetch_full_span(span_id: str, *, raise_unavailable: bool = False) -> dict |
             return None
 
         # CH read replaces ObservationSpan.objects.filter(id=, deleted=False,
-        # project__organization=org).first(). The read is pinned to the org's
-        # projects (the same span id can exist in another organization), and
-        # the span's project is checked again below.
+        # project__organization=org).first(). The read is pinned to the caller's
+        # scoped projects (the same span id can exist in another organization
+        # or workspace), and the span's project is checked again below.
         from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
-        org_project_ids = [
-            str(p)
-            for p in Project.objects.filter(organization=org).values_list(
-                "id", flat=True
-            )
-        ]
+        project_qs = _scoped_projects_queryset(org, context=context)
+        org_project_ids = [str(p) for p in project_qs.values_list("id", flat=True)]
+        if not org_project_ids:
+            return None
         with get_reader() as reader:
             span = reader.get(str(span_id), project_ids=org_project_ids)
         if not span:
             return None
-        if not Project.objects.filter(id=span.project_id, organization=org).exists():
+        if not project_qs.filter(id=span.project_id).exists():
             return None
 
         # Build the same shape this function used to emit. The dict the
