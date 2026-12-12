@@ -110,7 +110,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseGeminiError(resp.StatusCode, respBody)
+		return nil, parseGeminiError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var gemResp geminiPredictResponse

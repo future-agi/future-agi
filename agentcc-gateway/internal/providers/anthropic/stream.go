@@ -26,10 +26,14 @@ type streamState struct {
 	blockIsToolUse bool
 	// currentBlockIndex records the Anthropic content block index for the active block.
 	currentBlockIndex int
+	secrets           []string
 }
 
-func newStreamState() *streamState {
-	return &streamState{created: time.Now().Unix()}
+func newStreamState(secrets ...string) *streamState {
+	return &streamState{
+		created: time.Now().Unix(),
+		secrets: secrets,
+	}
 }
 
 // Anthropic stream event types.
@@ -100,7 +104,7 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 		// The upstream failed mid-stream. Returned as an APIError so the read
 		// loop ends the stream with it; skipped, the stream would read as a
 		// finished one.
-		return nil, false, parseAnthropicError(http.StatusBadGateway, []byte(data))
+		return nil, false, parseAnthropicError(http.StatusBadGateway, []byte(data), s.secrets...)
 	}
 
 	return nil, false, nil

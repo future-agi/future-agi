@@ -218,7 +218,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var out models.OCRResponse
@@ -270,7 +270,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var result models.CompletionResponse
@@ -468,7 +468,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if streamErrorChunk(chunk) {
 				// The upstream failed mid-stream. Relayed as a chunk, the
 				// error reached the client but the stream ended as a success.
-				errs <- parseProviderError(http.StatusBadGateway, []byte(data))
+				errs <- parseProviderError(http.StatusBadGateway, []byte(data), p.apiKey)
 				return
 			}
 
@@ -558,7 +558,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var result models.ImageResponse
@@ -613,7 +613,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 			return nil, "", models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("speech error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, "", parseProviderError(resp.StatusCode, respBody)
+		return nil, "", parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -710,7 +710,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
@@ -752,7 +752,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, parseProviderError(resp.StatusCode, respBody)
+		return nil, resp.StatusCode, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	return respBody, resp.StatusCode, nil
@@ -794,7 +794,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 			return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("responses error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, resp.StatusCode, parseProviderError(resp.StatusCode, respBody)
+		return nil, resp.StatusCode, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
@@ -867,7 +867,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
@@ -917,7 +917,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var result models.EmbeddingResponse
@@ -971,7 +971,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1043,7 +1043,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 			return nil, resp.StatusCode, nil, models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("assistants error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1091,7 +1091,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
@@ -1106,7 +1106,7 @@ func (p *Provider) Close() error {
 	return nil
 }
 
-func parseProviderError(status int, body []byte) *models.APIError {
+func parseProviderError(status int, body []byte, secrets ...string) *models.APIError {
 	// Try to parse as OpenAI error format.
 	var errResp models.ErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
@@ -1118,11 +1118,8 @@ func parseProviderError(status int, body []byte) *models.APIError {
 		}
 	}
 
-	// Fallback: use raw body as message.
-	msg := string(body)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	// Fallback: use redacted raw body excerpt as message.
+	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	return models.ErrUpstreamProvider(status, fmt.Sprintf("provider error (HTTP %d): %s", status, msg))
 }
 

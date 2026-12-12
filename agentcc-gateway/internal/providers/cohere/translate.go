@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // --- Cohere v2 native types ---
@@ -309,7 +310,7 @@ func mapCohereFinishReason(reason string) string {
 	}
 }
 
-func parseCohereError(status int, body []byte) *models.APIError {
+func parseCohereError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp struct {
 		Message string `json:"message"`
 	}
@@ -322,10 +323,7 @@ func parseCohereError(status int, body []byte) *models.APIError {
 		}
 	}
 
-	msg := string(body)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	return models.ErrUpstreamProvider(status, fmt.Sprintf("cohere error (HTTP %d): %s", status, msg))
 }
 

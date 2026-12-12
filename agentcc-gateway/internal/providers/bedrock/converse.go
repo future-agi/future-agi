@@ -474,7 +474,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseBedrockError(resp.StatusCode, respBody)
+		return nil, parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 	}
 
 	var cr2 converseResponse
@@ -529,7 +529,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 
 		if resp.StatusCode != http.StatusOK {
 			respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-			errs <- parseBedrockError(resp.StatusCode, respBody)
+			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 			return
 		}
 
