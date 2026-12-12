@@ -18,6 +18,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from accounts.models.user import User
 from accounts.utils import get_request_organization
+from tfc.constants.roles import RolePermissions
 from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
@@ -70,6 +71,31 @@ SUPPORTED_SHARED_RESOURCE_TYPES = {
 }
 
 
+def _user_can_write(user, organization, workspace):
+    """True when the user has write access in the link's workspace."""
+    if workspace is not None:
+        return user.can_write_to_workspace(workspace)
+    return user.get_organization_role(organization) in (
+        RolePermissions.WRITE_ACCESS_ROLES
+    )
+
+
+def _user_is_link_admin(user, link):
+    """True when the user is an admin of the link's workspace or organization."""
+    if link.workspace is not None:
+        role = user.get_workspace_role(link.workspace)
+        return role in RolePermissions.ADMIN_ROLES
+    # No workspace: only an organization-wide admin counts, as elsewhere.
+    return user.has_global_workspace_access(link.organization)
+
+
+def _can_manage_link(user, link):
+    """Only the link's creator or an admin may change or revoke it."""
+    if link.created_by_id == user.id:
+        return True
+    return _user_is_link_admin(user, link)
+
+
 class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     """CRUD for shared links. Requires authentication."""
 
@@ -87,6 +113,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             qs = qs.filter(resource_type=resource_type)
         if resource_id:
             qs = qs.filter(resource_id=resource_id)
+        # ?mine=true lists only the caller's own links.
+        if self.request.query_params.get("mine", "").lower() in {"true", "1"}:
+            qs = qs.filter(created_by=self.request.user)
         return qs
 
     def list(self, request, *args, **kwargs):
@@ -129,6 +158,15 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         ):
             return self._gm.not_found("Shared resource not found")
 
+        if data.get(
+            "access_type", AccessType.RESTRICTED
+        ) == AccessType.PUBLIC and not _user_can_write(
+            request.user, organization, workspace
+        ):
+            return self._gm.forbidden_response(
+                "Workspace write access is required to create a public link."
+            )
+
         link = SharedLink.objects.create(
             resource_type=data["resource_type"],
             resource_id=data["resource_id"],
@@ -149,8 +187,25 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
+    def _deny_change(self, request, link, require_write=True):
+        """A 403 response unless the caller may change or revoke the link."""
+        if not _can_manage_link(request.user, link):
+            return self._gm.forbidden_response(
+                "Only the link creator or a workspace admin can change this link."
+            )
+        if require_write and not _user_can_write(
+            request.user, link.organization, link.workspace
+        ):
+            return self._gm.forbidden_response(
+                "Workspace write access is required to change this link."
+            )
+        return None
+
     def partial_update(self, request, *args, **kwargs):
         link = self.get_object()
+        denied = self._deny_change(request, link)
+        if denied is not None:
+            return denied
         serializer = SharedLinkUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -167,6 +222,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         link = self.get_object()
+        denied = self._deny_change(request, link, require_write=False)
+        if denied is not None:
+            return denied
         link.is_active = False
         link.save(update_fields=["is_active"])
         return self._gm.success_response({"message": "Link revoked"})
@@ -175,6 +233,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     def add_access(self, request, pk=None):
         """Add email(s) to the ACL of a shared link."""
         link = self.get_object()
+        denied = self._deny_change(request, link)
+        if denied is not None:
+            return denied
         serializer = AddAccessSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -194,6 +255,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     def remove_access(self, request, pk=None, access_id=None):
         """Remove an email from the ACL."""
         link = self.get_object()
+        denied = self._deny_change(request, link)
+        if denied is not None:
+            return denied
         try:
             entry = link.access_list.get(id=access_id, deleted=False)
             entry.delete()

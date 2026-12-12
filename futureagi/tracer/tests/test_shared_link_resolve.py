@@ -1884,3 +1884,314 @@ def test_shared_issue_trace_reads_the_issue_project_among_the_link_projects(
     span_ids = [node["observation_span"]["id"] for node in result["observation_spans"]]
     assert span_ids == [observation_span.id]
     assert replay_span not in span_ids
+
+
+def _client_for(workspace, member):
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=member)
+    client.set_workspace(workspace)
+    return client
+
+
+def _add_member(
+    organization,
+    workspace,
+    email,
+    org_role,
+    org_level,
+    ws_role=None,
+    ws_level=None,
+):
+    """A user with real organization and workspace memberships."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    member = User.objects.create_user(
+        email=email,
+        password="testpassword123",
+        name="Link Member",
+        organization=organization,
+        organization_role=org_role,
+    )
+    org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=org_role,
+        level=org_level,
+        is_active=True,
+    )
+    if ws_role is not None:
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member,
+            workspace=workspace,
+            role=ws_role,
+            level=ws_level,
+            is_active=True,
+            organization_membership=org_membership,
+        )
+    return member
+
+
+def _create_restricted_link(auth_client, trace):
+    created = auth_client.post(
+        "/tracer/shared-links/",
+        data={
+            "resource_type": "trace",
+            "resource_id": str(trace.id),
+            "access_type": "restricted",
+            "emails": ["x@example.com"],
+        },
+        format="json",
+    )
+    assert created.status_code == status.HTTP_201_CREATED
+    return created.json()["result"]
+
+
+@pytest.mark.django_db
+def test_only_creator_or_admin_can_change_or_revoke_a_shared_link(
+    auth_client,
+    organization,
+    workspace,
+    trace,
+    observation_span,
+):
+    from tfc.constants.levels import Level
+
+    result = _create_restricted_link(auth_client, trace)
+    link_id = result["id"]
+    access_id = result["access_list"][0]["id"]
+    url = f"/tracer/shared-links/{link_id}/"
+
+    # A real workspace Member who can write, so each 403 is the creator rule.
+    colleague = _add_member(
+        organization,
+        workspace,
+        "link-colleague@example.com",
+        OrganizationRoles.MEMBER,
+        Level.MEMBER,
+        OrganizationRoles.WORKSPACE_MEMBER,
+        Level.WORKSPACE_MEMBER,
+    )
+    assert colleague.can_write_to_workspace(workspace)
+    colleague_client = _client_for(workspace, colleague)
+    try:
+        patched = colleague_client.patch(
+            url, data={"access_type": "public"}, format="json"
+        )
+        put = colleague_client.put(url, data={"access_type": "public"}, format="json")
+        added = colleague_client.post(
+            f"{url}access/", data={"emails": ["y@example.com"]}, format="json"
+        )
+        removed = colleague_client.delete(f"{url}access/{access_id}/")
+        revoked = colleague_client.delete(url)
+    finally:
+        colleague_client.stop_workspace_injection()
+    assert patched.status_code == status.HTTP_403_FORBIDDEN
+    assert put.status_code == status.HTTP_403_FORBIDDEN
+    assert added.status_code == status.HTTP_403_FORBIDDEN
+    assert removed.status_code == status.HTTP_403_FORBIDDEN
+    assert revoked.status_code == status.HTTP_403_FORBIDDEN
+    link = SharedLink.objects.get(id=link_id)
+    assert link.access_type == "restricted"
+    assert link.is_active
+    assert link.access_list.filter(deleted=False).count() == 1
+
+    org_admin = _add_member(
+        organization,
+        workspace,
+        "link-admin@example.com",
+        OrganizationRoles.ADMIN,
+        Level.ADMIN,
+        OrganizationRoles.WORKSPACE_ADMIN,
+        Level.WORKSPACE_ADMIN,
+    )
+    admin_client = _client_for(workspace, org_admin)
+    try:
+        by_admin = admin_client.patch(
+            url, data={"access_type": "public"}, format="json"
+        )
+    finally:
+        admin_client.stop_workspace_injection()
+    assert by_admin.status_code == status.HTTP_200_OK, by_admin.json()
+
+    ws_admin = _add_member(
+        organization,
+        workspace,
+        "link-ws-admin@example.com",
+        OrganizationRoles.MEMBER,
+        Level.MEMBER,
+        OrganizationRoles.WORKSPACE_ADMIN,
+        Level.WORKSPACE_ADMIN,
+    )
+    ws_admin_client = _client_for(workspace, ws_admin)
+    try:
+        by_ws_admin = ws_admin_client.patch(
+            url, data={"access_type": "restricted"}, format="json"
+        )
+    finally:
+        ws_admin_client.stop_workspace_injection()
+    assert by_ws_admin.status_code == status.HTTP_200_OK, by_ws_admin.json()
+
+    by_creator = auth_client.delete(url)
+    assert by_creator.status_code == status.HTTP_200_OK
+    assert not SharedLink.objects.get(id=link_id).is_active
+
+
+@pytest.mark.django_db
+def test_viewer_cannot_create_a_public_shared_link(
+    organization,
+    workspace,
+    trace,
+    observation_span,
+):
+    from tfc.constants.levels import Level
+
+    viewer = _add_member(
+        organization,
+        workspace,
+        "link-viewer@example.com",
+        OrganizationRoles.MEMBER_VIEW_ONLY,
+        Level.VIEWER,
+        OrganizationRoles.WORKSPACE_VIEWER,
+        Level.WORKSPACE_VIEWER,
+    )
+    viewer_client = _client_for(workspace, viewer)
+    try:
+        response = viewer_client.post(
+            "/tracer/shared-links/",
+            data={
+                "resource_type": "trace",
+                "resource_id": str(trace.id),
+                "access_type": "public",
+            },
+            format="json",
+        )
+        public_links = SharedLink.objects.filter(
+            created_by=viewer, access_type="public"
+        ).count()
+        # Positive control: the span exists, so a restricted create by the
+        # same viewer works and the 403 above comes from the public rule.
+        control = viewer_client.post(
+            "/tracer/shared-links/",
+            data={
+                "resource_type": "trace",
+                "resource_id": str(trace.id),
+                "access_type": "restricted",
+            },
+            format="json",
+        )
+    finally:
+        viewer_client.stop_workspace_injection()
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert public_links == 0
+    assert control.status_code == status.HTTP_201_CREATED, control.json()
+
+
+@pytest.mark.django_db
+def test_mine_filter_lists_only_the_callers_own_links(
+    auth_client,
+    organization,
+    workspace,
+    trace,
+    observation_span,
+):
+    from tfc.constants.levels import Level
+
+    own = _create_restricted_link(auth_client, trace)
+    colleague = _add_member(
+        organization,
+        workspace,
+        "link-lister@example.com",
+        OrganizationRoles.MEMBER,
+        Level.MEMBER,
+        OrganizationRoles.WORKSPACE_MEMBER,
+        Level.WORKSPACE_MEMBER,
+    )
+    colleague_client = _client_for(workspace, colleague)
+    try:
+        everything = colleague_client.get(
+            "/tracer/shared-links/",
+            {"resource_type": "trace", "resource_id": str(trace.id)},
+        )
+        mine_before = colleague_client.get(
+            "/tracer/shared-links/",
+            {
+                "resource_type": "trace",
+                "resource_id": str(trace.id),
+                "mine": "true",
+            },
+        )
+        created = colleague_client.post(
+            "/tracer/shared-links/",
+            data={
+                "resource_type": "trace",
+                "resource_id": str(trace.id),
+                "access_type": "restricted",
+            },
+            format="json",
+        )
+        mine_after = colleague_client.get(
+            "/tracer/shared-links/",
+            {
+                "resource_type": "trace",
+                "resource_id": str(trace.id),
+                "mine": "true",
+            },
+        )
+    finally:
+        colleague_client.stop_workspace_injection()
+    assert created.status_code == status.HTTP_201_CREATED
+    assert own["id"] in [row["id"] for row in everything.json()["result"]]
+    assert mine_before.json()["result"] == []
+    mine_ids = [row["id"] for row in mine_after.json()["result"]]
+    assert mine_ids == [created.json()["result"]["id"]]
+
+
+@pytest.mark.django_db
+def test_legacy_workspace_admin_role_is_not_a_link_admin_without_workspace(
+    organization,
+    workspace,
+    user,
+):
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+    from tracer.views.shared_link import _can_manage_link
+
+    link = SharedLink.objects.create(
+        resource_type="trace",
+        resource_id=str(uuid.uuid4()),
+        created_by=user,
+        organization=organization,
+        workspace=None,
+    )
+    # post_save assigns a workspace, so clear it to model a legacy link.
+    SharedLink.no_workspace_objects.filter(id=link.id).update(workspace=None)
+    link.refresh_from_db()
+    assert link.workspace_id is None
+    legacy = User.objects.create_user(
+        email="link-legacy@example.com",
+        password="testpassword123",
+        name="Link Legacy",
+        organization=organization,
+        organization_role=OrganizationRoles.WORKSPACE_ADMIN,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=legacy,
+        organization=organization,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        level=None,
+        is_active=True,
+    )
+    assert not _can_manage_link(legacy, link)
+
+    org_admin = _add_member(
+        organization,
+        workspace,
+        "link-org-admin@example.com",
+        OrganizationRoles.ADMIN,
+        Level.ADMIN,
+    )
+    assert _can_manage_link(org_admin, link)
+    assert _can_manage_link(user, link)

@@ -118,6 +118,15 @@ afterEach(() => {
 });
 
 describe("ShareDialog trace link readiness (R1, R2, R6)", () => {
+  it("reads only the caller's own links, so a member never edits a colleague's", async () => {
+    render(dialog());
+    await findReadyCopy();
+
+    expect(mocks.useGetSharedLinks).toHaveBeenCalledWith("trace", "trace-1", {
+      mine: true,
+    });
+  });
+
   it("AC01: copies the token URL, never the authenticated page URL", async () => {
     render(dialog());
     const button = await findReadyCopy();
