@@ -445,8 +445,9 @@ def reading_version_id(job_id: str) -> str | None:
     return str(waiting[1].get("agent_version_id") or "") or None
 
 
-def _readings_of(version_ids: list[str]):
+def _readings_of(version_ids: list[str], organization_ids: set[str]):
     return HostedHarnessJob.no_workspace_objects.filter(
+        organization_id__in=organization_ids,
         state=HostedHarnessJob.State.RECEIVED,
         deleted=False,
         payload__metadata__design_review__status=READING,
@@ -455,12 +456,13 @@ def _readings_of(version_ids: list[str]):
 
 
 def reading_environment(
-    version_id: Any, *, exclude_job_id: Any = None
+    version_id: Any, *, organization_id: Any, exclude_job_id: Any = None
 ) -> dict[str, str] | None:
-    """The environment still reading this version, if one is."""
+    """The environment of the version's own organization still reading this
+    version, if one is."""
     from simulate.services.harness_environment import environment_name
 
-    jobs = _readings_of([str(version_id)])
+    jobs = _readings_of([str(version_id)], {str(organization_id)})
     if exclude_job_id is not None:
         jobs = jobs.exclude(id=exclude_job_id)
     job = jobs.first()
@@ -469,19 +471,23 @@ def reading_environment(
     return {"id": str(job.id), "name": environment_name(job)}
 
 
-def reading_environments(version_ids: list[Any]) -> dict[str, dict[str, str]]:
-    """For each of these versions an environment is still reading, that environment."""
+def reading_environments(versions: list[Any]) -> dict[str, dict[str, str]]:
+    """For each of these versions an environment of its own organization is still
+    reading, that environment."""
     from simulate.services.harness_environment import environment_name
 
     found: dict[str, dict[str, str]] = {}
-    if not version_ids:
+    owners = {str(version.id): str(version.organization_id) for version in versions}
+    if not owners:
         return found
-    for job in _readings_of([str(version_id) for version_id in version_ids]):
+    for job in _readings_of(list(owners), set(owners.values())):
         version_id = str(
             ((job.payload or {}).get("metadata") or {})
             .get(REVIEW_KEY, {})
             .get("agent_version_id")
         )
+        if owners.get(version_id) != str(job.organization_id):
+            continue
         found.setdefault(version_id, {"id": str(job.id), "name": environment_name(job)})
     return found
 

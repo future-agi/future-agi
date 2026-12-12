@@ -800,7 +800,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
         "runtimes": runtimes,
         "environments_count": {row["_version"]: row["total"] for row in counts},
         "library_skills": resolve_version_skills(versions),
-        "reading_environments": reading_environments(ids),
+        "reading_environments": reading_environments(versions),
     }
 
 

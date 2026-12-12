@@ -610,6 +610,43 @@ def test_a_reading_environment_does_not_refuse_its_own_bind(
     assert refused.value.code == "version_not_ready"
 
 
+def test_a_reading_in_another_organization_neither_refuses_nor_shows(
+    client,
+    auth_client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    first = _job(_post(client, workspace, _creation(agent)))
+    _reading(first, production, name="Elsewhere read")
+    elsewhere = Organization.objects.create(name="Elsewhere")
+    HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
+        organization=elsewhere, workspace=None
+    )
+
+    detail = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/versions/{production.id}/"
+    ).json()
+    assert detail["reading_environment"] is None
+    listed = auth_client.get(f"/simulate/agent-definitions/{agent.id}/versions/").json()
+    assert str(production.id) in {row["id"] for row in listed["results"]}
+    assert all(row["reading_environment"] is None for row in listed["results"])
+
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/",
+        {"version_id": str(production.id)},
+    ).json()
+    version_check = next(one for one in preflight["checks"] if one["name"] == "version")
+    assert version_check["status"] == "ok"
+    assert "Elsewhere read" not in version_check["message"]
+
+    built = _job(
+        _post(client, workspace, _creation(agent, agent_version_id=str(production.id)))
+    )
+    assert built.agent_version_id == production.id
+
+
 def test_an_agent_without_a_version_cannot_be_built_from(
     client,
     workspace,
