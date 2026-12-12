@@ -71248,6 +71248,764 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/webhooks/deliveries/": {
+      get: {
+        operationId: "webhooks_deliveries_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          endpoint: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "pending",
+                "sending",
+                "retrying",
+                "succeeded",
+                "failed",
+                "paused",
+                "skipped",
+                "cancelled",
+              ],
+            },
+          },
+          event_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "prompt.version.created",
+                "prompt.label.changed",
+                "deployment.run.completed",
+                "deployment.run.failed",
+              ],
+            },
+          },
+          event: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          subject: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 200,
+            },
+          },
+          since: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          until: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          seq_from: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          seq_to: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          include_body: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookDeliveryPageResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/deliveries/redeliver/": {
+      post: {
+        operationId: "webhooks_deliveries_redeliver_bulk",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/BulkRedeliverRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookBulkRedeliverResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/deliveries/{delivery_id}/": {
+      get: {
+        operationId: "webhooks_deliveries_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookDeliveryDetailResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/deliveries/{delivery_id}/redeliver/": {
+      post: {
+        operationId: "webhooks_deliveries_redeliver_one",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/WebhookRedeliverResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/egress-ips/": {
+      get: {
+        operationId: "webhooks_egress-ips_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEgressResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/": {
+      get: {
+        operationId: "webhooks_endpoints_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          workspace: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          event_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "prompt.version.created",
+                "prompt.label.changed",
+                "prompt.*",
+                "deployment.run.completed",
+                "deployment.run.failed",
+                "deployment.run.*",
+              ],
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "enabled",
+                "disabled_manual",
+                "disabled_auto",
+                "blocked_by_policy",
+              ],
+            },
+          },
+          kind: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["http", "github_dispatch"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "webhooks_endpoints_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EndpointCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/WebhookEndpointCreatedResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/": {
+      get: {
+        operationId: "webhooks_endpoints_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "webhooks_endpoints_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EndpointUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "webhooks_endpoints_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointDeletedResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/activity/": {
+      get: {
+        operationId: "webhooks_endpoints_activity_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookActivityPageResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/deliveries/": {
+      get: {
+        operationId: "webhooks_endpoints_deliveries_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          endpoint: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "pending",
+                "sending",
+                "retrying",
+                "succeeded",
+                "failed",
+                "paused",
+                "skipped",
+                "cancelled",
+              ],
+            },
+          },
+          event_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "prompt.version.created",
+                "prompt.label.changed",
+                "deployment.run.completed",
+                "deployment.run.failed",
+              ],
+            },
+          },
+          event: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          subject: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 200,
+            },
+          },
+          since: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          until: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          seq_from: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          seq_to: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          include_body: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookDeliveryPageResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/disable/": {
+      post: {
+        operationId: "webhooks_endpoints_disable_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ToggleRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/enable/": {
+      post: {
+        operationId: "webhooks_endpoints_enable_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ToggleRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/resume/": {
+      post: {
+        operationId: "webhooks_endpoints_resume_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ResumeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookResumeResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/revoke-previous-secret/": {
+      post: {
+        operationId: "webhooks_endpoints_revoke-previous-secret_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookRevokePreviousResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/rotate-secret/": {
+      post: {
+        operationId: "webhooks_endpoints_rotate-secret_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RotateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookRotateSecretResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/test/": {
+      post: {
+        operationId: "webhooks_endpoints_test_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookTestResponse",
+          },
+          202: {
+            $ref: "#/definitions/WebhookTestResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/event-types/": {
+      get: {
+        operationId: "webhooks_event-types_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEventTypesResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/events/": {
+      get: {
+        operationId: "webhooks_events_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "prompt.version.created",
+                "prompt.label.changed",
+                "deployment.run.completed",
+                "deployment.run.failed",
+              ],
+            },
+          },
+          subject: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 200,
+            },
+          },
+          since: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          until: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEventPageResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/policy/": {
+      get: {
+        operationId: "webhooks_policy_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "webhooks_policy_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/PolicyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/policy/workspace/{workspace_id}/": {
+      get: {
+        operationId: "webhooks_policy_workspace_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "webhooks_policy_workspace_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WorkspacePolicyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/preview/": {
+      post: {
+        operationId: "webhooks_preview_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/PreviewRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookPreviewResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/workspace-config/plans/": {
       get: {
         operationId: "workspace-config_plans_list",
@@ -81391,6 +82149,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    BulkRedeliverRequest: {
+      required: ["endpoint", "status"],
+      type: "object",
+      properties: {
+        endpoint: {
+          title: "Endpoint",
+          type: "string",
+          maxLength: 40,
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["failed", "succeeded", "skipped"],
+        },
+        event_type: {
+          title: "Event type",
+          type: "string",
+          enum: [
+            "prompt.version.created",
+            "prompt.label.changed",
+            "deployment.run.completed",
+            "deployment.run.failed",
+          ],
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        since: {
+          title: "Since",
+          type: "string",
+          format: "date-time",
+        },
+        until: {
+          title: "Until",
+          type: "string",
+          format: "date-time",
+        },
+        seq_from: {
+          title: "Seq from",
+          type: "integer",
+          minimum: 1,
+        },
+        seq_to: {
+          title: "Seq to",
+          type: "integer",
+          minimum: 1,
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
     BulkRemoveItems: {
       required: ["item_ids"],
       type: "object",
@@ -88925,6 +89741,171 @@ export const OPENAPI_CONTRACT = Object.freeze({
       type: "object",
       properties: {},
       additionalProperties: false,
+    },
+    EndpointCreateRequest: {
+      required: ["name", "url", "subscriptions"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 2000,
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["http"],
+        },
+        workspace_id: {
+          title: "Workspace id",
+          description:
+            "Absent: the current workspace. Null: org-wide (org admins).",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        subscriptions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SubscriptionInput",
+          },
+        },
+        headers: {
+          title: "Headers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+        },
+        payload_mode: {
+          title: "Payload mode",
+          type: "string",
+          enum: ["thin", "full"],
+        },
+        include_people_names: {
+          title: "Include people names",
+          type: "boolean",
+        },
+        accepts_run_targeting: {
+          title: "Accepts run targeting",
+          type: "boolean",
+        },
+        timeout_ms: {
+          title: "Timeout ms",
+          type: "integer",
+          maximum: 30000,
+          minimum: 5000,
+        },
+        rate_limit_per_s: {
+          title: "Rate limit per s",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+        max_in_flight: {
+          title: "Max in flight",
+          type: "integer",
+          maximum: 16,
+          minimum: 1,
+        },
+        max_age_s: {
+          title: "Max age s",
+          type: "integer",
+          maximum: 259200,
+          minimum: 3600,
+        },
+        secret: {
+          title: "Secret",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+      },
+    },
+    EndpointUpdateRequest: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 2000,
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+        subscriptions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SubscriptionInput",
+          },
+        },
+        headers: {
+          title: "Headers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+          "x-nullable": true,
+        },
+        payload_mode: {
+          title: "Payload mode",
+          type: "string",
+          enum: ["thin", "full"],
+        },
+        include_people_names: {
+          title: "Include people names",
+          type: "boolean",
+        },
+        accepts_run_targeting: {
+          title: "Accepts run targeting",
+          type: "boolean",
+        },
+        timeout_ms: {
+          title: "Timeout ms",
+          type: "integer",
+          maximum: 30000,
+          minimum: 5000,
+        },
+        rate_limit_per_s: {
+          title: "Rate limit per s",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+        max_in_flight: {
+          title: "Max in flight",
+          type: "integer",
+          maximum: 16,
+          minimum: 1,
+        },
+        max_age_s: {
+          title: "Max age s",
+          type: "integer",
+          maximum: 259200,
+          minimum: 3600,
+        },
+      },
     },
     EnterpriseHeartbeatResponse: {
       required: ["status"],
@@ -113155,6 +114136,39 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    PolicyRequest: {
+      type: "object",
+      properties: {
+        allowed_hosts: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 260,
+            minLength: 1,
+          },
+        },
+        members_can_manage: {
+          title: "Members can manage",
+          type: "boolean",
+        },
+        full_payload_allowed: {
+          title: "Full payload allowed",
+          type: "boolean",
+        },
+        max_endpoints_per_workspace: {
+          title: "Max endpoints per workspace",
+          type: "integer",
+          maximum: 200,
+          minimum: 1,
+        },
+        log_retention_days: {
+          title: "Log retention days",
+          type: "integer",
+          maximum: 365,
+          minimum: 7,
+        },
+      },
+    },
     PreviewAnnotationsRequest: {
       required: ["dataset_id"],
       type: "object",
@@ -113244,6 +114258,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/PreviewDatasetOperationResult",
+        },
+      },
+    },
+    PreviewRequest: {
+      required: ["event_type"],
+      type: "object",
+      properties: {
+        event_type: {
+          title: "Event type",
+          type: "string",
+          maxLength: 100,
+          minLength: 1,
+        },
+        payload_mode: {
+          title: "Payload mode",
+          type: "string",
+          enum: ["thin", "full"],
+        },
+        include_people_names: {
+          title: "Include people names",
+          type: "boolean",
+        },
+        headers: {
+          title: "Headers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
         },
       },
     },
@@ -115986,6 +117028,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ResumeRequest: {
+      required: ["mode"],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["send", "skip"],
+        },
+      },
+    },
     RetentionPolicyUpdateRequest: {
       type: "object",
       properties: {
@@ -117109,6 +118162,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+      },
+    },
+    RotateRequest: {
+      type: "object",
+      properties: {
+        overlap_seconds: {
+          title: "Overlap seconds",
+          type: "integer",
+          maximum: 604800,
+          minimum: 0,
+        },
+        secret: {
+          title: "Secret",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
         },
       },
     },
@@ -128627,6 +129697,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TestRequest: {
+      required: ["event_type"],
+      type: "object",
+      properties: {
+        event_type: {
+          title: "Event type",
+          type: "string",
+          maxLength: 100,
+          minLength: 1,
+        },
+      },
+    },
     TimezoneRequest: {
       required: ["timezone"],
       type: "object",
@@ -128647,6 +129729,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Timezone",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    ToggleRequest: {
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 500,
         },
       },
     },
@@ -133075,6 +134167,166 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WebhookActivityPageResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/ActivityPageOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookBulkRedeliverResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/BulkRedeliverOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookDeliveryDetailResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DeliveryDetailOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookDeliveryPageResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DeliveryPageOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEgressResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EgressOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEndpointCreatedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EndpointCreatedOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEndpointDeletedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          title: "Result",
+          description: "{deleted: true, cancelled_deliveries}",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEndpointListResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EndpointListOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEndpointResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EndpointOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEventPageResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EventPageOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEventTypesResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EventTypesOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
     WebhookIngestResponse: {
       required: ["status", "result"],
       type: "object",
@@ -133104,6 +134356,104 @@ export const OPENAPI_CONTRACT = Object.freeze({
               "x-nullable": true,
             },
           },
+        },
+      },
+    },
+    WebhookPolicyResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/PolicyOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookPreviewResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/PreviewOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookRedeliverResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/RedeliverOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookResumeResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/ResumeOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookRevokePreviousResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/RevokeOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookRotateSecretResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/RotateOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookTestResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/TestOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
         },
       },
     },
@@ -133556,6 +134906,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
               "x-nullable": true,
             },
           },
+        },
+      },
+    },
+    WorkspacePolicyRequest: {
+      type: "object",
+      properties: {
+        allowed_hosts: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 260,
+            minLength: 1,
+          },
+        },
+        members_can_manage: {
+          title: "Members can manage",
+          type: "boolean",
         },
       },
     },
@@ -146577,6 +147944,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         embedding: {
           $ref: "#/definitions/EmbeddingProvider",
+        },
+      },
+    },
+    SubscriptionInput: {
+      required: ["event_type"],
+      type: "object",
+      properties: {
+        event_type: {
+          title: "Event type",
+          description: "A catalog type or prompt.* / deployment.run.*",
+          type: "string",
+          maxLength: 100,
+          minLength: 1,
+        },
+        filters: {
+          title: "Filters",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          default: {},
         },
       },
     },
@@ -185700,6 +187089,459 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ActivityPageOut: {
+      required: ["results", "next_cursor"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ActivityOut",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    BulkRedeliverOut: {
+      required: ["count", "queued", "expired", "dry_run"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        queued: {
+          title: "Queued",
+          type: "integer",
+        },
+        expired: {
+          title: "Expired",
+          type: "integer",
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+        },
+      },
+    },
+    DeliveryDetailOut: {
+      required: [
+        "id",
+        "event_id",
+        "event_type",
+        "subject",
+        "endpoint_id",
+        "seq",
+        "status",
+        "attempts_count",
+        "is_test",
+        "last_attempt",
+        "request_headers",
+        "attempts",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        event_id: {
+          title: "Event id",
+          type: "string",
+          minLength: 1,
+        },
+        event_type: {
+          title: "Event type",
+          type: "string",
+          minLength: 1,
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        endpoint_id: {
+          title: "Endpoint id",
+          type: "string",
+          minLength: 1,
+        },
+        seq: {
+          title: "Seq",
+          type: "integer",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        attempts_count: {
+          title: "Attempts count",
+          type: "integer",
+        },
+        is_test: {
+          title: "Is test",
+          type: "boolean",
+        },
+        last_attempt: {
+          title: "Last attempt",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        body: {
+          title: "Body",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        request_headers: {
+          title: "Request headers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        attempts: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
+    DeliveryPageOut: {
+      required: ["results", "next_cursor"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DeliveryOut",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    EgressOut: {
+      required: ["hosted", "regions"],
+      type: "object",
+      properties: {
+        hosted: {
+          title: "Hosted",
+          type: "boolean",
+        },
+        regions: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
+    EndpointCreatedOut: {
+      required: ["endpoint", "secret", "warnings"],
+      type: "object",
+      properties: {
+        endpoint: {
+          $ref: "#/definitions/EndpointOut",
+        },
+        secret: {
+          title: "Secret",
+          description: "whsec_…, shown once",
+          type: "string",
+          minLength: 1,
+        },
+        warnings: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CreateWarningOut",
+          },
+        },
+      },
+    },
+    EndpointListOut: {
+      required: ["results"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EndpointOut",
+          },
+        },
+      },
+    },
+    EndpointOut: {
+      required: [
+        "id",
+        "kind",
+        "name",
+        "description",
+        "workspace_id",
+        "org_wide",
+        "url_host",
+        "url_scheme",
+        "url",
+        "header_names",
+        "subscriptions",
+        "status",
+        "disabled_reason",
+        "disabled_at",
+        "payload_mode",
+        "include_people_names",
+        "accepts_run_targeting",
+        "api_version",
+        "timeout_ms",
+        "rate_limit_per_s",
+        "max_in_flight",
+        "max_age_s",
+        "owner_id",
+        "created_at",
+        "updated_at",
+        "can_manage",
+        "health",
+      ],
+      type: "object",
+      properties: {
+        warnings: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EndpointWarningOut",
+          },
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        org_wide: {
+          title: "Org wide",
+          type: "boolean",
+        },
+        url_host: {
+          title: "Url host",
+          type: "string",
+        },
+        url_scheme: {
+          title: "Url scheme",
+          type: "string",
+          enum: ["http", "https"],
+          "x-nullable": true,
+        },
+        url: {
+          title: "Url",
+          description: "Query values masked; admins only",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        header_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        subscriptions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SubscriptionOut",
+          },
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        disabled_reason: {
+          title: "Disabled reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        disabled_at: {
+          title: "Disabled at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        payload_mode: {
+          title: "Payload mode",
+          type: "string",
+          minLength: 1,
+        },
+        include_people_names: {
+          title: "Include people names",
+          type: "boolean",
+        },
+        accepts_run_targeting: {
+          title: "Accepts run targeting",
+          type: "boolean",
+        },
+        api_version: {
+          title: "Api version",
+          type: "string",
+          minLength: 1,
+        },
+        timeout_ms: {
+          title: "Timeout ms",
+          type: "integer",
+        },
+        rate_limit_per_s: {
+          title: "Rate limit per s",
+          type: "integer",
+        },
+        max_in_flight: {
+          title: "Max in flight",
+          type: "integer",
+        },
+        max_age_s: {
+          title: "Max age s",
+          type: "integer",
+        },
+        owner_id: {
+          title: "Owner id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        can_manage: {
+          title: "Can manage",
+          type: "boolean",
+        },
+        health: {
+          title: "Health",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        secrets: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          "x-nullable": true,
+        },
+        backlog: {
+          title: "Backlog",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    EventPageOut: {
+      required: ["results", "next_cursor"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EventOut",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    EventTypesOut: {
+      required: ["results", "groups", "shared_schemas"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EventTypeOut",
+          },
+        },
+        groups: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        shared_schemas: {
+          title: "Shared schemas",
+          description:
+            "The schemas the per-type schemas refer to by $id (the envelope, deployment.run)",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
     WebhookIngestResult: {
       required: ["ingested"],
       type: "object",
@@ -185707,6 +187549,232 @@ export const OPENAPI_CONTRACT = Object.freeze({
         ingested: {
           title: "Ingested",
           type: "integer",
+        },
+      },
+    },
+    PolicyOut: {
+      required: [
+        "url_policy",
+        "scope",
+        "workspace_id",
+        "allowed_hosts",
+        "members_can_manage",
+        "effective",
+      ],
+      type: "object",
+      properties: {
+        url_policy: {
+          $ref: "#/definitions/UrlPolicyOut",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          minLength: 1,
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        allowed_hosts: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        members_can_manage: {
+          title: "Members can manage",
+          type: "boolean",
+        },
+        effective: {
+          title: "Effective",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        blocked_endpoint_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        downgraded_endpoint_ids: {
+          description:
+            "Full-mode endpoints moved to thin because full_payload_allowed is off.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    PreviewOut: {
+      required: ["method", "headers", "body", "body_bytes"],
+      type: "object",
+      properties: {
+        method: {
+          title: "Method",
+          type: "string",
+          minLength: 1,
+        },
+        headers: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        body: {
+          title: "Body",
+          type: "string",
+          minLength: 1,
+        },
+        body_bytes: {
+          title: "Body bytes",
+          type: "integer",
+        },
+      },
+    },
+    RedeliverOut: {
+      required: ["delivery_id", "queued", "attempt"],
+      type: "object",
+      properties: {
+        delivery_id: {
+          title: "Delivery id",
+          type: "string",
+          minLength: 1,
+        },
+        queued: {
+          title: "Queued",
+          type: "boolean",
+        },
+        attempt: {
+          title: "Attempt",
+          type: "integer",
+        },
+      },
+    },
+    ResumeOut: {
+      required: ["mode", "sent", "skipped", "past_max_age", "backlog_capped"],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        sent: {
+          title: "Sent",
+          type: "integer",
+        },
+        skipped: {
+          title: "Skipped",
+          type: "integer",
+        },
+        past_max_age: {
+          title: "Past max age",
+          type: "integer",
+        },
+        backlog_capped: {
+          title: "Backlog capped",
+          type: "integer",
+        },
+      },
+    },
+    RevokeOut: {
+      required: ["revoked_tails"],
+      type: "object",
+      properties: {
+        revoked_tails: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    RotateOut: {
+      required: ["secret", "id", "tail", "previous", "revoked_tails"],
+      type: "object",
+      properties: {
+        secret: {
+          title: "Secret",
+          type: "string",
+          minLength: 1,
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        tail: {
+          title: "Tail",
+          type: "string",
+          minLength: 1,
+        },
+        previous: {
+          title: "Previous",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        revoked_tails: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    TestOut: {
+      required: ["event_id", "delivery_id"],
+      type: "object",
+      properties: {
+        event_id: {
+          title: "Event id",
+          type: "string",
+          minLength: 1,
+        },
+        delivery_id: {
+          title: "Delivery id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status_code: {
+          title: "Status code",
+          type: "integer",
+          "x-nullable": true,
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          minLength: 1,
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "integer",
+          "x-nullable": true,
+        },
+        response_excerpt: {
+          title: "Response excerpt",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -212423,6 +214491,315 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ActivityOut: {
+      required: [
+        "id",
+        "action",
+        "at",
+        "actor",
+        "system",
+        "changed",
+        "changes",
+        "metadata",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        actor: {
+          $ref: "#/definitions/ActivityActorOut",
+        },
+        system: {
+          title: "System",
+          description:
+            "No person did it (the dispatcher, a health rule, offboarding).",
+          type: "boolean",
+        },
+        changed: {
+          description: "The names of the fields that changed.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        changes: {
+          title: "Changes",
+          description:
+            "Before and after per field; only for those who see the endpoint's URL, else null.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    DeliveryOut: {
+      required: [
+        "id",
+        "event_id",
+        "event_type",
+        "subject",
+        "endpoint_id",
+        "seq",
+        "status",
+        "attempts_count",
+        "is_test",
+        "last_attempt",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        event_id: {
+          title: "Event id",
+          type: "string",
+          minLength: 1,
+        },
+        event_type: {
+          title: "Event type",
+          type: "string",
+          minLength: 1,
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        endpoint_id: {
+          title: "Endpoint id",
+          type: "string",
+          minLength: 1,
+        },
+        seq: {
+          title: "Seq",
+          type: "integer",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        attempts_count: {
+          title: "Attempts count",
+          type: "integer",
+        },
+        is_test: {
+          title: "Is test",
+          type: "boolean",
+        },
+        last_attempt: {
+          title: "Last attempt",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        body: {
+          title: "Body",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    CreateWarningOut: {
+      required: ["code", "message"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          enum: ["webhook_url_unencrypted", "WEBHOOK_URL_QUERY_SECRET"],
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        params: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    EndpointWarningOut: {
+      required: ["code", "message"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          enum: ["webhook_url_unencrypted"],
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    SubscriptionOut: {
+      required: ["event_type", "filters"],
+      type: "object",
+      properties: {
+        event_type: {
+          title: "Event type",
+          type: "string",
+          minLength: 1,
+        },
+        filters: {
+          title: "Filters",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    EventOut: {
+      required: [
+        "id",
+        "type",
+        "api_version",
+        "timestamp",
+        "workspace_id",
+        "subject",
+        "data",
+        "delivery_count",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        api_version: {
+          title: "Api version",
+          type: "string",
+          minLength: 1,
+        },
+        timestamp: {
+          title: "Timestamp",
+          type: "string",
+          format: "date-time",
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        data: {
+          title: "Data",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        delivery_count: {
+          title: "Delivery count",
+          type: "integer",
+        },
+      },
+    },
+    EventTypeOut: {
+      required: ["type", "group", "description", "filters", "schema"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        group: {
+          title: "Group",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          minLength: 1,
+        },
+        filters: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        schema: {
+          title: "Schema",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    UrlPolicyOut: {
+      required: ["http_allowed", "private_addresses_blocked"],
+      type: "object",
+      properties: {
+        http_allowed: {
+          title: "Http allowed",
+          type: "boolean",
+        },
+        private_addresses_blocked: {
+          title: "Private addresses blocked",
+          type: "boolean",
+        },
+      },
+    },
     WhyBand: {
       required: ["lo", "hi", "method"],
       type: "object",
@@ -218186,6 +220563,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minimum: 0,
         },
       },
+    },
+    ActivityActorOut: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     WhyBalanceDimension: {
       required: ["name", "with_dist", "without_dist", "smd"],

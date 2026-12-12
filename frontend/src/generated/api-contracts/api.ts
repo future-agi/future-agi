@@ -313,6 +313,7 @@ import type {
   BulkCreateScoresResponseApi,
   BulkDestroyAnnotationsRequestApi,
   BulkDestroyAnnotationsResponseApi,
+  BulkRedeliverRequestApi,
   BulkRemoveItemsApi,
   BulkReviewItemsRequestApi,
   CICDJobApi,
@@ -520,6 +521,8 @@ import type {
   EmailUnsubscribeRequestApi,
   EmbeddingsResponseApi,
   EmptyRequestApi,
+  EndpointCreateRequestApi,
+  EndpointUpdateRequestApi,
   EnterpriseHeartbeatResponseApi,
   ErrorFeedIssuesResponseApi,
   ErrorFeedSituationsResponseApi,
@@ -1344,10 +1347,12 @@ import type {
   PersonaDuplicateRequestApi,
   PersonaDuplicateResponseApi,
   PlanResponseApi,
+  PolicyRequestApi,
   PreviewAnnotationsRequestApi,
   PreviewAnnotationsResponseApi,
   PreviewDatasetOperationRequestApi,
   PreviewDatasetOperationResponseApi,
+  PreviewRequestApi,
   PreviewRunEvalRequestApi,
   PreviewRunPromptApi,
   PricingCalculationResponseApi,
@@ -1440,6 +1445,7 @@ import type {
   ResendInviteResponseApi,
   ReserveGroupingCallApi,
   ResetAnnotationsRequestApi,
+  ResumeRequestApi,
   RetentionPolicyUpdateRequestApi,
   ReviewItemRequestApi,
   RlEvaluationApi,
@@ -1465,6 +1471,7 @@ import type {
   RlUiSupportApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
+  RotateRequestApi,
   RunAnalyticsV3ResponseApi,
   RunCallsV3ResponseApi,
   RunExportV3RequestApi,
@@ -1996,8 +2003,10 @@ import type {
   TestExecutionRerunResponseApi,
   TestExecutionStatusApi,
   TestExecutionTranscriptsResponseApi,
+  TestRequestApi,
   TimezoneRequestApi,
   TimezoneResponseApi,
+  ToggleRequestApi,
   TokenRefreshRequestApi,
   ToolDiscoveryResponseApi,
   ToolsApi,
@@ -2329,8 +2338,31 @@ import type {
   WebAuthnCredentialApi,
   WebSocketTicketRequestApi,
   WebSocketTicketResponseApi,
+  WebhookActivityPageResponseApi,
+  WebhookBulkRedeliverResponseApi,
+  WebhookDeliveryDetailResponseApi,
+  WebhookDeliveryPageResponseApi,
+  WebhookEgressResponseApi,
+  WebhookEndpointCreatedResponseApi,
+  WebhookEndpointDeletedResponseApi,
+  WebhookEndpointListResponseApi,
+  WebhookEndpointResponseApi,
+  WebhookEventPageResponseApi,
+  WebhookEventTypesResponseApi,
   WebhookIngestResponseApi,
   WebhookLogsRequestApi,
+  WebhookPolicyResponseApi,
+  WebhookPreviewResponseApi,
+  WebhookRedeliverResponseApi,
+  WebhookResumeResponseApi,
+  WebhookRevokePreviousResponseApi,
+  WebhookRotateSecretResponseApi,
+  WebhookTestResponseApi,
+  WebhooksDeliveriesListParams,
+  WebhooksEndpointsActivityListParams,
+  WebhooksEndpointsDeliveriesListParams,
+  WebhooksEndpointsListParams,
+  WebhooksEventsListParams,
   WhyChangePointsRequestApi,
   WhyChangePointsResponseApi,
   WhyCompareRequestApi,
@@ -2355,6 +2387,7 @@ import type {
   WorkspaceMembersAddResponseApi,
   WorkspaceMembersListResponseApi,
   WorkspaceMembersRequestApi,
+  WorkspacePolicyRequestApi,
   WorkspaceUpdateRequestApi,
   WorkspaceUpdateResponseApi,
   _EvalTaskListResponseApi,
@@ -137625,6 +137658,1145 @@ export const v1SelfHostedActivationsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(activationRequestApi),
+    },
+  );
+};
+
+export type webhooksDeliveriesListResponse200 = {
+  data: WebhookDeliveryPageResponseApi;
+  status: 200;
+};
+
+export type webhooksDeliveriesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksDeliveriesListResponseSuccess =
+  webhooksDeliveriesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksDeliveriesListResponseError =
+  webhooksDeliveriesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksDeliveriesListResponse =
+  | webhooksDeliveriesListResponseSuccess
+  | webhooksDeliveriesListResponseError;
+
+export const getWebhooksDeliveriesListUrl = (
+  params?: WebhooksDeliveriesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/webhooks/deliveries/?${stringifiedParams}`
+    : `/webhooks/deliveries/`;
+};
+
+export const webhooksDeliveriesList = async (
+  params?: WebhooksDeliveriesListParams,
+  options?: RequestInit,
+): Promise<webhooksDeliveriesListResponse> => {
+  return apiMutator<webhooksDeliveriesListResponse>(
+    getWebhooksDeliveriesListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type webhooksDeliveriesRedeliverBulkResponse200 = {
+  data: WebhookBulkRedeliverResponseApi;
+  status: 200;
+};
+
+export type webhooksDeliveriesRedeliverBulkResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksDeliveriesRedeliverBulkResponseSuccess =
+  webhooksDeliveriesRedeliverBulkResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksDeliveriesRedeliverBulkResponseError =
+  webhooksDeliveriesRedeliverBulkResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksDeliveriesRedeliverBulkResponse =
+  | webhooksDeliveriesRedeliverBulkResponseSuccess
+  | webhooksDeliveriesRedeliverBulkResponseError;
+
+export const getWebhooksDeliveriesRedeliverBulkUrl = () => {
+  return `/webhooks/deliveries/redeliver/`;
+};
+
+export const webhooksDeliveriesRedeliverBulk = async (
+  bulkRedeliverRequestApi: BulkRedeliverRequestApi,
+  options?: RequestInit,
+): Promise<webhooksDeliveriesRedeliverBulkResponse> => {
+  return apiMutator<webhooksDeliveriesRedeliverBulkResponse>(
+    getWebhooksDeliveriesRedeliverBulkUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(bulkRedeliverRequestApi),
+    },
+  );
+};
+
+export type webhooksDeliveriesReadResponse200 = {
+  data: WebhookDeliveryDetailResponseApi;
+  status: 200;
+};
+
+export type webhooksDeliveriesReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksDeliveriesReadResponseSuccess =
+  webhooksDeliveriesReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksDeliveriesReadResponseError =
+  webhooksDeliveriesReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksDeliveriesReadResponse =
+  | webhooksDeliveriesReadResponseSuccess
+  | webhooksDeliveriesReadResponseError;
+
+export const getWebhooksDeliveriesReadUrl = (deliveryId: string) => {
+  return `/webhooks/deliveries/${deliveryId}/`;
+};
+
+export const webhooksDeliveriesRead = async (
+  deliveryId: string,
+  options?: RequestInit,
+): Promise<webhooksDeliveriesReadResponse> => {
+  return apiMutator<webhooksDeliveriesReadResponse>(
+    getWebhooksDeliveriesReadUrl(deliveryId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type webhooksDeliveriesRedeliverOneResponse202 = {
+  data: WebhookRedeliverResponseApi;
+  status: 202;
+};
+
+export type webhooksDeliveriesRedeliverOneResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202>;
+};
+
+export type webhooksDeliveriesRedeliverOneResponseSuccess =
+  webhooksDeliveriesRedeliverOneResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksDeliveriesRedeliverOneResponseError =
+  webhooksDeliveriesRedeliverOneResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksDeliveriesRedeliverOneResponse =
+  | webhooksDeliveriesRedeliverOneResponseSuccess
+  | webhooksDeliveriesRedeliverOneResponseError;
+
+export const getWebhooksDeliveriesRedeliverOneUrl = (deliveryId: string) => {
+  return `/webhooks/deliveries/${deliveryId}/redeliver/`;
+};
+
+export const webhooksDeliveriesRedeliverOne = async (
+  deliveryId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<webhooksDeliveriesRedeliverOneResponse> => {
+  return apiMutator<webhooksDeliveriesRedeliverOneResponse>(
+    getWebhooksDeliveriesRedeliverOneUrl(deliveryId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type webhooksEgressIpsListResponse200 = {
+  data: WebhookEgressResponseApi;
+  status: 200;
+};
+
+export type webhooksEgressIpsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEgressIpsListResponseSuccess =
+  webhooksEgressIpsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEgressIpsListResponseError =
+  webhooksEgressIpsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEgressIpsListResponse =
+  | webhooksEgressIpsListResponseSuccess
+  | webhooksEgressIpsListResponseError;
+
+export const getWebhooksEgressIpsListUrl = () => {
+  return `/webhooks/egress-ips/`;
+};
+
+/**
+ * The webhook NAT's published addresses per region (section 6.4): ``WEBHOOKS_EGRESS_IPS`` as
+``region=ip,ip;region=ip``, set by the hosted deployment (WH-1c). Empty where none are published.
+ */
+export const webhooksEgressIpsList = async (
+  options?: RequestInit,
+): Promise<webhooksEgressIpsListResponse> => {
+  return apiMutator<webhooksEgressIpsListResponse>(
+    getWebhooksEgressIpsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type webhooksEndpointsListResponse200 = {
+  data: WebhookEndpointListResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEndpointsListResponseSuccess =
+  webhooksEndpointsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsListResponseError =
+  webhooksEndpointsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsListResponse =
+  | webhooksEndpointsListResponseSuccess
+  | webhooksEndpointsListResponseError;
+
+export const getWebhooksEndpointsListUrl = (
+  params?: WebhooksEndpointsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/webhooks/endpoints/?${stringifiedParams}`
+    : `/webhooks/endpoints/`;
+};
+
+export const webhooksEndpointsList = async (
+  params?: WebhooksEndpointsListParams,
+  options?: RequestInit,
+): Promise<webhooksEndpointsListResponse> => {
+  return apiMutator<webhooksEndpointsListResponse>(
+    getWebhooksEndpointsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type webhooksEndpointsCreateResponse201 = {
+  data: WebhookEndpointCreatedResponseApi;
+  status: 201;
+};
+
+export type webhooksEndpointsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type webhooksEndpointsCreateResponseSuccess =
+  webhooksEndpointsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsCreateResponseError =
+  webhooksEndpointsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsCreateResponse =
+  | webhooksEndpointsCreateResponseSuccess
+  | webhooksEndpointsCreateResponseError;
+
+export const getWebhooksEndpointsCreateUrl = () => {
+  return `/webhooks/endpoints/`;
+};
+
+export const webhooksEndpointsCreate = async (
+  endpointCreateRequestApi: EndpointCreateRequestApi,
+  options?: RequestInit,
+): Promise<webhooksEndpointsCreateResponse> => {
+  return apiMutator<webhooksEndpointsCreateResponse>(
+    getWebhooksEndpointsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(endpointCreateRequestApi),
+    },
+  );
+};
+
+export type webhooksEndpointsReadResponse200 = {
+  data: WebhookEndpointResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEndpointsReadResponseSuccess =
+  webhooksEndpointsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsReadResponseError =
+  webhooksEndpointsReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsReadResponse =
+  | webhooksEndpointsReadResponseSuccess
+  | webhooksEndpointsReadResponseError;
+
+export const getWebhooksEndpointsReadUrl = (endpointId: string) => {
+  return `/webhooks/endpoints/${endpointId}/`;
+};
+
+export const webhooksEndpointsRead = async (
+  endpointId: string,
+  options?: RequestInit,
+): Promise<webhooksEndpointsReadResponse> => {
+  return apiMutator<webhooksEndpointsReadResponse>(
+    getWebhooksEndpointsReadUrl(endpointId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type webhooksEndpointsPartialUpdateResponse200 = {
+  data: WebhookEndpointResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEndpointsPartialUpdateResponseSuccess =
+  webhooksEndpointsPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsPartialUpdateResponseError =
+  webhooksEndpointsPartialUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsPartialUpdateResponse =
+  | webhooksEndpointsPartialUpdateResponseSuccess
+  | webhooksEndpointsPartialUpdateResponseError;
+
+export const getWebhooksEndpointsPartialUpdateUrl = (endpointId: string) => {
+  return `/webhooks/endpoints/${endpointId}/`;
+};
+
+export const webhooksEndpointsPartialUpdate = async (
+  endpointId: string,
+  endpointUpdateRequestApi: EndpointUpdateRequestApi,
+  options?: RequestInit,
+): Promise<webhooksEndpointsPartialUpdateResponse> => {
+  return apiMutator<webhooksEndpointsPartialUpdateResponse>(
+    getWebhooksEndpointsPartialUpdateUrl(endpointId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(endpointUpdateRequestApi),
+    },
+  );
+};
+
+export type webhooksEndpointsDeleteResponse200 = {
+  data: WebhookEndpointDeletedResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEndpointsDeleteResponseSuccess =
+  webhooksEndpointsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsDeleteResponseError =
+  webhooksEndpointsDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsDeleteResponse =
+  | webhooksEndpointsDeleteResponseSuccess
+  | webhooksEndpointsDeleteResponseError;
+
+export const getWebhooksEndpointsDeleteUrl = (endpointId: string) => {
+  return `/webhooks/endpoints/${endpointId}/`;
+};
+
+export const webhooksEndpointsDelete = async (
+  endpointId: string,
+  options?: RequestInit,
+): Promise<webhooksEndpointsDeleteResponse> => {
+  return apiMutator<webhooksEndpointsDeleteResponse>(
+    getWebhooksEndpointsDeleteUrl(endpointId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type webhooksEndpointsActivityListResponse200 = {
+  data: WebhookActivityPageResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsActivityListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEndpointsActivityListResponseSuccess =
+  webhooksEndpointsActivityListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsActivityListResponseError =
+  webhooksEndpointsActivityListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsActivityListResponse =
+  | webhooksEndpointsActivityListResponseSuccess
+  | webhooksEndpointsActivityListResponseError;
+
+export const getWebhooksEndpointsActivityListUrl = (
+  endpointId: string,
+  params?: WebhooksEndpointsActivityListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/webhooks/endpoints/${endpointId}/activity/?${stringifiedParams}`
+    : `/webhooks/endpoints/${endpointId}/activity/`;
+};
+
+/**
+ * This endpoint's audit entries, newest first: who changed what, and when (the endpoint page's Activity card).
+ */
+export const webhooksEndpointsActivityList = async (
+  endpointId: string,
+  params?: WebhooksEndpointsActivityListParams,
+  options?: RequestInit,
+): Promise<webhooksEndpointsActivityListResponse> => {
+  return apiMutator<webhooksEndpointsActivityListResponse>(
+    getWebhooksEndpointsActivityListUrl(endpointId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type webhooksEndpointsDeliveriesListResponse200 = {
+  data: WebhookDeliveryPageResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsDeliveriesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEndpointsDeliveriesListResponseSuccess =
+  webhooksEndpointsDeliveriesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsDeliveriesListResponseError =
+  webhooksEndpointsDeliveriesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsDeliveriesListResponse =
+  | webhooksEndpointsDeliveriesListResponseSuccess
+  | webhooksEndpointsDeliveriesListResponseError;
+
+export const getWebhooksEndpointsDeliveriesListUrl = (
+  endpointId: string,
+  params?: WebhooksEndpointsDeliveriesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/webhooks/endpoints/${endpointId}/deliveries/?${stringifiedParams}`
+    : `/webhooks/endpoints/${endpointId}/deliveries/`;
+};
+
+export const webhooksEndpointsDeliveriesList = async (
+  endpointId: string,
+  params?: WebhooksEndpointsDeliveriesListParams,
+  options?: RequestInit,
+): Promise<webhooksEndpointsDeliveriesListResponse> => {
+  return apiMutator<webhooksEndpointsDeliveriesListResponse>(
+    getWebhooksEndpointsDeliveriesListUrl(endpointId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type webhooksEndpointsDisableCreateResponse200 = {
+  data: WebhookEndpointResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsDisableCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEndpointsDisableCreateResponseSuccess =
+  webhooksEndpointsDisableCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsDisableCreateResponseError =
+  webhooksEndpointsDisableCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsDisableCreateResponse =
+  | webhooksEndpointsDisableCreateResponseSuccess
+  | webhooksEndpointsDisableCreateResponseError;
+
+export const getWebhooksEndpointsDisableCreateUrl = (endpointId: string) => {
+  return `/webhooks/endpoints/${endpointId}/disable/`;
+};
+
+export const webhooksEndpointsDisableCreate = async (
+  endpointId: string,
+  toggleRequestApi: ToggleRequestApi,
+  options?: RequestInit,
+): Promise<webhooksEndpointsDisableCreateResponse> => {
+  return apiMutator<webhooksEndpointsDisableCreateResponse>(
+    getWebhooksEndpointsDisableCreateUrl(endpointId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(toggleRequestApi),
+    },
+  );
+};
+
+export type webhooksEndpointsEnableCreateResponse200 = {
+  data: WebhookEndpointResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsEnableCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEndpointsEnableCreateResponseSuccess =
+  webhooksEndpointsEnableCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsEnableCreateResponseError =
+  webhooksEndpointsEnableCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsEnableCreateResponse =
+  | webhooksEndpointsEnableCreateResponseSuccess
+  | webhooksEndpointsEnableCreateResponseError;
+
+export const getWebhooksEndpointsEnableCreateUrl = (endpointId: string) => {
+  return `/webhooks/endpoints/${endpointId}/enable/`;
+};
+
+export const webhooksEndpointsEnableCreate = async (
+  endpointId: string,
+  toggleRequestApi: ToggleRequestApi,
+  options?: RequestInit,
+): Promise<webhooksEndpointsEnableCreateResponse> => {
+  return apiMutator<webhooksEndpointsEnableCreateResponse>(
+    getWebhooksEndpointsEnableCreateUrl(endpointId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(toggleRequestApi),
+    },
+  );
+};
+
+export type webhooksEndpointsResumeCreateResponse200 = {
+  data: WebhookResumeResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsResumeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEndpointsResumeCreateResponseSuccess =
+  webhooksEndpointsResumeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsResumeCreateResponseError =
+  webhooksEndpointsResumeCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsResumeCreateResponse =
+  | webhooksEndpointsResumeCreateResponseSuccess
+  | webhooksEndpointsResumeCreateResponseError;
+
+export const getWebhooksEndpointsResumeCreateUrl = (endpointId: string) => {
+  return `/webhooks/endpoints/${endpointId}/resume/`;
+};
+
+export const webhooksEndpointsResumeCreate = async (
+  endpointId: string,
+  resumeRequestApi: ResumeRequestApi,
+  options?: RequestInit,
+): Promise<webhooksEndpointsResumeCreateResponse> => {
+  return apiMutator<webhooksEndpointsResumeCreateResponse>(
+    getWebhooksEndpointsResumeCreateUrl(endpointId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(resumeRequestApi),
+    },
+  );
+};
+
+export type webhooksEndpointsRevokePreviousSecretCreateResponse200 = {
+  data: WebhookRevokePreviousResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsRevokePreviousSecretCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEndpointsRevokePreviousSecretCreateResponseSuccess =
+  webhooksEndpointsRevokePreviousSecretCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsRevokePreviousSecretCreateResponseError =
+  webhooksEndpointsRevokePreviousSecretCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsRevokePreviousSecretCreateResponse =
+  | webhooksEndpointsRevokePreviousSecretCreateResponseSuccess
+  | webhooksEndpointsRevokePreviousSecretCreateResponseError;
+
+export const getWebhooksEndpointsRevokePreviousSecretCreateUrl = (
+  endpointId: string,
+) => {
+  return `/webhooks/endpoints/${endpointId}/revoke-previous-secret/`;
+};
+
+export const webhooksEndpointsRevokePreviousSecretCreate = async (
+  endpointId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<webhooksEndpointsRevokePreviousSecretCreateResponse> => {
+  return apiMutator<webhooksEndpointsRevokePreviousSecretCreateResponse>(
+    getWebhooksEndpointsRevokePreviousSecretCreateUrl(endpointId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type webhooksEndpointsRotateSecretCreateResponse200 = {
+  data: WebhookRotateSecretResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsRotateSecretCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEndpointsRotateSecretCreateResponseSuccess =
+  webhooksEndpointsRotateSecretCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEndpointsRotateSecretCreateResponseError =
+  webhooksEndpointsRotateSecretCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsRotateSecretCreateResponse =
+  | webhooksEndpointsRotateSecretCreateResponseSuccess
+  | webhooksEndpointsRotateSecretCreateResponseError;
+
+export const getWebhooksEndpointsRotateSecretCreateUrl = (
+  endpointId: string,
+) => {
+  return `/webhooks/endpoints/${endpointId}/rotate-secret/`;
+};
+
+export const webhooksEndpointsRotateSecretCreate = async (
+  endpointId: string,
+  rotateRequestApi: RotateRequestApi,
+  options?: RequestInit,
+): Promise<webhooksEndpointsRotateSecretCreateResponse> => {
+  return apiMutator<webhooksEndpointsRotateSecretCreateResponse>(
+    getWebhooksEndpointsRotateSecretCreateUrl(endpointId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(rotateRequestApi),
+    },
+  );
+};
+
+export type webhooksEndpointsTestCreateResponse200 = {
+  data: WebhookTestResponseApi;
+  status: 200;
+};
+
+export type webhooksEndpointsTestCreateResponse202 = {
+  data: WebhookTestResponseApi;
+  status: 202;
+};
+
+export type webhooksEndpointsTestCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 202>;
+};
+
+export type webhooksEndpointsTestCreateResponseSuccess = (
+  | webhooksEndpointsTestCreateResponse200
+  | webhooksEndpointsTestCreateResponse202
+) & {
+  headers: ApiResponseHeaders;
+};
+export type webhooksEndpointsTestCreateResponseError =
+  webhooksEndpointsTestCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEndpointsTestCreateResponse =
+  | webhooksEndpointsTestCreateResponseSuccess
+  | webhooksEndpointsTestCreateResponseError;
+
+export const getWebhooksEndpointsTestCreateUrl = (endpointId: string) => {
+  return `/webhooks/endpoints/${endpointId}/test/`;
+};
+
+export const webhooksEndpointsTestCreate = async (
+  endpointId: string,
+  testRequestApi: TestRequestApi,
+  options?: RequestInit,
+): Promise<webhooksEndpointsTestCreateResponse> => {
+  return apiMutator<webhooksEndpointsTestCreateResponse>(
+    getWebhooksEndpointsTestCreateUrl(endpointId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(testRequestApi),
+    },
+  );
+};
+
+export type webhooksEventTypesListResponse200 = {
+  data: WebhookEventTypesResponseApi;
+  status: 200;
+};
+
+export type webhooksEventTypesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEventTypesListResponseSuccess =
+  webhooksEventTypesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEventTypesListResponseError =
+  webhooksEventTypesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEventTypesListResponse =
+  | webhooksEventTypesListResponseSuccess
+  | webhooksEventTypesListResponseError;
+
+export const getWebhooksEventTypesListUrl = () => {
+  return `/webhooks/event-types/`;
+};
+
+export const webhooksEventTypesList = async (
+  options?: RequestInit,
+): Promise<webhooksEventTypesListResponse> => {
+  return apiMutator<webhooksEventTypesListResponse>(
+    getWebhooksEventTypesListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type webhooksEventsListResponse200 = {
+  data: WebhookEventPageResponseApi;
+  status: 200;
+};
+
+export type webhooksEventsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksEventsListResponseSuccess =
+  webhooksEventsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksEventsListResponseError =
+  webhooksEventsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksEventsListResponse =
+  | webhooksEventsListResponseSuccess
+  | webhooksEventsListResponseError;
+
+export const getWebhooksEventsListUrl = (params?: WebhooksEventsListParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/webhooks/events/?${stringifiedParams}`
+    : `/webhooks/events/`;
+};
+
+export const webhooksEventsList = async (
+  params?: WebhooksEventsListParams,
+  options?: RequestInit,
+): Promise<webhooksEventsListResponse> => {
+  return apiMutator<webhooksEventsListResponse>(
+    getWebhooksEventsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type webhooksPolicyListResponse200 = {
+  data: WebhookPolicyResponseApi;
+  status: 200;
+};
+
+export type webhooksPolicyListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksPolicyListResponseSuccess =
+  webhooksPolicyListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksPolicyListResponseError =
+  webhooksPolicyListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksPolicyListResponse =
+  | webhooksPolicyListResponseSuccess
+  | webhooksPolicyListResponseError;
+
+export const getWebhooksPolicyListUrl = () => {
+  return `/webhooks/policy/`;
+};
+
+export const webhooksPolicyList = async (
+  options?: RequestInit,
+): Promise<webhooksPolicyListResponse> => {
+  return apiMutator<webhooksPolicyListResponse>(getWebhooksPolicyListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type webhooksPolicyUpdateResponse200 = {
+  data: WebhookPolicyResponseApi;
+  status: 200;
+};
+
+export type webhooksPolicyUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksPolicyUpdateResponseSuccess =
+  webhooksPolicyUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksPolicyUpdateResponseError =
+  webhooksPolicyUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksPolicyUpdateResponse =
+  | webhooksPolicyUpdateResponseSuccess
+  | webhooksPolicyUpdateResponseError;
+
+export const getWebhooksPolicyUpdateUrl = () => {
+  return `/webhooks/policy/`;
+};
+
+export const webhooksPolicyUpdate = async (
+  policyRequestApi: PolicyRequestApi,
+  options?: RequestInit,
+): Promise<webhooksPolicyUpdateResponse> => {
+  return apiMutator<webhooksPolicyUpdateResponse>(
+    getWebhooksPolicyUpdateUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(policyRequestApi),
+    },
+  );
+};
+
+export type webhooksPolicyWorkspaceReadResponse200 = {
+  data: WebhookPolicyResponseApi;
+  status: 200;
+};
+
+export type webhooksPolicyWorkspaceReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksPolicyWorkspaceReadResponseSuccess =
+  webhooksPolicyWorkspaceReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksPolicyWorkspaceReadResponseError =
+  webhooksPolicyWorkspaceReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksPolicyWorkspaceReadResponse =
+  | webhooksPolicyWorkspaceReadResponseSuccess
+  | webhooksPolicyWorkspaceReadResponseError;
+
+export const getWebhooksPolicyWorkspaceReadUrl = (workspaceId: string) => {
+  return `/webhooks/policy/workspace/${workspaceId}/`;
+};
+
+export const webhooksPolicyWorkspaceRead = async (
+  workspaceId: string,
+  options?: RequestInit,
+): Promise<webhooksPolicyWorkspaceReadResponse> => {
+  return apiMutator<webhooksPolicyWorkspaceReadResponse>(
+    getWebhooksPolicyWorkspaceReadUrl(workspaceId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type webhooksPolicyWorkspaceUpdateResponse200 = {
+  data: WebhookPolicyResponseApi;
+  status: 200;
+};
+
+export type webhooksPolicyWorkspaceUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksPolicyWorkspaceUpdateResponseSuccess =
+  webhooksPolicyWorkspaceUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksPolicyWorkspaceUpdateResponseError =
+  webhooksPolicyWorkspaceUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksPolicyWorkspaceUpdateResponse =
+  | webhooksPolicyWorkspaceUpdateResponseSuccess
+  | webhooksPolicyWorkspaceUpdateResponseError;
+
+export const getWebhooksPolicyWorkspaceUpdateUrl = (workspaceId: string) => {
+  return `/webhooks/policy/workspace/${workspaceId}/`;
+};
+
+export const webhooksPolicyWorkspaceUpdate = async (
+  workspaceId: string,
+  workspacePolicyRequestApi: WorkspacePolicyRequestApi,
+  options?: RequestInit,
+): Promise<webhooksPolicyWorkspaceUpdateResponse> => {
+  return apiMutator<webhooksPolicyWorkspaceUpdateResponse>(
+    getWebhooksPolicyWorkspaceUpdateUrl(workspaceId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(workspacePolicyRequestApi),
+    },
+  );
+};
+
+export type webhooksPreviewCreateResponse200 = {
+  data: WebhookPreviewResponseApi;
+  status: 200;
+};
+
+export type webhooksPreviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type webhooksPreviewCreateResponseSuccess =
+  webhooksPreviewCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type webhooksPreviewCreateResponseError =
+  webhooksPreviewCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type webhooksPreviewCreateResponse =
+  | webhooksPreviewCreateResponseSuccess
+  | webhooksPreviewCreateResponseError;
+
+export const getWebhooksPreviewCreateUrl = () => {
+  return `/webhooks/preview/`;
+};
+
+export const webhooksPreviewCreate = async (
+  previewRequestApi: PreviewRequestApi,
+  options?: RequestInit,
+): Promise<webhooksPreviewCreateResponse> => {
+  return apiMutator<webhooksPreviewCreateResponse>(
+    getWebhooksPreviewCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(previewRequestApi),
     },
   );
 };
