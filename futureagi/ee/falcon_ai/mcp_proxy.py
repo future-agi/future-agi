@@ -15,8 +15,25 @@ from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged
 logger = structlog.get_logger(__name__)
 
 
+OAUTH_SIGN_IN_AGAIN = (
+    "Your OAuth sign-in for this connector expired or could not be refreshed. "
+    "Please sign in again."
+)
+
+
 class AttemptRefused(Exception):
     """A pre-send check refused an outbound attempt; its text is the answer."""
+
+
+class OAuthReauthRequired(RuntimeError):
+    """The connector's OAuth token could not be obtained or refreshed.
+
+    Callers fail closed with ``OAUTH_SIGN_IN_AGAIN`` without sending a
+    request to the MCP server.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(OAUTH_SIGN_IN_AGAIN)
 
 
 class MCPConnectorProxy:
@@ -464,6 +481,14 @@ class MCPConnectorProxy:
             # A token refresh lost to another change: nothing was sent and
             # nothing is saved, the stored state included.
             return {"success": False, "error": CONNECTOR_CHANGED}
+        except OAuthReauthRequired as e:
+            from channels.db import database_sync_to_async
+
+            message = str(e)
+            await database_sync_to_async(self._save_error)(
+                connector, message, loaded_target
+            )
+            return {"success": False, "error": message}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
             from channels.db import database_sync_to_async
@@ -496,6 +521,10 @@ class MCPConnectorProxy:
             # A token refresh lost to another change: nothing was sent and
             # nothing is saved, the stored state included.
             return {"success": False, "error": CONNECTOR_CHANGED}
+        except OAuthReauthRequired as e:
+            message = str(e)
+            self._save_error(connector, message, loaded_target)
+            return {"success": False, "error": message}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
             message = outbound.failure_message(e)
@@ -558,6 +587,8 @@ class MCPConnectorProxy:
                     await asyncio.sleep(1)
         except ConnectorChanged:
             return self._connector_changed_tool_result(connector, tool_name)
+        except OAuthReauthRequired:
+            return self._oauth_reauth_tool_result(connector, tool_name)
         except AttemptRefused as refused:
             return {"content": str(refused), "is_error": True}
         except Exception as e:
@@ -624,6 +655,8 @@ class MCPConnectorProxy:
                     time.sleep(1)
         except ConnectorChanged:
             return self._connector_changed_tool_result(connector, tool_name)
+        except OAuthReauthRequired:
+            return self._oauth_reauth_tool_result(connector, tool_name)
         except AttemptRefused as refused:
             return {"content": str(refused), "is_error": True}
         except Exception as e:
@@ -658,6 +691,8 @@ class MCPConnectorProxy:
             return {"success": True, "status_code": 200}
         except ConnectorChanged:
             return {"success": False, "error": CONNECTOR_CHANGED}
+        except OAuthReauthRequired as e:
+            return {"success": False, "error": str(e)}
         except Exception as e:
             logger.info(
                 "mcp_test_connection_failed", connector=connector.name, error=str(e)
@@ -680,12 +715,30 @@ class MCPConnectorProxy:
             "is_error": True,
         }
 
+    @staticmethod
+    def _oauth_reauth_tool_result(connector, tool_name):
+        """The answer to a tool call whose OAuth token could not be refreshed:
+        nothing was sent to the server."""
+        logger.warning(
+            "mcp_tool_call_oauth_reauth_required",
+            connector=connector.name,
+            tool=tool_name,
+        )
+        return {
+            "content": (
+                f"Error calling {connector.name}.{tool_name}: {OAUTH_SIGN_IN_AGAIN}"
+            ),
+            "is_error": True,
+        }
+
     def _build_headers(self, connector):
         """Build auth headers for the MCP server.
 
         Raises ``ConnectorChanged`` if refreshing the OAuth token lost to
         another change; callers answer with ``CONNECTOR_CHANGED`` and save
-        nothing.
+        nothing. Raises ``OAuthReauthRequired`` if an OAuth token is missing
+        or cannot be refreshed; callers answer with ``OAUTH_SIGN_IN_AGAIN``
+        without sending a request to the MCP server.
         """
         headers = {
             "Content-Type": "application/json",
@@ -708,17 +761,25 @@ class MCPConnectorProxy:
 
             try:
                 access_token = get_valid_access_token(connector)
-                headers["Authorization"] = f"Bearer {access_token}"
             except ConnectorChanged:
                 # The refresh lost to another change: no request is sent at
                 # all, rather than one without the header.
                 raise
-            except RuntimeError as e:
+            except Exception as e:  # noqa: BLE001 - fail closed on OAuth refresh
                 logger.error(
                     "oauth_header_error",
                     connector=connector.name,
                     error=str(e),
                 )
+                raise OAuthReauthRequired() from e
+            if not access_token:
+                logger.error(
+                    "oauth_header_error",
+                    connector=connector.name,
+                    error="empty access token",
+                )
+                raise OAuthReauthRequired()
+            headers["Authorization"] = f"Bearer {access_token}"
         return headers
 
     def _save_discovery(self, connector, tools, loaded_target):
