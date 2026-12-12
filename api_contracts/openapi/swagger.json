@@ -110208,6 +110208,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "503": {
                         "description": "",
                         "schema": {

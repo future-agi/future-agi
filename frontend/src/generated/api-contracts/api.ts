@@ -122510,6 +122510,11 @@ export type tracerTraceReadResponse400 = {
   status: 400;
 };
 
+export type tracerTraceReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
 export type tracerTraceReadResponse500 = {
   data: ApiErrorResponseApi;
   status: 500;
@@ -122522,7 +122527,7 @@ export type tracerTraceReadResponse503 = {
 
 export type tracerTraceReadResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500 | 503>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500 | 503>;
 };
 
 export type tracerTraceReadResponseSuccess = tracerTraceReadResponse200 & {
@@ -122530,6 +122535,7 @@ export type tracerTraceReadResponseSuccess = tracerTraceReadResponse200 & {
 };
 export type tracerTraceReadResponseError = (
   | tracerTraceReadResponse400
+  | tracerTraceReadResponse404
   | tracerTraceReadResponse500
   | tracerTraceReadResponse503
   | tracerTraceReadResponseDefault
