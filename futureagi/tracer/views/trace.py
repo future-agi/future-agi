@@ -4905,7 +4905,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # detail does. A read that fails leaves the detail unavailable.
         span_evidence: tuple[simulation_recordings.SpanEvidence, ...] = ()
         evidence_strict = False
-        if not hasattr(detail, "has_unserved_span_rows") or detail.has_unserved_span_rows:
+        if (
+            not hasattr(detail, "has_unserved_span_rows")
+            or detail.has_unserved_span_rows
+        ):
             key = simulation_recordings.trace_evidence_key(project_id, trace_id)
             if read_deadline is None:
                 read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)

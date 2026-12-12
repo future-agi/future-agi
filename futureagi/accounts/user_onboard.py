@@ -4424,9 +4424,7 @@ def create_observation_spans(
     child_cursor = trace_start
     for obs_span_kwarg in spans_to_create[1:]:
         dur_ms = int(
-            obs_span_kwarg.get("latency_ms")
-            or obs_span_kwarg.get("response_time")
-            or 0
+            obs_span_kwarg.get("latency_ms") or obs_span_kwarg.get("response_time") or 0
         )
         span_start = min(child_cursor, trace_end)
         span_end = min(span_start + timedelta(milliseconds=max(dur_ms, 0)), trace_end)

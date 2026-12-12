@@ -1,9 +1,9 @@
 """Regression tests for KB detail status aggregation and completed-queue review."""
 
 import inspect
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from model_hub.models.choices import StatusType
 from model_hub.views.annotation_queues import QueueItemViewSet
@@ -12,7 +12,7 @@ from model_hub.views.develop_dataset import ExistingKnowledgeBaseView
 
 def _make_kb_queryset(file_rows, kb_status=StatusType.FAILED.value):
     """Build a minimal queryset double for ExistingKnowledgeBaseView.post."""
-    now = datetime(2026, 12, 12, 0, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 12, 0, 0, 0, tzinfo=UTC)
 
     class _FileQS:
         def __init__(self, rows):
@@ -108,8 +108,20 @@ def _invoke_existing_kb_post(file_rows, kb_status=StatusType.FAILED.value):
 def test_kb_detail_reports_failed_when_every_file_failed():
     resp = _invoke_existing_kb_post(
         [
-            {"id": "f1", "name": "a.txt", "status": StatusType.FAILED.value, "deleted": False, "error": "embed failed"},
-            {"id": "f2", "name": "b.md", "status": StatusType.FAILED.value, "deleted": False, "error": "unsupported"},
+            {
+                "id": "f1",
+                "name": "a.txt",
+                "status": StatusType.FAILED.value,
+                "deleted": False,
+                "error": "embed failed",
+            },
+            {
+                "id": "f2",
+                "name": "b.md",
+                "status": StatusType.FAILED.value,
+                "deleted": False,
+                "error": "unsupported",
+            },
         ]
     )
     assert resp.status_code == 200
@@ -121,8 +133,19 @@ def test_kb_detail_reports_failed_when_every_file_failed():
 def test_kb_detail_reports_partial_completed_when_mixed():
     resp = _invoke_existing_kb_post(
         [
-            {"id": "f1", "name": "a.txt", "status": StatusType.COMPLETED.value, "deleted": False},
-            {"id": "f2", "name": "b.md", "status": StatusType.FAILED.value, "deleted": False, "error": "unsupported"},
+            {
+                "id": "f1",
+                "name": "a.txt",
+                "status": StatusType.COMPLETED.value,
+                "deleted": False,
+            },
+            {
+                "id": "f2",
+                "name": "b.md",
+                "status": StatusType.FAILED.value,
+                "deleted": False,
+                "error": "unsupported",
+            },
         ],
         kb_status=StatusType.PARTIAL_COMPLETED.value,
     )
@@ -135,7 +158,12 @@ def test_kb_detail_reports_partial_completed_when_mixed():
 def test_kb_detail_reports_completed_when_all_completed():
     resp = _invoke_existing_kb_post(
         [
-            {"id": "f1", "name": "a.txt", "status": StatusType.COMPLETED.value, "deleted": False},
+            {
+                "id": "f1",
+                "name": "a.txt",
+                "status": StatusType.COMPLETED.value,
+                "deleted": False,
+            },
         ],
         kb_status=StatusType.COMPLETED.value,
     )
