@@ -290,6 +290,7 @@ INSTALLED_APPS = [
     "tfc.deployment_telemetry",
     "tfc.licensing",
     "tfc.capabilities",
+    "omega_rollout.apps.OmegaRolloutConfig",
     # gRPC framework
     "django_socio_grpc",
     # "djstripe"

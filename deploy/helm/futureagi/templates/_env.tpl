@@ -419,6 +419,7 @@ redis.external.tls. */}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_CONTROL_PLANE_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN") -}}
 {{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "GATEWAY_POOL_MASTER_KEY" "secret" (include "futureagi.gatewayPoolSecretName" $root) "key" "GATEWAY_POOL_MASTER_KEY") -}}
 {{- range $secretEnv }}
 {{- if not (hasKey $overrides .name) }}
 {{ include "futureagi.secretEnv" . }}
@@ -436,6 +437,9 @@ redis.external.tls. */}}
       "FI_BASE_URL" (printf "http://%s:%v" $backend $v.backend.service.port)
       "GOMEMLIMIT" $g.goMemLimit
 -}}
+{{- if $g.poolStorePath -}}
+{{- $_ := set $plain "GATEWAY_POOL_STORE_PATH" $g.poolStorePath -}}
+{{- end -}}
 {{- /* The backend's own BASE_URL: the control plane names it in each
        organization's Future AGI check, so the gateway connects to it the way
        it connects for its own checks. */ -}}

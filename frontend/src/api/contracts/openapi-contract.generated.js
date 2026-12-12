@@ -9609,6 +9609,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/FalconErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -9652,6 +9655,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/FalconErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
           502: {
             $ref: "#/definitions/FalconErrorResponse",
           },
@@ -9678,6 +9684,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/FalconErrorResponse",
           },
           404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/FalconErrorResponse",
           },
           502: {
@@ -9728,6 +9737,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             type: "string",
           },
+          409: {
+            type: "string",
+          },
           502: {
             type: "string",
           },
@@ -9754,6 +9766,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/FalconErrorResponse",
           },
           404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/FalconErrorResponse",
           },
           502: {
@@ -70500,7 +70515,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         auth_type: {
           title: "Auth type",
           type: "string",
-          default: "oauth",
         },
         scope: {
           title: "Scope",
@@ -70521,6 +70535,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        user_models: {
           type: "array",
           items: {
             type: "string",
@@ -70701,6 +70722,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Require admin approval",
           type: "boolean",
         },
+        fallback_to_byok: {
+          title: "Fallback to byok",
+          type: "boolean",
+        },
+        fallback_to_credits: {
+          title: "Fallback to credits",
+          type: "boolean",
+        },
+        allow_shared_codex_subscriptions: {
+          title: "Allow shared codex subscriptions",
+          type: "boolean",
+        },
       },
     },
     AccountPoolPolicyResponse: {
@@ -70721,6 +70754,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         require_admin_approval: {
           title: "Require admin approval",
           type: "boolean",
+        },
+        fallback_to_byok: {
+          title: "Fallback to byok",
+          type: "boolean",
+        },
+        fallback_to_credits: {
+          title: "Fallback to credits",
+          type: "boolean",
+        },
+        allow_shared_codex_subscriptions: {
+          title: "Allow shared codex subscriptions",
+          type: "boolean",
+        },
+        source: {
+          title: "Source",
+          type: "string",
         },
       },
     },
@@ -70750,8 +70799,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         oauth_provider: {
           title: "Oauth provider",
+          type: "string",
+        },
+        priority: {
+          title: "Priority",
+          type: "integer",
+        },
+        weight: {
+          title: "Weight",
+          type: "integer",
+        },
+        daily_token_cap: {
+          title: "Daily token cap",
+          type: "integer",
+          minimum: 0,
+        },
+        monthly_usd_cap: {
+          title: "Monthly usd cap",
+          type: "number",
+          minimum: 0,
+        },
+        strategy: {
+          title: "Strategy",
           type: "string",
         },
       },
@@ -92559,6 +92637,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92568,6 +92647,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92577,6 +92657,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92586,6 +92667,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92595,6 +92677,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92604,6 +92687,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92613,6 +92697,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92622,6 +92707,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92631,6 +92717,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92640,6 +92727,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92649,6 +92737,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92658,6 +92747,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92667,6 +92757,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92676,6 +92767,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
           },
         },
         model_map: {
@@ -92683,6 +92775,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -106772,6 +106865,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           default: "",
         },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          default: "",
+          maxLength: 500,
+        },
+        oauth_client_secret: {
+          title: "Oauth client secret",
+          type: "string",
+          default: "",
+          "x-nullable": true,
+        },
       },
     },
     MCPConnectorDetailResponse: {
@@ -106882,6 +106987,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         auth_header_value: {
           title: "Auth header value",
           type: "string",
+        },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          maxLength: 500,
+        },
+        oauth_client_secret: {
+          title: "Oauth client secret",
+          type: "string",
+          "x-nullable": true,
         },
         is_active: {
           title: "Is active",
@@ -129587,20 +129702,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -129717,9 +129818,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {
@@ -130354,20 +130469,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -130484,9 +130585,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {
@@ -132716,13 +132831,75 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        discovered_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        models_verified: {
+          title: "Models verified",
+          type: "boolean",
+          default: false,
+        },
+        models_status: {
+          title: "Models status",
+          type: "string",
+        },
         oauth_provider: {
           title: "Oauth provider",
           type: "string",
         },
+        owner_name: {
+          title: "Owner name",
+          type: "string",
+        },
+        owner_email: {
+          title: "Owner email",
+          type: "string",
+        },
+        priority: {
+          title: "Priority",
+          type: "integer",
+        },
+        weight: {
+          title: "Weight",
+          type: "integer",
+        },
+        daily_token_cap: {
+          title: "Daily token cap",
+          type: "integer",
+        },
+        monthly_usd_cap: {
+          title: "Monthly usd cap",
+          type: "number",
+        },
+        needs_reconnect: {
+          title: "Needs reconnect",
+          type: "boolean",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          "x-nullable": true,
+        },
       },
       default: {
         models: [],
+        user_models: [],
+        discovered_models: [],
+        models_verified: false,
+        created_at: null,
       },
     },
     AccountPoolsAnalyticsByAccount: {
@@ -143734,6 +143911,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         account_exists: {
           title: "Account exists",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        public_signup_open: {
+          title: "Public signup open",
           type: "boolean",
           "x-nullable": true,
         },
@@ -161958,6 +162140,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Auth header name",
           type: "string",
           maxLength: 100,
+        },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          maxLength: 500,
+        },
+        has_oauth_client_secret: {
+          title: "Has oauth client secret",
+          type: "boolean",
+          readOnly: true,
         },
         is_active: {
           title: "Is active",

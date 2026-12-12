@@ -135,19 +135,23 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
         instance.save(update_fields=[*_EDITABLE_FIELDS, "updated_at"])
         return instance
 
+    def _check_reviewer_owner(self, instance, user, action_verb="change"):
+        if instance.created_by_id is None or instance.created_by_id != user.id:
+            return self._gm.custom_error_response(
+                403,
+                f"Only the reviewer who gave this answer can {action_verb} it.",
+                code="feedback_not_yours",
+            )
+        return None
+
     def update(self, request, *args, **kwargs):
         # Change a saved answer: its feedback and comment only, and only by
         # the reviewer who gave it.
         instance = self.get_object()
         try:
-            if instance.created_by_id is None or (
-                instance.created_by_id != request.user.id
-            ):
-                return self._gm.custom_error_response(
-                    403,
-                    "Only the reviewer who gave this answer can change it.",
-                    code="feedback_not_yours",
-                )
+            denied = self._check_reviewer_owner(instance, request.user, "change")
+            if denied is not None:
+                return denied
             data = request.data if isinstance(request.data, dict) else {}
             current = {
                 "request_log": str(instance.request_log_id),
@@ -186,14 +190,9 @@ class AgentccGuardrailFeedbackViewSet(BaseModelViewSetMixinWithUserOrg, ModelVie
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
-            if instance.created_by_id is None or (
-                instance.created_by_id != request.user.id
-            ):
-                return self._gm.custom_error_response(
-                    403,
-                    "Only the reviewer who gave this answer can delete it.",
-                    code="feedback_not_yours",
-                )
+            denied = self._check_reviewer_owner(instance, request.user, "delete")
+            if denied is not None:
+                return denied
             instance.deleted = True
             instance.save(update_fields=["deleted", "updated_at"])
             return self._gm.success_response({"deleted": True})

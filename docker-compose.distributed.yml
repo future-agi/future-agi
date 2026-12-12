@@ -636,6 +636,8 @@ services:
     environment:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
+      GATEWAY_POOL_MASTER_KEY: ${GATEWAY_POOL_MASTER_KEY:-}
+      GATEWAY_POOL_STORE_PATH: ${GATEWAY_POOL_STORE_PATH:-/tmp/account-pools.json}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
       # Load UI-created keys and org settings from the backend, and send
       # request logs to it (AGENTCC_WEBHOOK_SECRET, as the backend has it).
