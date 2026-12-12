@@ -44,8 +44,8 @@ export function useCopiedFlash(ms = COPIED_MS) {
 }
 
 /**
- * CopyButton — copy a value with in-place feedback: `mdi:content-copy` →
- * green `mdi:check` for 1.5 s, tooltip `Copy` → `Copied`, announced politely.
+ * CopyButton — copy a value with in-place feedback: `solar:copy-linear` →
+ * green `solar:check-linear` for 1.5 s, tooltip `Copy` → `Copied`, announced politely.
  * No toast unless `toast` (then `notify(toast)`, deduped).
  *
  * Props (frozen):
@@ -94,13 +94,13 @@ export default function CopyButton({
         aria-label={tooltip}
         onClick={onClick}
         sx={{
-          color: copied ? "green.600" : "text.secondary",
-          "&:hover": { color: copied ? "green.600" : "text.primary" },
+          color: copied ? "status.success.fg" : "text.secondary",
+          "&:hover": { color: copied ? "status.success.fg" : "text.primary" },
           ...sx,
         }}
       >
         <Iconify
-          icon={copied ? "mdi:check" : "mdi:content-copy"}
+          icon={copied ? "solar:check-linear" : "solar:copy-linear"}
           width={iconSize}
         />
         <Box

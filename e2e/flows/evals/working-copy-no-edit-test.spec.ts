@@ -2,6 +2,7 @@
 import { test, expect } from '../../lib/fixtures';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { E2E } from '../../lib/env';
 import { plantLegacyTemplateShape } from '../../lib/legacy-eval-template';
 
 // The eval runs inside the backend/worker container, so its judge model must
@@ -10,7 +11,7 @@ import { plantLegacyTemplateShape } from '../../lib/legacy-eval-template';
 // docker-compose.distributed.yml (AGENTCC_INTERNAL_URL / AGENTCC_INTERNAL_API_KEY),
 // stack/gateway.e2e.yaml, and flows/evals/eval-task.spec.ts.
 const GATEWAY_INTERNAL_URL = 'http://agentcc-gateway:8080/v1';
-const GATEWAY_INTERNAL_KEY = 'local-dev-only-shared-secret-replace-me';
+const GATEWAY_INTERNAL_KEY = E2E.gatewayInternalKey;
 const JUDGE_MODEL = 'gpt-4o-mini';
 
 // Routes pinned from frontend/src/utils/axios.js and futureagi/model_hub/urls.py;

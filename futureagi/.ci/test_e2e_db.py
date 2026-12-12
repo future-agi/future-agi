@@ -1278,7 +1278,9 @@ class ReceiverTest(Workspace):
         ("agent_playground/apps.py", "_seed_after_migrate"),
         ("ee/usage/apps.py", "self.create_usage_entries_after_migrate"),
         ("model_hub/apps.py", "_seed_prompt_labels_after_migrate"),
+        ("omega_hub/apps.py", "ensure_checker_presence_after_migrate"),
         ("omega_hub/apps.py", "provision_after_migrate"),
+        ("omega_rollout/apps.py", "_seed_selfhost_defaults_post_migrate"),
         (
             "tfc/management/commands/bootstrap_install.py",
             "_seed_prompt_labels_after_migrate",

@@ -98,6 +98,7 @@ def _stub_job(
         assembled_bundle_id=None,
         run_test_id=None,
         test_execution_id=None,
+        environment_version_id=None,
         state=state,
         current_stage=stage,
         scenario_count=scenario_count,
@@ -1472,6 +1473,10 @@ class TestPerStageLaunchCommands:
             patch(
                 "simulate.services.hosted_harness_gateway.scope_dispatch_to_registered",
                 side_effect=lambda p, _j: p,
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway.HostedHarnessGateway._finish_refused_cleanup",
+                return_value=None,
             ),
             patch(
                 "simulate.services.hosted_harness_gateway.HostedHarnessGateway._record_created_sandbox",

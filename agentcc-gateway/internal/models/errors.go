@@ -86,6 +86,10 @@ type APIError struct {
 	// providerFailure); retry, failover and classification never read it.
 	// Never written to the client.
 	ProviderStatus int
+	// SyntheticType/SyntheticCode mark adapter-filled defaults when the
+	// provider omitted error.type or error.code in its JSON body.
+	SyntheticType bool `json:"-"`
+	SyntheticCode bool `json:"-"`
 	// Provider is the ID of the provider whose answer this error is, set
 	// where the gateway called that provider; "" when unknown. Never written
 	// to the client.
@@ -93,6 +97,12 @@ type APIError struct {
 	// ProviderRejected is set only by an adapter reading a real provider error
 	// response/envelope. UpstreamStatus alone also includes synthesized errors.
 	ProviderRejected bool `json:"-"`
+	// SynthesizedType and SynthesizedCode record that Type or Code was filled
+	// in by an adapter as a default when the upstream error body omitted it,
+	// so attributeProviderFailure does not emit them as metadata.provider_type
+	// or metadata.provider_code.
+	SynthesizedType bool `json:"-"`
+	SynthesizedCode bool `json:"-"`
 	// BillingEvidence is internal upstream evidence, not client error metadata.
 	BillingEvidence *ProviderBillingEvidence `json:"-"`
 

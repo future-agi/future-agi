@@ -15,6 +15,7 @@ limited to platform-owned checks and contract-pinned checks (D7, D8):
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import tarfile
@@ -26,6 +27,7 @@ from typing import Any, Literal
 from simulate.services.hosted_harness_gateway import (
     _SCRIPT_SUFFIXES,
     _code_only,
+    _relative_source_path,
     _source_texts,
 )
 
@@ -478,7 +480,83 @@ def _parse_package_json_entrypoints(rel_path: str, text: str) -> list[str]:
     return found
 
 
-def inspect_source(archive: bytes, *, subfolder: str | None = None) -> SourceInspection:
+ENTRY_CHECK_ID = "source.entrypoints"
+_ENTRY_CODE_SUFFIXES = (".py", ".sh", *_SCRIPT_SUFFIXES)
+
+
+def _archive_paths(archive: bytes) -> tuple[set[str], set[str]] | None:
+    """Every file and folder in the archive, relative to its root, or None when it
+    can't be read."""
+    files: set[str] = set()
+    folders: set[str] = set()
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as tar:
+            for member in tar:
+                rel_path = _relative_source_path(member.name)
+                if not rel_path:
+                    continue
+                parts = rel_path.split("/")
+                folders.update("/".join(parts[:end]) for end in range(1, len(parts)))
+                if member.isfile():
+                    files.add(rel_path)
+                elif member.isdir():
+                    folders.add(rel_path)
+    except (tarfile.TarError, OSError, EOFError):
+        return None
+    return files, folders
+
+
+def _entry(
+    status: Literal["pass", "warn", "block"], code: str | None, **fields: Any
+) -> SourceFinding:
+    return SourceFinding(
+        id=ENTRY_CHECK_ID,
+        status=status,
+        reason_code=code,
+        attribution="user_actionable" if status != "pass" else None,
+        evidence=((fields["entry"], 1),) if status == "pass" else (),
+        fields=fields,
+    )
+
+
+def entry_finding(
+    archive: bytes, entry: object, subfolder: str | None = None
+) -> SourceFinding | None:
+    """Whether the entry file someone picked is a code file in the source, inside the
+    agent's folder; None when no entry was picked."""
+    from simulate.serializers.harness_job import source_entry
+
+    raw = entry.strip() if isinstance(entry, str) else ""
+    if not raw:
+        return None
+    path = source_entry(raw)
+    if not path:
+        return _entry("block", "entry_path_invalid", entry=raw[:200])
+    folder, folder_valid = _normalize_subfolder(subfolder)
+    if folder_valid and folder and not path.startswith(f"{folder}/"):
+        return _entry("block", "entry_outside_folder", entry=path, folder=folder)
+    paths = _archive_paths(archive)
+    if paths is None:
+        return _entry("warn", "entry_unverified", entry=path)
+    files, folders = paths
+    if path in files:
+        if not path.lower().endswith(_ENTRY_CODE_SUFFIXES):
+            return _entry("warn", "entry_not_code", entry=path)
+        return _entry("pass", None, entry=path, options=[path])
+    if path in folders:
+        return _entry("block", "entry_is_folder", entry=path)
+    same_letters = sorted(name for name in files if name.lower() == path.lower())
+    return _entry(
+        "block",
+        "entry_not_found",
+        entry=path,
+        suggestion=same_letters[0] if same_letters else None,
+    )
+
+
+def inspect_source(
+    archive: bytes, *, subfolder: str | None = None, entry: object = None
+) -> SourceInspection:
     """Inspect a gzipped source archive statically with zero network calls."""
     started = time.monotonic()
 
@@ -838,7 +916,10 @@ def inspect_source(archive: bytes, *, subfolder: str | None = None) -> SourceIns
     all_candidates = sorted(
         file_entrypoints | existing_pkg_entries | set(script_entrypoints)
     )[:MAX_CANDIDATES]
-    if len(all_candidates) > 1:
+    picked = entry_finding(archive, entry, subfolder)
+    if picked is not None:
+        findings.append(picked)
+    elif len(all_candidates) > 1:
         ep_evidence: list[tuple[str, int]] = []
         for candidate in all_candidates:
             ev_path = script_entrypoints.get(candidate, candidate)
@@ -906,7 +987,47 @@ def blocker_error_message(finding: SourceFinding) -> str:
         )
     if code == "source_folder_unusable":
         return "The folder you picked doesn't contain an agent we can build."
+    if code.startswith("entry_"):
+        return _entry_detail(finding)
     return "Your repository couldn't be prepared for building."
+
+
+def _entry_detail(finding: SourceFinding) -> str:
+    """What a picked entry file's check found, in the person's words."""
+    code = finding.reason_code or ""
+    entry = str(finding.fields.get("entry") or "")
+    if code == "entry_path_invalid":
+        return (
+            f"The entry file path {entry} can't be used. Give it relative to the top "
+            "of the folder, like src/server.ts, with no leading / or .. folder, using "
+            "only letters, numbers, dots, dashes and underscores."
+        )
+    if code == "entry_outside_folder":
+        folder = str(finding.fields.get("folder") or "")
+        return f"{entry} is outside the agent's folder, {folder}/."
+    if code == "entry_is_folder":
+        return f"{entry} is a folder, not a file."
+    if code == "entry_not_found":
+        suggestion = finding.fields.get("suggestion")
+        found = f" Did you mean {suggestion}?" if suggestion else ""
+        return f"We can't find {entry} in the source.{found}"
+    if code == "entry_not_code":
+        return (
+            f"{entry} isn't a Python, JavaScript, TypeScript or shell file, "
+            "so it may not start the agent."
+        )
+    if code == "entry_unverified":
+        return f"We couldn't read the source to check {entry}."
+    return f"The agent starts from {entry}."
+
+
+_ENTRY_FIXES = {
+    "entry_path_invalid": "Pick the entry file from the list.",
+    "entry_outside_folder": "Pick a file inside the agent's folder.",
+    "entry_is_folder": "Pick the file inside it that starts the agent.",
+    "entry_not_found": "Pick the entry file from the list, or upload a version that has it.",
+    "entry_not_code": "Check this is the file that starts the agent.",
+}
 
 
 def finding_to_preflight_check(finding: SourceFinding) -> dict[str, Any]:
@@ -920,7 +1041,10 @@ def finding_to_preflight_check(finding: SourceFinding) -> dict[str, Any]:
     }
     label = labels.get(finding.id, finding.id)
     fix: str | None = None
-    if finding.status == "block":
+    if finding.id == ENTRY_CHECK_ID and "entry" in finding.fields:
+        detail = _entry_detail(finding)
+        fix = _ENTRY_FIXES.get(finding.reason_code or "")
+    elif finding.status == "block":
         detail = blocker_error_message(finding)
         if finding.reason_code == "secret_in_repo":
             fix = "Remove the committed secret from the repository and rotate the key."
@@ -990,6 +1114,7 @@ __all__ = [
     "SourceFinding",
     "SourceInspection",
     "blocker_error_message",
+    "entry_finding",
     "finding_to_preflight_check",
     "inspect_source",
 ]
