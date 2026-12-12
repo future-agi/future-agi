@@ -1,0 +1,559 @@
+package accountpool
+
+import (
+	"encoding/json"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	baseCooldownDuration    = 15 * time.Second
+	maxCooldownDuration     = 5 * time.Minute
+	estCacheSavingsPerToken = 0.000002 // conservative ~$2.00 saved per 1M cached read tokens
+)
+
+type accountQuotaState struct {
+	rpmRemaining             int64
+	rpmLimit                 int64
+	tpmRemaining             int64
+	tpmLimit                 int64
+	rpmResetAt               time.Time
+	tpmResetAt               time.Time
+	dailyTokensUsed          int64
+	dailyResetDay            string // YYYY-MM-DD (UTC)
+	monthlyUSDUsed           float64
+	monthlyResetMonth        string // YYYY-MM (UTC)
+	cacheReadTokens          int64
+	cacheWriteTokens         int64
+	totalPromptTokens        int64
+	estimatedCacheSavingsUSD float64
+	cooldownUntil            time.Time
+	cooldownReason           string
+	consecutiveFailures      int
+	totalRequests            int64
+	totalFailovers           int64
+	lastStatusCode           int
+	lastUpdatedAt            time.Time
+}
+
+// QuotaTracker tracks real-time upstream rate limits, daily/monthly soft caps,
+// and automatic timed cooldowns across pooled accounts.
+type QuotaTracker struct {
+	mu     sync.RWMutex
+	states map[string]*accountQuotaState
+	now    func() time.Time
+}
+
+// NewQuotaTracker constructs a QuotaTracker using time.Now.
+func NewQuotaTracker() *QuotaTracker {
+	return &QuotaTracker{
+		states: make(map[string]*accountQuotaState),
+		now:    time.Now,
+	}
+}
+
+func (q *QuotaTracker) getOrCreateLocked(accountID string, now time.Time) *accountQuotaState {
+	st, ok := q.states[accountID]
+	if !ok {
+		st = &accountQuotaState{
+			dailyResetDay:     now.UTC().Format("2006-01-02"),
+			monthlyResetMonth: now.UTC().Format("2006-01"),
+		}
+		q.states[accountID] = st
+	}
+	q.rolloverLocked(st, now)
+	return st
+}
+
+func (q *QuotaTracker) rolloverLocked(st *accountQuotaState, now time.Time) {
+	day := now.UTC().Format("2006-01-02")
+	if st.dailyResetDay != day {
+		st.dailyTokensUsed = 0
+		st.dailyResetDay = day
+	}
+	month := now.UTC().Format("2006-01")
+	if st.monthlyResetMonth != month {
+		st.monthlyUSDUsed = 0
+		st.monthlyResetMonth = month
+	}
+	// Auto-clear expired cooldown cleanly.
+	if !st.cooldownUntil.IsZero() && !now.Before(st.cooldownUntil) {
+		st.cooldownUntil = time.Time{}
+		st.cooldownReason = ""
+	}
+	// Reset rate-limit windows once their reset timestamp passes.
+	if !st.rpmResetAt.IsZero() && !now.Before(st.rpmResetAt) {
+		st.rpmRemaining = st.rpmLimit
+		st.rpmResetAt = time.Time{}
+	}
+	if !st.tpmResetAt.IsZero() && !now.Before(st.tpmResetAt) {
+		st.tpmRemaining = st.tpmLimit
+		st.tpmResetAt = time.Time{}
+	}
+}
+
+// ObserveResponse updates rate-limit headers, cooldown state, and request counters from an upstream response.
+func (q *QuotaTracker) ObserveResponse(accountID string, statusCode int, headers http.Header) {
+	if accountID == "" {
+		return
+	}
+	now := q.now()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	st := q.getOrCreateLocked(accountID, now)
+	st.totalRequests++
+	st.lastStatusCode = statusCode
+	st.lastUpdatedAt = now
+
+	if headers != nil {
+		parseRateLimitHeaders(st, headers, now)
+	}
+
+	if statusCode == http.StatusTooManyRequests || statusCode == 529 || (statusCode >= 500 && statusCode < 600) {
+		st.consecutiveFailures++
+		cd := computeCooldownDuration(headers, st, now, st.consecutiveFailures)
+		until := now.Add(cd)
+		if until.After(st.cooldownUntil) {
+			st.cooldownUntil = until
+		}
+		switch {
+		case statusCode == http.StatusTooManyRequests:
+			st.cooldownReason = "rate_limited_429"
+		case statusCode == 529:
+			st.cooldownReason = "provider_overloaded_529"
+		case statusCode == http.StatusServiceUnavailable:
+			st.cooldownReason = "service_unavailable_503"
+		default:
+			st.cooldownReason = "upstream_error_" + strconv.Itoa(statusCode)
+		}
+	} else if statusCode >= 200 && statusCode < 400 {
+		st.consecutiveFailures = 0
+		st.cooldownUntil = time.Time{}
+		st.cooldownReason = ""
+	}
+}
+
+// RecordUsage records token consumption and USD spend for soft-cap tracking.
+func (q *QuotaTracker) RecordUsage(accountID string, tokens int64, usd float64) {
+	if accountID == "" {
+		return
+	}
+	now := q.now()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	st := q.getOrCreateLocked(accountID, now)
+	if tokens > 0 {
+		st.dailyTokensUsed += tokens
+	}
+	if usd > 0 {
+		st.monthlyUSDUsed += usd
+	}
+	st.lastUpdatedAt = now
+}
+
+// RecordCacheUsage records prompt-cache read/write tokens and prompt totals for an account.
+func (q *QuotaTracker) RecordCacheUsage(accountID string, usage CacheUsage) {
+	if accountID == "" {
+		return
+	}
+	now := q.now()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	st := q.getOrCreateLocked(accountID, now)
+	if usage.TotalTokens > 0 {
+		st.dailyTokensUsed += usage.TotalTokens
+	} else if usage.PromptTokens > 0 {
+		st.dailyTokensUsed += usage.PromptTokens
+	}
+	if usage.USDUsed > 0 {
+		st.monthlyUSDUsed += usage.USDUsed
+	}
+	if usage.CacheReadTokens > 0 {
+		st.cacheReadTokens += usage.CacheReadTokens
+		st.estimatedCacheSavingsUSD += float64(usage.CacheReadTokens) * estCacheSavingsPerToken
+	}
+	if usage.CacheWriteTokens > 0 {
+		st.cacheWriteTokens += usage.CacheWriteTokens
+	}
+	promptToks := usage.PromptTokens
+	if promptToks < usage.CacheReadTokens+usage.CacheWriteTokens {
+		promptToks = usage.CacheReadTokens + usage.CacheWriteTokens
+	}
+	if promptToks > 0 {
+		st.totalPromptTokens += promptToks
+	}
+	st.lastUpdatedAt = now
+}
+
+// ParseUpstreamCacheUsage extracts prompt-cache telemetry from OpenAI, Anthropic, or Gemini JSON responses.
+func ParseUpstreamCacheUsage(payload []byte) CacheUsage {
+	if len(payload) == 0 {
+		return CacheUsage{}
+	}
+	var env struct {
+		Usage *struct {
+			PromptTokens             int64 `json:"prompt_tokens"`
+			TotalTokens              int64 `json:"total_tokens"`
+			InputTokens              int64 `json:"input_tokens"`
+			OutputTokens             int64 `json:"output_tokens"`
+			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+			PromptTokensDetails      *struct {
+				CachedTokens int64 `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+		} `json:"usage"`
+		UsageMetadata *struct {
+			PromptTokenCount        int64 `json:"promptTokenCount"`
+			CachedContentTokenCount int64 `json:"cachedContentTokenCount"`
+			TotalTokenCount         int64 `json:"totalTokenCount"`
+		} `json:"usageMetadata"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil {
+		return CacheUsage{}
+	}
+	var out CacheUsage
+	if u := env.Usage; u != nil {
+		// OpenAI format
+		if u.PromptTokens > 0 {
+			out.PromptTokens = u.PromptTokens
+		}
+		if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > 0 {
+			out.CacheReadTokens = u.PromptTokensDetails.CachedTokens
+		}
+		// Anthropic format
+		if u.CacheReadInputTokens > 0 {
+			out.CacheReadTokens = u.CacheReadInputTokens
+		}
+		if u.CacheCreationInputTokens > 0 {
+			out.CacheWriteTokens = u.CacheCreationInputTokens
+		}
+		if out.PromptTokens == 0 && (u.InputTokens > 0 || u.CacheReadInputTokens > 0 || u.CacheCreationInputTokens > 0) {
+			out.PromptTokens = u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+		}
+		if u.TotalTokens > 0 {
+			out.TotalTokens = u.TotalTokens
+		} else if u.InputTokens+u.OutputTokens > 0 {
+			out.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+		}
+	}
+	if gm := env.UsageMetadata; gm != nil {
+		if gm.PromptTokenCount > 0 {
+			out.PromptTokens = gm.PromptTokenCount
+		}
+		if gm.CachedContentTokenCount > 0 {
+			out.CacheReadTokens = gm.CachedContentTokenCount
+		}
+		if gm.TotalTokenCount > 0 {
+			out.TotalTokens = gm.TotalTokenCount
+		}
+	}
+	return out
+}
+
+// RecordFailover increments the failover counter for an account that was bypassed due to error/429.
+func (q *QuotaTracker) RecordFailover(accountID string) {
+	if accountID == "" {
+		return
+	}
+	now := q.now()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	st := q.getOrCreateLocked(accountID, now)
+	st.totalFailovers++
+}
+
+// SetCooldown forces a manual or error-triggered cooldown on an account.
+func (q *QuotaTracker) SetCooldown(accountID string, d time.Duration, reason string) {
+	if accountID == "" || d <= 0 {
+		return
+	}
+	now := q.now()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	st := q.getOrCreateLocked(accountID, now)
+	st.consecutiveFailures++
+	st.cooldownUntil = now.Add(d)
+	st.cooldownReason = reason
+	st.lastUpdatedAt = now
+}
+
+// Delete removes tracked state for a deleted account.
+func (q *QuotaTracker) Delete(accountID string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	delete(q.states, accountID)
+}
+
+// IsCooling reports whether accountID is currently in an active cooldown window.
+func (q *QuotaTracker) IsCooling(accountID string) bool {
+	now := q.now()
+	q.mu.RLock()
+	st, ok := q.states[accountID]
+	if !ok {
+		q.mu.RUnlock()
+		return false
+	}
+	cooling := !st.cooldownUntil.IsZero() && now.Before(st.cooldownUntil)
+	q.mu.RUnlock()
+	return cooling
+}
+
+// IsCapped reports whether the account has reached its daily token cap or monthly USD cap.
+func (q *QuotaTracker) IsCapped(acct *Account) bool {
+	if acct == nil || (acct.DailyTokenCap <= 0 && acct.MonthlyUSDCap <= 0) {
+		return false
+	}
+	snap := q.Snapshot(acct)
+	if acct.DailyTokenCap > 0 && snap.DailyTokensUsed >= acct.DailyTokenCap {
+		return true
+	}
+	if acct.MonthlyUSDCap > 0 && snap.MonthlyUSDUsed >= acct.MonthlyUSDCap {
+		return true
+	}
+	return false
+}
+
+// Snapshot computes a live QuotaSnapshot for acct.
+func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
+	if acct == nil {
+		return QuotaSnapshot{RPMRemainingPct: 100, TPMRemainingPct: 100, HeadroomPct: 100}
+	}
+	now := q.now()
+	q.mu.RLock()
+	st, ok := q.states[acct.ID]
+	if !ok {
+		q.mu.RUnlock()
+		return QuotaSnapshot{
+			RPMRemainingPct: 100,
+			TPMRemainingPct: 100,
+			HeadroomPct:     100,
+			DailyTokenCap:   acct.DailyTokenCap,
+			MonthlyUSDCap:   acct.MonthlyUSDCap,
+		}
+	}
+	// Copy under read lock to avoid races.
+	cp := *st
+	q.mu.RUnlock()
+
+	day := now.UTC().Format("2006-01-02")
+	if cp.dailyResetDay != day {
+		cp.dailyTokensUsed = 0
+	}
+	month := now.UTC().Format("2006-01")
+	if cp.monthlyResetMonth != month {
+		cp.monthlyUSDUsed = 0
+	}
+	if !cp.cooldownUntil.IsZero() && !now.Before(cp.cooldownUntil) {
+		cp.cooldownUntil = time.Time{}
+		cp.cooldownReason = ""
+	}
+	if !cp.rpmResetAt.IsZero() && !now.Before(cp.rpmResetAt) {
+		cp.rpmRemaining = cp.rpmLimit
+	}
+	if !cp.tpmResetAt.IsZero() && !now.Before(cp.tpmResetAt) {
+		cp.tpmRemaining = cp.tpmLimit
+	}
+
+	rpmPct := 100.0
+	if cp.rpmLimit > 0 {
+		rpmPct = clampPct(float64(cp.rpmRemaining) / float64(cp.rpmLimit) * 100.0)
+	}
+	tpmPct := 100.0
+	if cp.tpmLimit > 0 {
+		tpmPct = clampPct(float64(cp.tpmRemaining) / float64(cp.tpmLimit) * 100.0)
+	}
+
+	headroom := math.Min(rpmPct, tpmPct)
+	if acct.DailyTokenCap > 0 {
+		rem := float64(acct.DailyTokenCap-cp.dailyTokensUsed) / float64(acct.DailyTokenCap) * 100.0
+		headroom = math.Min(headroom, clampPct(rem))
+	}
+	if acct.MonthlyUSDCap > 0 {
+		rem := (acct.MonthlyUSDCap - cp.monthlyUSDUsed) / acct.MonthlyUSDCap * 100.0
+		headroom = math.Min(headroom, clampPct(rem))
+	}
+	if !cp.cooldownUntil.IsZero() && now.Before(cp.cooldownUntil) {
+		headroom = 0
+	}
+
+	cacheHitRate := 0.0
+	if cp.totalPromptTokens > 0 && cp.cacheReadTokens > 0 {
+		cacheHitRate = clampPct(float64(cp.cacheReadTokens) / float64(cp.totalPromptTokens) * 100.0)
+	}
+	utilization := clampPct(100.0 - headroom)
+
+	snap := QuotaSnapshot{
+		RPMRemaining:             cp.rpmRemaining,
+		RPMLimit:                 cp.rpmLimit,
+		TPMRemaining:             cp.tpmRemaining,
+		TPMLimit:                 cp.tpmLimit,
+		RPMRemainingPct:          round2(rpmPct),
+		TPMRemainingPct:          round2(tpmPct),
+		HeadroomPct:              round2(headroom),
+		UtilizationPct:           round2(utilization),
+		DailyTokensUsed:          cp.dailyTokensUsed,
+		DailyTokenCap:            acct.DailyTokenCap,
+		MonthlyUSDUsed:           round4(cp.monthlyUSDUsed),
+		MonthlyUSDCap:            acct.MonthlyUSDCap,
+		CacheReadTokens:          cp.cacheReadTokens,
+		CacheWriteTokens:         cp.cacheWriteTokens,
+		TotalPromptTokens:        cp.totalPromptTokens,
+		CacheHitRatePct:          round2(cacheHitRate),
+		EstimatedCacheSavingsUSD: round4(cp.estimatedCacheSavingsUSD),
+		CooldownReason:           cp.cooldownReason,
+		ConsecutiveFailures:      cp.consecutiveFailures,
+		TotalRequests:            cp.totalRequests,
+		TotalFailovers:           cp.totalFailovers,
+		LastStatusCode:           cp.lastStatusCode,
+	}
+	if !cp.cooldownUntil.IsZero() {
+		t := cp.cooldownUntil
+		snap.CooldownUntil = &t
+	}
+	if !cp.lastUpdatedAt.IsZero() {
+		t := cp.lastUpdatedAt
+		snap.LastUpdatedAt = &t
+	}
+	return snap
+}
+
+func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) {
+	// OpenAI / standard x-ratelimit-* headers
+	if v, ok := parseHeaderInt64(h, "x-ratelimit-limit-requests"); ok {
+		st.rpmLimit = v
+	}
+	if v, ok := parseHeaderInt64(h, "x-ratelimit-remaining-requests"); ok {
+		st.rpmRemaining = v
+	}
+	if v, ok := parseHeaderInt64(h, "x-ratelimit-limit-tokens"); ok {
+		st.tpmLimit = v
+	}
+	if v, ok := parseHeaderInt64(h, "x-ratelimit-remaining-tokens"); ok {
+		st.tpmRemaining = v
+	}
+	if t, ok := parseResetHeader(h.Get("x-ratelimit-reset-requests"), now); ok {
+		st.rpmResetAt = t
+	}
+	if t, ok := parseResetHeader(h.Get("x-ratelimit-reset-tokens"), now); ok {
+		st.tpmResetAt = t
+	}
+
+	// Anthropic anthropic-ratelimit-* headers
+	if v, ok := parseHeaderInt64(h, "anthropic-ratelimit-requests-limit"); ok {
+		st.rpmLimit = v
+	}
+	if v, ok := parseHeaderInt64(h, "anthropic-ratelimit-requests-remaining"); ok {
+		st.rpmRemaining = v
+	}
+	if v, ok := parseHeaderInt64(h, "anthropic-ratelimit-tokens-limit"); ok {
+		st.tpmLimit = v
+	}
+	if v, ok := parseHeaderInt64(h, "anthropic-ratelimit-tokens-remaining"); ok {
+		st.tpmRemaining = v
+	}
+	if t, ok := parseResetHeader(h.Get("anthropic-ratelimit-requests-reset"), now); ok {
+		st.rpmResetAt = t
+	}
+	if t, ok := parseResetHeader(h.Get("anthropic-ratelimit-tokens-reset"), now); ok {
+		st.tpmResetAt = t
+	}
+}
+
+func computeCooldownDuration(h http.Header, st *accountQuotaState, now time.Time, failures int) time.Duration {
+	if h != nil {
+		if d, ok := parseRetryAfter(h.Get("retry-after"), now); ok && d > 0 {
+			return minDuration(d, maxCooldownDuration)
+		}
+	}
+	if !st.rpmResetAt.IsZero() && st.rpmResetAt.After(now) {
+		return minDuration(st.rpmResetAt.Sub(now), maxCooldownDuration)
+	}
+	if !st.tpmResetAt.IsZero() && st.tpmResetAt.After(now) {
+		return minDuration(st.tpmResetAt.Sub(now), maxCooldownDuration)
+	}
+	if failures < 1 {
+		failures = 1
+	}
+	shift := failures - 1
+	if shift > 5 {
+		shift = 5
+	}
+	d := baseCooldownDuration << shift
+	return minDuration(d, maxCooldownDuration)
+}
+
+func parseHeaderInt64(h http.Header, key string) (int64, bool) {
+	raw := strings.TrimSpace(h.Get(key))
+	if raw == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, false
+	}
+	if secs, err := strconv.ParseFloat(s, 64); err == nil && secs > 0 {
+		return time.Duration(secs * float64(time.Second)), true
+	}
+	if t, err := http.ParseTime(s); err == nil && t.After(now) {
+		return t.Sub(now), true
+	}
+	return 0, false
+}
+
+func parseResetHeader(raw string, now time.Time) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, true
+	}
+	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+		return now.Add(d), true
+	}
+	if secs, err := strconv.ParseInt(s, 10, 64); err == nil && secs > 0 {
+		if secs > 1_000_000_000 {
+			return time.Unix(secs, 0), true
+		}
+		return now.Add(time.Duration(secs) * time.Second), true
+	}
+	return time.Time{}, false
+}
+
+func clampPct(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
+func round2(v float64) float64 { return math.Round(v*100) / 100 }
+func round4(v float64) float64 { return math.Round(v*10000) / 10000 }
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
+}

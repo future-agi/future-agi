@@ -172,6 +172,7 @@ _WARN_LINE_RE = re.compile(
 
 _STAGE_TITLES: dict[str, str] = {
     "received": "Receive job",
+    "waiting_for_agent_check": "Wait for the agent version's check",
     "queued": "Queue job",
     "admitted": "Admit job",
     "provisioning": "Start sandbox",

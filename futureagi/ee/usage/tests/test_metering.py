@@ -6,6 +6,7 @@ Unit tests mock Redis. Integration tests need real Redis.
 """
 
 import os
+import sys
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -113,11 +114,18 @@ class TestCheckUsageUnit:
             assert result.error_code == "FREE_TIER_LIMIT"
 
     def test_denied_has_upgrade_cta(self):
-        """Denied result includes upgrade CTA."""
+        """Redis quota denial offers an upgrade to Team."""
         with (
             patch("ee.usage.services.metering.get_redis") as mock_redis,
             patch("ee.usage.services.metering._get_cached_plan", return_value="free"),
             patch("ee.usage.services.metering._get_lua_sha", return_value="fake_sha"),
+            patch(
+                "ee.usage.services.balance_cache.admission_refusal", return_value=None
+            ),
+            patch(
+                "ee.usage.services.metering._check_cloud_v2_usage_admission",
+                return_value=None,
+            ),
         ):
             mock_r = MagicMock()
             mock_redis.return_value = mock_r
@@ -129,8 +137,40 @@ class TestCheckUsageUnit:
             from ee.usage.services.metering import check_usage
 
             result = check_usage("org-1", "turing_large_evaluator")
+            mock_r.evalsha.assert_called_once()
+            assert result.allowed is False
+            assert result.error_code == "FREE_TIER_LIMIT"
             assert result.upgrade_cta is not None
-            assert result.upgrade_cta.plan == "payg"
+            assert result.upgrade_cta.plan == "team"
+            assert result.upgrade_cta.text == "Upgrade to Team for pay-as-you-go usage"
+
+    def test_v2_denied_has_upgrade_cta(self, monkeypatch):
+        """Cloud V2 quota denial offers the same upgrade to Team."""
+        v2 = MagicMock()
+        v2.check_v2_usage_admission.return_value = {"allowed": False}
+        monkeypatch.setitem(sys.modules, "ee.cloud.billing.entitlements_v2", v2)
+
+        with (
+            patch("ee.usage.services.metering.get_redis") as mock_redis,
+            patch("ee.usage.services.metering._get_cached_plan", return_value="free"),
+            patch(
+                "ee.usage.services.balance_cache.admission_refusal", return_value=None
+            ),
+            patch("accounts.models.organization.Organization.objects.filter") as lookup,
+        ):
+            mock_redis.return_value.get.return_value = None
+            lookup.return_value.first.return_value = None
+
+            from ee.usage.services.metering import check_usage
+
+            result = check_usage("org-1", "turing_large_evaluator")
+            v2.check_v2_usage_admission.assert_called_once()
+            mock_redis.return_value.evalsha.assert_not_called()
+            assert result.allowed is False
+            assert result.error_code == "FREE_TIER_LIMIT"
+            assert result.upgrade_cta is not None
+            assert result.upgrade_cta.plan == "team"
+            assert result.upgrade_cta.text == "Upgrade to Team for pay-as-you-go usage"
 
     def test_denied_has_dimension(self):
         """Denied result includes the dimension that was checked."""

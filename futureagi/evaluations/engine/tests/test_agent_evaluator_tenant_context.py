@@ -145,9 +145,11 @@ def test_cross_org_caller_with_no_workspace_never_inherits_template_workspace(
         def _fake_creds(raw_model, org_id, ws_id):
             captured["org_id"] = org_id
             captured["ws_id"] = ws_id
-            return "sk-test", "openai"
+            return "sk-test", "openai", raw_model
 
-        with patch.object(instance, "_get_credentials", side_effect=_fake_creds):
+        with patch.object(
+            instance, "_get_credentials_and_model", side_effect=_fake_creds
+        ):
             instance.prepare_eval_config(
                 template,
                 {},

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: scrapfly
+version: 1.0.0
+name: Scrapfly
+description: "Scrape web pages, take screenshots, run cloud browsers and extract structured data with Scrapfly."
+vendor:
+  name: Scrapfly
+  domains: [scrapfly.io]
+eeCategory: data
+group: other
+categories: [web-scraping, data-extraction]
+tags: [scraping, browser, screenshot]
+docsUrl: https://scrapfly.io/docs/mcp
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://scrapfly.io/docs/mcp
+    fetchedAt: 2026-11-21

@@ -1,0 +1,593 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.roadie.com/",
+    "sha256": "cbb5eead70fcbf310e466e1ac2acec5299f59d02a12ceb09e6c3d499cea4414b"
+  },
+  "tools": [
+    {
+      "name": "list_roadie_estimates",
+      "title": "List Roadie roadie estimates",
+      "description": "Retrieve a paginated list of roadie estimates from Roadie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/estimates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum roadie estimates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_roadie_estimate",
+      "title": "Get Roadie roadie estimate",
+      "description": "Fetch full details for one Roadie roadie estimate by estimate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/estimates/{estimate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "estimate_id": {
+            "type": "string",
+            "description": "Roadie roadie estimate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "estimate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_roadie_estimate",
+      "title": "Create Roadie roadie estimate",
+      "description": "Create a new roadie estimate record in Roadie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/estimates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "Length, width, height, and weight objects",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pickup_location": {
+            "type": "object",
+            "description": "Origin store address"
+          },
+          "delivery_location": {
+            "type": "object",
+            "description": "Recipient address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "items",
+          "pickup_location",
+          "delivery_location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_roadie_shipments",
+      "title": "List Roadie roadie shipments",
+      "description": "Retrieve a paginated list of roadie shipments from Roadie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum roadie shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_roadie_shipment",
+      "title": "Get Roadie roadie shipment",
+      "description": "Fetch full details for one Roadie roadie shipment by shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Roadie roadie shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_roadie_shipment",
+      "title": "Create Roadie roadie shipment",
+      "description": "Create a new roadie shipment record in Roadie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "Merchant shipment reference"
+          },
+          "pickup_location": {
+            "type": "object",
+            "description": "Origin address"
+          },
+          "delivery_location": {
+            "type": "object",
+            "description": "Destination address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "reference_id",
+          "pickup_location",
+          "delivery_location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_roadie_shipment",
+      "title": "Update Roadie roadie shipment",
+      "description": "Update fields on an existing Roadie roadie shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Roadie roadie shipment identifier"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "Merchant shipment reference"
+          },
+          "pickup_location": {
+            "type": "object",
+            "description": "Origin address"
+          },
+          "delivery_location": {
+            "type": "object",
+            "description": "Destination address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_roadie_shipment",
+      "title": "Delete Roadie roadie shipment",
+      "description": "Permanently delete a roadie shipment from Roadie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Roadie roadie shipment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_roadie_batches",
+      "title": "List Roadie roadie batches",
+      "description": "Retrieve a paginated list of roadie batches from Roadie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum roadie batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_roadie_batch",
+      "title": "Get Roadie roadie batch",
+      "description": "Fetch full details for one Roadie roadie batch by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Roadie roadie batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_roadie_batch",
+      "title": "Create Roadie roadie batch",
+      "description": "Create a new roadie batch record in Roadie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_ids": {
+            "type": "array",
+            "description": "Grouped multi-stop shipment IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "shipment_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_roadie_batch",
+      "title": "Delete Roadie roadie batch",
+      "description": "Permanently delete a roadie batch from Roadie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Roadie roadie batch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_signature_proofs",
+      "title": "List Roadie signature proofs",
+      "description": "Retrieve a paginated list of signature proofs from Roadie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments/{shipment_id}/images"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Roadie shipment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum signature proofs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_signature_proof",
+      "title": "Get Roadie signature proof",
+      "description": "Fetch full details for one Roadie signature proof by image_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments/{shipment_id}/images/{image_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Roadie shipment ID"
+          },
+          "image_id": {
+            "type": "string",
+            "description": "Roadie signature proof identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "shipment_id",
+          "image_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_roadie_driver_tip",
+      "title": "Add tip to Roadie gig",
+      "description": "Increase driver payout incentive on an open or completed Roadie shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shipments/{shipment_id}/tip"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Roadie shipment ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Tip amount in USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "shipment_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "return_undeliverable_gig",
+      "title": "Initiate Roadie return-to-store",
+      "description": "Trigger paid return trip back to store when recipient is unavailable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shipments/{shipment_id}/return"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Roadie shipment ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Undeliverable reason note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.roadie.com",
+        "required": [
+          "shipment_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

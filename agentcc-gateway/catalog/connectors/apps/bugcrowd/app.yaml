@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bugcrowd"
+version: "1.0.0"
+name: "Bugcrowd"
+description: "Crowdsourced security platform for bug bounty triage, pentesting, and attack surface management."
+vendor:
+  name: "Bugcrowd"
+  domains:
+    - "bugcrowd.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bug-bounty"
+  - "appsec"
+  - "security"
+tags:
+  - "bugcrowd"
+  - "submissions"
+  - "pentest"
+  - "attack-surface"
+docsUrl: "https://docs.bugcrowd.com/api/getting-started/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.bugcrowd.com/api/getting-started/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

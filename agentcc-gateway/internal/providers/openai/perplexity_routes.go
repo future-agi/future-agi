@@ -64,17 +64,14 @@ func (p *Provider) UnsupportedChatRoute(req *models.ChatCompletionRequest) *mode
 // completions call for model. Perplexity answers 404, with no OpenAI error
 // body, for a model it does not serve on chat completions; that is the
 // request's route, not an outage, so it is a 400 rather than a 502.
-func (p *Provider) chatProviderError(model string, status int, body []byte) *models.APIError {
-	return p.chatProviderErrorWithHeaders(model, status, nil, body)
-}
-
-func (p *Provider) chatProviderErrorWithHeaders(model string, status int, header http.Header, body []byte) *models.APIError {
-	apiErr := parseProviderErrorWithHeaders(status, header, body)
-	if status != http.StatusNotFound || !p.isPerplexity() {
+func (p *Provider) chatProviderError(model string, status int, retryAfter string, body []byte) *models.APIError {
+	apiErr := p.parseError(status, retryAfter, body)
+	if status != http.StatusNotFound || apiErr.Status != http.StatusBadGateway || !p.isPerplexity() {
 		return apiErr
 	}
 	routeErr := models.ErrBadRequest("route_not_supported_upstream", fmt.Sprintf(
 		"Perplexity does not serve model %q on /v1/chat/completions (it answered 404). If it is an Agent API model, call /v1/responses.", model))
 	routeErr.UpstreamStatus = status
+	routeErr.UpstreamStatusVisible = true
 	return routeErr
 }

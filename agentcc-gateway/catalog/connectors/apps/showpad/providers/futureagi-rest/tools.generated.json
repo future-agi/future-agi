@@ -1,0 +1,678 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.showpad.com/",
+    "sha256": "9c8ff9ecb86e91cfeae7118148b6bb9156cf5e1fba4a0fd8e29f552d4cfd521f"
+  },
+  "tools": [
+    {
+      "name": "list_showpad_assets",
+      "title": "List Showpad showpad assets",
+      "description": "Retrieve a paginated list of showpad assets from Showpad.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum showpad assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_showpad_asset",
+      "title": "Get Showpad showpad asset",
+      "description": "Fetch full details for one Showpad showpad asset by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Showpad showpad asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_showpad_asset",
+      "title": "Create Showpad showpad asset",
+      "description": "Create a new showpad asset record in Showpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sales asset filename"
+          },
+          "division_id": {
+            "type": "string",
+            "description": "Division UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "name",
+          "division_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_showpad_asset",
+      "title": "Update Showpad showpad asset",
+      "description": "Update fields on an existing Showpad showpad asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Showpad showpad asset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sales asset filename"
+          },
+          "division_id": {
+            "type": "string",
+            "description": "Division UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_showpad_asset",
+      "title": "Delete Showpad showpad asset",
+      "description": "Permanently delete a showpad asset from Showpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Showpad showpad asset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shared_spaces",
+      "title": "List Showpad shared spaces",
+      "description": "Retrieve a paginated list of shared spaces from Showpad.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/shared-spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shared spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shared_space",
+      "title": "Get Showpad shared space",
+      "description": "Fetch full details for one Showpad shared space by space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/shared-spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Showpad shared space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shared_space",
+      "title": "Create Showpad shared space",
+      "description": "Create a new shared space record in Showpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/shared-spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Buyer Shared Space title"
+          },
+          "theme_id": {
+            "type": "string",
+            "description": "Branding theme ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shared_space",
+      "title": "Update Showpad shared space",
+      "description": "Update fields on an existing Showpad shared space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/shared-spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Showpad shared space identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Buyer Shared Space title"
+          },
+          "theme_id": {
+            "type": "string",
+            "description": "Branding theme ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_showpad_divisions",
+      "title": "List Showpad showpad divisions",
+      "description": "Retrieve a paginated list of showpad divisions from Showpad.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/divisions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum showpad divisions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_showpad_division",
+      "title": "Get Showpad showpad division",
+      "description": "Fetch full details for one Showpad showpad division by division_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/divisions/{division_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "division_id": {
+            "type": "string",
+            "description": "Showpad showpad division identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "division_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_showpad_division",
+      "title": "Create Showpad showpad division",
+      "description": "Create a new showpad division record in Showpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/divisions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Enablement division name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_showpad_division",
+      "title": "Update Showpad showpad division",
+      "description": "Update fields on an existing Showpad showpad division.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/divisions/{division_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "division_id": {
+            "type": "string",
+            "description": "Showpad showpad division identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Enablement division name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "division_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coaching_paths",
+      "title": "List Showpad coaching paths",
+      "description": "Retrieve a paginated list of coaching paths from Showpad.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coaching paths per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coaching_path",
+      "title": "Get Showpad coaching path",
+      "description": "Fetch full details for one Showpad coaching path by course_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Showpad coaching path identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coaching_path",
+      "title": "Create Showpad coaching path",
+      "description": "Create a new coaching path record in Showpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Onboarding path title"
+          },
+          "division_id": {
+            "type": "string",
+            "description": "Division ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coaching_path",
+      "title": "Delete Showpad coaching path",
+      "description": "Permanently delete a coaching path from Showpad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Showpad coaching path identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invite_shared_space_buyer",
+      "title": "Invite buyer to Shared Space",
+      "description": "Send a tracked buyer invitation to collaborate inside a Showpad Shared Space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/shared-spaces/{space_id}/participants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Shared Space ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Buyer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "space_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "tag_showpad_asset",
+      "title": "Tag Showpad sales asset",
+      "description": "Assign discovery tags to a Showpad sales enablement asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/assets/{asset_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Asset ID"
+          },
+          "tag_ids": {
+            "type": "array",
+            "description": "Tag UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.showpad.com",
+        "required": [
+          "asset_id",
+          "tag_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

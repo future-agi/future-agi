@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "transloadit"
+version: "1.0.0"
+name: "Transloadit"
+description: "Automate multi-step FFmpeg video, audio, PDF, and image processing assemblies via Transloadit."
+vendor:
+  name: "Transloadit"
+  domains:
+    - "transloadit.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "media-pipeline"
+  - "encoding"
+  - "automation"
+tags:
+  - "transloadit"
+  - "assemblies"
+  - "tus"
+  - "ffmpeg"
+docsUrl: "https://transloadit.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://transloadit.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

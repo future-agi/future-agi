@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "blackboard-learn"
+version: "1.0.0"
+name: "Blackboard Learn"
+description: "Automate Blackboard Learn Ultra courses, gradebook columns, terms, and student memberships."
+vendor:
+  name: "Anthology"
+  domains:
+    - "anthology.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "edtech"
+  - "lms"
+  - "higher-ed"
+tags:
+  - "blackboard"
+  - "anthology"
+  - "ultra"
+  - "gradebook"
+docsUrl: "https://developer.anthology.com/portal/displayApi"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.anthology.com/portal/displayApi"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

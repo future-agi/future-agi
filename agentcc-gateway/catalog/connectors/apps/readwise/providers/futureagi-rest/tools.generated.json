@@ -1,0 +1,701 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://readwise.io/api_deets",
+    "sha256": "4d76ca2cb2de5e86509ac9c88ff47ca4d437814594f13b8c4beebf0aaed1ea36"
+  },
+  "tools": [
+    {
+      "name": "list_rw_highlights",
+      "title": "List Readwise rw highlights",
+      "description": "Retrieve a paginated list of rw highlights from Readwise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/highlights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rw highlights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rw_highlight",
+      "title": "Get Readwise rw highlight",
+      "description": "Fetch full details for one Readwise rw highlight by rw_highlight_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/highlights/{rw_highlight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rw_highlight_id": {
+            "type": "string",
+            "description": "Readwise rw highlight identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "rw_highlight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rw_highlight",
+      "title": "Create Readwise rw highlight",
+      "description": "Create a new rw highlight record in Readwise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/highlights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Highlighted quote text"
+          },
+          "title": {
+            "type": "string",
+            "description": "Source book or article title"
+          },
+          "note": {
+            "type": "string",
+            "description": "Personal annotation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rw_highlight",
+      "title": "Update Readwise rw highlight",
+      "description": "Update fields on an existing Readwise rw highlight.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/highlights/{rw_highlight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rw_highlight_id": {
+            "type": "string",
+            "description": "Readwise rw highlight identifier"
+          },
+          "text": {
+            "type": "string",
+            "description": "Highlighted quote text"
+          },
+          "title": {
+            "type": "string",
+            "description": "Source book or article title"
+          },
+          "note": {
+            "type": "string",
+            "description": "Personal annotation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "rw_highlight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rw_highlight",
+      "title": "Delete Readwise rw highlight",
+      "description": "Permanently delete a rw highlight from Readwise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/highlights/{rw_highlight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rw_highlight_id": {
+            "type": "string",
+            "description": "Readwise rw highlight identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "rw_highlight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rw_books",
+      "title": "List Readwise rw books",
+      "description": "Retrieve a paginated list of rw books from Readwise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/books"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "books, articles, tweets, or podcasts"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rw books per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rw_book",
+      "title": "Get Readwise rw book",
+      "description": "Fetch full details for one Readwise rw book by rw_book_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/books/{rw_book_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "books, articles, tweets, or podcasts"
+          },
+          "rw_book_id": {
+            "type": "string",
+            "description": "Readwise rw book identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "rw_book_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rw_books",
+      "title": "Search Readwise rw books",
+      "description": "Search and filter Readwise rw books by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/books/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "books, articles, tweets, or podcasts"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for rw books"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reader_documents",
+      "title": "List Readwise reader documents",
+      "description": "Retrieve a paginated list of reader documents from Readwise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reader documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reader_document",
+      "title": "Get Readwise reader document",
+      "description": "Fetch full details for one Readwise reader document by reader_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/list/{reader_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reader_document_id": {
+            "type": "string",
+            "description": "Readwise reader document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "reader_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reader_document",
+      "title": "Create Readwise reader document",
+      "description": "Create a new reader document record in Readwise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Article or PDF URL to save"
+          },
+          "location": {
+            "type": "string",
+            "description": "new, later, or archive"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Document tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_reader_document",
+      "title": "Update Readwise reader document",
+      "description": "Update fields on an existing Readwise reader document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/list/{reader_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reader_document_id": {
+            "type": "string",
+            "description": "Readwise reader document identifier"
+          },
+          "url": {
+            "type": "string",
+            "description": "Article or PDF URL to save"
+          },
+          "location": {
+            "type": "string",
+            "description": "new, later, or archive"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Document tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "reader_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reader_document",
+      "title": "Delete Readwise reader document",
+      "description": "Permanently delete a reader document from Readwise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/list/{reader_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reader_document_id": {
+            "type": "string",
+            "description": "Readwise reader document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "reader_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_highlight_tags",
+      "title": "List Readwise highlight tags",
+      "description": "Retrieve a paginated list of highlight tags from Readwise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/highlights/{highlight_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "highlight_id": {
+            "type": "integer",
+            "description": "Highlight ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum highlight tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "highlight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_highlight_tag",
+      "title": "Get Readwise highlight tag",
+      "description": "Fetch full details for one Readwise highlight tag by highlight_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/highlights/{highlight_id}/tags/{highlight_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "highlight_id": {
+            "type": "integer",
+            "description": "Highlight ID"
+          },
+          "highlight_tag_id": {
+            "type": "string",
+            "description": "Readwise highlight tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "highlight_id",
+          "highlight_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_highlight_tag",
+      "title": "Create Readwise highlight tag",
+      "description": "Create a new highlight tag record in Readwise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/highlights/{highlight_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "highlight_id": {
+            "type": "integer",
+            "description": "Highlight ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tag name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "highlight_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_highlight_tag",
+      "title": "Delete Readwise highlight tag",
+      "description": "Permanently delete a highlight tag from Readwise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/highlights/{highlight_id}/tags/{highlight_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "highlight_id": {
+            "type": "integer",
+            "description": "Highlight ID"
+          },
+          "highlight_tag_id": {
+            "type": "string",
+            "description": "Readwise highlight tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io",
+        "required": [
+          "highlight_id",
+          "highlight_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_rw_highlights",
+      "title": "Export Readwise incremental highlights",
+      "description": "Fetch all books and highlights updated after a given ISO timestamp.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "updated_after": {
+            "type": "string",
+            "description": "ISO-8601 cursor timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_daily_review",
+      "title": "Fetch Readwise Daily Review",
+      "description": "Retrieve today's spaced-repetition highlight review batch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/review"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://readwise.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

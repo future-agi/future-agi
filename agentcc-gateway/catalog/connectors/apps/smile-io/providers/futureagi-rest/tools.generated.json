@@ -1,0 +1,639 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.smile.io/",
+    "sha256": "def450f58df478a8a0115e589fe7c265c86f372dd2ece1921adbfbb4fdafc90c"
+  },
+  "tools": [
+    {
+      "name": "list_smile_customers",
+      "title": "List Smile.io smile customers",
+      "description": "Retrieve a paginated list of smile customers from Smile.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smile customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smile_customer",
+      "title": "Get Smile.io smile customer",
+      "description": "Fetch full details for one Smile.io smile customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Smile.io smile customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smile_customer",
+      "title": "Create Smile.io smile customer",
+      "description": "Create a new smile customer record in Smile.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "state": {
+            "type": "string",
+            "description": "member or candidate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_smile_customer",
+      "title": "Update Smile.io smile customer",
+      "description": "Update fields on an existing Smile.io smile customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Smile.io smile customer identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "state": {
+            "type": "string",
+            "description": "member or candidate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_points_transactions",
+      "title": "List Smile.io points transactions",
+      "description": "Retrieve a paginated list of points transactions from Smile.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/points_transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum points transactions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_points_transaction",
+      "title": "Get Smile.io points transaction",
+      "description": "Fetch full details for one Smile.io points transaction by transaction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/points_transactions/{transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Smile.io points transaction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_points_transaction",
+      "title": "Create Smile.io points transaction",
+      "description": "Create a new points transaction record in Smile.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/points_transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "integer",
+            "description": "Customer ID"
+          },
+          "points_change": {
+            "type": "integer",
+            "description": "Signed points change"
+          },
+          "description": {
+            "type": "string",
+            "description": "Ledger description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "customer_id",
+          "points_change",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_points_transaction",
+      "title": "Delete Smile.io points transaction",
+      "description": "Permanently delete a points transaction from Smile.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/points_transactions/{transaction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "Smile.io points transaction identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reward_fulfillments",
+      "title": "List Smile.io reward fulfillments",
+      "description": "Retrieve a paginated list of reward fulfillments from Smile.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reward_fulfillments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reward fulfillments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reward_fulfillment",
+      "title": "Get Smile.io reward fulfillment",
+      "description": "Fetch full details for one Smile.io reward fulfillment by fulfillment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reward_fulfillments/{fulfillment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fulfillment_id": {
+            "type": "string",
+            "description": "Smile.io reward fulfillment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "fulfillment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reward_fulfillment",
+      "title": "Create Smile.io reward fulfillment",
+      "description": "Create a new reward fulfillment record in Smile.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reward_fulfillments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "integer",
+            "description": "Customer ID"
+          },
+          "points_product_id": {
+            "type": "integer",
+            "description": "Reward product ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "customer_id",
+          "points_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reward_fulfillment",
+      "title": "Delete Smile.io reward fulfillment",
+      "description": "Permanently delete a reward fulfillment from Smile.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/reward_fulfillments/{fulfillment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fulfillment_id": {
+            "type": "string",
+            "description": "Smile.io reward fulfillment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "fulfillment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_points_products",
+      "title": "List Smile.io points products",
+      "description": "Retrieve a paginated list of points products from Smile.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/points_products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum points products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_points_product",
+      "title": "Get Smile.io points product",
+      "description": "Fetch full details for one Smile.io points product by points_product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/points_products/{points_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "points_product_id": {
+            "type": "string",
+            "description": "Smile.io points product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "points_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_points_products",
+      "title": "Search Smile.io points products",
+      "description": "Search and filter Smile.io points products by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/points_products/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for points products"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_points_product",
+      "title": "Update Smile.io points product",
+      "description": "Update fields on an existing Smile.io points product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/points_products/{points_product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "points_product_id": {
+            "type": "string",
+            "description": "Smile.io points product identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Points redemption offer name"
+          },
+          "points_price": {
+            "type": "integer",
+            "description": "Points cost"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "points_product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smile_vip_tiers",
+      "title": "List Smile.io VIP program tiers",
+      "description": "Fetch VIP tier thresholds, perks, and current member counts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vip_tiers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_smile_customer_tier",
+      "title": "Override Smile.io customer VIP tier",
+      "description": "Assign a shopper into a specific VIP loyalty tier manually.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers/{customer_id}/vip_tier"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "integer",
+            "description": "Customer ID"
+          },
+          "vip_tier_id": {
+            "type": "integer",
+            "description": "VIP tier ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.smile.io",
+        "required": [
+          "customer_id",
+          "vip_tier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

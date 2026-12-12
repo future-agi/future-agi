@@ -31,6 +31,13 @@ import {
 } from "src/sections/simulate/environments/panels/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
+import EntryPicker from "./EntryPicker";
+import {
+  UPLOAD_ENTRY_HELP,
+  entryError,
+  entryOptionsOf,
+  pickedEntry,
+} from "./entryFile";
 import useSoleAgentPick from "./useSoleAgentPick";
 import { TextLink } from "./connectBits";
 import { choiceNames, choicesPayload, mergeChoices } from "./envChoices";
@@ -112,6 +119,7 @@ export default function UploadConnectFlow({
   const [scanId, setScanId] = useState(draft.scanId || null);
   const [picked, setPicked] = useState(draft.picked || null);
   const [manual, setManual] = useState(!!draft.manual);
+  const [entryPick, setEntryPick] = useState(draft.entryPick || null);
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
   const [held, setHeld] = useState(null);
@@ -154,6 +162,7 @@ export default function UploadConnectFlow({
       scanId,
       picked,
       manual,
+      entryPick,
       name,
       named,
       tracingProject,
@@ -171,6 +180,7 @@ export default function UploadConnectFlow({
     scanId,
     picked,
     manual,
+    entryPick,
     name,
     named,
     tracingProject,
@@ -246,8 +256,13 @@ export default function UploadConnectFlow({
   const scanRequiredEnvChoices = choicesPayload(
     manual ? [] : picked?.requiredEnvChoices,
   );
-  const chosenEntry = manual ? "" : picked?.entry || "";
-  const selection = selectionKey(source, scanId, chosenEntry, manual);
+  const scanEntry = manual ? "" : picked?.entry || "";
+  const entryOptions = manual ? [] : entryOptionsOf(picked);
+  const entryKey = JSON.stringify([scanId, manual, picked?.name, scanEntry]);
+  const typedEntry = entryPick?.key === entryKey ? entryPick.path : scanEntry;
+  const chosenEntry = pickedEntry(typedEntry, scanEntry);
+  const entryProblem = entryError(typedEntry, { options: entryOptions });
+  const selection = selectionKey(source, scanId, scanEntry, manual);
   useEffect(() => {
     if (!check.result) return;
     const found = preflightRequiredNames(check.result);
@@ -314,6 +329,7 @@ export default function UploadConnectFlow({
     missingFileNames.length > 0 && credentials.secretFiles.length === 0;
   const checkedInputs = JSON.stringify([
     selection,
+    chosenEntry,
     name,
     credentials.values,
     credentials.extra,
@@ -342,6 +358,7 @@ export default function UploadConnectFlow({
         folderName: folder?.name || "",
         sourceKind: folder ? kindOf(folder) : sourceKind,
         entry: chosenEntry,
+        entryOptions,
         envNames,
         requiredEnvNames: scanRequiredEnvNames,
         requiredEnvChoices: scanRequiredEnvChoices,
@@ -417,10 +434,20 @@ export default function UploadConnectFlow({
   };
 
   const folderLine = (
-    <SourceLine
-      where={folder?.name || "Uploaded folder"}
-      onChange={backToPick}
-    />
+    <>
+      <SourceLine
+        where={`${folder?.name || "Uploaded folder"}${chosenEntry ? ` · ${chosenEntry}` : ""}`}
+        onChange={backToPick}
+      />
+      <EntryPicker
+        value={typedEntry}
+        onChange={(path) => setEntryPick({ key: entryKey, path })}
+        options={entryOptions}
+        error={entryProblem}
+        helper={UPLOAD_ENTRY_HELP}
+        disabled={connect.isPending}
+      />
+    </>
   );
 
   let body;
@@ -587,8 +614,10 @@ export default function UploadConnectFlow({
               error: check.error,
               readyToSubmit: check.ready,
             }}
-            canRun={!!name.trim() && canConnect}
-            blockedReason={name.trim() ? null : NAME_FIRST_REASON}
+            canRun={!!name.trim() && !entryProblem && canConnect}
+            blockedReason={
+              entryProblem || (name.trim() ? null : NAME_FIRST_REASON)
+            }
             onRun={() => check.run(checkSource())}
             readyTitle="Ready to connect"
           />
@@ -600,18 +629,21 @@ export default function UploadConnectFlow({
         </Stack>
       </>
     );
-    hint = !name.trim()
-      ? "Name the agent"
-      : projectMissing
-        ? "Pick a tracing project"
-        : !connectable
-          ? check.keys?.blocked
-            ? check.keys.reason
-            : check.status === "done" || check.status === "error"
-              ? "Fix what preflight found, then run it again"
-              : "Run preflight first"
-          : "We read the agent once it's connected";
-    const connectBlocked = !name.trim() || projectMissing || !connectable;
+    hint = entryProblem
+      ? entryProblem
+      : !name.trim()
+        ? "Name the agent"
+        : projectMissing
+          ? "Pick a tracing project"
+          : !connectable
+            ? check.keys?.blocked
+              ? check.keys.reason
+              : check.status === "done" || check.status === "error"
+                ? "Fix what preflight found, then run it again"
+                : "Run preflight first"
+            : "We read the agent once it's connected";
+    const connectBlocked =
+      !!entryProblem || !name.trim() || projectMissing || !connectable;
     const connectDisabled =
       connectBlocked ||
       !canConnect ||

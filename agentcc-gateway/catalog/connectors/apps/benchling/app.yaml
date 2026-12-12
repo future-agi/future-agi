@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "benchling"
+version: "1.0.0"
+name: "Benchling"
+description: "Automate biotech ELN entries, DNA/AA sequence registries, plates, and assays in Benchling."
+vendor:
+  name: "Benchling"
+  domains:
+    - "benchling.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "biotech"
+  - "eln"
+  - "lims"
+tags:
+  - "benchling"
+  - "dna"
+  - "plasmids"
+  - "assays"
+docsUrl: "https://docs.benchling.com/docs/getting-started"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.benchling.com/docs/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

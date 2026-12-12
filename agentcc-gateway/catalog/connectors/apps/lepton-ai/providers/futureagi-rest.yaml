@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "lepton-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/lepton-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Lepton AI API key"
+      help: "API credential from your Lepton AI developer settings."
+      helpUrl: "https://www.lepton.ai/docs"
+  verify:
+    tool: "list_lepton_photons"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.lepton.ai/docs"
+    format: "openapi-3"
+    sha256: "3a19b6736aaa5bf6f1cc089819f24acf5f9f4f4aff7134a2f6221b66d21a913f"
+    licence: "Vendor API specification at lepton.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.lepton.ai/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
