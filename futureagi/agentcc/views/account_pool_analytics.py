@@ -80,19 +80,28 @@ def _fetch_pool_meta(org_id, user_id, role):
     if gw_status != status.HTTP_200_OK or not isinstance(body, dict):
         return persisted_pool_meta(org_id)
     accounts = body.get("accounts") or body.get("data") or []
-    live = {
-        str(a.get("id")).strip(): {
-            "label": str(a.get("label") or a.get("name") or a.get("id")),
-            "provider": str(a.get("provider") or ""),
-            "scope": str(a.get("scope") or "").lower(),
-            "owner_user_id": str(a.get("owner_user_id") or "").strip(),
+    persisted = persisted_pool_meta(org_id)
+    merged = {k: dict(v) for k, v in persisted.items()}
+    for a in accounts:
+        if not isinstance(a, dict):
+            continue
+        aid = str(a.get("id") or "").strip()
+        if not aid:
+            continue
+        base = merged.get(aid, {})
+        live_label = str(a.get("label") or a.get("name") or "").strip()
+        live_provider = str(a.get("provider") or "").strip()
+        live_scope = str(a.get("scope") or "").strip().lower()
+        live_owner = str(a.get("owner_user_id") or "").strip()
+        # Never let an unlabeled live entry overwrite a saved human-readable
+        # label with a raw pool id.
+        merged[aid] = {
+            "label": live_label or str(base.get("label") or "").strip(),
+            "provider": live_provider or str(base.get("provider") or "").strip(),
+            "scope": live_scope or str(base.get("scope") or "").strip().lower(),
+            "owner_user_id": live_owner or str(base.get("owner_user_id") or "").strip(),
         }
-        for a in accounts
-        if isinstance(a, dict) and str(a.get("id") or "").strip()
-    }
-    # Accounts the gateway no longer lists (e.g. after a restart) keep their
-    # durable label so usage tables never fall back to a raw pool id.
-    return {**persisted_pool_meta(org_id), **live}
+    return merged
 
 
 def _resolve_api_keys(org_id, key_ids):
@@ -462,7 +471,9 @@ class AccountPoolsAnalyticsView(APIView):
             by_account.append(
                 {
                     "account_pool_id": aid,
-                    "label": acc_meta.get("label") or row.get("sample_label") or aid,
+                    "label": acc_meta.get("label")
+                    or row.get("sample_label")
+                    or "Connected account",
                     "provider": str(
                         row.get("sample_provider") or acc_meta.get("provider") or ""
                     ),
@@ -538,8 +549,14 @@ class AccountPoolsAnalyticsView(APIView):
             {
                 "user_id": r["_user_bucket"],
                 "email": resolved_users.get(r["_user_bucket"], {}).get("email", ""),
-                "name": resolved_users.get(r["_user_bucket"], {}).get(
-                    "name", r["_user_bucket"]
+                "name": (
+                    "Unattributed"
+                    if r["_user_bucket"] == "unattributed"
+                    else (
+                        resolved_users.get(r["_user_bucket"], {}).get("name")
+                        or resolved_users.get(r["_user_bucket"], {}).get("email")
+                        or "Workspace member"
+                    )
                 ),
                 "requests": int(r["requests"] or 0),
                 "tokens": int(r["tokens"] or 0),
@@ -553,8 +570,14 @@ class AccountPoolsAnalyticsView(APIView):
         by_api_key = [
             {
                 "api_key_id": r["_key_bucket"],
-                "name": resolved_keys.get(r["_key_bucket"], {}).get(
-                    "name", r["_key_bucket"]
+                "name": (
+                    "Unattributed"
+                    if r["_key_bucket"] == "unattributed"
+                    else (
+                        resolved_keys.get(r["_key_bucket"], {}).get("name")
+                        or resolved_keys.get(r["_key_bucket"], {}).get("key_prefix")
+                        or "API key"
+                    )
                 ),
                 "key_prefix": resolved_keys.get(r["_key_bucket"], {}).get(
                     "key_prefix", ""
@@ -579,7 +602,7 @@ class AccountPoolsAnalyticsView(APIView):
                     "account_pool_id": aid,
                     "account_label": acc_meta.get("label")
                     or r.get("_meta_label")
-                    or aid,
+                    or "Connected account",
                     "provider": str(
                         r.get("provider") or acc_meta.get("provider") or ""
                     ),

@@ -31,8 +31,9 @@ const formatLimits = (acc) => {
   return parts.length ? parts.join(" · ") : "No limits";
 };
 
-// Owners are shown by name or email, never by raw user id.
+// Owners and accounts are shown by human-readable label/name/email, never by raw ids.
 const ownerLabel = (acc) => acc.owner_name || acc.owner_email || "";
+const accountDisplayLabel = (acc) => acc?.label || acc?.name || "Connected account";
 
 export default function AccountPoolsPanel({ onInspectLogs }) {
   const {
@@ -239,7 +240,7 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
               accounts.map((acc) => (
                 <TableRow key={acc.id}>
                   <TableCell>
-                    <Typography variant="body2">{acc.label || acc.id}</Typography>
+                    <Typography variant="body2">{accountDisplayLabel(acc)}</Typography>
                     {ownerLabel(acc) && (
                       <Typography variant="caption" color="text.secondary">{ownerLabel(acc)}</Typography>
                     )}
@@ -251,7 +252,7 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
                       size="small"
                       value={acc.scope || "personal"}
                       onChange={(e) => run(() => updateAccount(acc.id, { scope: e.target.value }), "Failed to change scope.")}
-                      inputProps={{ "aria-label": `Scope for ${acc.label || acc.id}` }}
+                      inputProps={{ "aria-label": `Scope for ${accountDisplayLabel(acc)}` }}
                     >
                       <MenuItem value="personal">Personal</MenuItem>
                       <MenuItem value="workspace">Workspace</MenuItem>
@@ -299,7 +300,7 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
       </TableContainer>
 
       <ClosableDialog open={Boolean(limitsFor)} onClose={() => setLimitsFor(null)} fullWidth maxWidth="xs">
-        <DialogTitle>Limits for {limitsFor?.label || limitsFor?.id}</DialogTitle>
+        <DialogTitle>Limits for {accountDisplayLabel(limitsFor)}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
             <TextField size="small" type="number" label="Daily token limit" helperText="0 or empty means no limit" value={limits.daily_token_cap} onChange={(e) => setLimits((l) => ({ ...l, daily_token_cap: e.target.value }))} />
