@@ -3,13 +3,15 @@ package budget
 import (
 	"fmt"
 	"math"
-	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+const orgHoldTTL = 2 * time.Minute
 
 type orgPendingHold struct {
 	counter    *orgBudgetCounter
@@ -24,14 +26,21 @@ type orgPendingHold struct {
 }
 
 type orgHeldLevel struct {
-	counter *orgBudgetCounter
-	model   string
-	amount  float64
+	counter    *orgBudgetCounter
+	orgID      string
+	level      string
+	key        string
+	durableKey string
+	period     string
+	model      string
+	amount     float64
+	holdID     string
 }
 
 type orgBudgetReservation struct {
-	once  sync.Once
-	holds []orgHeldLevel
+	once    sync.Once
+	durable budgetpkg.GlobalBudgetHoldBackend
+	holds   []orgHeldLevel
 }
 
 func (r *orgBudgetReservation) Release() {
@@ -52,8 +61,26 @@ func (r *orgBudgetReservation) Release() {
 				}
 			}
 			h.counter.mu.Unlock()
+			if r.durable != nil && h.holdID != "" {
+				r.durable.ReleaseHold(h.orgID, h.level, h.durableKey, h.period, h.model, h.holdID)
+			}
 		}
 	})
+}
+
+func (p *Plugin) maxOrgHoldAmount(rc *models.RequestContext) float64 {
+	if v, ok := p.orgHolds.Load(rc); ok {
+		if res, ok := v.(*orgBudgetReservation); ok && res != nil {
+			var maxAmt float64
+			for _, h := range res.holds {
+				if h.amount > maxAmt {
+					maxAmt = h.amount
+				}
+			}
+			return maxAmt
+		}
+	}
+	return 0
 }
 
 func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
@@ -91,186 +118,143 @@ func (p *PricingLookup) lookupModelPricing(model string) (modelPricing, bool) {
 	if mp, ok := p.pricing[model]; ok {
 		return mp, true
 	}
-	if canon := canonicalModel(model); canon != "" && canon != model {
-		if mp, ok := p.pricing[canon]; ok {
+	if idx := strings.Index(model, "/"); idx >= 0 && idx+1 < len(model) {
+		if mp, ok := p.pricing[model[idx+1:]]; ok {
+			return mp, true
+		}
+	}
+	if idx := strings.LastIndex(model, "/"); idx >= 0 && idx+1 < len(model) {
+		if mp, ok := p.pricing[model[idx+1:]]; ok {
 			return mp, true
 		}
 	}
 	return modelPricing{}, false
 }
 
-// estimateOrgHoldAmount computes a conservative in-flight hold for a request
-// against a hard per-org/key budget level so concurrent bursts cannot slip past
-// the ceiling before ProcessResponse settles actual cost.
-func (p *Plugin) estimateOrgHoldAmount(rc *models.RequestContext, model string, observedMax float64) float64 {
+// concurrencyHoldEstimate returns the USD amount reserved while a request is
+// in flight against a hard org/key/team/user/tag budget level so concurrent
+// bursts cannot overshoot without bound.
+func (p *Plugin) concurrencyHoldEstimate(rc *models.RequestContext, observedMax, limit, explicitEstimate float64) float64 {
+	if explicitEstimate > 0 {
+		return explicitEstimate
+	}
 	var est float64
-	if rc != nil && rc.Request != nil && p.pricing != nil {
-		if _, ok := p.pricing.lookupModelPricing(model); ok {
-			promptChars := 0
-			for _, m := range rc.Request.Messages {
-				promptChars += len(m.Content)
+	if p.estimate != nil {
+		if usd, ok := p.estimate(rc); ok && usd > 0 {
+			est = usd
+		}
+	}
+	if est <= 0 && p.pricing != nil {
+		if mp, ok := p.pricing.lookupModelPricing(rc.SpendModel()); ok {
+			promptTok := 32
+			outputTok := 32
+			if rc.Request != nil {
+				var chars int
+				for _, m := range rc.Request.Messages {
+					chars += len(m.Content)
+				}
+				if chars/4 > promptTok {
+					promptTok = chars / 4
+				}
+				if rc.Request.MaxTokens != nil && *rc.Request.MaxTokens > 0 {
+					outputTok = *rc.Request.MaxTokens
+					if outputTok > 256 {
+						outputTok = 256
+					}
+				}
 			}
-			promptToks := promptChars / 4
-			if promptToks < 1 {
-				promptToks = 1
-			}
-			outToks := 0
-			if rc.Request.MaxTokens != nil && *rc.Request.MaxTokens > 0 {
-				outToks = *rc.Request.MaxTokens
-			} else if rc.Request.MaxCompletionTokens != nil && *rc.Request.MaxCompletionTokens > 0 {
-				outToks = *rc.Request.MaxCompletionTokens
-			} else {
-				outToks = 256
-			}
-			if c, ok := p.pricing.calculateCost(model, promptToks, outToks); ok && c > est {
-				est = c
-			}
+			est = float64(promptTok)*mp.inputPerMTok/1_000_000 + float64(outputTok)*mp.outputPerMTok/1_000_000
 		}
 	}
 	if observedMax > est {
 		est = observedMax
 	}
-	if est <= 0 || math.IsNaN(est) || math.IsInf(est, 0) {
+	if est <= 0 && limit > 0 {
+		// Unpriced model with no prior settled spend: hold the full limit for
+		// the first in-flight call so an unbounded burst cannot race past it
+		// before the first call settles and records its actual cost.
+		est = limit
+	}
+	if math.IsNaN(est) || math.IsInf(est, 0) || est < 0 {
 		return 0
 	}
-	return models.SpendUSD(est)
+	return est
 }
 
-// reserveOrgHolds atomically reserves in-flight holds across every hard budget
-// level collected for rc. If any level would exceed its limit (or per-model
-// limit), all previously acquired holds are rolled back and a 429 APIError is
-// returned.
-func (p *Plugin) reserveOrgHolds(rc *models.RequestContext, pending []orgPendingHold, now time.Time) *models.APIError {
+// placeOrgHolds commits local and optional cross-replica Redis holds for all
+// blocking levels checked in checkOrgHierarchicalBudgets. Caller must hold
+// hc.reserveMu. Returns a refusal error (and rolls back any partial holds) if
+// a cross-replica Redis hold rejects the request.
+func (p *Plugin) placeOrgHolds(rc *models.RequestContext, pending []orgPendingHold, now time.Time) *models.APIError {
 	if len(pending) == 0 {
 		return nil
 	}
-	explicitMaxTokens := rc != nil && rc.Request != nil &&
-		((rc.Request.MaxTokens != nil && *rc.Request.MaxTokens > 0) ||
-			(rc.Request.MaxCompletionTokens != nil && *rc.Request.MaxCompletionTokens > 0))
-	res := &orgBudgetReservation{holds: make([]orgHeldLevel, 0, len(pending))}
+	var durable budgetpkg.GlobalBudgetHoldBackend
+	if dh, ok := p.redisBudget.(budgetpkg.GlobalBudgetHoldBackend); ok {
+		durable = dh
+	}
+
+	var placed []orgHeldLevel
+	rollback := func() {
+		(&orgBudgetReservation{durable: durable, holds: placed}).Release()
+	}
+
 	for _, h := range pending {
-		if h.amount <= 0 || h.counter == nil {
+		if h.amount <= 0 {
 			continue
 		}
+		var holdID, durableKey string
+		if durable != nil {
+			holdID = fmt.Sprintf("obh-%p-%d-%d", p, now.UnixNano(), p.orgHoldSeq.Add(1))
+			durableKey = redisKeyPart(h.key)
+			_, allowed, ok := durable.ReserveHold(h.orgID, h.level, durableKey, h.period, h.model, holdID, h.amount, h.limit, h.modelLimit, orgHoldTTL)
+			if ok && !allowed {
+				rollback()
+				refusalLevel := budgetpkg.RefusalLevel(h.level, h.key)
+				period := budgetpkg.RefusalPeriod(h.period)
+				start := budgetpkg.PeriodStart(period, now)
+				rc.Metadata["org_budget_blocked"] = "true"
+				stampRefusal(rc, refusalLevel, period, start, "block")
+				msg := fmt.Sprintf("org budget exceeded: concurrent limit reached for $%s %s limit", usdAmount(h.limit), h.period)
+				if h.level != "org" {
+					msg = fmt.Sprintf("%s '%s' budget exceeded: concurrent limit reached for $%s %s limit", h.level, h.key, usdAmount(h.limit), h.period)
+				}
+				return orgBudgetBlock(orgScope(h.level, h.key), msg, period, start, now)
+			}
+			if !ok {
+				holdID = ""
+			}
+		}
+
 		h.counter.mu.Lock()
-		start := budgetpkg.PeriodStart(h.period, now)
-		if start.After(h.counter.periodStart) {
-			h.counter.totalSpend = 0
-			h.counter.modelSpend = make(map[string]float64)
-			h.counter.heldSpend = 0
-			h.counter.modelHeld = make(map[string]float64)
-			h.counter.observedMax = 0
-			h.counter.periodStart = start
-		}
-		effTotal := h.counter.totalSpend + h.counter.heldSpend
-		holdAmt := h.amount
-		if h.limit > 0 {
-			if effTotal >= h.limit {
-				h.counter.mu.Unlock()
-				res.Release()
-				rc.Metadata["org_budget_blocked"] = "true"
-				return &models.APIError{
-					Status:  http.StatusTooManyRequests,
-					Type:    models.ErrTypeRateLimit,
-					Code:    "org_budget_exceeded",
-					Message: fmt.Sprintf("%s '%s' budget exceeded: spent+held $%.4f exceeds $%.4f %s limit", h.level, h.key, effTotal, h.limit, h.period),
-				}
-			}
-			if effTotal+holdAmt > h.limit {
-				if h.counter.heldSpend > 0 || explicitMaxTokens {
-					h.counter.mu.Unlock()
-					res.Release()
-					rc.Metadata["org_budget_blocked"] = "true"
-					return &models.APIError{
-						Status:  http.StatusTooManyRequests,
-						Type:    models.ErrTypeRateLimit,
-						Code:    "org_budget_exceeded",
-						Message: fmt.Sprintf("%s '%s' budget exceeded: spent+held $%.4f + hold $%.4f exceeds $%.4f %s limit", h.level, h.key, effTotal, holdAmt, h.limit, h.period),
-					}
-				}
-				// Solo request without an explicit max_tokens ceiling: clamp the
-				// heuristic hold to remaining budget so the request is admitted
-				// while blocking concurrent bursts until it settles.
-				holdAmt = h.limit - effTotal
-			}
-		}
-		if h.model != "" && h.modelLimit > 0 {
-			effModel := h.counter.modelSpend[h.model] + h.counter.modelHeld[h.model]
-			if effModel >= h.modelLimit {
-				h.counter.mu.Unlock()
-				res.Release()
-				rc.Metadata["org_budget_blocked"] = "true"
-				return &models.APIError{
-					Status:  http.StatusTooManyRequests,
-					Type:    models.ErrTypeRateLimit,
-					Code:    "org_budget_exceeded",
-					Message: fmt.Sprintf("%s '%s' per-model budget exceeded: model '%s' spent+held $%.4f exceeds $%.4f %s limit", h.level, h.key, h.model, effModel, h.modelLimit, h.period),
-				}
-			}
-			if effModel+holdAmt > h.modelLimit {
-				if h.counter.modelHeld[h.model] > 0 || explicitMaxTokens {
-					h.counter.mu.Unlock()
-					res.Release()
-					rc.Metadata["org_budget_blocked"] = "true"
-					return &models.APIError{
-						Status:  http.StatusTooManyRequests,
-						Type:    models.ErrTypeRateLimit,
-						Code:    "org_budget_exceeded",
-						Message: fmt.Sprintf("%s '%s' per-model budget exceeded: model '%s' spent+held $%.4f + hold $%.4f exceeds $%.4f %s limit", h.level, h.key, h.model, effModel, holdAmt, h.modelLimit, h.period),
-					}
-				}
-				if rem := h.modelLimit - effModel; rem < holdAmt {
-					holdAmt = rem
-				}
-			}
-		}
-		h.counter.heldSpend += holdAmt
+		h.counter.heldSpend += h.amount
 		if h.model != "" {
 			if h.counter.modelHeld == nil {
 				h.counter.modelHeld = make(map[string]float64)
 			}
-			h.counter.modelHeld[h.model] += holdAmt
+			h.counter.modelHeld[h.model] += h.amount
 		}
 		h.counter.mu.Unlock()
 
-		res.holds = append(res.holds, orgHeldLevel{
-			counter: h.counter,
-			model:   h.model,
-			amount:  holdAmt,
+		placed = append(placed, orgHeldLevel{
+			counter:    h.counter,
+			orgID:      h.orgID,
+			level:      h.level,
+			key:        h.key,
+			durableKey: durableKey,
+			period:     h.period,
+			model:      h.model,
+			amount:     h.amount,
+			holdID:     holdID,
 		})
 	}
-	if len(res.holds) > 0 {
-		if prev, loaded := p.orgHolds.Swap(rc, res); loaded {
-			if prevRes, ok := prev.(*orgBudgetReservation); ok {
-				prevRes.Release()
-			}
-		}
+
+	if len(placed) > 0 {
+		res := &orgBudgetReservation{durable: durable, holds: placed}
+		p.orgHolds.Store(rc, res)
+		rc.AddFinalizer(func() {
+			p.releaseOrgHolds(rc)
+		})
 	}
 	return nil
-}
-
-// extractKeyIdentifiers returns the distinct non-empty key identifiers
-// (auth_key_name, auth_key_id, auth_key_prefix) so key budgets keyed by any of
-// them are enforced and recorded.
-func extractKeyIdentifiers(rc *models.RequestContext) []string {
-	if rc == nil {
-		return nil
-	}
-	var out []string
-	seen := make(map[string]struct{}, 3)
-	for _, k := range []string{
-		rc.Metadata["auth_key_name"],
-		rc.Metadata["auth_key_id"],
-		rc.Metadata["auth_key_prefix"],
-	} {
-		if k == "" {
-			continue
-		}
-		if _, dup := seen[k]; dup {
-			continue
-		}
-		seen[k] = struct{}{}
-		out = append(out, k)
-	}
-	return out
 }

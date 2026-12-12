@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "deltek-costpoint"
+version: "1.0.0"
+name: "Deltek Costpoint"
+description: "Government contracting ERP managing DCAA-compliant project accounting, labor, and vouchers."
+vendor:
+  name: "Deltek"
+  domains:
+    - "deltek.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "govcon"
+  - "project-accounting"
+tags:
+  - "deltek"
+  - "costpoint"
+  - "dcaa"
+  - "job-costing"
+docsUrl: "https://developer.deltek.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.deltek.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

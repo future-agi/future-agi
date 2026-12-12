@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "opensky-network-mcp"
+version: "1.0.0"
+name: "OpenSky Network MCP"
+description: "Inspect open-research ADS-B airspace state vectors and airport arrivals via OpenSky MCP."
+vendor:
+  name: "OpenSky Network"
+  domains:
+    - "opensky-network.org"
+    - "github.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "aviation"
+  - "open-data"
+  - "mcp"
+tags:
+  - "opensky"
+  - "icao24"
+  - "airspace"
+  - "mcp"
+docsUrl: "https://openskynetwork.github.io/opensky-api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://openskynetwork.github.io/opensky-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

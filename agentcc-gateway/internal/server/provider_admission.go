@@ -41,7 +41,10 @@ func (h *Handlers) admitProvider(ctx context.Context, registry *routing.CircuitB
 // configurations opting in acquire a lease or contribute direct breaker results.
 func (h *Handlers) admitDirectProvider(ctx context.Context, registry *routing.CircuitBreakerRegistry, rc *models.RequestContext, id string, p providers.Provider) (*routing.ProbeLease, error) {
 	if !registry.GatesDirectCalls() {
-		registry = nil
+		if !providerAllowedByLock(rc, id) {
+			return nil, routing.ProvidersUnavailableError("provider does not match the accepted provider lock")
+		}
+		return nil, nil
 	}
 	return h.admitProvider(ctx, registry, rc, id, p)
 }
@@ -55,37 +58,6 @@ func (h *Handlers) callProvider(ctx context.Context, registry *routing.CircuitBr
 	err = call()
 	lease.Complete(ctx, err)
 	return err
-}
-
-func (h *Handlers) modelFallbackChain(rc *models.RequestContext) []string {
-	return h.modelFallbackChainFor(rc, rc.Model)
-}
-
-func (h *Handlers) modelFallbackChainFor(rc *models.RequestContext, model string) []string {
-	var base []string
-	if len(rc.OrgModelFallbacks) > 0 {
-		base = rc.OrgModelFallbacks[model]
-	} else if mf := h.modelFallbacks.Load(); mf != nil {
-		base = mf.GetChain(model)
-	}
-	if len(rc.CallerFallbacks) == 0 || model != rc.Model {
-		return base
-	}
-	seen := make(map[string]bool, len(rc.CallerFallbacks)+len(base))
-	chain := make([]string, 0, len(rc.CallerFallbacks)+len(base))
-	for _, m := range rc.CallerFallbacks {
-		if m != "" && !seen[m] {
-			seen[m] = true
-			chain = append(chain, m)
-		}
-	}
-	for _, m := range base {
-		if m != "" && !seen[m] {
-			seen[m] = true
-			chain = append(chain, m)
-		}
-	}
-	return chain
 }
 
 // isGatewayToolRequestError reports a 400 the gateway raised itself, before any
@@ -141,7 +113,7 @@ func (h *Handlers) fallbackCandidates(rc *models.RequestContext) []string {
 	if rc.FallbackModel == "" {
 		return nil
 	}
-	chain := h.modelFallbackChain(rc)
+	chain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
 	at := slices.Index(chain, rc.FallbackModel)
 	if at < 0 {
 		return nil
@@ -199,7 +171,7 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	originalOverride := rc.Flags.UpstreamOverride
 	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	originalFallback := rc.FallbackModel
-	for _, model := range h.modelFallbackChain(rc) {
+	for _, model := range h.effectiveFallbackPlan(rc, rc.FallbackRoute()) {
 		if !h.fallbackModelAllowed(ctx, rc, model) {
 			continue
 		}

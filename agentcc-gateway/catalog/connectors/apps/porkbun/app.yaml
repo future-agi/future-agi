@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "porkbun"
+version: "1.0.0"
+name: "Porkbun"
+description: "Automate Porkbun domain DNS records, URL forwarding, nameservers, and SSL certificate bundles."
+vendor:
+  name: "Porkbun"
+  domains:
+    - "porkbun.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "domains"
+  - "dns"
+  - "ssl"
+tags:
+  - "porkbun"
+  - "registrar"
+  - "dns"
+  - "ssl"
+docsUrl: "https://porkbun.com/api/json/v3/documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://porkbun.com/api/json/v3/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

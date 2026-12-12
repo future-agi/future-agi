@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rdkit-mcp"
+version: "1.0.0"
+name: "RDKit Cheminformatics MCP"
+description: "Compute SMILES canonicalization, Lipinski properties, and Tanimoto similarity locally via RDKit."
+vendor:
+  name: "RDKit Open-Source"
+  domains:
+    - "rdkit.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "cheminformatics"
+  - "drug-discovery"
+  - "mcp-local"
+tags:
+  - "rdkit"
+  - "smiles"
+  - "morgan-fp"
+  - "stdio"
+docsUrl: "https://www.rdkit.org/docs/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.rdkit.org/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

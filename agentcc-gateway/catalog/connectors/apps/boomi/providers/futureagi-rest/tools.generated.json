@@ -1,0 +1,761 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.boomi.com",
+    "sha256": "ffbc3a5a15615aa3cf7bf65b8a627a2430020f4e6bb8987837823bcdbb70fa50"
+  },
+  "tools": [
+    {
+      "name": "list_boomi_processes",
+      "title": "List Boomi boomi processes",
+      "description": "Retrieve a paginated list of boomi processes from Boomi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/{account_id}/Process"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum boomi processes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_boomi_process",
+      "title": "Get Boomi boomi process",
+      "description": "Fetch full details for one Boomi boomi process by boomi_process_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/{account_id}/Process/{boomi_process_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "boomi_process_id": {
+            "type": "string",
+            "description": "Boomi boomi process identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "boomi_process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_boomi_process",
+      "title": "Create Boomi boomi process",
+      "description": "Create a new boomi process record in Boomi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v1/{account_id}/Process"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Integration process name"
+          },
+          "folder_name": {
+            "type": "string",
+            "description": "Folder path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_boomi_process",
+      "title": "Update Boomi boomi process",
+      "description": "Update fields on an existing Boomi boomi process.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/rest/v1/{account_id}/Process/{boomi_process_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "boomi_process_id": {
+            "type": "string",
+            "description": "Boomi boomi process identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Integration process name"
+          },
+          "folder_name": {
+            "type": "string",
+            "description": "Folder path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "boomi_process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_boomi_atoms",
+      "title": "List Boomi boomi atoms",
+      "description": "Retrieve a paginated list of boomi atoms from Boomi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/{account_id}/Atom"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum boomi atoms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_boomi_atom",
+      "title": "Get Boomi boomi atom",
+      "description": "Fetch full details for one Boomi boomi atom by boomi_atom_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/{account_id}/Atom/{boomi_atom_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "boomi_atom_id": {
+            "type": "string",
+            "description": "Boomi boomi atom identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "boomi_atom_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_boomi_atom",
+      "title": "Create Boomi boomi atom",
+      "description": "Create a new boomi atom record in Boomi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v1/{account_id}/Atom"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Runtime Atom name"
+          },
+          "type": {
+            "type": "string",
+            "description": "ATOM, MOLECULE, or CLOUD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_boomi_atom",
+      "title": "Update Boomi boomi atom",
+      "description": "Update fields on an existing Boomi boomi atom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/rest/v1/{account_id}/Atom/{boomi_atom_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "boomi_atom_id": {
+            "type": "string",
+            "description": "Boomi boomi atom identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Runtime Atom name"
+          },
+          "type": {
+            "type": "string",
+            "description": "ATOM, MOLECULE, or CLOUD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "boomi_atom_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_packaged_components",
+      "title": "List Boomi packaged components",
+      "description": "Retrieve a paginated list of packaged components from Boomi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/{account_id}/PackagedComponent"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum packaged components per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_packaged_component",
+      "title": "Get Boomi packaged component",
+      "description": "Fetch full details for one Boomi packaged component by packaged_component_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/{account_id}/PackagedComponent/{packaged_component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "packaged_component_id": {
+            "type": "string",
+            "description": "Boomi packaged component identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "packaged_component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_packaged_component",
+      "title": "Create Boomi packaged component",
+      "description": "Create a new packaged component record in Boomi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v1/{account_id}/PackagedComponent"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Component UUID"
+          },
+          "package_version": {
+            "type": "string",
+            "description": "Package version string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "component_id",
+          "package_version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_packaged_component",
+      "title": "Update Boomi packaged component",
+      "description": "Update fields on an existing Boomi packaged component.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/rest/v1/{account_id}/PackagedComponent/{packaged_component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "packaged_component_id": {
+            "type": "string",
+            "description": "Boomi packaged component identifier"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Component UUID"
+          },
+          "package_version": {
+            "type": "string",
+            "description": "Package version string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "packaged_component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_packaged_component",
+      "title": "Delete Boomi packaged component",
+      "description": "Permanently delete a packaged component from Boomi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/v1/{account_id}/PackagedComponent/{packaged_component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "packaged_component_id": {
+            "type": "string",
+            "description": "Boomi packaged component identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "packaged_component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_execution_records",
+      "title": "List Boomi execution records",
+      "description": "Retrieve a paginated list of execution records from Boomi.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/{account_id}/ExecutionRecord"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "atom_id": {
+            "type": "string",
+            "description": "Atom ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum execution records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_execution_record",
+      "title": "Get Boomi execution record",
+      "description": "Fetch full details for one Boomi execution record by execution_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/{account_id}/ExecutionRecord/{execution_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "atom_id": {
+            "type": "string",
+            "description": "Atom ID"
+          },
+          "execution_record_id": {
+            "type": "string",
+            "description": "Boomi execution record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "execution_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_execution_records",
+      "title": "Search Boomi execution records",
+      "description": "Search and filter Boomi execution records by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v1/{account_id}/ExecutionRecord/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "atom_id": {
+            "type": "string",
+            "description": "Atom ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for execution records"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_boomi_process",
+      "title": "Execute Boomi process",
+      "description": "Trigger an asynchronous AtomSphere process execution on an Atom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v1/{account_id}/executeProcess"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "atom_id": {
+            "type": "string",
+            "description": "Runtime Atom ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process UUID"
+          },
+          "process_properties": {
+            "type": "object",
+            "description": "Dynamic runtime properties"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "atom_id",
+          "process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_boomi_package",
+      "title": "Deploy Boomi packaged component",
+      "description": "Deploy a packaged integration version to a target environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v1/{account_id}/DeployedPackage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Boomi account ID"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Target environment ID"
+          },
+          "package_id": {
+            "type": "string",
+            "description": "Packaged component ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boomi.com",
+        "required": [
+          "account_id",
+          "environment_id",
+          "package_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

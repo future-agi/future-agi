@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 import httpx
 import structlog
 
+from tfc.ee_loader import is_cloud_env
 from tfc.utils.ssrf_guard import safe_fetch
 
 logger = structlog.get_logger(__name__)
@@ -96,6 +97,14 @@ def _names_a_public_host(url):
 def fetch_url_content(url, timeout=15):
     """Fetch a URL and extract readable text content."""
     try:
+        from django.conf import settings
+
+        deployment = (
+            getattr(settings, "CLOUD_DEPLOYMENT", None) if settings.configured else None
+        )
+        https_only = is_cloud_env(deployment) or urlparse(url).scheme.lower() == "https"
+        if is_cloud_env(deployment) and urlparse(url).scheme.lower() != "https":
+            raise ValueError("https:// is required on Future AGI Cloud")
         # A name no public page can have is not looked up at all.
         if not _names_a_public_host(url):
             raise ValueError("the link's host is not a public name")
@@ -108,6 +117,7 @@ def fetch_url_content(url, timeout=15):
             total_timeout=timeout,
             max_bytes=MAX_RESPONSE_BYTES,
             headers={"User-Agent": "FalconAI/1.0"},
+            allowed_schemes=("https",) if https_only else None,
         )
         resp.raise_for_status()
         # A page that was reached through redirects counts only when the last

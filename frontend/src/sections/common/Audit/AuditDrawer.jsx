@@ -62,7 +62,7 @@ function PanelTitle({ title, onClose }) {
       </Typography>
       {onClose ? (
         <IconButton size="small" aria-label="Close audit log" onClick={onClose}>
-          <Iconify icon="mingcute:close-line" width={18} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       ) : null}
     </Stack>
@@ -131,7 +131,7 @@ function EntryRow({ entry }) {
         }}
       >
         <Iconify
-          icon={open ? "mingcute:down-line" : "mingcute:right-line"}
+          icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
           width={14}
           sx={{ opacity: rows.length ? 0.7 : 0 }}
         />
@@ -339,7 +339,7 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
         {/* W4-7 (§9 W3 B integration, M6): the filtered log as CSV. */}
         <Button
           size="small"
-          startIcon={<Iconify icon="mdi:download-outline" width={16} />}
+          startIcon={<Iconify icon="solar:download-linear" width={16} />}
           disabled={!first?.total || exporting || isAuthDenied}
           onClick={exportCsv}
           data-testid="audit-export-csv"

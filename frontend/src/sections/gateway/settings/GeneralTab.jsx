@@ -36,8 +36,6 @@ const BillingCreditsPanel = isGatewayControlHidden("managedCredits")
   ? null
   : lazy(() => import("./BillingCreditsPanel"));
 
-const EmailAlertsCard = lazy(() => import("./EmailAlertsCard"));
-
 function HealthLine({ health }) {
   if (!health) return null;
   const when = <EventTime value={health.at} />;
@@ -332,10 +330,6 @@ export default function GeneralTab({
           <BillingCreditsPanel />
         </Suspense>
       )}
-
-      <Suspense fallback={null}>
-        <EmailAlertsCard />
-      </Suspense>
     </Stack>
   );
 }

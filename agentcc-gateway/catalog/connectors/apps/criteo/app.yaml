@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "criteo"
+version: "1.0.0"
+name: "Criteo"
+description: "Commerce media and retargeting advertising platform for ad sets, audiences, and retail feeds."
+vendor:
+  name: "Criteo"
+  domains:
+    - "criteo.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "commerce-media"
+  - "retargeting"
+  - "advertising"
+tags:
+  - "retargeting"
+  - "ad-sets"
+  - "commerce-media"
+  - "roas"
+docsUrl: "https://developers.criteo.com/marketing-solutions/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.criteo.com/marketing-solutions/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

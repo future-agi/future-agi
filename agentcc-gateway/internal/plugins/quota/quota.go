@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -16,7 +18,7 @@ import (
 
 const (
 	defaultFreeGatewayLimit = 100000
-	redisCmdTimeout         = 50 * time.Millisecond
+	redisCmdTimeout         = 200 * time.Millisecond
 )
 
 type RedisClient interface {
@@ -33,8 +35,16 @@ func New(rdb RedisClient, enabled bool) *Plugin {
 	return &Plugin{rdb: rdb, enabled: enabled}
 }
 
-func (p *Plugin) Name() string  { return "quota" }
-func (p *Plugin) Priority() int { return 35 }
+func (p *Plugin) Name() string { return "quota" }
+
+// Priority 33: after auth (20), whose org it reads, and RBAC (30); before the
+// guardrails (34), the response cache (35) and the budget (40). An org the
+// quota refuses (its free-tier request limit reached, or paused when its
+// budget limit is reached) is refused before any check reads its requests:
+// a check would spend its work, and an external or FutureAGI check its call,
+// on a request that is not served, and a request both refused here and
+// blocked by a check gets this 429, which says why the org is refused.
+func (p *Plugin) Priority() int { return 33 }
 
 func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if !p.enabled || p.rdb == nil {
@@ -50,6 +60,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	quotaKey := fmt.Sprintf("quota:%s:gateway_requests", orgID)
 	usageKey := fmt.Sprintf("usage:%s:gateway_requests:%s", orgID, period)
 	pauseKey := fmt.Sprintf("pause:%s:gateway_requests", orgID)
+	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
 
 	ctx, cancel := context.WithTimeout(context.Background(), redisCmdTimeout)
 	defer cancel()
@@ -58,10 +69,16 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	quotaCmd := pipe.Get(ctx, quotaKey)
 	usageCmd := pipe.Get(ctx, usageKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
+	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
 	_, err := pipe.Exec(ctx)
 	if err != nil && err != redis.Nil {
-		slog.Debug("quota redis pipeline error, allowing request", "error", err, "org_id", orgID)
-		return pipeline.ResultContinue()
+		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
+		return pipeline.ResultError(&models.APIError{
+			Status:  http.StatusServiceUnavailable,
+			Type:    models.ErrTypeServer,
+			Code:    "budget_state_unavailable",
+			Message: "Unable to verify organization quota and spend-cap state. Retry shortly.",
+		})
 	}
 
 	if pauseVal, _ := pauseCmd.Result(); pauseVal != "" {
@@ -72,10 +89,19 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			Message: "Gateway requests paused — budget limit reached. Adjust your budget or contact support.",
 		})
 	}
+	if totalPauseVal, _ := totalSpendPauseCmd.Result(); totalPauseVal != "" {
+		return pipeline.ResultError(&models.APIError{
+			Status:  http.StatusTooManyRequests,
+			Type:    models.ErrTypeRateLimit,
+			Code:    "usage_paused",
+			Message: "Gateway requests paused — monthly total spend cap reached. Adjust your spend limit or contact support.",
+		})
+	}
 
-	limit := defaultFreeGatewayLimit
+	limit := int64(defaultFreeGatewayLimit)
 	if quotaVal, err := quotaCmd.Result(); err == nil {
-		if parsed, parseErr := strconv.Atoi(quotaVal); parseErr == nil {
+		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(quotaVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			parsed := int64(f)
 			if parsed < 0 {
 				return pipeline.ResultContinue()
 			}
@@ -83,10 +109,10 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		}
 	}
 
-	current := 0
+	var current int64
 	if usageVal, err := usageCmd.Result(); err == nil {
-		if parsed, parseErr := strconv.Atoi(usageVal); parseErr == nil {
-			current = parsed
+		if f, parseErr := strconv.ParseFloat(strings.TrimSpace(usageVal), 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			current = int64(f)
 		}
 	}
 

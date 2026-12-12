@@ -1,0 +1,71 @@
+# FreshBooks' hosted MCP server (the "Aggregated MCP Gateway"), with OAuth
+# from auth.freshbooks.com, which advertises a registration endpoint (DCR)
+# and no client-metadata-document support. The server is read-only today; the
+# four write scopes it advertises are optional and not yet used by any tool,
+# so only the read and refresh scopes are requested. A connection covers all
+# businesses of the signed-in login, within that user's role. EE reads a
+# pre-registered client and OSS cannot register one, so both are excluded.
+schema: "connector-manifest/v1#provider"
+app: freshbooks
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.freshbooks.com/v1
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://auth.freshbooks.com/service/auth/oauth/authorize
+    tokenUrl: https://auth.freshbooks.com/service/auth/oauth/token
+    scopes: [mcp:all:read, offline_access]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://auth.freshbooks.com/service/auth/oauth/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [dcr]
+  help: "Signing in gives read-only access to every business on the FreshBooks login, within that user's role."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://support.freshbooks.com/hc/en-us/articles/47907329443597-How-does-the-FreshBooks-connector-in-Claude-work
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp.freshbooks.com/.well-known/oauth-protected-resource/v1
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://support.freshbooks.com/hc/en-us/articles/47907329443597-How-does-the-FreshBooks-connector-in-Claude-work
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://auth.freshbooks.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://auth.freshbooks.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.freshbooks.com/.well-known/oauth-protected-resource/v1
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://auth.freshbooks.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://auth.freshbooks.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://auth.freshbooks.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

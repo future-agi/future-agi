@@ -1,0 +1,43 @@
+schema: "connector-manifest/v1#provider"
+app: "funnel-io"
+id: "vendor-mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://mcp.funnel.io/v1"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Funnel MCP token"
+      help: "MCP access token from your Funnel workspace."
+      helpUrl: "https://help.funnel.io"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://help.funnel.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

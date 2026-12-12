@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "mabl"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mabl/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "mabl API key"
+      help: "API credential from your mabl developer settings."
+      helpUrl: "https://help.mabl.com/hc/en-us/articles/19077554791956-mabl-API-overview"
+  verify:
+    tool: "list_mabl_plans"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.mabl.com/hc/en-us/articles/19077554791956-mabl-API-overview"
+    format: "openapi-3"
+    sha256: "fda0adbde0405f522b2a6e8b829e31487e911f6b1816144440893bc354163274"
+    licence: "Vendor API specification at mabl.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.mabl.com/hc/en-us/articles/19077554791956-mabl-API-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

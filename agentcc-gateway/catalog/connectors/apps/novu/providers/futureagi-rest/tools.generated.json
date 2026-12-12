@@ -1,0 +1,760 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.novu.co/api-reference/overview",
+    "sha256": "8c1f79133296263922f4871482ff95341645f46a5e74647ca97de4b0a3630825"
+  },
+  "tools": [
+    {
+      "name": "list_novu_subscribers",
+      "title": "List Novu novu subscribers",
+      "description": "Retrieve a paginated list of novu subscribers from Novu.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum novu subscribers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_novu_subscriber",
+      "title": "Get Novu novu subscriber",
+      "description": "Fetch full details for one Novu novu subscriber by subscriber_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Novu novu subscriber identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_novu_subscriber",
+      "title": "Create Novu novu subscriber",
+      "description": "Create a new novu subscriber record in Novu.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Unique app user ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Phone E.164"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_novu_subscriber",
+      "title": "Update Novu novu subscriber",
+      "description": "Update fields on an existing Novu novu subscriber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Unique app user ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Phone E.164"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_novu_subscriber",
+      "title": "Delete Novu novu subscriber",
+      "description": "Permanently delete a novu subscriber from Novu.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Novu novu subscriber identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_novu_topics",
+      "title": "List Novu novu topics",
+      "description": "Retrieve a paginated list of novu topics from Novu.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum novu topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_novu_topic",
+      "title": "Get Novu novu topic",
+      "description": "Fetch full details for one Novu novu topic by topic_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/topics/{topic_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_key": {
+            "type": "string",
+            "description": "Novu novu topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "topic_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_novu_topic",
+      "title": "Create Novu novu topic",
+      "description": "Create a new novu topic record in Novu.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Notification topic key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Topic display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_novu_topic",
+      "title": "Update Novu novu topic",
+      "description": "Update fields on an existing Novu novu topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/topics/{topic_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_key": {
+            "type": "string",
+            "description": "Novu novu topic identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Notification topic key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Topic display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "topic_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_novu_topic",
+      "title": "Delete Novu novu topic",
+      "description": "Permanently delete a novu topic from Novu.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/topics/{topic_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_key": {
+            "type": "string",
+            "description": "Novu novu topic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "topic_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_novu_workflows",
+      "title": "List Novu novu workflows",
+      "description": "Retrieve a paginated list of novu workflows from Novu.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum novu workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_novu_workflow",
+      "title": "Get Novu novu workflow",
+      "description": "Fetch full details for one Novu novu workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Novu novu workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_novu_workflow",
+      "title": "Create Novu novu workflow",
+      "description": "Create a new novu workflow record in Novu.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Notification workflow title"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Email, SMS, in-app, and digest steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "name",
+          "steps"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_novu_workflow",
+      "title": "Update Novu novu workflow",
+      "description": "Update fields on an existing Novu novu workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Novu novu workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Notification workflow title"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Email, SMS, in-app, and digest steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_novu_workflow",
+      "title": "Delete Novu novu workflow",
+      "description": "Permanently delete a novu workflow from Novu.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Novu novu workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_novu_messages",
+      "title": "List Novu novu messages",
+      "description": "Retrieve a paginated list of novu messages from Novu.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum novu messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_novu_message",
+      "title": "Get Novu novu message",
+      "description": "Fetch full details for one Novu novu message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Novu novu message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_novu_messages",
+      "title": "Search Novu novu messages",
+      "description": "Search and filter Novu novu messages by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for novu messages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_novu_message",
+      "title": "Delete Novu novu message",
+      "description": "Permanently delete a novu message from Novu.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Novu novu message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_novu_event",
+      "title": "Trigger Novu notification workflow",
+      "description": "Invoke a multi-channel Novu notification workflow for one or more subscribers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/events/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workflow trigger ID"
+          },
+          "to": {
+            "type": "object",
+            "description": "Recipient subscriber ID or topic"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Template variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "name",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "broadcast_novu_event",
+      "title": "Broadcast Novu event to all users",
+      "description": "Trigger a notification workflow broadcast across all workspace subscribers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/events/trigger/broadcast"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workflow trigger ID"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Broadcast variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.novu.co",
+        "required": [
+          "name",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "datev"
+version: "1.0.0"
+name: "DATEV Accounting"
+description: "German tax and accounting API for document transfer, SKR03/04 ledgers, and postings."
+vendor:
+  name: "DATEV eG"
+  domains:
+    - "datev.de"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "germany"
+  - "tax"
+tags:
+  - "datev"
+  - "skr03"
+  - "skr04"
+  - "german-accounting"
+docsUrl: "https://developer.datev.de/en/product-detail"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.datev.de/en/product-detail"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "typesense-mcp"
+version: "1.0.0"
+name: "Typesense Search MCP"
+description: "Remote MCP server for inspecting Typesense Cloud collections, synonyms, and typo-tolerant queries."
+vendor:
+  name: "Typesense"
+  domains:
+    - "typesense.org"
+eeCategory: "data"
+group: "other"
+categories:
+  - "search-engine"
+  - "databases"
+  - "mcp"
+tags:
+  - "typesense"
+  - "search"
+  - "collections"
+  - "mcp"
+docsUrl: "https://typesense.org/docs/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://typesense.org/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

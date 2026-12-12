@@ -1,0 +1,764 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://baserow.io/api-docs",
+    "sha256": "74bc9e63651b4a4a8f00b104dc92901fb4cf2f3669e7994a110f4a208eac9b4e"
+  },
+  "tools": [
+    {
+      "name": "list_baserow_tables",
+      "title": "List Baserow baserow tables",
+      "description": "Retrieve a paginated list of baserow tables from Baserow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/database/tables/database/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "integer",
+            "description": "Database ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum baserow tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_baserow_table",
+      "title": "Get Baserow baserow table",
+      "description": "Fetch full details for one Baserow baserow table by baserow_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/database/tables/database/{database_id}/{baserow_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "integer",
+            "description": "Database ID"
+          },
+          "baserow_table_id": {
+            "type": "string",
+            "description": "Baserow baserow table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "database_id",
+          "baserow_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_baserow_table",
+      "title": "Create Baserow baserow table",
+      "description": "Create a new baserow table record in Baserow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/database/tables/database/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "integer",
+            "description": "Database ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Table name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "database_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_baserow_table",
+      "title": "Update Baserow baserow table",
+      "description": "Update fields on an existing Baserow baserow table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/database/tables/database/{database_id}/{baserow_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "integer",
+            "description": "Database ID"
+          },
+          "baserow_table_id": {
+            "type": "string",
+            "description": "Baserow baserow table identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Table name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "database_id",
+          "baserow_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_baserow_table",
+      "title": "Delete Baserow baserow table",
+      "description": "Permanently delete a baserow table from Baserow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/database/tables/database/{database_id}/{baserow_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "integer",
+            "description": "Database ID"
+          },
+          "baserow_table_id": {
+            "type": "string",
+            "description": "Baserow baserow table identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "database_id",
+          "baserow_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_baserow_rows",
+      "title": "List Baserow baserow rows",
+      "description": "Retrieve a paginated list of baserow rows from Baserow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/database/rows/table/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum baserow rows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_baserow_row",
+      "title": "Get Baserow baserow row",
+      "description": "Fetch full details for one Baserow baserow row by baserow_row_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/database/rows/table/{table_id}/{baserow_row_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "baserow_row_id": {
+            "type": "string",
+            "description": "Baserow baserow row identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id",
+          "baserow_row_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_baserow_row",
+      "title": "Create Baserow baserow row",
+      "description": "Create a new baserow row record in Baserow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/database/rows/table/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Row column values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_baserow_row",
+      "title": "Update Baserow baserow row",
+      "description": "Update fields on an existing Baserow baserow row.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/database/rows/table/{table_id}/{baserow_row_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "baserow_row_id": {
+            "type": "string",
+            "description": "Baserow baserow row identifier"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Row column values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id",
+          "baserow_row_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_baserow_row",
+      "title": "Delete Baserow baserow row",
+      "description": "Permanently delete a baserow row from Baserow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/database/rows/table/{table_id}/{baserow_row_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "baserow_row_id": {
+            "type": "string",
+            "description": "Baserow baserow row identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id",
+          "baserow_row_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_baserow_fields",
+      "title": "List Baserow baserow fields",
+      "description": "Retrieve a paginated list of baserow fields from Baserow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/database/fields/table/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum baserow fields per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_baserow_field",
+      "title": "Get Baserow baserow field",
+      "description": "Fetch full details for one Baserow baserow field by baserow_field_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/database/fields/table/{table_id}/{baserow_field_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "baserow_field_id": {
+            "type": "string",
+            "description": "Baserow baserow field identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id",
+          "baserow_field_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_baserow_field",
+      "title": "Create Baserow baserow field",
+      "description": "Create a new baserow field record in Baserow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/database/fields/table/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Column name"
+          },
+          "type": {
+            "type": "string",
+            "description": "text, number, single_select, or link_row"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_baserow_field",
+      "title": "Update Baserow baserow field",
+      "description": "Update fields on an existing Baserow baserow field.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/database/fields/table/{table_id}/{baserow_field_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "baserow_field_id": {
+            "type": "string",
+            "description": "Baserow baserow field identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Column name"
+          },
+          "type": {
+            "type": "string",
+            "description": "text, number, single_select, or link_row"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id",
+          "baserow_field_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_baserow_views",
+      "title": "List Baserow baserow views",
+      "description": "Retrieve a paginated list of baserow views from Baserow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/database/views/table/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum baserow views per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_baserow_view",
+      "title": "Get Baserow baserow view",
+      "description": "Fetch full details for one Baserow baserow view by baserow_view_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/database/views/table/{table_id}/{baserow_view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "baserow_view_id": {
+            "type": "string",
+            "description": "Baserow baserow view identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id",
+          "baserow_view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_baserow_view",
+      "title": "Create Baserow baserow view",
+      "description": "Create a new baserow view record in Baserow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/database/views/table/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "View title"
+          },
+          "type": {
+            "type": "string",
+            "description": "grid, kanban, gallery, or form"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "batch_update_baserow_rows",
+      "title": "Batch update Baserow rows",
+      "description": "Update multiple rows in a Baserow table in a single atomic call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/database/rows/table/{table_id}/batch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Row objects with id",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_baserow_view_csv",
+      "title": "Export Baserow view CSV",
+      "description": "Trigger an asynchronous CSV or JSON export of a filtered view.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/database/export/table/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "exporter_type": {
+            "type": "string",
+            "description": "csv"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.baserow.io",
+        "required": [
+          "table_id",
+          "exporter_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

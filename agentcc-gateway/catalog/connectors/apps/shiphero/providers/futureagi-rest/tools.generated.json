@@ -1,0 +1,726 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.shiphero.com/",
+    "sha256": "d5f5cdbc375905f02f08a26664de12e4b1c420b4eb898d5a8ecdb5fb8a1fccff"
+  },
+  "tools": [
+    {
+      "name": "list_wms_orders",
+      "title": "List ShipHero wms orders",
+      "description": "Retrieve a paginated list of wms orders from ShipHero.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wms orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wms_order",
+      "title": "Get ShipHero wms order",
+      "description": "Fetch full details for one ShipHero wms order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "ShipHero wms order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wms_orders",
+      "title": "Search ShipHero wms orders",
+      "description": "Search and filter ShipHero wms orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for wms orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wms_order",
+      "title": "Create ShipHero wms order",
+      "description": "Create a new wms order record in ShipHero.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_number": {
+            "type": "string",
+            "description": "WMS order number"
+          },
+          "shop_name": {
+            "type": "string",
+            "description": "Origin sales channel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "order_number",
+          "shop_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wms_order",
+      "title": "Update ShipHero wms order",
+      "description": "Update fields on an existing ShipHero wms order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "ShipHero wms order identifier"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "WMS order number"
+          },
+          "shop_name": {
+            "type": "string",
+            "description": "Origin sales channel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_warehouse_bins",
+      "title": "List ShipHero warehouse bins",
+      "description": "Retrieve a paginated list of warehouse bins from ShipHero.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum warehouse bins per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_warehouse_bin",
+      "title": "Get ShipHero warehouse bin",
+      "description": "Fetch full details for one ShipHero warehouse bin by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "ShipHero warehouse bin identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_warehouse_bin",
+      "title": "Create ShipHero warehouse bin",
+      "description": "Create a new warehouse bin record in ShipHero.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Aisle-bay-shelf bin barcode"
+          },
+          "pickable": {
+            "type": "boolean",
+            "description": "Active pick face flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_warehouse_bin",
+      "title": "Update ShipHero warehouse bin",
+      "description": "Update fields on an existing ShipHero warehouse bin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "ShipHero warehouse bin identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Aisle-bay-shelf bin barcode"
+          },
+          "pickable": {
+            "type": "boolean",
+            "description": "Active pick face flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_warehouse_bin",
+      "title": "Delete ShipHero warehouse bin",
+      "description": "Permanently delete a warehouse bin from ShipHero.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "ShipHero warehouse bin identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inbound_pos",
+      "title": "List ShipHero inbound pos",
+      "description": "Retrieve a paginated list of inbound pos from ShipHero.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/purchase_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inbound pos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inbound_po",
+      "title": "Get ShipHero inbound po",
+      "description": "Fetch full details for one ShipHero inbound po by po_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/purchase_orders/{po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "description": "ShipHero inbound po identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inbound_po",
+      "title": "Create ShipHero inbound po",
+      "description": "Create a new inbound po record in ShipHero.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/purchase_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_number": {
+            "type": "string",
+            "description": "Inbound supplier PO number"
+          },
+          "warehouse_id": {
+            "type": "string",
+            "description": "Receiving warehouse UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "po_number",
+          "warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_inbound_po",
+      "title": "Update ShipHero inbound po",
+      "description": "Update fields on an existing ShipHero inbound po.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/purchase_orders/{po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "description": "ShipHero inbound po identifier"
+          },
+          "po_number": {
+            "type": "string",
+            "description": "Inbound supplier PO number"
+          },
+          "warehouse_id": {
+            "type": "string",
+            "description": "Receiving warehouse UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sku_kits",
+      "title": "List ShipHero sku kits",
+      "description": "Retrieve a paginated list of sku kits from ShipHero.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sku kits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sku_kit",
+      "title": "Get ShipHero sku kit",
+      "description": "Fetch full details for one ShipHero sku kit by kit_sku.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kits/{kit_sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kit_sku": {
+            "type": "string",
+            "description": "ShipHero sku kit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "kit_sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sku_kit",
+      "title": "Create ShipHero sku kit",
+      "description": "Create a new sku kit record in ShipHero.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/kits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Parent bundle kit SKU"
+          },
+          "components": {
+            "type": "array",
+            "description": "Component SKU quantities",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "sku",
+          "components"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sku_kit",
+      "title": "Delete ShipHero sku kit",
+      "description": "Permanently delete a sku kit from ShipHero.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/kits/{kit_sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kit_sku": {
+            "type": "string",
+            "description": "ShipHero sku kit identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "kit_sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "adjust_bin_quantity",
+      "title": "Adjust ShipHero bin stock",
+      "description": "Increment or decrement inventory count for a SKU inside a specific bin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/inventory/adjust"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Product SKU"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Bin location ID"
+          },
+          "delta": {
+            "type": "integer",
+            "description": "Positive or negative unit delta"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "sku",
+          "location_id",
+          "delta"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lock_order_hold",
+      "title": "Place ShipHero order on hold",
+      "description": "Apply an operator or fraud hold to pause warehouse picking on an order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orders/{order_id}/hold"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "ShipHero order ID"
+          },
+          "hold_type": {
+            "type": "string",
+            "description": "operator_hold or address_hold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.shiphero.com",
+        "required": [
+          "order_id",
+          "hold_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

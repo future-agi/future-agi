@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "browserstack-mcp"
+version: "1.0.0"
+name: "BrowserStack QA MCP"
+description: "Official BrowserStack remote MCP server for running cross-browser tests and triaging failures."
+vendor:
+  name: "BrowserStack"
+  domains:
+    - "browserstack.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "qa-testing"
+  - "browser-testing"
+  - "mcp"
+tags:
+  - "browserstack"
+  - "automate"
+  - "percy"
+  - "mcp"
+docsUrl: "https://www.browserstack.com/docs/browserstack-mcp-server"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.browserstack.com/docs/browserstack-mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "mastodon"
+version: "1.0.0"
+name: "Mastodon"
+description: "Federated ActivityPub microblogging platform API for statuses, timelines, lists, and polls."
+vendor:
+  name: "Mastodon gGmbH"
+  domains:
+    - "joinmastodon.org"
+    - "mastodon.social"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-network"
+  - "fediverse"
+  - "activitypub"
+tags:
+  - "fediverse"
+  - "activitypub"
+  - "toots"
+  - "open-source"
+docsUrl: "https://docs.joinmastodon.org/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.joinmastodon.org/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

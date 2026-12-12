@@ -46,6 +46,7 @@ vi.mock("src/hooks/useCapabilities", () => ({
   CAPABILITY: {},
   useFeatureAllowed: () => ({ allowed: false }),
   useFeatureDenied: () => ({ denied: false }),
+  useOptionalFeatureDenied: () => false,
 }));
 
 vi.mock("src/hooks/useRestrictSimulateToEnvironments", () => ({

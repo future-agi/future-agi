@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "seatable"
+version: "1.0.0"
+name: "SeaTable"
+description: "Collaborative spreadsheet-database organizing bases, SQL tables, and snapshots."
+vendor:
+  name: "SeaTable"
+  domains:
+    - "seatable.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "spreadsheets"
+  - "no-code-db"
+  - "collaboration"
+tags:
+  - "seatable"
+  - "bases"
+  - "rows"
+  - "collaborative"
+docsUrl: "https://api.seatable.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.seatable.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "fellow-app"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/fellow-app/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-KEY"
+      secret: true
+      label: "Fellow API key"
+      help: "API credential from your Fellow developer settings."
+      helpUrl: "https://developers.fellow.app"
+  verify:
+    tool: "list_fellow_notes"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.fellow.app"
+    format: "openapi-3"
+    sha256: "040f853292ce888d9c3f4777f20bc63b55fb0c86df415966913d04af4039a929"
+    licence: "Vendor API specification at fellow.app"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.fellow.app"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

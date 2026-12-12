@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zephyr-scale"
+version: "1.0.0"
+name: "SmartBear Zephyr Scale"
+description: "Automate SmartBear Zephyr Scale test cases, cycles, executions, and QA traceability folders."
+vendor:
+  name: "SmartBear"
+  domains:
+    - "smartbear.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "test-management"
+  - "qa-testing"
+  - "devtools"
+tags:
+  - "zephyr"
+  - "test-cycles"
+  - "test-cases"
+  - "smartbear"
+docsUrl: "https://support.smartbear.com/zephyr-scale-cloud/api-docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.smartbear.com/zephyr-scale-cloud/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

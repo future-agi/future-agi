@@ -111,33 +111,48 @@ var knownFixedNonCustomerHosts = map[string]string{
 	"codeberg.org":            "public Forgejo hosting instance",
 	"try.access.worldpay.com": "vendor test/try environment",
 	"demo.goharbor.io":        "public Harbor demo instance",
+	"registry.goharbor.io":    "public Harbor registry instance",
 }
 
 // selfHostedAppIDs lists self-hosted products whose active REST providers carry
 // customer credentials and therefore MUST declare a customer host_selector
 // credential part instead of routing to a single hard-coded origin.
 var selfHostedAppIDs = map[string]bool{
-	"jenkins":             true,
-	"discourse":           true,
-	"coder":               true,
-	"coder-workspaces":    true,
-	"forgejo":             true,
-	"gitea":               true,
-	"harbor":              true,
-	"harbor-registry":     true,
-	"moodle":              true,
-	"nextcloud":           true,
-	"mattermost":          true,
-	"sonarqube":           true,
-	"argocd":              true,
-	"grafana":             true,
-	"prometheus":          true,
-	"backstage":           true,
-	"gitlab-self-hosted":  true,
+	"jenkins":            true,
+	"discourse":          true,
+	"coder":              true,
+	"coder-workspaces":   true,
+	"forgejo":            true,
+	"gitea":              true,
+	"harbor":             true,
+	"harbor-registry":    true,
+	"moodle":             true,
+	"moodle-lms":         true,
+	"nextcloud":          true,
+	"mattermost":         true,
+	"orthanc-dicom":      true,
+	"sonarqube":          true,
+	"argocd":             true,
+	"grafana":            true,
+	"prometheus":         true,
+	"prometheus-api":     true,
+	"backstage":          true,
+	"backstage-spotify":  true,
+	"gitlab-self-hosted": true,
 }
 
 func matchesHostOrSubdomain(host, blocked string) bool {
 	return host == blocked || strings.HasSuffix(host, "."+blocked)
+}
+
+// knownProductionDevHosts are official production SaaS API origins whose
+// canonical vendor hostname uses a "dev" label (e.g. Microsoft Azure DevOps).
+var knownProductionDevHosts = map[string]bool{
+	"dev.azure.com":     true,
+	"dev.to":            true,
+	"dev.dixa.io":       true,
+	"dev.slicktext.com": true,
+	"dev.zuplo.com":     true,
 }
 
 func isNonProductionHostLabel(label string) bool {
@@ -168,8 +183,16 @@ func CheckBlockedFixedRestOrigin(host, appID string, hasHostSelector bool) strin
 		}
 	}
 	isPlaceholder := false
-	for _, label := range strings.Split(h, ".") {
-		if isNonProductionHostLabel(label) {
+	labels := strings.Split(h, ".")
+	// Exclude the TLD (final label) from non-production label checks so
+	// legitimate .dev production domains (e.g. api.depot.dev) are allowed,
+	// while subdomain/registrable labels like dev.example.com or demo.goharbor.io remain blocked.
+	checkCount := len(labels)
+	if checkCount >= 2 {
+		checkCount--
+	}
+	for i, label := range labels {
+		if i < checkCount && isNonProductionHostLabel(label) && !(label == "dev" && knownProductionDevHosts[h]) {
 			return fmt.Sprintf("targets a non-production/demo/test host label %q and cannot be shipped as a fixed origin", label)
 		}
 		if strings.HasPrefix(label, "your-") {

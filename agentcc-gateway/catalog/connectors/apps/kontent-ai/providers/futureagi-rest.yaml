@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "kontent-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/kontent-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Kontent.ai API key"
+      help: "API credential from your Kontent.ai developer settings."
+      helpUrl: "https://kontent.ai/learn/docs/apis/openapi/management-api-v2/"
+  verify:
+    tool: "list_ka_items"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://kontent.ai/learn/docs/apis/openapi/management-api-v2/"
+    format: "openapi-3"
+    sha256: "b4dd49b684b9ce8e61c34d4cdda03b301b8e3f328a13f0a219c8933aa00903bc"
+    licence: "Vendor API specification at kontent.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://kontent.ai/learn/docs/apis/openapi/management-api-v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

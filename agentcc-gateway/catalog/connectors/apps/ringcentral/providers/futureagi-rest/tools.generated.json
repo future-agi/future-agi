@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.ringcentral.com/api-reference",
+    "sha256": "398412cf10451c4d18b79fc4e7a7ef883777e51646e504f7aa8e8aaa5f12caad"
+  },
+  "tools": [
+    {
+      "name": "list_rc_extensions",
+      "title": "List RingCentral rc extensions",
+      "description": "Retrieve a paginated list of rc extensions from RingCentral.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/restapi/v1.0/account/~/extension"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc extensions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_extension",
+      "title": "Get RingCentral rc extension",
+      "description": "Fetch full details for one RingCentral rc extension by extension_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/restapi/v1.0/account/~/extension/{extension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension_id": {
+            "type": "string",
+            "description": "RingCentral rc extension identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "extension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_extension",
+      "title": "Create RingCentral rc extension",
+      "description": "Create a new rc extension record in RingCentral.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/restapi/v1.0/account/~/extension"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension_number": {
+            "type": "string",
+            "description": "Internal phone extension"
+          },
+          "contact": {
+            "type": "object",
+            "description": "User contact info"
+          },
+          "type": {
+            "type": "string",
+            "description": "User or Department"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "extension_number",
+          "contact",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rc_extension",
+      "title": "Update RingCentral rc extension",
+      "description": "Update fields on an existing RingCentral rc extension.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/restapi/v1.0/account/~/extension/{extension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension_id": {
+            "type": "string",
+            "description": "RingCentral rc extension identifier"
+          },
+          "extension_number": {
+            "type": "string",
+            "description": "Internal phone extension"
+          },
+          "contact": {
+            "type": "object",
+            "description": "User contact info"
+          },
+          "type": {
+            "type": "string",
+            "description": "User or Department"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "extension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rc_extension",
+      "title": "Delete RingCentral rc extension",
+      "description": "Permanently delete a rc extension from RingCentral.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/restapi/v1.0/account/~/extension/{extension_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extension_id": {
+            "type": "string",
+            "description": "RingCentral rc extension identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "extension_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_call_logs",
+      "title": "List RingCentral rc call logs",
+      "description": "Retrieve a paginated list of rc call logs from RingCentral.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/restapi/v1.0/account/~/call-log"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc call logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_call_log",
+      "title": "Get RingCentral rc call log",
+      "description": "Fetch full details for one RingCentral rc call log by call_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/restapi/v1.0/account/~/call-log/{call_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_record_id": {
+            "type": "string",
+            "description": "RingCentral rc call log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "call_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rc_call_logs",
+      "title": "Search RingCentral rc call logs",
+      "description": "Search and filter RingCentral rc call logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/restapi/v1.0/account/~/call-log/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rc call logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rc_call_log",
+      "title": "Delete RingCentral rc call log",
+      "description": "Permanently delete a rc call log from RingCentral.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/restapi/v1.0/account/~/call-log/{call_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_record_id": {
+            "type": "string",
+            "description": "RingCentral rc call log identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "call_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_sms_messages",
+      "title": "List RingCentral rc sms messages",
+      "description": "Retrieve a paginated list of rc sms messages from RingCentral.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/restapi/v1.0/account/~/extension/~/sms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc sms messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_sms_message",
+      "title": "Get RingCentral rc sms message",
+      "description": "Fetch full details for one RingCentral rc sms message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/restapi/v1.0/account/~/extension/~/sms/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "RingCentral rc sms message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_sms_message",
+      "title": "Create RingCentral rc sms message",
+      "description": "Create a new rc sms message record in RingCentral.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/restapi/v1.0/account/~/extension/~/sms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "description": "Sender phone number"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient phone numbers",
+            "items": {
+              "type": "string"
+            }
+          },
+          "text": {
+            "type": "string",
+            "description": "SMS message body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "from",
+          "to",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rc_sms_message",
+      "title": "Delete RingCentral rc sms message",
+      "description": "Permanently delete a rc sms message from RingCentral.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/restapi/v1.0/account/~/extension/~/sms/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "RingCentral rc sms message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_call_queues",
+      "title": "List RingCentral rc call queues",
+      "description": "Retrieve a paginated list of rc call queues from RingCentral.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/restapi/v1.0/account/~/call-queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc call queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_call_queue",
+      "title": "Get RingCentral rc call queue",
+      "description": "Fetch full details for one RingCentral rc call queue by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/restapi/v1.0/account/~/call-queues/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "RingCentral rc call queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_call_queue",
+      "title": "Create RingCentral rc call queue",
+      "description": "Create a new rc call queue record in RingCentral.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/restapi/v1.0/account/~/call-queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Voice call queue title"
+          },
+          "extension_number": {
+            "type": "string",
+            "description": "Queue extension"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rc_call_queue",
+      "title": "Update RingCentral rc call queue",
+      "description": "Update fields on an existing RingCentral rc call queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/restapi/v1.0/account/~/call-queues/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "RingCentral rc call queue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Voice call queue title"
+          },
+          "extension_number": {
+            "type": "string",
+            "description": "Queue extension"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ringout_ringcentral_call",
+      "title": "Place RingCentral RingOut call",
+      "description": "Initiate a two-legged RingOut business voice call connecting rep and callee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/restapi/v1.0/account/~/extension/~/ring-out"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "object",
+            "description": "Caller phone object"
+          },
+          "to": {
+            "type": "object",
+            "description": "Callee phone object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "from",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ringcentral_recording",
+      "title": "Get RingCentral call recording",
+      "description": "Retrieve audio recording stream metadata for a recorded business phone call.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/restapi/v1.0/account/~/recording/{recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "description": "Recording ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.ringcentral.com",
+        "required": [
+          "recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

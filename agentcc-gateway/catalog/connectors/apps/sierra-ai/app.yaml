@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sierra-ai"
+version: "1.0.0"
+name: "Sierra"
+description: "Enterprise conversational AI agent platform delivering empathetic, action-taking customer support."
+vendor:
+  name: "Sierra Technologies"
+  domains:
+    - "sierra.ai"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "ai-support"
+  - "conversational-ai"
+  - "cx"
+tags:
+  - "ai-agents"
+  - "resolution"
+  - "cx"
+  - "voice"
+docsUrl: "https://docs.sierra.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sierra.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

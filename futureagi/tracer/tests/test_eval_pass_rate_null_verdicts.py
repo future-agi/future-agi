@@ -173,5 +173,5 @@ def test_public_graph_read_keeps_mixed_unresolved_and_missing_buckets_distinct(
     assert graph["data"] == [
         {"timestamp": _bucket(0), "value": 75.0, "primary_traffic": 6},
         {"timestamp": _bucket(1), "value": None, "primary_traffic": 2},
-        {"timestamp": _bucket(2), "value": 0, "primary_traffic": 0},
+        {"timestamp": _bucket(2), "value": None, "primary_traffic": 0},
     ]

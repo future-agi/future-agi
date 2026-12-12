@@ -69,6 +69,7 @@ from tracer.services.observability_switch import (
 )
 
 if TYPE_CHECKING:
+    from simulate.services.harness_capacity import WidthLimit
     from simulate.services.harness_readiness.selection import RunSelection
 
 _CAPABILITY_SCHEMA_VERSION = "futureagi.harness-capabilities.v1"
@@ -276,6 +277,24 @@ def parallelism_w_gt_1_enabled(snapshot_digest: str | None) -> bool:
     return digest in allowlist
 
 
+def guard_admission(
+    requested: int | None, snapshot_digest: str | None
+) -> tuple[int, WidthLimit | None]:
+    """The W>1 guard's decision for a request: ``(admitted, reason)``, where reason
+    says why fewer worlds were admitted (flag_off, image_not_certified, slot_limit)
+    and is None when the request is admitted as asked."""
+    value = requested or 1
+    if value > 1 and not parallelism_w_gt_1_enabled(snapshot_digest):
+        reason: WidthLimit = (
+            "image_not_certified"
+            if getattr(settings, "HARNESS_PARALLELISM_ENABLED", False)
+            else "flag_off"
+        )
+        return 1, reason
+    admitted = min(value, getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8), 8)
+    return admitted, ("slot_limit" if admitted != value else None)
+
+
 def clamp_parallelism(
     requested: int | None, snapshot_digest: str | None
 ) -> tuple[int, bool]:
@@ -286,21 +305,32 @@ def clamp_parallelism(
     unchanged. The caller preserves the requested value separately so a later
     rerun re-evaluates against the then-current flag/digest.
     """
-    value = requested or 1
-    if value > 1 and not parallelism_w_gt_1_enabled(snapshot_digest):
-        return 1, True
-    admitted = min(value, getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8), 8)
-    return admitted, admitted != value
+    admitted, reason = guard_admission(requested, snapshot_digest)
+    return admitted, reason is not None
 
 
 def admitted_slots(payload: Mapping[str, Any], snapshot_digest: str | None) -> int:
     """The worlds a job with this payload is granted on this image: its request, clamped by
     the W>1 guard and by the sandbox capacity the gateway selects."""
+    return admission(payload, snapshot_digest)[0]
+
+
+def admission(
+    payload: Mapping[str, Any], snapshot_digest: str | None
+) -> tuple[int, WidthLimit | None]:
+    """``admitted_slots`` with the reason the guard or the sandbox gave for any cut."""
     from simulate.services.harness_capacity import configured_capacity
 
     requested = (payload.get("runtime") or {}).get("parallelism") or 1
-    admitted, _ = clamp_parallelism(requested, snapshot_digest)
-    return min(admitted, configured_capacity(payload).parallelism)
+    admitted, reason = guard_admission(requested, snapshot_digest)
+    capacity = configured_capacity(payload)
+    if capacity.parallelism < admitted:
+        admitted, reason = capacity.parallelism, capacity.limited_by
+    # A run with fewer scenarios than it asked worlds for needs no more worlds than
+    # scenarios, so only a cut below that is a real limit.
+    if admitted >= min(requested, int(payload.get("scenario_count") or 1)):
+        reason = None
+    return admitted, reason
 
 
 def launch_snapshot_digest(payload: Mapping[str, Any]) -> str:
@@ -3594,15 +3624,33 @@ def _apply_parallelism_admission(
     requested = runtime.get("parallelism") or 1
     # The marker describes the Run's admission. An in-run re-run or a relaunch of lost
     # calls runs fewer of the Run's calls, and running fewer calls is no clamp.
-    admitted = admitted_slots(job.payload, snapshot_digest)
+    admitted, reason = admission(job.payload, snapshot_digest)
     clamped = admitted != requested
     metadata = dict(job.payload.get("metadata") or {})
     changed = False
     if clamped:
         marker = {"requested": requested, "admitted": admitted}
-        if metadata.get("parallelism_clamped") != marker:
+        # The submit-time belt and a run's copy of its environment's metadata can already
+        # carry this marker, so a job's first attempt alerts even when the marker is not new.
+        new_marker = metadata.get("parallelism_clamped") != marker
+        if new_marker:
             metadata["parallelism_clamped"] = marker
             changed = True
+        alert = new_marker or not job.current_attempt_number
+        if alert and requested > 1 and admitted == 1 and reason:
+            # Error level so the deployed Sentry integration raises one issue (grouped by
+            # event, with a count) instead of a breadcrumb; sent only once the attempt is
+            # committed, never for one that is refused and rolled back.
+            transaction.on_commit(
+                partial(
+                    logger.error,
+                    "harness_parallelism_clamped",
+                    job_id=str(job.id),
+                    requested=requested,
+                    admitted=admitted,
+                    reason=reason,
+                )
+            )
     elif "parallelism_clamped" in metadata:
         metadata.pop("parallelism_clamped")
         changed = True
@@ -4212,7 +4260,8 @@ def delete_environment(
     job: HostedHarnessJob, *, reason: str = DELETE_CANCEL_REASON
 ) -> None:
     """Hide an environment and request cleanup for every live hosted sandbox. One still
-    waiting for its design to be approved never started, so it is closed in place."""
+    waiting for its design to be approved, or held for its version's check, never
+    started, so it is closed in place."""
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
     jobs_to_cancel = []
@@ -4312,8 +4361,11 @@ def _close_build_source_review(job: HostedHarnessJob) -> None:
 
 def _never_started(job: HostedHarnessJob) -> bool:
     from simulate.services.harness_design_review import design_review_pending
+    from simulate.services.harness_held_builds import is_held
 
-    return job.state == HostedHarnessJob.State.RECEIVED and design_review_pending(job)
+    return job.state == HostedHarnessJob.State.RECEIVED and (
+        design_review_pending(job) or is_held(job)
+    )
 
 
 def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
@@ -4321,10 +4373,13 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
         clear_build_checkpoint_on_commit,
     )
     from simulate.services.harness_design_review import close_open_review
+    from simulate.services.harness_held_builds import is_held, unheld_payload
 
     validate_cancellation_reason(reason)
     if close_open_review(job):
         _close_build_source_review(job)
+    if is_held(job):
+        job.payload = unheld_payload(job)
     clear_build_checkpoint_on_commit(job)
     now = timezone.now()
     job.state = HostedHarnessJob.State.CANCELED
@@ -4432,10 +4487,31 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
         }:
             return locked
         from simulate.services.harness_design_review import close_open_review
+        from simulate.services.harness_held_builds import is_held
 
         closed_review = close_open_review(locked)
         if closed_review:
             _close_build_source_review(locked)
+        if is_held(locked):
+            # A held build has no sandbox or workflow to stop: it ends here.
+            now = timezone.now()
+            locked.cancel_requested_at = now
+            locked.cancel_reason = reason
+            locked.state = HostedHarnessJob.State.CANCELED
+            locked.current_stage = HostedHarnessJob.State.CANCELED
+            locked.terminal_at = now
+            locked.save(
+                update_fields=[
+                    "cancel_requested_at",
+                    "cancel_reason",
+                    "state",
+                    "current_stage",
+                    "terminal_at",
+                    "updated_at",
+                    *(["payload"] if closed_review else []),
+                ]
+            )
+            return locked
         cleared_parked = False
         if locked.state == HostedHarnessJob.State.PARKED:
             from simulate.models import HostedHarnessConversation
@@ -5780,6 +5856,16 @@ def _settle_job(
             transaction.on_commit(_activate_pending, robust=True)
         schedule_reconcile(job.id)
         schedule_deferred_activations(job.id)
+    if (
+        job.environment_id is None
+        and job.test_execution_id is None
+        and job.environment_version_id is None
+        and job.state
+        in (HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED)
+    ):
+        from simulate.services.harness_versioning.nudges import schedule_reconcile
+
+        schedule_reconcile(job.id)
     if (
         job.state == HostedHarnessJob.State.COMPLETED
         and not _scenario_only_source_build(job)

@@ -180,7 +180,10 @@ func (p *midStreamCancelProvider) ChatCompletion(context.Context, *models.ChatCo
 	return nil, models.ErrInternal("unused")
 }
 func (p *midStreamCancelProvider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
-	chunks := make(chan models.StreamChunk, 1)
+	// Unbuffered: the first send completes only once the gateway has read
+	// the chunk and started the stream, so firstSent (and the test's cancel)
+	// always comes mid-stream, never before the stream has started.
+	chunks := make(chan models.StreamChunk)
 	errs := make(chan error, 1)
 	go func() {
 		defer close(chunks)
@@ -213,13 +216,13 @@ type outcomeSpyPlugin struct {
 	outcomeCh chan string
 }
 
-func (p *outcomeSpyPlugin) Name() string     { return "outcome-spy" }
-func (p *outcomeSpyPlugin) Priority() int    { return 900 }
+func (p *outcomeSpyPlugin) Name() string  { return "outcome-spy" }
+func (p *outcomeSpyPlugin) Priority() int { return 900 }
 func (p *outcomeSpyPlugin) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
 	return pipeline.ResultContinue()
 }
 func (p *outcomeSpyPlugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	p.outcomeCh <- rc.Metadata["outcome"]
+	p.outcomeCh <- rc.Metadata["stream_outcome"]
 	return pipeline.ResultContinue()
 }
 

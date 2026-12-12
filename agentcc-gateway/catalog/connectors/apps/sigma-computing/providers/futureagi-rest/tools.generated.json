@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.sigmacomputing.com",
+    "sha256": "621f29632bd413396945046a1a578215983e4fe714aeb8f34076154202427631"
+  },
+  "tools": [
+    {
+      "name": "list_sigma_workbooks",
+      "title": "List Sigma Computing sigma workbooks",
+      "description": "Retrieve a paginated list of sigma workbooks from Sigma Computing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/workbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sigma workbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sigma_workbook",
+      "title": "Get Sigma Computing sigma workbook",
+      "description": "Fetch full details for one Sigma Computing sigma workbook by sigma_workbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/workbooks/{sigma_workbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sigma_workbook_id": {
+            "type": "string",
+            "description": "Sigma Computing sigma workbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "sigma_workbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sigma_workbook",
+      "title": "Create Sigma Computing sigma workbook",
+      "description": "Create a new sigma workbook record in Sigma Computing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/workbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workbook name"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "name",
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sigma_workbook",
+      "title": "Update Sigma Computing sigma workbook",
+      "description": "Update fields on an existing Sigma Computing sigma workbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/workbooks/{sigma_workbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sigma_workbook_id": {
+            "type": "string",
+            "description": "Sigma Computing sigma workbook identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workbook name"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Folder UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "sigma_workbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sigma_workbook",
+      "title": "Delete Sigma Computing sigma workbook",
+      "description": "Permanently delete a sigma workbook from Sigma Computing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/workbooks/{sigma_workbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sigma_workbook_id": {
+            "type": "string",
+            "description": "Sigma Computing sigma workbook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "sigma_workbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_workbook_schedules",
+      "title": "List Sigma Computing workbook schedules",
+      "description": "Retrieve a paginated list of workbook schedules from Sigma Computing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/workbooks/{workbook_id}/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workbook_id": {
+            "type": "string",
+            "description": "Workbook UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum workbook schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "workbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_workbook_schedule",
+      "title": "Get Sigma Computing workbook schedule",
+      "description": "Fetch full details for one Sigma Computing workbook schedule by workbook_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/workbooks/{workbook_id}/schedules/{workbook_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workbook_id": {
+            "type": "string",
+            "description": "Workbook UUID"
+          },
+          "workbook_schedule_id": {
+            "type": "string",
+            "description": "Sigma Computing workbook schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "workbook_id",
+          "workbook_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_workbook_schedule",
+      "title": "Create Sigma Computing workbook schedule",
+      "description": "Create a new workbook schedule record in Sigma Computing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/workbooks/{workbook_id}/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workbook_id": {
+            "type": "string",
+            "description": "Workbook UUID"
+          },
+          "target_email": {
+            "type": "string",
+            "description": "Recipient email"
+          },
+          "cron_spec": {
+            "type": "string",
+            "description": "Schedule cron"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "workbook_id",
+          "target_email",
+          "cron_spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_workbook_schedule",
+      "title": "Update Sigma Computing workbook schedule",
+      "description": "Update fields on an existing Sigma Computing workbook schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/workbooks/{workbook_id}/schedules/{workbook_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workbook_id": {
+            "type": "string",
+            "description": "Workbook UUID"
+          },
+          "workbook_schedule_id": {
+            "type": "string",
+            "description": "Sigma Computing workbook schedule identifier"
+          },
+          "target_email": {
+            "type": "string",
+            "description": "Recipient email"
+          },
+          "cron_spec": {
+            "type": "string",
+            "description": "Schedule cron"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "workbook_id",
+          "workbook_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sigma_connections",
+      "title": "List Sigma Computing sigma connections",
+      "description": "Retrieve a paginated list of sigma connections from Sigma Computing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sigma connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sigma_connection",
+      "title": "Get Sigma Computing sigma connection",
+      "description": "Fetch full details for one Sigma Computing sigma connection by sigma_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/connections/{sigma_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sigma_connection_id": {
+            "type": "string",
+            "description": "Sigma Computing sigma connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "sigma_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sigma_connection",
+      "title": "Create Sigma Computing sigma connection",
+      "description": "Create a new sigma connection record in Sigma Computing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Warehouse connection name"
+          },
+          "warehouse_type": {
+            "type": "string",
+            "description": "snowflake, bigquery, or databricks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "name",
+          "warehouse_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sigma_connection",
+      "title": "Update Sigma Computing sigma connection",
+      "description": "Update fields on an existing Sigma Computing sigma connection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/connections/{sigma_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sigma_connection_id": {
+            "type": "string",
+            "description": "Sigma Computing sigma connection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Warehouse connection name"
+          },
+          "warehouse_type": {
+            "type": "string",
+            "description": "snowflake, bigquery, or databricks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "sigma_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_materialization_schedules",
+      "title": "List Sigma Computing materialization schedules",
+      "description": "Retrieve a paginated list of materialization schedules from Sigma Computing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/materializations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum materialization schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_materialization_schedule",
+      "title": "Get Sigma Computing materialization schedule",
+      "description": "Fetch full details for one Sigma Computing materialization schedule by materialization_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/materializations/{materialization_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "materialization_schedule_id": {
+            "type": "string",
+            "description": "Sigma Computing materialization schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "materialization_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_materialization_schedule",
+      "title": "Create Sigma Computing materialization schedule",
+      "description": "Create a new materialization schedule record in Sigma Computing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/materializations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workbook_id": {
+            "type": "string",
+            "description": "Workbook UUID"
+          },
+          "element_id": {
+            "type": "string",
+            "description": "Table element ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "workbook_id",
+          "element_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_sigma_workbook",
+      "title": "Export Sigma workbook",
+      "description": "Export a workbook page or element as CSV, XLSX, or PDF.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/workbooks/{workbook_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workbook_id": {
+            "type": "string",
+            "description": "Workbook UUID"
+          },
+          "format": {
+            "type": "string",
+            "description": "csv, xlsx, or pdf"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "workbook_id",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_sigma_embed_url",
+      "title": "Generate Sigma embed URL",
+      "description": "Create a signed JWT embed URL for a customer-facing workbook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/workbooks/{workbook_id}/embeds/sign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workbook_id": {
+            "type": "string",
+            "description": "Workbook UUID"
+          },
+          "external_user_id": {
+            "type": "string",
+            "description": "Viewer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aws-api.sigmacomputing.com",
+        "required": [
+          "workbook_id",
+          "external_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

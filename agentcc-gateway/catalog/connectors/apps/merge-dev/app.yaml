@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "merge-dev"
+version: "1.0.0"
+name: "Merge"
+description: "Unified B2B API platform syncing linked customer HRIS, ATS, CRM, and tickets."
+vendor:
+  name: "Merge API"
+  domains:
+    - "merge.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "unified-api"
+  - "embedded-ipaas"
+  - "data-sync"
+tags:
+  - "merge"
+  - "unified-api"
+  - "linked-accounts"
+  - "sync"
+docsUrl: "https://docs.merge.dev"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.merge.dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

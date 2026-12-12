@@ -1,0 +1,36 @@
+# Overlay for the Admin GraphQL endpoint (connector-gen/rest-overlay/v1). Both
+# tools post one GraphQL document; graphql names the only operation type each
+# one runs, and the runtime refuses any other before a request is made.
+# That refusal is what lets the read-only query tool run with no approval
+# (posture auto); the mutation tool may change or delete data, so it asks.
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/shopify-admin-graphql-2026-10.json.gz
+tools:
+  - name: shopify_graphql_query
+    title: Run a GraphQL query
+    description: >-
+      Run a read-only GraphQL query against the shop's Admin API (version 2026-10) and return its data. A document with a mutation or a subscription is refused. Put the document in body.query and its variables in body.variables. Example: body.query = "{ products(first: 3) { edges { node { id title } } } }".
+    operation: { operationId: graphql }
+    graphql: query
+    body:
+      description: The GraphQL query and its variables.
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: shopify_graphql_mutation
+    title: Run a GraphQL mutation
+    description: >-
+      Run a GraphQL mutation against the shop's Admin API (version 2026-10); it changes the store and some mutations delete data. A document with a query or a subscription next to it is refused. Put the document in body.query and its variables in body.variables. Example: body.query = "mutation { productCreate(product: {title: \"Hat\"}) { product { id } userErrors { message } } }".
+    operation: { operationId: graphql }
+    graphql: mutation
+    body:
+      description: The GraphQL mutation and its variables.
+    annotations:
+      {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      }
+    posture: ask
+    response: { maxBytes: 25000 }

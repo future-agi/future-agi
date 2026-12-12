@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bitwarden-enterprise"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bitwarden-enterprise/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Bitwarden Enterprise API key"
+      help: "API credential from your Bitwarden Enterprise developer settings."
+      helpUrl: "https://bitwarden.com/help/public-api/"
+  verify:
+    tool: "list_bw_collections"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://bitwarden.com/help/public-api/"
+    format: "openapi-3"
+    sha256: "8f0e02226b09ad1438aef950d90bed29e322b2715b01c25a77c05cf2c145d7aa"
+    licence: "Vendor API specification at bitwarden.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://bitwarden.com/help/public-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

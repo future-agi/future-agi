@@ -1,0 +1,776 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.dnsimple.com/v2/",
+    "sha256": "b55ba4a9013caea9d0734cc9ad90829ee8cc11e8b86e0159204deecdeb08f3c7"
+  },
+  "tools": [
+    {
+      "name": "list_dnsimple_domains",
+      "title": "List DNSimple dnsimple domains",
+      "description": "Retrieve a paginated list of dnsimple domains from DNSimple.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "DNSimple account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dnsimple domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dnsimple_domain",
+      "title": "Get DNSimple dnsimple domain",
+      "description": "Fetch full details for one DNSimple dnsimple domain by domain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "DNSimple account ID"
+          },
+          "domain_id": {
+            "type": "string",
+            "description": "DNSimple dnsimple domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dnsimple_domain",
+      "title": "Create DNSimple dnsimple domain",
+      "description": "Create a new dnsimple domain record in DNSimple.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{account_id}/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "DNSimple account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Domain name to add"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dnsimple_domain",
+      "title": "Delete DNSimple dnsimple domain",
+      "description": "Permanently delete a dnsimple domain from DNSimple.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/{account_id}/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "DNSimple account ID"
+          },
+          "domain_id": {
+            "type": "string",
+            "description": "DNSimple dnsimple domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dnsimple_records",
+      "title": "List DNSimple dnsimple records",
+      "description": "Retrieve a paginated list of dnsimple records from DNSimple.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/zones/{zone}/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Zone domain"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dnsimple records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dnsimple_record",
+      "title": "Get DNSimple dnsimple record",
+      "description": "Fetch full details for one DNSimple dnsimple record by record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/zones/{zone}/records/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Zone domain"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "DNSimple dnsimple record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "zone",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dnsimple_record",
+      "title": "Create DNSimple dnsimple record",
+      "description": "Create a new dnsimple record record in DNSimple.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{account_id}/zones/{zone}/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Zone domain"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subdomain label"
+          },
+          "type": {
+            "type": "string",
+            "description": "A, AAAA, CNAME, MX, or TXT"
+          },
+          "content": {
+            "type": "string",
+            "description": "Record value"
+          },
+          "ttl": {
+            "type": "integer",
+            "description": "TTL seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "zone",
+          "name",
+          "type",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dnsimple_record",
+      "title": "Update DNSimple dnsimple record",
+      "description": "Update fields on an existing DNSimple dnsimple record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/{account_id}/zones/{zone}/records/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Zone domain"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "DNSimple dnsimple record identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subdomain label"
+          },
+          "type": {
+            "type": "string",
+            "description": "A, AAAA, CNAME, MX, or TXT"
+          },
+          "content": {
+            "type": "string",
+            "description": "Record value"
+          },
+          "ttl": {
+            "type": "integer",
+            "description": "TTL seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "zone",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dnsimple_record",
+      "title": "Delete DNSimple dnsimple record",
+      "description": "Permanently delete a dnsimple record from DNSimple.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/{account_id}/zones/{zone}/records/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Zone domain"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "DNSimple dnsimple record identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "zone",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dnsimple_certs",
+      "title": "List DNSimple dnsimple certs",
+      "description": "Retrieve a paginated list of dnsimple certs from DNSimple.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/domains/{domain}/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dnsimple certs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dnsimple_cert",
+      "title": "Get DNSimple dnsimple cert",
+      "description": "Fetch full details for one DNSimple dnsimple cert by cert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/domains/{domain}/certificates/{cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "cert_id": {
+            "type": "string",
+            "description": "DNSimple dnsimple cert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "domain",
+          "cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dnsimple_cert",
+      "title": "Create DNSimple dnsimple cert",
+      "description": "Create a new dnsimple cert record in DNSimple.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{account_id}/domains/{domain}/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "common_name": {
+            "type": "string",
+            "description": "Certificate CN"
+          },
+          "auto_renew": {
+            "type": "boolean",
+            "description": "Auto-renew flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "domain",
+          "common_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dnsimple_templates",
+      "title": "List DNSimple dnsimple templates",
+      "description": "Retrieve a paginated list of dnsimple templates from DNSimple.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dnsimple templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dnsimple_template",
+      "title": "Get DNSimple dnsimple template",
+      "description": "Fetch full details for one DNSimple dnsimple template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "DNSimple dnsimple template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dnsimple_template",
+      "title": "Create DNSimple dnsimple template",
+      "description": "Create a new dnsimple template record in DNSimple.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{account_id}/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "DNS template name"
+          },
+          "sid": {
+            "type": "string",
+            "description": "Short identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "name",
+          "sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dnsimple_template",
+      "title": "Delete DNSimple dnsimple template",
+      "description": "Permanently delete a dnsimple template from DNSimple.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/{account_id}/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "DNSimple dnsimple template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_dnsimple_domain",
+      "title": "Check DNSimple domain availability",
+      "description": "Verify registration availability and pricing for a domain name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/registrar/domains/{domain}/check"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Domain name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enable_dnsimple_dnssec",
+      "title": "Enable DNSimple DNSSEC",
+      "description": "Activate DNSSEC cryptographic signing on a DNSimple domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{account_id}/domains/{domain}/dnssec"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Domain name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dnsimple.com",
+        "required": [
+          "account_id",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

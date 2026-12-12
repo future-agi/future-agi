@@ -164,7 +164,7 @@ def test_custom_prompt_evaluator_with_disagreeing_model_fields_is_refused_before
     eval_class = Mock(name="CustomPromptEvaluator")
     with (
         patch(
-            "evaluations.engine.instance._get_credentials",
+            "evaluations.engine.instance._get_credentials_and_model",
             side_effect=AssertionError("a key was looked up"),
         ),
         pytest.raises(conflict_error()) as exc_info,

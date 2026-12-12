@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "amazon-ads"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/amazon-ads/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Amazon Ads API key"
+      help: "API credential from your Amazon Ads developer settings."
+      helpUrl: "https://advertising.amazon.com/API/docs/en-us"
+  verify:
+    tool: "list_sp_ad_campaigns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://advertising.amazon.com/API/docs/en-us"
+    format: "openapi-3"
+    sha256: "a8287789edaf1f621e017720e24ad4b314798c1eeff9357d303c396fd0f15c6c"
+    licence: "Vendor API specification at advertising.amazon.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://advertising.amazon.com/API/docs/en-us"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -163,7 +163,11 @@ def test_bulk_update_or_create_cells_preserves_existing_score_when_enabled():
     assert infos["previous_scores"] == [{"value": "0.75"}]
 
 
-def test_run_prompt_executes_unmocked_for_success_and_forced_failure():
+@patch(
+    "ee.usage.services.metering.check_usage",
+    return_value=SimpleNamespace(allowed=True),
+)
+def test_run_prompt_executes_unmocked_for_success_and_forced_failure(check_usage):
     """Exercise EvaluationRunner.run_prompt itself (verifying column_model and
     _without_unconfigured_jev_label resolve cleanly) on both success and failure."""
     org_id = uuid4()
@@ -209,11 +213,12 @@ def test_run_prompt_executes_unmocked_for_success_and_forced_failure():
     ):
         runner.run_prompt()
 
+    check_usage.assert_called_once()
     mock_update.assert_called_once()
     assert metric.status == StatusType.COMPLETED.value
     assert {"status": StatusType.COMPLETED.value} in status_updates
 
-    # 2. Forced failure path: run_prompt catches error, marks metric FAILED,
+    # 2. Forced failure path: run_prompt catches error, marks metric ERROR,
     # and delegates to mark_eval_cells_stopped preserving prior scores.
     stopped_calls = []
     with (
@@ -233,7 +238,9 @@ def test_run_prompt_executes_unmocked_for_success_and_forced_failure():
         with pytest.raises(RuntimeError, match="Revoked judge key"):
             runner.run_prompt()
 
-    assert str(metric.status).lower() in {"failed", "error"}
+    assert check_usage.call_count == 2
+    assert metric.status == StatusType.ERROR.value
+    assert {"status": StatusType.ERROR.value} in status_updates
     assert len(stopped_calls) == 1
     assert stopped_calls[0][1]["reason"]
     assert stopped_calls[0][1]["reason"].upper() not in {"ERR", "ERROR"}

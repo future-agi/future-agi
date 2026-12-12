@@ -1,0 +1,147 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://clerk.com/docs/reference/backend-api",
+    "sha256": "8bd1518b54c0539f17288c5490f61a67a7412e9265a4a1dff5e5747c99c335be"
+  },
+  "tools": [
+    {
+      "name": "list_users",
+      "title": "List Clerk users",
+      "description": "List application users in Clerk filtered by email or query.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search text"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clerk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_user",
+      "title": "Get Clerk user",
+      "description": "Retrieve email addresses, metadata, and ban status for a Clerk user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Clerk user ID (user_...)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "user_id"
+        ],
+        "x-origin": "https://api.clerk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_organizations",
+      "title": "List Clerk organizations",
+      "description": "List B2B tenant organizations in Clerk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clerk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_invitation",
+      "title": "Send Clerk invitation",
+      "description": "Invite a user by email to sign up to the Clerk application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invitations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_address": {
+            "type": "string",
+            "description": "Invitee email"
+          },
+          "redirect_url": {
+            "type": "string",
+            "description": "Post-accept URL"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "email_address"
+        ],
+        "x-origin": "https://api.clerk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

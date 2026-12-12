@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clever-cloud"
+version: "1.0.0"
+name: "Clever Cloud"
+description: "Automate Clever Cloud European PaaS applications, auto-scalers, add-ons, and custom domains."
+vendor:
+  name: "Clever Cloud"
+  domains:
+    - "clever-cloud.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "european-cloud"
+  - "hosting"
+tags:
+  - "clever-cloud"
+  - "paas"
+  - "scalers"
+  - "addons"
+docsUrl: "https://developers.clever-cloud.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.clever-cloud.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

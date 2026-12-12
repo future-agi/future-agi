@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "impartner"
+version: "1.0.0"
+name: "Impartner"
+description: "Enterprise PRM platform managing global channel partner onboarding, deal reg, and MDF funds."
+vendor:
+  name: "Impartner"
+  domains:
+    - "impartner.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "prm"
+  - "channel-sales"
+  - "enterprise-crm"
+tags:
+  - "prm"
+  - "mdf"
+  - "deal-reg"
+  - "channels"
+docsUrl: "https://docs.impartner.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.impartner.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

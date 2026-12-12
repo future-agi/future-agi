@@ -1,0 +1,60 @@
+# The Freshdesk MCP server runs on each account's own Freshdesk host,
+# https://<subdomain>.freshdesk.com/mcp, so the org supplies {subdomain}. The
+# pattern admits a single DNS label, so the host can only ever be a
+# *.freshdesk.com account. Custom domains are not supported by Freshdesk for
+# MCP and are not offered. Hidden from the OSS listing because the URL is
+# per-tenant.
+# Auth evidence (https://developers.freshdesk.com/api/, fetched 2026-11-20;
+# page sha256 64893eb5dc12514a1b0bd6a7eb953f075078c09478248e79e8fb2000a23c86f2):
+# "You can use your personal API key to authenticate the request. If you
+# use the API key, there is no need for a password. You can use any set of
+# characters as a dummy password.", i.e.
+# Authorization: Basic base64("<key>:X").
+schema: "connector-manifest/v1#provider"
+app: freshdesk
+id: api-key
+version: 1.0.1
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://{subdomain}.freshdesk.com/mcp
+  urlVariables:
+    subdomain:
+      description: "Your Freshdesk account subdomain: the part before .freshdesk.com."
+      pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+      scope: org
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      secret: true
+      label: API key
+      scheme: basic
+      basicPassword: "X"
+      help: "Your Freshdesk API key. It is sent as HTTP Basic auth with the key as the username and the literal X as the password. Calls act as the key's owner."
+      helpUrl: https://support.freshdesk.com/support/solutions/articles/50000012670-model-context-protocol-mcp-integration-in-freshdesk
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://support.freshdesk.com/support/solutions/articles/50000012670-model-context-protocol-mcp-integration-in-freshdesk
+    fetchedAt: 2026-11-19
+  - fact: transport.urlVariables.subdomain
+    url: https://support.freshdesk.com/support/solutions/articles/50000012670-model-context-protocol-mcp-integration-in-freshdesk
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://support.freshdesk.com/support/solutions/articles/50000012670-model-context-protocol-mcp-integration-in-freshdesk
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://developers.freshdesk.com/api/
+    fetchedAt: 2026-11-20
+x-omega: { oss: exclude }

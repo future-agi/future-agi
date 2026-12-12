@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from django.db import connection, connections, transaction
+from django.db.models.query import QuerySet
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
@@ -938,6 +939,49 @@ class TestWorkspaceUpdateAPI:
 # =============================================================================
 
 
+_GATEWAY_CLIENT = "agentcc.services.auth_bridge.get_gateway_client"
+
+
+def _key_model():
+    from agentcc.models.api_key import AgentccAPIKey
+
+    return AgentccAPIKey
+
+
+class _KeyStatus:
+    ACTIVE = "active"
+    REVOKED = "revoked"
+
+
+_KEY = _KeyStatus
+
+
+def _gateway_key(organization, workspace, gateway_key_id, status=_KEY.ACTIVE):
+    return _key_model().no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        gateway_key_id=gateway_key_id,
+        name=gateway_key_id,
+        status=status,
+    )
+
+
+class _Gateway:
+    """The gateway's admin API as a delete sees it: it records each revoke, and
+    answers the ids in ``refuse`` with that status instead."""
+
+    def __init__(self, refuse=None):
+        self.refuse = refuse or {}
+        self.revoked = []
+
+    def revoke_key(self, key_id):
+        from agentcc.services.gateway_client import GatewayClientError
+
+        if key_id in self.refuse:
+            raise GatewayClientError("refused", status_code=self.refuse[key_id])
+        self.revoked.append(key_id)
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestWorkspaceDeleteAPI:
@@ -982,6 +1026,142 @@ class TestWorkspaceDeleteAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         # Error message is in "result" field
         assert "default" in response.json().get("result", "").lower()
+
+    def test_delete_workspace_deactivates_workspace_and_all_memberships(
+        self, auth_client, second_workspace, member_user
+    ):
+        """A delete leaves the workspace and every one of its memberships inactive."""
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=second_workspace,
+            user=member_user,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+        )
+        memberships = WorkspaceMembership.no_workspace_objects.filter(
+            workspace=second_workspace
+        )
+        assert memberships.count() == 2
+        assert not memberships.filter(is_active=False).exists()
+
+        response = auth_client.delete(f"/accounts/workspaces/{second_workspace.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is False
+        assert memberships.count() == 2
+        assert not memberships.filter(is_active=True).exists()
+
+    def test_delete_workspace_failure_after_workspace_save_rolls_back_both(
+        self, auth_client, second_workspace, member_user
+    ):
+        """A failed membership update after the workspace save keeps neither write."""
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=second_workspace,
+            user=member_user,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+        )
+        real_update = QuerySet.update
+        workspace_inactive_at_failure = []
+
+        def update_failing_for_memberships(queryset, **kwargs):
+            if queryset.model is WorkspaceMembership and kwargs == {"is_active": False}:
+                # The workspace write has already run when the second one fails.
+                workspace_inactive_at_failure.append(
+                    Workspace.no_workspace_objects.filter(
+                        id=second_workspace.id, is_active=False
+                    ).exists()
+                )
+                raise RuntimeError("membership update failed")
+            return real_update(queryset, **kwargs)
+
+        with (
+            patch.object(QuerySet, "update", update_failing_for_memberships),
+            pytest.raises(RuntimeError, match="membership update failed"),
+        ):
+            auth_client.delete(f"/accounts/workspaces/{second_workspace.id}/")
+
+        assert workspace_inactive_at_failure == [True]
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is True
+        memberships = WorkspaceMembership.no_workspace_objects.filter(
+            workspace=second_workspace
+        )
+        assert memberships.count() == 2
+        assert not memberships.filter(is_active=False).exists()
+
+    def test_delete_workspace_revokes_each_of_its_gateway_keys_on_the_gateway(
+        self, auth_client, organization, workspace, second_workspace
+    ):
+        """The delete itself revokes every live key scoped to the workspace on the
+        gateway and records it revoked; other workspaces' keys are untouched."""
+        first = _gateway_key(organization, second_workspace, "gw-first")
+        second = _gateway_key(organization, second_workspace, "gw-second")
+        done = _gateway_key(
+            organization, second_workspace, "gw-done", status=_KEY.REVOKED
+        )
+        elsewhere = _gateway_key(organization, workspace, "gw-elsewhere")
+        gateway = _Gateway()
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert sorted(gateway.revoked) == ["gw-first", "gw-second"]
+        for key in (first, second, done):
+            key.refresh_from_db()
+            assert key.status == _KEY.REVOKED
+        elsewhere.refresh_from_db()
+        assert elsewhere.status == _KEY.ACTIVE
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is False
+
+    def test_delete_workspace_counts_a_key_the_gateway_lacks_as_revoked(
+        self, auth_client, organization, second_workspace
+    ):
+        """A key the gateway does not hold (404) is recorded revoked and the
+        workspace is deleted."""
+        key = _gateway_key(organization, second_workspace, "gw-gone")
+        gateway = _Gateway(refuse={"gw-gone": 404})
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        key.refresh_from_db()
+        assert key.status == _KEY.REVOKED
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is False
+
+    def test_delete_workspace_is_refused_while_the_gateway_keeps_a_key(
+        self, auth_client, organization, second_workspace
+    ):
+        """When the gateway does not confirm a revoke, the workspace and its
+        memberships stay as they were; keys already revoked stay revoked."""
+        first = _gateway_key(organization, second_workspace, "gw-first")
+        kept = _gateway_key(organization, second_workspace, "gw-kept")
+        gateway = _Gateway(refuse={"gw-kept": 502})
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "not deleted" in response.json().get("result", "")
+        first.refresh_from_db()
+        kept.refresh_from_db()
+        assert kept.status == _KEY.ACTIVE
+        # Whether the other key came first or not, it is revoked exactly when the
+        # gateway confirmed it.
+        assert (first.status == _KEY.REVOKED) == ("gw-first" in gateway.revoked)
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is True
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            workspace=second_workspace, is_active=False
+        ).exists()
 
     def test_delete_workspace_not_found(self, auth_client):
         """Deleting non-existent workspace returns 404."""

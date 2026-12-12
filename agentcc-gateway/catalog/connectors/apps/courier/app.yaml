@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: courier
+version: 1.0.0
+name: Courier
+description: "Send notifications and manage templates and journeys across channels with Courier."
+vendor:
+  name: Courier
+  domains: [courier.com]
+eeCategory: communication
+group: other
+categories: [notifications, messaging]
+tags: [email, sms, push]
+docsUrl: https://www.courier.com/docs/resources/mcp.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://www.courier.com/docs/resources/mcp.md
+    fetchedAt: 2026-11-21

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "affirm"
+version: "1.0.0"
+name: "Affirm BNPL"
+description: "Point-of-sale installment financing API managing loan authorizations, captures, and refunds."
+vendor:
+  name: "Affirm"
+  domains:
+    - "affirm.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "bnpl"
+  - "lending"
+tags:
+  - "affirm"
+  - "installments"
+  - "checkout"
+  - "point-of-sale"
+docsUrl: "https://docs.affirm.com/payments/docs/transactions-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.affirm.com/payments/docs/transactions-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,748 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://open-api-docs.guesty.com/",
+    "sha256": "69727c2f046940d6a8ea15211de36e8576550cf7542980d3f4276cf552175908"
+  },
+  "tools": [
+    {
+      "name": "list_str_listings",
+      "title": "List Guesty str listings",
+      "description": "Retrieve a paginated list of str listings from Guesty.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum str listings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_str_listing",
+      "title": "Get Guesty str listing",
+      "description": "Fetch full details for one Guesty str listing by listing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings/{listing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "Guesty str listing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "listing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_str_listings",
+      "title": "Search Guesty str listings",
+      "description": "Search and filter Guesty str listings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/listings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for str listings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_str_listing",
+      "title": "Create Guesty str listing",
+      "description": "Create a new str listing record in Guesty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/listings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Vacation rental headline"
+          },
+          "property_type": {
+            "type": "string",
+            "description": "Apartment, Villa, or Cabin"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "title",
+          "property_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_str_listing",
+      "title": "Update Guesty str listing",
+      "description": "Update fields on an existing Guesty str listing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/listings/{listing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "Guesty str listing identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Vacation rental headline"
+          },
+          "property_type": {
+            "type": "string",
+            "description": "Apartment, Villa, or Cabin"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "listing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_str_reservations",
+      "title": "List Guesty str reservations",
+      "description": "Retrieve a paginated list of str reservations from Guesty.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reservations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum str reservations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_str_reservation",
+      "title": "Get Guesty str reservation",
+      "description": "Fetch full details for one Guesty str reservation by reservation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Guesty str reservation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_str_reservations",
+      "title": "Search Guesty str reservations",
+      "description": "Search and filter Guesty str reservations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reservations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for str reservations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_str_reservation",
+      "title": "Create Guesty str reservation",
+      "description": "Create a new str reservation record in Guesty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reservations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "Guesty listing UUID"
+          },
+          "check_in_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD check-in"
+          },
+          "check_out_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD check-out"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "listing_id",
+          "check_in_date",
+          "check_out_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_str_reservation",
+      "title": "Update Guesty str reservation",
+      "description": "Update fields on an existing Guesty str reservation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/reservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Guesty str reservation identifier"
+          },
+          "listing_id": {
+            "type": "string",
+            "description": "Guesty listing UUID"
+          },
+          "check_in_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD check-in"
+          },
+          "check_out_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD check-out"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_turnover_tasks",
+      "title": "List Guesty turnover tasks",
+      "description": "Retrieve a paginated list of turnover tasks from Guesty.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum turnover tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_turnover_task",
+      "title": "Get Guesty turnover task",
+      "description": "Fetch full details for one Guesty turnover task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Guesty turnover task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_turnover_task",
+      "title": "Create Guesty turnover task",
+      "description": "Create a new turnover task record in Guesty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "Property listing ID"
+          },
+          "task_title": {
+            "type": "string",
+            "description": "Housekeeping or inspection task"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "listing_id",
+          "task_title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_turnover_task",
+      "title": "Update Guesty turnover task",
+      "description": "Update fields on an existing Guesty turnover task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Guesty turnover task identifier"
+          },
+          "listing_id": {
+            "type": "string",
+            "description": "Property listing ID"
+          },
+          "task_title": {
+            "type": "string",
+            "description": "Housekeeping or inspection task"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_turnover_task",
+      "title": "Delete Guesty turnover task",
+      "description": "Permanently delete a turnover task from Guesty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Guesty turnover task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_guest_inboxes",
+      "title": "List Guesty guest inboxes",
+      "description": "Retrieve a paginated list of guest inboxes from Guesty.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/communication/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guest inboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guest_inbox_msg",
+      "title": "Get Guesty guest inbox msg",
+      "description": "Fetch full details for one Guesty guest inbox msg by conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/communication/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Guesty guest inbox msg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guest_inbox_msg",
+      "title": "Create Guesty guest inbox msg",
+      "description": "Create a new guest inbox msg record in Guesty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/communication/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Reservation UUID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Guest check-in instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "reservation_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quote_str_stay",
+      "title": "Calculate Guesty stay quote",
+      "description": "Compute nightly dynamic pricing, cleaning fees, and occupancy taxes for dates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "Listing UUID"
+          },
+          "check_in": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "check_out": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "guests_count": {
+            "type": "integer",
+            "description": "Guest headcount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "listing_id",
+          "check_in",
+          "check_out",
+          "guests_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_calendar_rates",
+      "title": "Update Guesty calendar pricing",
+      "description": "Push dynamic nightly rates and minimum-stay rules to synced OTA channels.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/availability-pricing/api/calendar/listings/{listing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "Listing UUID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD end"
+          },
+          "price": {
+            "type": "number",
+            "description": "Nightly rate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open-api.guesty.com",
+        "required": [
+          "listing_id",
+          "start_date",
+          "end_date",
+          "price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

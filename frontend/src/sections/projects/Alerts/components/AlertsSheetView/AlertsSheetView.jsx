@@ -18,6 +18,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { useLocation } from "react-router-dom";
 import BackButton from "src/sections/develop-detail/Common/BackButton";
 import SvgColor from "src/components/svg-color";
 import TracingControls from "src/sections/projects/LLMTracing/TracingControls";
@@ -258,6 +259,26 @@ export default function AlertsSheetView() {
       />
     );
   };
+
+  const { pathname } = useLocation();
+  const mountPathnameRef = useRef(pathname);
+  const closeSheetOnLeaveRef = useRef();
+  closeSheetOnLeaveRef.current = () => {
+    if (!openSheetView) return;
+    if (mainPage) {
+      handleProjectChange(null);
+    }
+    handleCloseSheetView();
+    setAlertRuleDetails(null);
+  };
+
+  useEffect(() => {
+    if (pathname !== mountPathnameRef.current) {
+      closeSheetOnLeaveRef.current?.();
+    }
+  }, [pathname]);
+
+  useEffect(() => () => closeSheetOnLeaveRef.current?.(), []);
 
   useEffect(() => {
     if (!alertRuleDetails?.id) return;

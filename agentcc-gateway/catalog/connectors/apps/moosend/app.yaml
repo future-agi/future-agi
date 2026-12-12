@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "moosend"
+version: "1.0.0"
+name: "Moosend"
+description: "Email marketing and automation platform offering list management, A/B campaigns, and reports."
+vendor:
+  name: "Sitecore"
+  domains:
+    - "moosend.com"
+    - "apiary.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "email-marketing"
+  - "marketing-automation"
+  - "newsletters"
+tags:
+  - "email"
+  - "mailing-lists"
+  - "ab-testing"
+  - "automation"
+docsUrl: "https://moosendapp.docs.apiary.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://moosendapp.docs.apiary.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

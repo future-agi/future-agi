@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "cirium-flightstats"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/cirium-flightstats/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Cirium FlightStats API key"
+      help: "API credential from your Cirium FlightStats developer settings."
+      helpUrl: "https://developer.cirium.com/apis/flightstats-apis"
+  verify:
+    tool: "list_fids_boards"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.cirium.com/apis/flightstats-apis"
+    format: "openapi-3"
+    sha256: "ea84c03d300ceaa89759b149a142e99677fddf5d37ff7b036f33b129d3bad09e"
+    licence: "Vendor API specification at cirium.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.cirium.com/apis/flightstats-apis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

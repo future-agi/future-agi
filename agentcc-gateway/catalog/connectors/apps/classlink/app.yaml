@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "classlink"
+version: "1.0.0"
+name: "ClassLink"
+description: "Exchange IMS Global OneRoster 1.2 K-12 classes, enrollments, demographics, and grades via ClassLink."
+vendor:
+  name: "ClassLink"
+  domains:
+    - "classlink.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "edtech"
+  - "k12"
+  - "oneroster"
+tags:
+  - "classlink"
+  - "oneroster"
+  - "rostering"
+  - "gradebook"
+docsUrl: "https://developer.classlink.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.classlink.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

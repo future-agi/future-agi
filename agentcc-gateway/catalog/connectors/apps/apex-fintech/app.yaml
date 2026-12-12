@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "apex-fintech"
+version: "1.0.0"
+name: "Apex Fintech Solutions"
+description: "Digital clearing, custody, ACAT transfers, and fractional trading for fintech brokerages."
+vendor:
+  name: "Apex Fintech"
+  domains:
+    - "apexfintechsolutions.com"
+    - "apexclearing.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "clearing"
+  - "custody"
+  - "brokerage"
+tags:
+  - "apex-clearing"
+  - "ascend"
+  - "fractional"
+  - "acat"
+docsUrl: "https://developer.apexclearing.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.apexclearing.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

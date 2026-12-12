@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "finch-hr"
+version: "1.0.0"
+name: "Finch"
+description: "Unified employment API providing standardized HRIS directories and payroll data."
+vendor:
+  name: "Finch"
+  domains:
+    - "tryfinch.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "employment-api"
+  - "hris"
+  - "payroll"
+tags:
+  - "finch"
+  - "hris-api"
+  - "directory"
+  - "pay-statements"
+docsUrl: "https://developer.tryfinch.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.tryfinch.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
