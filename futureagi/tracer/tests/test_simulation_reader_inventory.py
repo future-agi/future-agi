@@ -834,6 +834,24 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="credit balance and organization subscription tables",
         ),
     },
+    "integrations.services.reencrypt": {
+        "_count_delivery_columns": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "key rotation counts slack_webhook_url and webhook_url values "
+                "left on older keys"
+            ),
+            table="UserAlertMonitor",
+        ),
+        "_raw_delivery_rows": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "key rotation reads slack_webhook_url and webhook_url in chunks "
+                "to rewrite them under the newest key"
+            ),
+            table="UserAlertMonitor",
+        ),
+    },
     "model_hub.management.commands.backfill_score_tracer_project": {
         "_project_match_query": filed(
             NOT_A_USER_READ,
