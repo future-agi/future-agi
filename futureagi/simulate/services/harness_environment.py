@@ -54,6 +54,7 @@ from simulate.constants.harness_environment import (
     STATUS_BUILDING,
     STATUS_COMPLETED,
     STATUS_FAILED,
+    STATUS_NEEDS_INPUT,
     STATUS_READING,
     STATUS_RUNNING,
     ActorsTab,
@@ -365,6 +366,8 @@ def _blank_as_null(expression: Any) -> NullIf:
 
 def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
     """Count environments by list status without scanning JSONB/subqueries on terminal rows."""
+    from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
+
     parked = HostedHarnessJob.State.PARKED
     known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
     by_state = dict(
@@ -377,12 +380,19 @@ def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
     failed = sum(by_state.get(state, 0) for state in _TERMINAL_FAILED)
     running = sum(by_state.get(state, 0) for state in _RUN_STATES)
     parked_count = by_state.get(parked, 0)
+    needs_input_count = (
+        queryset.filter(state=parked, current_stage=AWAITING_USER_INPUT_STAGE).count()
+        if parked_count
+        else 0
+    )
+    parked_approval_count = max(0, parked_count - needs_input_count)
     in_flight = sum(count for state, count in by_state.items() if state not in known)
 
     if in_flight == 0:
         return {
             STATUS_READING: 0,
-            STATUS_AWAITING_APPROVAL: parked_count,
+            STATUS_AWAITING_APPROVAL: parked_approval_count,
+            STATUS_NEEDS_INPUT: needs_input_count,
             STATUS_RUNNING: running,
             STATUS_COMPLETED: completed,
             STATUS_FAILED: failed,
@@ -401,7 +411,8 @@ def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
     awaiting_in_flight = in_flight_counts["awaiting_approval"]
     return {
         STATUS_READING: reading,
-        STATUS_AWAITING_APPROVAL: parked_count + awaiting_in_flight,
+        STATUS_AWAITING_APPROVAL: parked_approval_count + awaiting_in_flight,
+        STATUS_NEEDS_INPUT: needs_input_count,
         STATUS_RUNNING: running,
         STATUS_COMPLETED: completed,
         STATUS_FAILED: failed,
@@ -467,8 +478,14 @@ def _status_q(status: str) -> Q:
     # CASE maps a missing JSON key to false, so negating `waits` keeps other jobs.
     design_asks = Q(Case(When(design_waits, then=True), default=False))
     waits = (Q(current_stage=AWAITING_STAGE) & ~sources_reading) | design_asks
+    from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
+
+    if status == STATUS_NEEDS_INPUT:
+        return Q(state=parked, current_stage=AWAITING_USER_INPUT_STAGE)
     if status == STATUS_AWAITING_APPROVAL:
-        return Q(state=parked) | (~Q(state__in=known) & (awaiting | waits))
+        return (Q(state=parked) & ~Q(current_stage=AWAITING_USER_INPUT_STAGE)) | (
+            ~Q(state__in=known) & (awaiting | waits)
+        )
     if status == STATUS_COMPLETED:
         return Q(state=HostedHarnessJob.State.COMPLETED)
     if status == STATUS_FAILED:
@@ -1284,6 +1301,13 @@ def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) ->
     if job.state in _RUN_STATES:
         return STATUS_RUNNING
     if job.state == HostedHarnessJob.State.PARKED:
+        from simulate.services.harness_build_checkpoint import (
+            AWAITING_USER_INPUT_STAGE,
+            build_parked,
+        )
+
+        if build_parked(job) or job.current_stage == AWAITING_USER_INPUT_STAGE:
+            return STATUS_NEEDS_INPUT
         # A copy paused on a question: it waits for the person, as an approval does. A copy
         # carries `metadata.design`, so this comes before the design's own phase.
         return STATUS_AWAITING_APPROVAL
@@ -1428,17 +1452,18 @@ def _isoformat(value) -> str | None:
     return value.isoformat() if value else None
 
 
-_AUTHORING_STAGES = frozenset(
-    {
-        "acquiring_source",
-        "understanding_agent",
-        "generating_environment",
-        "building_environment",
-        "generating_data",
-        "generating_scenarios",
-        "validating_environment",
-        "validating_scenarios",
-    }
+_AUTHORING_STAGES: tuple[str, ...] = (
+    "acquiring_source",
+    "understanding_agent",
+    "capturing_site",
+    "classifying_site",
+    "compiling_replay",
+    "generating_environment",
+    "building_environment",
+    "generating_data",
+    "generating_scenarios",
+    "validating_environment",
+    "validating_scenarios",
 )
 
 _CONTRACT_FIELDS = (

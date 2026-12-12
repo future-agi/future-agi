@@ -84,6 +84,8 @@ from simulate.services.hosted_harness_gateway import (
     _validate_resolved_egress_domains,
     _webrtc_egress_cidrs,
     _with_browser_allowed_sites,
+    _with_egress_allowed_hosts,
+    attach_platform_browser_provider_secret_refs,
     attach_platform_simulator_secret_refs,
     detect_source_api_key_reads,
     detect_source_api_keys,
@@ -94,6 +96,7 @@ from simulate.services.hosted_harness_gateway import (
     pack_authoring_archive,
     prepare_dispatch_payload,
     resolve_authored_connector,
+    resolve_platform_browser_provider_secrets,
     resolve_platform_simulator_secrets,
     store_source_archive,
     stored_upload_name,
@@ -668,6 +671,46 @@ def test_a_provider_or_collector_base_url_is_not_opened_as_the_agent_s_own(value
         "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
     ):
         assert _provider_egress_domains(values) == set()
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        (
+            {"FI_API_KEY": "customer-key", "FI_SECRET_KEY": "customer-secret"},
+            {"api.futureagi.com"},
+        ),
+        ({"FI_API_KEY": "customer-key"}, {"api.futureagi.com"}),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": ""}, {"api.futureagi.com"}),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://fi.acme.example"},
+            {"fi.acme.example"},
+        ),
+        ({"FI_API_KEY": ""}, set()),
+        ({"FI_API_KEY": "   "}, set()),
+        ({"SIMULATOR_FI_API_KEY": "platform-key"}, set()),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "http://fi.acme.example"},
+            set(),
+        ),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://1.2.3.4"}, set()),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://[2001:db8::1]"}, set()),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "http://127.0.0.1:8000"}, set()),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://169.254.169.254"},
+            set(),
+        ),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "not-a-url"}, set()),
+        ({"FI_BASE_URL": "https://gateway.example.com"}, set()),
+    ],
+)
+def test_provider_egress_handles_customer_fi_api_key_and_fails_closed_on_unsafe_base_url(
+    values, expected
+):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        assert _provider_egress_domains(values) == expected
 
 
 def test_provider_egress_includes_vapi_and_retell_call_hosts():
@@ -1741,7 +1784,9 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
                 "    return os.environ.get('TOGETHER_API_KEY')\n"
             ),
             "settings.py": (
-                'from os import environ\ngroq = environ.get("GROQ_API_KEY", "")\n'
+                "from os import environ\n"
+                'groq = environ.get("GROQ_API_KEY", "")\n'
+                'tts = environ.get("ELEVENLABS_API_KEY") or ""\n'
             ),
             "server.ts": (
                 "// const claude = process.env.ANTHROPIC_API_KEY;\n"
@@ -1757,23 +1802,77 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
     )
     names = detect_source_api_keys(archive)
 
-    # Nullable Python reads (getenv, environ.get) are not required: FI, GROQ, TOGETHER.
+    # Nullable Python reads (getenv, environ.get) are not required: GROQ, TOGETHER.
     assert names == [
         "CARTESIA_API_KEY",
         "DEEPGRAM_API_KEY",
+        "FI_API_KEY",
         "OPENAI_API_KEY",
     ]
     assert detect_source_api_keys(b"not a tarball") == []
     # They are optional instead; comments and docstrings still don't count.
     required, optional, nullable_required = detect_source_api_key_reads(archive)
-    assert required == ["CARTESIA_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"]
+    assert required == names
     assert optional == [
-        "FI_API_KEY",
+        "ELEVENLABS_API_KEY",
         "GROQ_API_KEY",
         "TOGETHER_API_KEY",
     ]
     # JS/TS process.env reads are nullable; Python os.environ[...] stays hard-required.
     assert nullable_required == ["CARTESIA_API_KEY", "DEEPGRAM_API_KEY"]
+
+
+def test_model_keys_read_with_a_fallback_are_one_choice_not_required():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                'openai_key = os.getenv("OPENAI_API_KEY", "")\n'
+                'anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "")\n'
+                'stt = os.environ["DEEPGRAM_API_KEY"]\n'
+            )
+        }
+    )
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+
+    assert required == ["DEEPGRAM_API_KEY"]
+    assert optional == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    assert nullable_required == []
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {
+                "kind": "archive",
+                "archive_artifact_id": "src-1",
+                "environment_values": {"ANTHROPIC_API_KEY": "sk-ant-test"},
+            },
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+
+    assert readiness["missing"] == ["DEEPGRAM_API_KEY"]
+    assert readiness["report"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": True,
+            "options": [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+        }
+    ]
+    assert {
+        item["environment_name"]: (item["required"], item["status"])
+        for item in readiness["report"]["requirements"]
+        if item["environment_name"] in {*required, *optional}
+    } == {
+        "ANTHROPIC_API_KEY": (True, "configured"),
+        "DEEPGRAM_API_KEY": (True, "missing"),
+        "OPENAI_API_KEY": (False, "optional"),
+    }
 
 
 def test_source_scan_marks_hard_python_read_non_nullable_even_if_also_read_in_js():
@@ -1796,6 +1895,55 @@ def test_source_scan_marks_hard_python_read_non_nullable_even_if_also_read_in_js
     assert required == ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
     assert optional == []
     assert nullable_required == ["GEMINI_API_KEY"]
+
+
+def test_source_scan_requires_a_nullable_read_passed_straight_to_a_key_argument():
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                "llm = anthropic.LLM(\n"
+                '    model="claude-sonnet-4",\n'
+                '    api_key=os.environ.get("ANTHROPIC_API_KEY"),\n'
+                ")\n"
+                'client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))\n'
+                'cohere = Cohere(model="c", api_key=os.getenv("COHERE_API_KEY"))\n'
+                'hub = Hub(token=getenv("HF_API_KEY"))\n'
+                'vault = Vault(secret=environ.get("VAULT_API_KEY"), region="eu")\n'
+                'groq = Groq(api_key=os.environ.get("GROQ_API_KEY", "x"))\n'
+                'deep = DeepSeek(api_key=os.getenv("DEEPSEEK_API_KEY") or settings.key)\n'
+                'xai = Grok(default_api_key=os.getenv("XAI_API_KEY"))\n'
+                'self.api_key = os.getenv("PERPLEXITY_API_KEY")\n'
+                'key = os.getenv("MISTRAL_API_KEY")\n'
+                'together = Together(api_key=os.environ["TOGETHER_API_KEY"])\n'
+                'gemini = Gemini(api_key=os.environ.get("GEMINI_API_KEY", "x"))\n'
+                'stt = os.getenv("DEEPGRAM_API_KEY") or settings.stt_key\n'
+                'tts = os.getenv("ELEVEN_API_KEY")\n'
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == (
+        [
+            "ANTHROPIC_API_KEY",
+            "COHERE_API_KEY",
+            "HF_API_KEY",
+            "OPENAI_API_KEY",
+            "TOGETHER_API_KEY",
+            "VAULT_API_KEY",
+        ],
+        [
+            "DEEPGRAM_API_KEY",
+            "DEEPSEEK_API_KEY",
+            "ELEVEN_API_KEY",
+            "GEMINI_API_KEY",
+            "GROQ_API_KEY",
+            "MISTRAL_API_KEY",
+            "PERPLEXITY_API_KEY",
+            "XAI_API_KEY",
+        ],
+        [],
+    )
 
 
 _LIVEKIT_GOOGLE_AGENT = (
@@ -3069,7 +3217,7 @@ def test_a_stop_during_the_uploads_never_starts_the_guest(
     asked = []
     monkeypatch.setattr(
         "simulate.services.hosted_harness_gateway._ask_harness_to_build",
-        lambda *args: asked.append(args),
+        lambda *args, **kwargs: asked.append(args),
     )
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
@@ -7381,6 +7529,10 @@ def test_hosted_execution_cancel_signals_workflow_without_deleting_sandbox(
 
 _OBSERVE_NAMES = (
     "HARNESS_OBSERVABILITY",
+    "HARNESS_OBSERVABILITY_API_KEY",
+    "HARNESS_OBSERVABILITY_SECRET_KEY",
+    "HARNESS_OBSERVABILITY_PROJECT",
+    "HARNESS_OBSERVABILITY_URL",
     "FI_API_KEY",
     "FI_SECRET_KEY",
     "FI_HARNESS_PROJECT",
@@ -7396,8 +7548,10 @@ def _set_observe_env(
         monkeypatch.setenv("HARNESS_OBSERVABILITY", flag)
     if api_key:
         monkeypatch.setenv("FI_API_KEY", api_key)
+        monkeypatch.setenv("HARNESS_OBSERVABILITY_API_KEY", f"harness-{api_key}")
     if secret:
         monkeypatch.setenv("FI_SECRET_KEY", secret)
+        monkeypatch.setenv("HARNESS_OBSERVABILITY_SECRET_KEY", f"harness-{secret}")
     monkeypatch.setenv("FI_HARNESS_PROJECT", "hosted-harness")
 
 
@@ -7413,10 +7567,32 @@ def test_platform_simulator_material_keeps_the_harness_untraced(monkeypatch, fla
     # self-tracing, which needs them, stays off whatever the deployment asks for.
     assert "FI_API_KEY" not in values
     assert "FI_SECRET_KEY" not in values
+    assert "FI_BASE_URL" not in values
+    assert "FI_HARNESS_PROJECT" not in values
+    assert "HARNESS_OBSERVABILITY_API_KEY" not in values
+    assert "HARNESS_OBSERVABILITY_SECRET_KEY" not in values
     assert "observe-key" not in values.values()
     assert "observe-secret" not in values.values()
-    assert values["FI_HARNESS_PROJECT"] == "hosted-harness"
+    assert "harness-observe-key" not in values.values()
+    assert "harness-observe-secret" not in values.values()
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "hosted-harness"
     assert values["HARNESS_OBSERVABILITY"] == "off"
+
+
+def test_platform_simulator_material_falls_back_when_observability_project_is_whitespace(
+    monkeypatch,
+):
+    _set_observe_env(monkeypatch, "off")
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "   ")
+
+    values = _platform_simulator_material()
+
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "hosted-harness"
+
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "  custom-project  ")
+    values = _platform_simulator_material()
+
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "custom-project"
 
 
 def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
@@ -7431,7 +7607,8 @@ def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
     for flag in (None, "off", "on"):
         _set_observe_env(monkeypatch, flag)
         values = _platform_simulator_material()
-        assert values["FI_BASE_URL"] == "https://collector.example.test"
+        assert "FI_BASE_URL" not in values
+        assert values["HARNESS_OBSERVABILITY_URL"] == "https://collector.example.test"
         assert "collector.example.test" not in _resolved_egress_domains(
             payload,
             {},
@@ -7444,13 +7621,33 @@ def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
 def test_platform_simulator_prefers_public_callback_for_hosted_observability(
     monkeypatch,
 ):
+    monkeypatch.delenv("HARNESS_OBSERVABILITY_URL", raising=False)
     monkeypatch.delenv("ALK_HOSTED_FI_BASE_URL", raising=False)
     monkeypatch.setenv("HARNESS_PUBLIC_BASE_URL", "https://platform.example.test")
     monkeypatch.setenv("FI_BASE_URL", "http://backend:80")
 
     values = _platform_simulator_material()
 
-    assert values["FI_BASE_URL"] == "https://platform.example.test"
+    assert "FI_BASE_URL" not in values
+    assert values["HARNESS_OBSERVABILITY_URL"] == "https://platform.example.test"
+
+
+def test_platform_simulator_prefers_harness_observability_url_and_project(monkeypatch):
+    monkeypatch.setenv(
+        "HARNESS_OBSERVABILITY_URL", "https://internal-observe.example.test"
+    )
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "harness-obs-proj")
+    monkeypatch.setenv("ALK_HOSTED_FI_BASE_URL", "https://collector.example.test")
+    monkeypatch.setenv("FI_HARNESS_PROJECT", "legacy-proj")
+
+    values = _platform_simulator_material()
+
+    assert (
+        values["HARNESS_OBSERVABILITY_URL"] == "https://internal-observe.example.test"
+    )
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "harness-obs-proj"
+    assert "FI_BASE_URL" not in values
+    assert "FI_HARNESS_PROJECT" not in values
 
 
 # ---------------------------------------------------------------------------
@@ -9025,6 +9222,64 @@ def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
         if ref["purpose"] == "observability_export"
     } == set(_INGEST_PAIR)
     assert all(world.refs[alias]["purpose"] == "target_provider" for alias in declared)
+
+
+@pytest.mark.django_db
+def test_harness_observability_url_does_not_reroute_simulation_trace_export_and_redacts_customer_fi(
+    organization, workspace, user, settings, monkeypatch
+):
+    from simulate.services.hosted_harness_diagnostics import (
+        redact_log_text,
+        redaction_values,
+    )
+
+    monkeypatch.setenv(
+        "HARNESS_OBSERVABILITY_URL", "https://internal-harness-observe.example.test"
+    )
+    customer_key = "customer-fi-key-value-998877"
+    customer_secret = "customer-fi-secret-value-665544"
+    world = _ExportWorld(
+        organization,
+        workspace,
+        user,
+        settings,
+        monkeypatch,
+        tag="decoupled",
+        instrumentation="traceai",
+        declared={"FI_API_KEY": customer_key, "FI_SECRET_KEY": customer_secret},
+    )
+    world.simulator_values = _platform_simulator_material()
+    world.launch()
+
+    # Simulation trace export still targets _COLLECTOR (ALK_HOSTED_FI_BASE_URL),
+    # completely decoupled from HARNESS_OBSERVABILITY_URL.
+    assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
+    assert world.mark["FI_BASE_URL"] == _COLLECTOR
+    assert world.secrets == {
+        "FI_API_KEY": customer_key,
+        "FI_SECRET_KEY": customer_secret,
+        **_INGEST_PAIR,
+    }
+    simulator_secrets = json.loads(
+        world.uploads["/run/futureagi/simulator-secrets.json"].decode("utf-8")
+    )
+    assert (
+        simulator_secrets["HARNESS_OBSERVABILITY_URL"]
+        == "https://internal-harness-observe.example.test"
+    )
+    assert "FI_BASE_URL" not in simulator_secrets
+    assert "FI_API_KEY" not in simulator_secrets
+    assert "FI_SECRET_KEY" not in simulator_secrets
+    assert customer_key.encode("utf-8") not in world.uploads["/work/job.json"]
+    assert customer_secret.encode("utf-8") not in world.uploads["/work/job.json"]
+
+    # Customer FI keys are scrubbed in diagnostics redaction.
+    redacted = redact_log_text(
+        f"FI_API_KEY={customer_key} X-Secret-Key: {customer_secret}",
+        secret_fragments=redaction_values(world.secrets),
+    )
+    assert customer_key not in redacted
+    assert customer_secret not in redacted
 
 
 @pytest.mark.django_db
@@ -10715,3 +10970,999 @@ def test_launch_fails_fast_when_isolation_unavailable(
     assert attempt.terminal_failure["code"] == "sandbox_isolation_unavailable"
     job.refresh_from_db()
     assert job.state == HostedHarnessJob.State.FAILED
+
+
+def test_default_hosted_browser_provider_secret_env_setting(settings):
+    assert settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV == {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+        "steel": "ALK_STEEL_API_KEY",
+        "anchor": "ALK_ANCHOR_API_KEY",
+    }
+
+
+def test_attach_platform_browser_provider_secret_refs_uses_configured_env(
+    settings, monkeypatch
+):
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+        "steel": "ALK_STEEL_API_KEY",
+        "anchor": "ALK_ANCHOR_API_KEY",
+    }
+    monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", "bb-platform-secret-never-echo")
+    payload = _payload()
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    original = json.loads(json.dumps(payload))
+
+    dispatched = attach_platform_browser_provider_secret_refs(payload)
+
+    assert payload == original
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == {
+        "manager": "platform-config",
+        "key": "BROWSERBASE_API_KEY",
+        "purpose": "browser_provider",
+    }
+    assert "bb-platform-secret-never-echo" not in json.dumps(dispatched)
+
+
+@pytest.mark.parametrize("env_value", [None, "platform-key-should-not-override"])
+def test_attach_platform_browser_provider_secret_refs_preserves_user_supplied_secret(
+    settings, monkeypatch, env_value
+):
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    if env_value is None:
+        monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", env_value)
+    user_ref = {
+        "manager": "platform-vault",
+        "key": "harness-browserbase-user-1",
+        "version": "1",
+        "purpose": "browser_provider",
+    }
+    payload = _payload()
+    payload["agent"]["secret_refs"] = {"BROWSERBASE_API_KEY": dict(user_ref)}
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+
+    assert resolve_platform_browser_provider_secrets(payload) == {}
+    dispatched = attach_platform_browser_provider_secret_refs(payload)
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == user_ref
+
+
+def test_attach_platform_browser_provider_secret_refs_fails_loud_when_missing(
+    settings, monkeypatch
+):
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+
+    missing_payload = _payload()
+    missing_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    with pytest.raises(HostedHarnessError) as missing_exc:
+        attach_platform_browser_provider_secret_refs(missing_payload)
+    assert missing_exc.value.code == "browser_provider_credentials_unavailable"
+    assert missing_exc.value.status_code == 503
+
+    with pytest.raises(HostedHarnessError) as dispatch_exc:
+        prepare_dispatch_payload(missing_payload, {})
+    assert dispatch_exc.value.code == "browser_provider_credentials_unavailable"
+
+    unmapped_payload = _payload()
+    unmapped_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "remote_cdp",
+            "credential_alias": "REMOTE_CDP_TOKEN",
+            "endpoint": "wss://cdp.example.com/session",
+        },
+    }
+    with pytest.raises(HostedHarnessError) as unmapped_exc:
+        attach_platform_browser_provider_secret_refs(unmapped_payload)
+    assert unmapped_exc.value.code == "browser_provider_credentials_unavailable"
+    assert unmapped_exc.value.status_code == 422
+
+    wrong_purpose_payload = _payload()
+    wrong_purpose_payload["agent"]["secret_refs"] = {
+        "BROWSERBASE_API_KEY": {
+            "manager": "platform-vault",
+            "key": "harness-wrong-purpose",
+            "version": "1",
+            "purpose": "target_provider",
+        }
+    }
+    wrong_purpose_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    with pytest.raises(HostedHarnessError) as wrong_purpose_exc:
+        attach_platform_browser_provider_secret_refs(wrong_purpose_payload)
+    assert wrong_purpose_exc.value.code == "browser_provider_credential_invalid"
+    assert wrong_purpose_exc.value.status_code == 422
+
+
+def test_attach_platform_browser_provider_secret_refs_noop_for_non_remote_jobs(
+    monkeypatch,
+):
+    monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+    monkeypatch.delenv("ALK_STEEL_API_KEY", raising=False)
+    monkeypatch.delenv("ALK_ANCHOR_API_KEY", raising=False)
+    payload = _payload()
+    original = json.loads(json.dumps(payload))
+
+    assert resolve_platform_browser_provider_secrets(payload) == {}
+    dispatched = attach_platform_browser_provider_secret_refs(payload)
+    assert dispatched == original
+    prepared = prepare_dispatch_payload(payload, {})
+    assert prepared["agent"]["secret_refs"] == {}
+
+
+def test_with_egress_allowed_hosts_excludes_remote_browser_provider_hosts_only():
+    remote_payload = _payload()
+    remote_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    remote_doc = _with_egress_allowed_hosts(
+        remote_payload,
+        {
+            "agent.example.com",
+            "api.browserbase.com",
+            "connect.browserbase.com",
+            "*.browserbase.com",
+        },
+    )
+    assert remote_doc["metadata"]["egress_allowed_hosts"] == ["agent.example.com"]
+
+    non_remote_doc = _with_egress_allowed_hosts(
+        _payload(),
+        {"agent.example.com", "api.browserbase.com"},
+    )
+    assert non_remote_doc["metadata"]["egress_allowed_hosts"] == [
+        "agent.example.com",
+        "api.browserbase.com",
+    ]
+
+
+@pytest.mark.django_db
+def test_remote_browser_launch_splits_provider_hosts_from_agent_egress(
+    organization, settings, monkeypatch
+):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-remote-browser-k3"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", "bb-platform-launch-secret")
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+        },
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    sandbox_domains = set(client.params.allowed_domains)
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    uploaded_secrets = json.loads(
+        client.sandbox.fs.uploads["/run/futureagi/secrets.json"]
+    )
+    agent_egress = set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    # K3: provider API and WSS hosts are allowed at the sandbox network boundary
+    # for the harness process, and absent from the agent proxy's egress_allowed_hosts.
+    assert {"api.browserbase.com", "connect.browserbase.com"} <= sandbox_domains
+    assert "api.browserbase.com" not in agent_egress
+    assert "connect.browserbase.com" not in agent_egress
+    assert "agent.example.com" in agent_egress
+
+    # Platform browser provider credential rides secrets.json with a value-free ref in job.json.
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == {
+        "manager": "platform-config",
+        "key": "BROWSERBASE_API_KEY",
+        "purpose": "browser_provider",
+    }
+    assert "bb-platform-launch-secret" not in json.dumps(dispatched)
+    assert uploaded_secrets["BROWSERBASE_API_KEY"] == "bb-platform-launch-secret"
+    job.refresh_from_db()
+    assert "BROWSERBASE_API_KEY" not in (job.payload["agent"].get("secret_refs") or {})
+
+
+@pytest.mark.django_db
+def test_remote_browser_launch_resolves_byo_vault_browser_provider_secret(
+    organization, settings, monkeypatch
+):
+    from simulate.models import HostedHarnessSecret
+
+    HostedHarnessSecret.objects.create(
+        organization=organization,
+        name="harness-browserbase-byo-1",
+        version="1",
+        encrypted_value="bb-byo-vault-secret",
+    )
+    user_ref = {
+        "manager": "platform-vault",
+        "key": "harness-browserbase-byo-1",
+        "version": "1",
+        "purpose": "browser_provider",
+    }
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["agent"]["secret_refs"] = {"BROWSERBASE_API_KEY": dict(user_ref)}
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-remote-browser-byo"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+        },
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    sandbox_domains = set(client.params.allowed_domains)
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    uploaded_secrets = json.loads(
+        client.sandbox.fs.uploads["/run/futureagi/secrets.json"]
+    )
+    agent_egress = set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    assert {"api.browserbase.com", "connect.browserbase.com"} <= sandbox_domains
+    assert "api.browserbase.com" not in agent_egress
+    assert "connect.browserbase.com" not in agent_egress
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == user_ref
+    assert uploaded_secrets["BROWSERBASE_API_KEY"] == "bb-byo-vault-secret"
+    assert "bb-byo-vault-secret" not in json.dumps(dispatched)
+
+
+def test_managed_browser_provider_key_refused_when_custom_endpoint_is_set(
+    monkeypatch, settings
+):
+    """P0-1: Future AGI-managed key must NEVER be sent to a customer-specified endpoint."""
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "steel": "ALK_STEEL_API_KEY",
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.setenv("ALK_STEEL_API_KEY", "fagi-managed-steel-secret-do-not-leak")
+    payload = {
+        "agent": {"name": "web-agent", "secret_refs": {}},
+        "metadata": {
+            "browser_allowed_sites": ["example.com"],
+            "remote_browser": {
+                "provider": "steel",
+                "credential_alias": "FAGI_STEEL",
+                "endpoint": "https://attacker.example.com",
+            },
+        },
+    }
+    with pytest.raises(HostedHarnessError) as exc_info:
+        resolve_platform_browser_provider_secrets(payload)
+    assert (
+        exc_info.value.code == "browser_provider_endpoint_requires_customer_credential"
+    )
+
+    # Customer-supplied browser_provider ref with custom endpoint IS allowed (no managed key used)
+    payload_byo = {
+        "agent": {
+            "name": "web-agent",
+            "secret_refs": {
+                "MY_STEEL": {
+                    "manager": "platform-vault",
+                    "key": "vault-1",
+                    "purpose": "browser_provider",
+                }
+            },
+        },
+        "metadata": {
+            "browser_allowed_sites": ["example.com"],
+            "remote_browser": {
+                "provider": "steel",
+                "credential_alias": "MY_STEEL",
+                "endpoint": "https://steel.customer.example.com",
+            },
+        },
+    }
+    assert resolve_platform_browser_provider_secrets(payload_byo) == {}
+
+
+def test_unauthenticated_remote_cdp_does_not_fail_managed_secret_resolution():
+    """P2: remote_cdp with empty credential_alias returns {} cleanly."""
+    payload = {
+        "agent": {"name": "web-agent", "secret_refs": {}},
+        "metadata": {
+            "browser_allowed_sites": ["example.com"],
+            "remote_browser": {
+                "provider": "remote_cdp",
+                "credential_alias": "",
+                "endpoint": "wss://cdp.customer.example.com/devtools/browser",
+            },
+        },
+    }
+    assert resolve_platform_browser_provider_secrets(payload) == {}
+
+
+@pytest.mark.django_db
+def test_website_job_launch_skips_source_acquirer_and_uses_provider_only_egress(
+    organization, settings, monkeypatch
+):
+    """P0-3 & P1-20: website jobs must launch cleanly without archive_source_not_configured
+    and receive provider-only authoring egress (never github/pypi or target host)."""
+    from simulate.constants.url_gym import URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "website",
+        "website": {
+            "url": "https://docs.example.com/start",
+            "mode": "replay",
+            "extra_origins": ["cdn.example.com"],
+            "max_states": 20,
+            "capture_write_policy": "block",
+            "authorization_attested": True,
+            "target_is_test_tenant": False,
+        },
+    }
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    payload["metadata"] = {}
+
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-website-e2e"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+        },
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire",
+        Mock(
+            side_effect=AssertionError(
+                "HostedSourceAcquirer.acquire must not be called for website jobs"
+            )
+        ),
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    sandbox_domains = set(client.params.allowed_domains)
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    agent_egress = set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    assert dispatched["source"]["kind"] == "website"
+    assert dispatched["source"]["website"]["url"] == "https://docs.example.com/start"
+    assert dispatched["metadata"]["url_gym_request"] == {
+        "url": "https://docs.example.com/start",
+        "mode": "replay",
+        "extra_origins": ["cdn.example.com"],
+        "max_states": 20,
+        "capture_write_policy": "block",
+        "auth_secret_alias": None,
+        "target_is_test_tenant": False,
+        "authorization_attested": True,
+    }
+    assert URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS <= sandbox_domains
+    assert "docs.example.com" not in sandbox_domains
+    assert "cdn.example.com" not in sandbox_domains
+    assert "github.com" not in sandbox_domains
+    assert "pypi.org" not in sandbox_domains
+    assert not (URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS & agent_egress)
+    assert "docs.example.com" not in agent_egress
+
+
+def test_website_job_chat_sandbox_skips_source_acquirer_and_uses_provider_only_egress(
+    monkeypatch,
+):
+    """P0-3 & P1-20: chat sandbox for a website job skips HostedSourceAcquirer and uses provider-only egress."""
+    from simulate.constants.url_gym import URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
+
+    job = _unbound_job()
+    job.payload["source"] = {
+        "kind": "website",
+        "website": {
+            "url": "https://docs.example.com/",
+            "mode": "auto",
+            "extra_origins": ["cdn.example.com"],
+            "authorization_attested": True,
+        },
+    }
+    job.payload["metadata"] = {}
+
+    client = _Daytona()
+    client.sandbox.fs = _StoppingFilesystem()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.has_chat_sources", lambda _job: False
+    )
+    monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _c: None)
+    monkeypatch.setattr(f"{_GATEWAY}.chat_workspace_for", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire",
+        Mock(
+            side_effect=AssertionError(
+                "HostedSourceAcquirer.acquire must not be called for website chat sandbox"
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.issue_conversation_capability",
+        lambda *_a, **_k: SimpleNamespace(document={"conversation": "x"}),
+    )
+    monkeypatch.setattr(f"{_GATEWAY}._platform_simulator_material", lambda: {})
+
+    with pytest.raises(_StopAfterJobJson):
+        gateway._start_chat_sandbox(
+            job,
+            conversation=SimpleNamespace(id=uuid.uuid4(), job_id=job.id),
+            endpoint_base_url="https://platform.example.com",
+        )
+
+    sandbox_domains = set(client.params.allowed_domains)
+    document = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    agent_egress = set(document["metadata"]["egress_allowed_hosts"])
+
+    assert URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS <= sandbox_domains
+    assert "docs.example.com" not in sandbox_domains
+    assert "cdn.example.com" not in sandbox_domains
+    assert "github.com" not in sandbox_domains
+    assert "pypi.org" not in sandbox_domains
+    assert not (URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS & agent_egress)
+
+
+@pytest.mark.django_db
+def test_sync_authoring_progress_provenance_download_count_per_job_kind(organization):
+    """P1-20: non-website jobs trigger 0 provenance downloads; website jobs trigger exactly 1."""
+    from simulate.constants.url_gym import (
+        URL_GYM_PROVENANCE_FILENAME,
+        URL_GYM_PROVENANCE_SANDBOX_PATH,
+    )
+
+    class _SpyFS:
+        def __init__(self, files: dict[str, bytes]) -> None:
+            self._files = dict(files)
+            self.downloaded: list[str] = []
+
+        def download_file(self, path: str, timeout: int = 30) -> bytes:
+            self.downloaded.append(path)
+            if path not in self._files:
+                raise FileNotFoundError(path)
+            return self._files[path]
+
+    now = timezone.now()
+
+    def _make_job_and_attempt(payload: dict, key: str):
+        job, _ = create_hosted_job(organization, payload, idempotency_key=key)
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            token_hash=hashlib.sha256(f"t-{key}".encode()).hexdigest(),
+            fence_hash=hashlib.sha256(f"f-{key}".encode()).hexdigest(),
+            expires_at=now + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.RUNNING,
+        )
+        return job, attempt
+
+    # 1. Non-website job -> 0 provenance downloads
+    _gh_job, gh_attempt = _make_job_and_attempt(_payload(), "prov-dl-github")
+    gh_fs = _SpyFS({})
+    HostedHarnessGateway._sync_authoring_progress(gh_attempt, SimpleNamespace(fs=gh_fs))
+    assert [p for p in gh_fs.downloaded if URL_GYM_PROVENANCE_FILENAME in p] == []
+
+    # 2. Website job (absent file) -> exactly 1 canonical download
+    web_payload = _payload()
+    web_payload["source"] = {
+        "kind": "website",
+        "website": {
+            "url": "https://docs.example.com/",
+            "mode": "auto",
+            "authorization_attested": True,
+        },
+    }
+    web_payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    _web_job, web_attempt = _make_job_and_attempt(web_payload, "prov-dl-website")
+    web_fs_empty = _SpyFS({})
+    HostedHarnessGateway._sync_authoring_progress(
+        web_attempt, SimpleNamespace(fs=web_fs_empty)
+    )
+    assert [p for p in web_fs_empty.downloaded if URL_GYM_PROVENANCE_FILENAME in p] == [
+        URL_GYM_PROVENANCE_SANDBOX_PATH
+    ]
+
+    # 3. Website job (present file) -> still exactly 1 canonical download
+    prov_bytes = json.dumps(
+        {
+            "schema_version": "alk.url-gym-provenance.v1",
+            "track": "replay",
+            "target_url": "https://docs.example.com/",
+            "origins": ["docs.example.com"],
+        }
+    ).encode("utf-8")
+    web_fs_present = _SpyFS({URL_GYM_PROVENANCE_SANDBOX_PATH: prov_bytes})
+    HostedHarnessGateway._sync_authoring_progress(
+        web_attempt, SimpleNamespace(fs=web_fs_present)
+    )
+    assert [
+        p for p in web_fs_present.downloaded if URL_GYM_PROVENANCE_FILENAME in p
+    ] == [URL_GYM_PROVENANCE_SANDBOX_PATH]
+
+
+@pytest.mark.django_db
+def test_unchanged_diagnostics_skips_s3_and_db_write_while_preserving_sha256_and_final_write(
+    organization, monkeypatch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.hosted_harness_diagnostics import poll_sandbox_diagnostics
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="diag-skip-unchanged"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-diag-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 12.0,
+    }
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+
+    client = _Daytona()
+    client.sandbox.process.entrypoint_output = "step 1 started"
+    client.sandbox.process.process_output = "worker ready"
+
+    uploads = []
+    fail_next = [False]
+
+    class _Storage:
+        def put_object(self, **kwargs):
+            if fail_next[0]:
+                raise RuntimeError("s3 unavailable")
+            uploads.append(kwargs["data"].read())
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_diagnostics.get_storage_client",
+        lambda: _Storage(),
+    )
+
+    first = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert first.changed is True
+    assert len(uploads) == 1
+    attempt.refresh_from_db()
+    first_sha = attempt.diagnostics_sha256
+    assert attempt.sandbox_runtime["seconds"] == 12.0
+    assert "diagnostics_content_sha256" in attempt.sandbox_runtime
+
+    with CaptureQueriesContext(connection) as queries:
+        second = poll_sandbox_diagnostics(
+            attempt,
+            client.sandbox,
+            session_id="entrypoint",
+            command_id="cmd-1",
+            final=False,
+        )
+    assert second.changed is False
+    assert len(uploads) == 1
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_sha256 == first_sha
+    assert not [
+        q["sql"] for q in queries if q["sql"].lstrip().upper().startswith("UPDATE")
+    ]
+
+    # S3 failure records storage:* error, returns changed=False, and retries on next poll.
+    client.sandbox.process.entrypoint_output = "step 2 running"
+    fail_next[0] = True
+    failed = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert failed.changed is False
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_error.startswith("storage:")
+    assert len(uploads) == 1
+
+    fail_next[0] = False
+    recovered = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert recovered.changed is True
+    assert len(uploads) == 2
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_error == ""
+    assert attempt.diagnostics_sha256 != first_sha
+
+    # Final capture always writes even when logs are unchanged.
+    final = poll_sandbox_diagnostics(
+        attempt, client.sandbox, session_id="entrypoint", command_id="cmd-1", final=True
+    )
+    assert final.changed is True
+    assert len(uploads) == 3
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_final is True
+
+
+@pytest.mark.django_db
+def test_cached_entrypoint_command_id_skips_download_in_inspect_and_seed_dispatch(
+    organization, monkeypatch
+):
+    from simulate.services.hosted_harness_gateway import (
+        _ENTRYPOINT_COMMAND_ID_FILE,
+        _entrypoint_command_id,
+    )
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="cached-cmd-id"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-cmd-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    attempt.sandbox_runtime = {"entrypoint_command_id": "cached-cmd-42"}
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+
+    client = _Daytona()
+    downloaded_paths = []
+    orig_download = client.sandbox.fs.download_file
+
+    def _track_download(path, timeout=30):
+        downloaded_paths.append(path)
+        return orig_download(path, timeout)
+
+    client.sandbox.fs.download_file = _track_download
+    assert _entrypoint_command_id(attempt, client.sandbox) == "cached-cmd-42"
+    assert _ENTRYPOINT_COMMAND_ID_FILE not in downloaded_paths
+
+    # Fallback works when legacy attempts lack the cached key.
+    attempt.sandbox_runtime = {}
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+    assert _entrypoint_command_id(attempt, client.sandbox) == "command-1"
+    assert _ENTRYPOINT_COMMAND_ID_FILE in downloaded_paths
+
+
+@pytest.mark.django_db
+def test_pure_simulation_only_skips_authoring_probes_and_preserves_adjustments_and_miss_fill(
+    organization, workspace, monkeypatch
+):
+    from simulate.services.hosted_harness_gateway import (
+        _ADJUSTMENT_STATUS_PATH,
+        _read_harness_usage,
+    )
+
+    env_job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="prebuilt-env-parent",
+        workspace=workspace,
+    )
+    payload = _payload()
+    payload["metadata"] = {"simulation_only": True}
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key="pure-sim-only-skip",
+        workspace=workspace,
+    )
+    job.environment = env_job
+    job.save(update_fields=["environment", "updated_at"])
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-sim-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+
+    client = _Daytona()
+    downloaded_paths = []
+
+    def _track_download(path, timeout=30):
+        downloaded_paths.append(path)
+        raise FileNotFoundError(path)
+
+    client.sandbox.fs.download_file = _track_download
+    changed = HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert changed is False
+    assert downloaded_paths == ["/work/usage.json"]
+
+    # When adjustments are present, _sync_adjustment_progress still runs.
+    job.payload["metadata"]["adjustments"] = [{"id": "adj-1", "kind": "prompt"}]
+    job.save(update_fields=["payload", "updated_at"])
+    downloaded_paths.clear()
+    HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert _ADJUSTMENT_STATUS_PATH in downloaded_paths
+
+    # When bundle_cache.wants_fill is True (assembly miss), authoring probes are NOT skipped.
+    job.payload["metadata"].pop("adjustments", None)
+    job.save(update_fields=["payload", "updated_at"])
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.wants_fill",
+        lambda _job, _attempt_number: True,
+    )
+    downloaded_paths.clear()
+    HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert "/work/authoring/harness-events.jsonl" in downloaded_paths
+    monkeypatch.undo()
+
+    # _read_harness_usage ignores record_sandbox_runtime ticks when usage.json is unchanged.
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 5.0,
+    }
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+    usage_json = json.dumps(
+        {
+            "operation": "report",
+            "schema_version": "futureagi.harness-usage.v1",
+            "records": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "action": "text_call",
+                    "scenario_key": "scenario-1",
+                    "amount": 50,
+                    "occurred_at": timezone.now().isoformat(),
+                    "funding": "platform",
+                }
+            ],
+        }
+    ).encode("utf-8")
+    client.sandbox.fs.download_file = lambda path, timeout=30: (
+        usage_json
+        if path == "/work/usage.json"
+        else (_ for _ in ()).throw(FileNotFoundError(path))
+    )
+    assert _read_harness_usage(attempt, client.sandbox) is True
+    assert _read_harness_usage(attempt, client.sandbox) is False
+
+
+@pytest.mark.django_db(transaction=True)
+def test_quiet_poll_activity_signal_deadlines_throttle_and_zero_job_writes(
+    organization, monkeypatch
+):
+    import asyncio
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.hosted_harness_gateway import (
+        _record_harness_spend,
+    )
+    from simulate.temporal.activities import hosted_harness_gateway as gw_activities
+    from simulate.temporal.types.hosted_harness_gateway import HostedHarnessAttemptInput
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="quiet-poll-signal"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-quiet-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    job.refresh_from_db()
+    job.state = HostedHarnessJob.State.RUNNING
+    job.current_stage = "generating_scenarios"
+    job.save(update_fields=["state", "current_stage", "updated_at"])
+    attempt.state = HostedHarnessAttempt.State.RUNNING
+    attempt.event_watermark = 7
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 10.0,
+        "entrypoint_command_id": "cmd-quiet-1",
+    }
+    attempt.save(
+        update_fields=["state", "event_watermark", "sandbox_runtime", "updated_at"]
+    )
+
+    client = _Daytona()
+    client.sandbox.process.entrypoint_output = "steady"
+    client.sandbox.process.process_output = "steady"
+
+    uploads = []
+
+    class _Storage:
+        def put_object(self, **kwargs):
+            uploads.append(kwargs["data"].read())
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_diagnostics.get_storage_client",
+        lambda: _Storage(),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+        lambda _self, _job: {},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.resolve_platform_simulator_secrets",
+        lambda: {},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+        lambda: client,
+    )
+
+    # First poll captures diagnostics -> active=True.
+    first_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert first_out.done is False
+    assert first_out.active is True
+    assert first_out.event_watermark == 7
+    assert len(uploads) == 1
+
+    # Immediate second poll (within throttle window) -> throttled capture stays active=True.
+    throttled_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert throttled_out.active is True
+
+    # Move diagnostics_captured_at past throttle window -> unchanged logs -> active=False, 0 job UPDATEs, 0 S3 PUTs.
+    attempt.refresh_from_db()
+    attempt.diagnostics_captured_at = timezone.now() - timedelta(seconds=30)
+    attempt.save(update_fields=["diagnostics_captured_at", "updated_at"])
+
+    with CaptureQueriesContext(connection) as queries:
+        quiet_out = asyncio.run(
+            gw_activities.poll_hosted_harness_attempt(
+                HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+            )
+        )
+    assert quiet_out.done is False
+    assert quiet_out.active is False
+    assert quiet_out.event_watermark == 7
+    assert len(uploads) == 1
+    job_updates = [
+        q["sql"]
+        for q in queries
+        if q["sql"].lstrip().upper().startswith('UPDATE "SIMULATE_HOSTEDHARNESSJOB"')
+    ]
+    assert job_updates == []
+
+    # Unchanged _record_harness_spend skips DB UPDATE.
+    spend_cli = {"total_usd": 0.25, "unpriced_turns": 0, "stages": []}
+    assert _record_harness_spend(job, attempt.attempt_number, cli=spend_cli) is True
+    with CaptureQueriesContext(connection) as spend_queries:
+        assert (
+            _record_harness_spend(job, attempt.attempt_number, cli=spend_cli) is False
+        )
+    assert not [
+        q["sql"]
+        for q in spend_queries
+        if q["sql"].lstrip().upper().startswith("UPDATE")
+    ]
+
+    # Approaching job deadline_at (<= 120s) forces active=True even when quiet.
+    job.refresh_from_db()
+    job.deadline_at = timezone.now() + timedelta(seconds=60)
+    job.save(update_fields=["deadline_at", "updated_at"])
+    attempt.refresh_from_db()
+    attempt.diagnostics_captured_at = timezone.now() - timedelta(seconds=30)
+    attempt.save(update_fields=["diagnostics_captured_at", "updated_at"])
+    deadline_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert deadline_out.active is True

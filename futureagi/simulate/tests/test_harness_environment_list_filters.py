@@ -141,9 +141,15 @@ def test_status_filter_matches_the_status_each_row_reports(
     awaiting = _set(
         _environment(agent, 10), state=State.RECEIVED, current_stage="awaiting_approval"
     )
+    needs_input = _set(
+        _environment(agent, 11),
+        state=State.PARKED,
+        current_stage="awaiting_user_input",
+    )
     expected = {
         "reading": {State.RECEIVED},
         "awaiting_approval": {"awaiting"},
+        "needs_input": {"needs_input"},
         "building": {State.QUEUED, State.PROVISIONING},
         "running": {State.RUNNING, State.FINALIZING, State.CLEANING_UP},
         "completed": {State.COMPLETED},
@@ -156,6 +162,8 @@ def test_status_filter_matches_the_status_each_row_reports(
             str(
                 awaiting.id
                 if s == "awaiting"
+                else needs_input.id
+                if s == "needs_input"
                 else reading.id
                 if s == State.RECEIVED
                 else by_state[s].id
@@ -168,6 +176,7 @@ def test_status_filter_matches_the_status_each_row_reports(
     assert counts == {
         "reading": 1,
         "awaiting_approval": 1,
+        "needs_input": 1,
         "building": 2,
         "running": 3,
         "completed": 1,
