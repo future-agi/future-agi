@@ -80,10 +80,14 @@ def observed(operation, seen):
 
 
 def asks_only_existence(sql):
-    """A connector query that returns no column, only whether a row exists."""
+    """A connector query that selects no connector column, only whether a row
+    exists. The statement is seen before its parameters are bound, so the
+    constant it selects is a placeholder."""
+    selected, _, source = sql.partition(" FROM ")
     return (
-        sql.startswith("SELECT 1 AS ")
-        and 'FROM "FALCON_AI_MCPCONNECTOR"' in sql
+        selected.startswith("SELECT ")
+        and "FALCON_AI_MCPCONNECTOR" not in selected
+        and source.startswith('"FALCON_AI_MCPCONNECTOR"')
         and sql.rstrip().endswith("LIMIT 1")
     )
 
