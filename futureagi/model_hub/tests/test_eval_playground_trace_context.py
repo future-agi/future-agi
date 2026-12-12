@@ -12,6 +12,7 @@ from model_hub.views import separate_evals as playground
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.tests._ch_seed import seed_ch_span, seed_ch_trace
+from tracer.utils.eval import build_trace_context
 
 pytestmark = pytest.mark.django_db
 
@@ -176,3 +177,226 @@ def test_preview_foreign_trace_is_indistinguishable_from_missing(preview, projec
     foreign_response, foreign_context = preview(foreign.id)
     assert foreign_context is missing_context is None
     assert foreign_response == missing_response
+
+
+def _seed_usage_span(
+    project,
+    trace_id,
+    start,
+    *,
+    span_id=None,
+    parent_span_id="",
+    name="chat",
+    observation_type="llm",
+    total_tokens=120,
+    prompt_tokens=100,
+    completion_tokens=20,
+    cost=0.25,
+    span_attributes=None,
+):
+    resolved_id = span_id or str(uuid4())
+    seed_ch_span(
+        {
+            "id": resolved_id,
+            "project_id": str(project.id),
+            "trace_id": str(trace_id),
+            "parent_span_id": parent_span_id,
+            "name": name,
+            "status": "OK",
+            "status_message": "",
+            "observation_type": observation_type,
+            "model": "test-model",
+            "start_time": start,
+            "end_time": start + timedelta(seconds=1),
+            "latency_ms": 1000,
+            "total_tokens": total_tokens,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "cost": cost,
+            "span_attributes": span_attributes or {},
+        }
+    )
+    return resolved_id
+
+
+@pytest.mark.parametrize(
+    "shape,expected_spans,expected_tokens,expected_cost",
+    [
+        ("pydantic-repeated-parent", 3, 240, 0.5),
+        ("genai-invoke-agent-descendants", 4, 240, 0.5),
+        ("explicit-nonadditive-with-llm", 2, 120, 0.25),
+        ("explicit-nonadditive-only", 1, 0, 0),
+        ("unequal-parent-stays-additive", 2, 320, 0.65),
+        ("parent-only-stays-additive", 1, 120, 0.25),
+        ("independent-sibling-stays-additive", 2, 240, 0.5),
+    ],
+)
+def test_preview_trace_context_excludes_summarising_parent_totals(
+    preview, projects, shape, expected_spans, expected_tokens, expected_cost
+):
+    own, _ = projects
+    start = datetime.now(UTC).replace(microsecond=0)
+    trace = Trace.objects.create(project=own, name=f"Trace {shape}", created_at=start)
+
+    if shape == "pydantic-repeated-parent":
+        parent_id = _seed_usage_span(
+            own,
+            trace.id,
+            start,
+            name="pydantic_ai.agent.run",
+            observation_type="agent",
+            total_tokens=240,
+            prompt_tokens=200,
+            completion_tokens=40,
+            cost=0.5,
+        )
+        _seed_usage_span(
+            own, trace.id, start + timedelta(seconds=1), parent_span_id=parent_id
+        )
+        _seed_usage_span(
+            own, trace.id, start + timedelta(seconds=2), parent_span_id=parent_id
+        )
+    elif shape == "genai-invoke-agent-descendants":
+        wrapper_id = _seed_usage_span(
+            own,
+            trace.id,
+            start,
+            name="invoke_agent",
+            observation_type="agent",
+            total_tokens=240,
+            prompt_tokens=200,
+            completion_tokens=40,
+            cost=0.5,
+            span_attributes={"gen_ai.operation.name": "invoke_agent"},
+        )
+        chain_id = _seed_usage_span(
+            own,
+            trace.id,
+            start + timedelta(seconds=1),
+            parent_span_id=wrapper_id,
+            name="agent_loop",
+            observation_type="chain",
+            total_tokens=0,
+            prompt_tokens=0,
+            completion_tokens=0,
+            cost=0.0,
+        )
+        _seed_usage_span(
+            own, trace.id, start + timedelta(seconds=2), parent_span_id=chain_id
+        )
+        _seed_usage_span(
+            own, trace.id, start + timedelta(seconds=3), parent_span_id=chain_id
+        )
+    elif shape in {"explicit-nonadditive-with-llm", "explicit-nonadditive-only"}:
+        _seed_usage_span(
+            own,
+            trace.id,
+            start,
+            name="invoke_agent",
+            observation_type="agent",
+            total_tokens=900,
+            prompt_tokens=700,
+            completion_tokens=200,
+            cost=1.5,
+            span_attributes={
+                "fi.usage.contribution": "none",
+                "fi.usage.scope": "turn",
+            },
+        )
+        if shape == "explicit-nonadditive-with-llm":
+            _seed_usage_span(own, trace.id, start + timedelta(seconds=1))
+    elif shape == "unequal-parent-stays-additive":
+        parent_id = _seed_usage_span(
+            own,
+            trace.id,
+            start,
+            name="pydantic_ai.agent.run",
+            observation_type="agent",
+            total_tokens=200,
+            prompt_tokens=160,
+            completion_tokens=40,
+            cost=0.4,
+        )
+        _seed_usage_span(
+            own, trace.id, start + timedelta(seconds=1), parent_span_id=parent_id
+        )
+    elif shape == "parent-only-stays-additive":
+        _seed_usage_span(
+            own,
+            trace.id,
+            start,
+            name="invoke_agent",
+            observation_type="agent",
+            span_attributes={"gen_ai.operation.name": "invoke_agent"},
+        )
+    elif shape == "independent-sibling-stays-additive":
+        _seed_usage_span(
+            own,
+            trace.id,
+            start,
+            name="invoke_agent",
+            observation_type="agent",
+            span_attributes={"gen_ai.operation.name": "invoke_agent"},
+        )
+        _seed_usage_span(own, trace.id, start + timedelta(seconds=1))
+
+    _, context = preview(trace.id)
+    assert context is not None
+    assert context["span_count"] == expected_spans
+    assert len(context["spans"]) == expected_spans
+    assert context["total_tokens"] == expected_tokens
+    assert context["total_cost"] == expected_cost
+    assert context["total_tokens"] == build_trace_context(trace)["total_tokens"]
+
+
+def test_additive_trace_usage_spans_keeps_same_id_llm_and_span_attributes():
+    shared_id = str(uuid4())
+    wrapper = SimpleNamespace(
+        id=shared_id,
+        parent_span_id="",
+        name="pydantic_ai.agent.run",
+        observation_type="agent",
+        total_tokens=120,
+        prompt_tokens=100,
+        completion_tokens=20,
+        cost=0.25,
+        span_attributes={},
+    )
+    child = SimpleNamespace(
+        id=str(uuid4()),
+        parent_span_id=shared_id,
+        name="chat",
+        observation_type="llm",
+        total_tokens=120,
+        prompt_tokens=100,
+        completion_tokens=20,
+        cost=0.25,
+        span_attributes={},
+    )
+    colliding_llm = SimpleNamespace(
+        id=shared_id,
+        parent_span_id="",
+        name="chat",
+        observation_type="llm",
+        total_tokens=50,
+        prompt_tokens=40,
+        completion_tokens=10,
+        cost=0.1,
+        span_attributes={},
+    )
+    nonadditive = SimpleNamespace(
+        id=str(uuid4()),
+        parent_span_id="",
+        name="turn",
+        observation_type="agent",
+        total_tokens=900,
+        prompt_tokens=700,
+        completion_tokens=200,
+        cost=1.5,
+        span_attributes={"fi.usage.contribution": "none"},
+    )
+
+    kept = playground._additive_trace_usage_spans(
+        [wrapper, child, colliding_llm, nonadditive]
+    )
+    assert kept == [child, colliding_llm]
