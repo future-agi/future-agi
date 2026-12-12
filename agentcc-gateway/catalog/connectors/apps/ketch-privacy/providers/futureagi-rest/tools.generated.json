@@ -1,0 +1,733 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.ketch.com/",
+    "sha256": "318d041c2b8e7b917c722b2ab3d8eaf796a43180c7fda83f50d8f01a3861d60c"
+  },
+  "tools": [
+    {
+      "name": "list_ketch_purposes",
+      "title": "List Ketch ketch purposes",
+      "description": "Retrieve a paginated list of ketch purposes from Ketch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/v2/purposes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jurisdiction": {
+            "type": "string",
+            "description": "gdpr/cpra/lgpd"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ketch purposes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ketch_purpose",
+      "title": "Get Ketch ketch purpose",
+      "description": "Fetch full details for one Ketch ketch purpose by ketch_purpose_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/v2/purposes/{ketch_purpose_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jurisdiction": {
+            "type": "string",
+            "description": "gdpr/cpra/lgpd"
+          },
+          "ketch_purpose_id": {
+            "type": "string",
+            "description": "Ketch ketch purpose identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "ketch_purpose_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ketch_purpose",
+      "title": "Create Ketch ketch purpose",
+      "description": "Create a new ketch purpose record in Ketch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/web/v2/purposes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jurisdiction": {
+            "type": "string",
+            "description": "gdpr/cpra/lgpd"
+          },
+          "code": {
+            "type": "string",
+            "description": "Purpose code slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Consent purpose title"
+          },
+          "legal_basis": {
+            "type": "string",
+            "description": "consent_optin/consent_optout/disclosure"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "code",
+          "name",
+          "legal_basis"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ketch_purpose",
+      "title": "Delete Ketch ketch purpose",
+      "description": "Permanently delete a ketch purpose from Ketch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/web/v2/purposes/{ketch_purpose_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jurisdiction": {
+            "type": "string",
+            "description": "gdpr/cpra/lgpd"
+          },
+          "ketch_purpose_id": {
+            "type": "string",
+            "description": "Ketch ketch purpose identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "ketch_purpose_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ketch_rights_reqs",
+      "title": "List Ketch ketch rights reqs",
+      "description": "Retrieve a paginated list of ketch rights reqs from Ketch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/v2/rights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/IN_PROGRESS/COMPLETED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ketch rights reqs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ketch_rights_req",
+      "title": "Get Ketch ketch rights req",
+      "description": "Fetch full details for one Ketch ketch rights req by ketch_rights_req_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/v2/rights/{ketch_rights_req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/IN_PROGRESS/COMPLETED"
+          },
+          "ketch_rights_req_id": {
+            "type": "string",
+            "description": "Ketch ketch rights req identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "ketch_rights_req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ketch_rights_req",
+      "title": "Create Ketch ketch rights req",
+      "description": "Create a new ketch rights req record in Ketch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/web/v2/rights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/IN_PROGRESS/COMPLETED"
+          },
+          "right_code": {
+            "type": "string",
+            "description": "portability/delete/correct"
+          },
+          "identities": {
+            "type": "object",
+            "description": "Subject identity tokens"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "right_code",
+          "identities"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ketch_rights_req",
+      "title": "Update Ketch ketch rights req",
+      "description": "Update fields on an existing Ketch ketch rights req.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/web/v2/rights/{ketch_rights_req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/IN_PROGRESS/COMPLETED"
+          },
+          "ketch_rights_req_id": {
+            "type": "string",
+            "description": "Ketch ketch rights req identifier"
+          },
+          "right_code": {
+            "type": "string",
+            "description": "portability/delete/correct"
+          },
+          "identities": {
+            "type": "object",
+            "description": "Subject identity tokens"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "ketch_rights_req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ketch_policies",
+      "title": "List Ketch ketch policies",
+      "description": "Retrieve a paginated list of ketch policies from Ketch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/v2/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ketch policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ketch_policy",
+      "title": "Get Ketch ketch policy",
+      "description": "Fetch full details for one Ketch ketch policy by ketch_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/v2/policies/{ketch_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "ketch_policy_id": {
+            "type": "string",
+            "description": "Ketch ketch policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "ketch_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ketch_policy",
+      "title": "Create Ketch ketch policy",
+      "description": "Create a new ketch policy record in Ketch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/web/v2/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "code": {
+            "type": "string",
+            "description": "Policy code"
+          },
+          "jurisdictions": {
+            "type": "array",
+            "description": "Applicable legal regions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "code",
+          "jurisdictions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ketch_policy",
+      "title": "Update Ketch ketch policy",
+      "description": "Update fields on an existing Ketch ketch policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/web/v2/policies/{ketch_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "ketch_policy_id": {
+            "type": "string",
+            "description": "Ketch ketch policy identifier"
+          },
+          "code": {
+            "type": "string",
+            "description": "Policy code"
+          },
+          "jurisdictions": {
+            "type": "array",
+            "description": "Applicable legal regions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "ketch_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ketch_systems",
+      "title": "List Ketch ketch systems",
+      "description": "Retrieve a paginated list of ketch systems from Ketch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/v2/systems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "CRM/Analytics/Warehouse"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ketch systems per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ketch_system",
+      "title": "Get Ketch ketch system",
+      "description": "Fetch full details for one Ketch ketch system by ketch_system_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/web/v2/systems/{ketch_system_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "CRM/Analytics/Warehouse"
+          },
+          "ketch_system_id": {
+            "type": "string",
+            "description": "Ketch ketch system identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "ketch_system_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ketch_system",
+      "title": "Create Ketch ketch system",
+      "description": "Create a new ketch system record in Ketch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/web/v2/systems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "CRM/Analytics/Warehouse"
+          },
+          "name": {
+            "type": "string",
+            "description": "Data system label"
+          },
+          "vendor_name": {
+            "type": "string",
+            "description": "Subprocessor vendor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "name",
+          "vendor_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ketch_system",
+      "title": "Delete Ketch ketch system",
+      "description": "Permanently delete a ketch system from Ketch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/web/v2/systems/{ketch_system_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "CRM/Analytics/Warehouse"
+          },
+          "ketch_system_id": {
+            "type": "string",
+            "description": "Ketch ketch system identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "ketch_system_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_ketch_permits",
+      "title": "Evaluate Ketch Consent Permits",
+      "description": "Query live user consent permits for data activation and AI training.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/web/v2/consent/get"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization_code": {
+            "type": "string",
+            "description": "Ketch org slug"
+          },
+          "identities": {
+            "type": "object",
+            "description": "User identifier map"
+          },
+          "purposes": {
+            "type": "array",
+            "description": "Requested purpose codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "organization_code",
+          "identities",
+          "purposes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ketch_consent",
+      "title": "Record Ketch User Consent",
+      "description": "Update affirmative opt-in or opt-out privacy choices for an identity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/web/v2/consent/update"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "organization_code": {
+            "type": "string",
+            "description": "Ketch org slug"
+          },
+          "identities": {
+            "type": "object",
+            "description": "User identity map"
+          },
+          "purposes": {
+            "type": "object",
+            "description": "Consent decisions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://global.ketchcdn.com",
+        "required": [
+          "organization_code",
+          "identities",
+          "purposes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

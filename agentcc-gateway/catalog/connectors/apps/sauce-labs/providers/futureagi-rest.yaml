@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sauce-labs"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sauce-labs/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Sauce Labs API key"
+      help: "API credential from your Sauce Labs developer settings."
+      helpUrl: "https://docs.saucelabs.com/dev/api/"
+  verify:
+    tool: "list_sauce_jobs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.saucelabs.com/dev/api/"
+    format: "openapi-3"
+    sha256: "8f8f2ce8d3e0724f3a0c20bcb86a87030a49edfae59e1298e3627c3fb98d8d45"
+    licence: "Vendor API specification at saucelabs.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.saucelabs.com/dev/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,801 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/apigee/docs/reference/apis/apigee/rest",
+    "sha256": "743fe06c3500cacbab8e41dece807ddbb80869e69f3e162bf3c351fd8d49028e"
+  },
+  "tools": [
+    {
+      "name": "list_apigee_proxies",
+      "title": "List Google Apigee apigee proxies",
+      "description": "Retrieve a paginated list of apigee proxies from Google Apigee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org}/apis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Apigee organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum apigee proxies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_apigee_proxy",
+      "title": "Get Google Apigee apigee proxy",
+      "description": "Fetch full details for one Google Apigee apigee proxy by proxy_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org}/apis/{proxy_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Apigee organization ID"
+          },
+          "proxy_name": {
+            "type": "string",
+            "description": "Google Apigee apigee proxy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "proxy_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_apigee_proxy",
+      "title": "Create Google Apigee apigee proxy",
+      "description": "Create a new apigee proxy record in Google Apigee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/organizations/{org}/apis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Apigee organization ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "API proxy name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_apigee_proxy",
+      "title": "Delete Google Apigee apigee proxy",
+      "description": "Permanently delete a apigee proxy from Google Apigee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/organizations/{org}/apis/{proxy_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Apigee organization ID"
+          },
+          "proxy_name": {
+            "type": "string",
+            "description": "Google Apigee apigee proxy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "proxy_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_apigee_products",
+      "title": "List Google Apigee apigee products",
+      "description": "Retrieve a paginated list of apigee products from Google Apigee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org}/apiproducts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Apigee organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum apigee products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_apigee_product",
+      "title": "Get Google Apigee apigee product",
+      "description": "Fetch full details for one Google Apigee apigee product by product_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org}/apiproducts/{product_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Apigee organization ID"
+          },
+          "product_name": {
+            "type": "string",
+            "description": "Google Apigee apigee product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "product_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_apigee_product",
+      "title": "Create Google Apigee apigee product",
+      "description": "Create a new apigee product record in Google Apigee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/organizations/{org}/apiproducts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Apigee organization ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "API product name"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Portal display name"
+          },
+          "approvalType": {
+            "type": "string",
+            "description": "auto or manual"
+          },
+          "environments": {
+            "type": "array",
+            "description": "Target environments",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "name",
+          "displayName",
+          "approvalType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_apigee_product",
+      "title": "Update Google Apigee apigee product",
+      "description": "Update fields on an existing Google Apigee apigee product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/organizations/{org}/apiproducts/{product_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Apigee organization ID"
+          },
+          "product_name": {
+            "type": "string",
+            "description": "Google Apigee apigee product identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "API product name"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Portal display name"
+          },
+          "approvalType": {
+            "type": "string",
+            "description": "auto or manual"
+          },
+          "environments": {
+            "type": "array",
+            "description": "Target environments",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "product_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_apigee_product",
+      "title": "Delete Google Apigee apigee product",
+      "description": "Permanently delete a apigee product from Google Apigee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/organizations/{org}/apiproducts/{product_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Apigee organization ID"
+          },
+          "product_name": {
+            "type": "string",
+            "description": "Google Apigee apigee product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "product_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_apigee_dev_apps",
+      "title": "List Google Apigee apigee dev apps",
+      "description": "Retrieve a paginated list of apigee dev apps from Google Apigee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org}/developers/{dev_email}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "dev_email": {
+            "type": "string",
+            "description": "Developer email"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum apigee dev apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "dev_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_apigee_dev_app",
+      "title": "Get Google Apigee apigee dev app",
+      "description": "Fetch full details for one Google Apigee apigee dev app by app_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org}/developers/{dev_email}/apps/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "dev_email": {
+            "type": "string",
+            "description": "Developer email"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "Google Apigee apigee dev app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "dev_email",
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_apigee_dev_app",
+      "title": "Create Google Apigee apigee dev app",
+      "description": "Create a new apigee dev app record in Google Apigee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/organizations/{org}/developers/{dev_email}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "dev_email": {
+            "type": "string",
+            "description": "Developer email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Developer app name"
+          },
+          "apiProducts": {
+            "type": "array",
+            "description": "Subscribed API product names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "dev_email",
+          "name",
+          "apiProducts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_apigee_dev_app",
+      "title": "Delete Google Apigee apigee dev app",
+      "description": "Permanently delete a apigee dev app from Google Apigee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/organizations/{org}/developers/{dev_email}/apps/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "dev_email": {
+            "type": "string",
+            "description": "Developer email"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "Google Apigee apigee dev app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "dev_email",
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_apigee_kvms",
+      "title": "List Google Apigee apigee kvms",
+      "description": "Retrieve a paginated list of apigee kvms from Google Apigee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org}/environments/{env}/keyvaluemaps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum apigee kvms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "env"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_apigee_kvm",
+      "title": "Create Google Apigee apigee kvm",
+      "description": "Create a new apigee kvm record in Google Apigee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/organizations/{org}/environments/{env}/keyvaluemaps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "name": {
+            "type": "string",
+            "description": "KeyValueMap name"
+          },
+          "encrypted": {
+            "type": "boolean",
+            "description": "Encrypt values at rest"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "env",
+          "name",
+          "encrypted"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_apigee_kvm",
+      "title": "Delete Google Apigee apigee kvm",
+      "description": "Permanently delete a apigee kvm from Google Apigee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/organizations/{org}/environments/{env}/keyvaluemaps/{kvm_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "kvm_name": {
+            "type": "string",
+            "description": "Google Apigee apigee kvm identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "env",
+          "kvm_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_apigee_proxy_rev",
+      "title": "Deploy Apigee proxy revision",
+      "description": "Deploy a specific API proxy bundle revision into an Apigee environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/organizations/{org}/environments/{env}/apis/{proxy_name}/revisions/{revision}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "proxy_name": {
+            "type": "string",
+            "description": "API proxy name"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Revision number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "env",
+          "proxy_name",
+          "revision"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_apigee_proxy_stats",
+      "title": "Query Apigee API traffic analytics",
+      "description": "Retrieve request volume, latency, and error rates by API proxy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org}/environments/{env}/stats/apiproxy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "select": {
+            "type": "string",
+            "description": "sum(message_count),avg(total_response_time)"
+          },
+          "timeRange": {
+            "type": "string",
+            "description": "MM/DD/YYYY HH:MM~MM/DD/YYYY HH:MM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigee.googleapis.com",
+        "required": [
+          "org",
+          "env",
+          "select",
+          "timeRange"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

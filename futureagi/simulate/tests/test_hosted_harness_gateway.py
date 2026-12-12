@@ -345,6 +345,8 @@ def test_claude_authoring_uses_separate_remote_gateway_key(monkeypatch):
     values = _platform_simulator_material()
 
     assert values["AGENTCC_API_KEY"] == "remote-virtual-key"
+    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == "remote-virtual-key"
+    assert "local-internal-key" not in values.values()
     assert values["AGENTCC_BASE_URL"] == "https://gateway.futureagi.com"
 
 
@@ -359,16 +361,19 @@ def test_hosted_runs_require_sandbox_reachable_gateway(monkeypatch):
     assert exc.value.code == "agentcc_not_configured"
 
 
-def test_claude_authoring_falls_back_to_internal_key(monkeypatch):
+def test_sandbox_authoring_refuses_internal_key_fallback(monkeypatch):
     monkeypatch.setenv("ALK_HARNESS", "claude")
     monkeypatch.delenv("AGENTCC_HARNESS_API_KEY", raising=False)
     monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "internal-evaluator-key")
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
 
-    values = _platform_simulator_material()
+    with pytest.raises(HostedHarnessError) as exc:
+        _platform_simulator_material()
 
-    assert values["AGENTCC_API_KEY"] == "internal-evaluator-key"
-    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == "internal-evaluator-key"
+    assert exc.value.code == "agentcc_not_configured"
+    assert exc.value.status_code == 503
+    assert "AGENTCC_HARNESS_API_KEY" in str(exc.value)
+    assert "internal-evaluator-key" not in str(exc.value)
 
 
 def test_provider_egress_includes_vertex_auth_and_both_model_regions():
@@ -671,6 +676,46 @@ def test_a_provider_or_collector_base_url_is_not_opened_as_the_agent_s_own(value
         "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
     ):
         assert _provider_egress_domains(values) == set()
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        (
+            {"FI_API_KEY": "customer-key", "FI_SECRET_KEY": "customer-secret"},
+            {"api.futureagi.com"},
+        ),
+        ({"FI_API_KEY": "customer-key"}, {"api.futureagi.com"}),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": ""}, {"api.futureagi.com"}),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://fi.acme.example"},
+            {"fi.acme.example"},
+        ),
+        ({"FI_API_KEY": ""}, set()),
+        ({"FI_API_KEY": "   "}, set()),
+        ({"SIMULATOR_FI_API_KEY": "platform-key"}, set()),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "http://fi.acme.example"},
+            set(),
+        ),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://1.2.3.4"}, set()),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://[2001:db8::1]"}, set()),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "http://127.0.0.1:8000"}, set()),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://169.254.169.254"},
+            set(),
+        ),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "not-a-url"}, set()),
+        ({"FI_BASE_URL": "https://gateway.example.com"}, set()),
+    ],
+)
+def test_provider_egress_handles_customer_fi_api_key_and_fails_closed_on_unsafe_base_url(
+    values, expected
+):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        assert _provider_egress_domains(values) == expected
 
 
 def test_provider_egress_includes_vapi_and_retell_call_hosts():
@@ -3177,7 +3222,7 @@ def test_a_stop_during_the_uploads_never_starts_the_guest(
     asked = []
     monkeypatch.setattr(
         "simulate.services.hosted_harness_gateway._ask_harness_to_build",
-        lambda *args: asked.append(args),
+        lambda *args, **kwargs: asked.append(args),
     )
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
@@ -3908,6 +3953,7 @@ def test_daytona_adjustment_is_persisted_and_delivered_to_active_authoring(
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -3962,6 +4008,7 @@ def test_adjustment_goes_to_the_stage_the_chat_names(organization, settings, tmp
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -4052,6 +4099,7 @@ def test_daytona_adjustment_takes_the_scenario_count_it_is_given(
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -4191,17 +4239,18 @@ def test_gateway_polls_diagnostics_to_s3_and_finalizes_before_cleanup(
     assert attempt.diagnostics_size == len(uploaded[-1])
     assert client.lifecycle[-2:] == ["upload", "delete"]
     assert resolver_calls == [job.id]
-    assert serialize_job(job)["runtime"] == {
-        "sandbox_id": "sandbox-1",
-        "diagnostics": {
-            "object_key": attempt.diagnostics_object_key,
-            "sha256": attempt.diagnostics_sha256,
-            "size": attempt.diagnostics_size,
-            "captured_at": attempt.diagnostics_captured_at.isoformat(),
-            "final": True,
-            "error": "",
-        },
-    }
+    with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False):
+        assert serialize_job(job)["runtime"] == {
+            "sandbox_id": "sandbox-1",
+            "diagnostics": {
+                "object_key": attempt.diagnostics_object_key,
+                "sha256": attempt.diagnostics_sha256,
+                "size": attempt.diagnostics_size,
+                "captured_at": attempt.diagnostics_captured_at.isoformat(),
+                "final": True,
+                "error": "",
+            },
+        }
 
 
 @pytest.mark.django_db
@@ -4609,6 +4658,8 @@ def test_reconcile_terminal_and_authoring_exits_never_retry(
 def test_guest_failure_cause_is_a_bounded_read_that_never_raises(
     exit_code, result, cause
 ):
+    from simulate.services.harness_failure_attribution import GuestFailureRecord
+
     commands = []
 
     def run(command, **kwargs):
@@ -4618,8 +4669,9 @@ def test_guest_failure_cause_is_a_bounded_read_that_never_raises(
     sandbox = SimpleNamespace(process=SimpleNamespace(exec=run))
     attempt = SimpleNamespace(id="attempt-1")
 
-    assert HostedHarnessGateway._guest_failure_cause(attempt, sandbox) == cause
-    assert commands == ["head -c 512 /run/futureagi/failure-cause.json 2>/dev/null"]
+    expected = GuestFailureRecord(cause=cause) if cause is not None else None
+    assert HostedHarnessGateway._guest_failure_cause(attempt, sandbox) == expected
+    assert commands == ["head -c 8193 /run/futureagi/failure-cause.json 2>/dev/null"]
 
 
 def test_guest_failure_cause_reads_none_when_the_provider_fails():
@@ -4714,7 +4766,8 @@ def test_reconcile_exit_78_chat_ingress_unsupported_is_non_retryable_and_ee_free
         attempt.refresh_from_db()
         terminal_failure = attempt.terminal_failure
         coding_message = coding_agent_failure_message(terminal_failure)
-        person_message = person_failure_message(terminal_failure)
+        with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False):
+            person_message = person_failure_message(terminal_failure)
         attributed_failure = check_failure(terminal_failure)
 
     mark_failed.assert_called_once()
@@ -6166,6 +6219,7 @@ def test_relaunch_of_one_lost_call_keeps_the_runs_parallelism(
     assert "parallelism_clamped" not in job.payload["metadata"]
 
 
+@override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False)
 @pytest.mark.django_db
 def test_reconcile_exit0_scores_the_run_from_its_calls_when_the_relaunch_runs_out(
     organization, monkeypatch
@@ -7489,6 +7543,10 @@ def test_hosted_execution_cancel_signals_workflow_without_deleting_sandbox(
 
 _OBSERVE_NAMES = (
     "HARNESS_OBSERVABILITY",
+    "HARNESS_OBSERVABILITY_API_KEY",
+    "HARNESS_OBSERVABILITY_SECRET_KEY",
+    "HARNESS_OBSERVABILITY_PROJECT",
+    "HARNESS_OBSERVABILITY_URL",
     "FI_API_KEY",
     "FI_SECRET_KEY",
     "FI_HARNESS_PROJECT",
@@ -7504,8 +7562,10 @@ def _set_observe_env(
         monkeypatch.setenv("HARNESS_OBSERVABILITY", flag)
     if api_key:
         monkeypatch.setenv("FI_API_KEY", api_key)
+        monkeypatch.setenv("HARNESS_OBSERVABILITY_API_KEY", f"harness-{api_key}")
     if secret:
         monkeypatch.setenv("FI_SECRET_KEY", secret)
+        monkeypatch.setenv("HARNESS_OBSERVABILITY_SECRET_KEY", f"harness-{secret}")
     monkeypatch.setenv("FI_HARNESS_PROJECT", "hosted-harness")
 
 
@@ -7521,10 +7581,32 @@ def test_platform_simulator_material_keeps_the_harness_untraced(monkeypatch, fla
     # self-tracing, which needs them, stays off whatever the deployment asks for.
     assert "FI_API_KEY" not in values
     assert "FI_SECRET_KEY" not in values
+    assert "FI_BASE_URL" not in values
+    assert "FI_HARNESS_PROJECT" not in values
+    assert "HARNESS_OBSERVABILITY_API_KEY" not in values
+    assert "HARNESS_OBSERVABILITY_SECRET_KEY" not in values
     assert "observe-key" not in values.values()
     assert "observe-secret" not in values.values()
-    assert values["FI_HARNESS_PROJECT"] == "hosted-harness"
+    assert "harness-observe-key" not in values.values()
+    assert "harness-observe-secret" not in values.values()
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "hosted-harness"
     assert values["HARNESS_OBSERVABILITY"] == "off"
+
+
+def test_platform_simulator_material_falls_back_when_observability_project_is_whitespace(
+    monkeypatch,
+):
+    _set_observe_env(monkeypatch, "off")
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "   ")
+
+    values = _platform_simulator_material()
+
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "hosted-harness"
+
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "  custom-project  ")
+    values = _platform_simulator_material()
+
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "custom-project"
 
 
 def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
@@ -7539,7 +7621,8 @@ def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
     for flag in (None, "off", "on"):
         _set_observe_env(monkeypatch, flag)
         values = _platform_simulator_material()
-        assert values["FI_BASE_URL"] == "https://collector.example.test"
+        assert "FI_BASE_URL" not in values
+        assert values["HARNESS_OBSERVABILITY_URL"] == "https://collector.example.test"
         assert "collector.example.test" not in _resolved_egress_domains(
             payload,
             {},
@@ -7552,13 +7635,33 @@ def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
 def test_platform_simulator_prefers_public_callback_for_hosted_observability(
     monkeypatch,
 ):
+    monkeypatch.delenv("HARNESS_OBSERVABILITY_URL", raising=False)
     monkeypatch.delenv("ALK_HOSTED_FI_BASE_URL", raising=False)
     monkeypatch.setenv("HARNESS_PUBLIC_BASE_URL", "https://platform.example.test")
     monkeypatch.setenv("FI_BASE_URL", "http://backend:80")
 
     values = _platform_simulator_material()
 
-    assert values["FI_BASE_URL"] == "https://platform.example.test"
+    assert "FI_BASE_URL" not in values
+    assert values["HARNESS_OBSERVABILITY_URL"] == "https://platform.example.test"
+
+
+def test_platform_simulator_prefers_harness_observability_url_and_project(monkeypatch):
+    monkeypatch.setenv(
+        "HARNESS_OBSERVABILITY_URL", "https://internal-observe.example.test"
+    )
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "harness-obs-proj")
+    monkeypatch.setenv("ALK_HOSTED_FI_BASE_URL", "https://collector.example.test")
+    monkeypatch.setenv("FI_HARNESS_PROJECT", "legacy-proj")
+
+    values = _platform_simulator_material()
+
+    assert (
+        values["HARNESS_OBSERVABILITY_URL"] == "https://internal-observe.example.test"
+    )
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "harness-obs-proj"
+    assert "FI_BASE_URL" not in values
+    assert "FI_HARNESS_PROJECT" not in values
 
 
 # ---------------------------------------------------------------------------
@@ -9133,6 +9236,64 @@ def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
         if ref["purpose"] == "observability_export"
     } == set(_INGEST_PAIR)
     assert all(world.refs[alias]["purpose"] == "target_provider" for alias in declared)
+
+
+@pytest.mark.django_db
+def test_harness_observability_url_does_not_reroute_simulation_trace_export_and_redacts_customer_fi(
+    organization, workspace, user, settings, monkeypatch
+):
+    from simulate.services.hosted_harness_diagnostics import (
+        redact_log_text,
+        redaction_values,
+    )
+
+    monkeypatch.setenv(
+        "HARNESS_OBSERVABILITY_URL", "https://internal-harness-observe.example.test"
+    )
+    customer_key = "customer-fi-key-value-998877"
+    customer_secret = "customer-fi-secret-value-665544"
+    world = _ExportWorld(
+        organization,
+        workspace,
+        user,
+        settings,
+        monkeypatch,
+        tag="decoupled",
+        instrumentation="traceai",
+        declared={"FI_API_KEY": customer_key, "FI_SECRET_KEY": customer_secret},
+    )
+    world.simulator_values = _platform_simulator_material()
+    world.launch()
+
+    # Simulation trace export still targets _COLLECTOR (ALK_HOSTED_FI_BASE_URL),
+    # completely decoupled from HARNESS_OBSERVABILITY_URL.
+    assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
+    assert world.mark["FI_BASE_URL"] == _COLLECTOR
+    assert world.secrets == {
+        "FI_API_KEY": customer_key,
+        "FI_SECRET_KEY": customer_secret,
+        **_INGEST_PAIR,
+    }
+    simulator_secrets = json.loads(
+        world.uploads["/run/futureagi/simulator-secrets.json"].decode("utf-8")
+    )
+    assert (
+        simulator_secrets["HARNESS_OBSERVABILITY_URL"]
+        == "https://internal-harness-observe.example.test"
+    )
+    assert "FI_BASE_URL" not in simulator_secrets
+    assert "FI_API_KEY" not in simulator_secrets
+    assert "FI_SECRET_KEY" not in simulator_secrets
+    assert customer_key.encode("utf-8") not in world.uploads["/work/job.json"]
+    assert customer_secret.encode("utf-8") not in world.uploads["/work/job.json"]
+
+    # Customer FI keys are scrubbed in diagnostics redaction.
+    redacted = redact_log_text(
+        f"FI_API_KEY={customer_key} X-Secret-Key: {customer_secret}",
+        secret_fragments=redaction_values(world.secrets),
+    )
+    assert customer_key not in redacted
+    assert customer_secret not in redacted
 
 
 @pytest.mark.django_db
@@ -11439,3 +11600,383 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
     assert [
         p for p in web_fs_present.downloaded if URL_GYM_PROVENANCE_FILENAME in p
     ] == [URL_GYM_PROVENANCE_SANDBOX_PATH]
+
+
+@pytest.mark.django_db
+def test_unchanged_diagnostics_skips_s3_and_db_write_while_preserving_sha256_and_final_write(
+    organization, monkeypatch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.hosted_harness_diagnostics import poll_sandbox_diagnostics
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="diag-skip-unchanged"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-diag-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 12.0,
+    }
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+
+    client = _Daytona()
+    client.sandbox.process.entrypoint_output = "step 1 started"
+    client.sandbox.process.process_output = "worker ready"
+
+    uploads = []
+    fail_next = [False]
+
+    class _Storage:
+        def put_object(self, **kwargs):
+            if fail_next[0]:
+                raise RuntimeError("s3 unavailable")
+            uploads.append(kwargs["data"].read())
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_diagnostics.get_storage_client",
+        lambda: _Storage(),
+    )
+
+    first = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert first.changed is True
+    assert len(uploads) == 1
+    attempt.refresh_from_db()
+    first_sha = attempt.diagnostics_sha256
+    assert attempt.sandbox_runtime["seconds"] == 12.0
+    assert "diagnostics_content_sha256" in attempt.sandbox_runtime
+
+    with CaptureQueriesContext(connection) as queries:
+        second = poll_sandbox_diagnostics(
+            attempt,
+            client.sandbox,
+            session_id="entrypoint",
+            command_id="cmd-1",
+            final=False,
+        )
+    assert second.changed is False
+    assert len(uploads) == 1
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_sha256 == first_sha
+    assert not [
+        q["sql"] for q in queries if q["sql"].lstrip().upper().startswith("UPDATE")
+    ]
+
+    # S3 failure records storage:* error, returns changed=False, and retries on next poll.
+    client.sandbox.process.entrypoint_output = "step 2 running"
+    fail_next[0] = True
+    failed = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert failed.changed is False
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_error.startswith("storage:")
+    assert len(uploads) == 1
+
+    fail_next[0] = False
+    recovered = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert recovered.changed is True
+    assert len(uploads) == 2
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_error == ""
+    assert attempt.diagnostics_sha256 != first_sha
+
+    # Final capture always writes even when logs are unchanged.
+    final = poll_sandbox_diagnostics(
+        attempt, client.sandbox, session_id="entrypoint", command_id="cmd-1", final=True
+    )
+    assert final.changed is True
+    assert len(uploads) == 3
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_final is True
+
+
+@pytest.mark.django_db
+def test_cached_entrypoint_command_id_skips_download_in_inspect_and_seed_dispatch(
+    organization, monkeypatch
+):
+    from simulate.services.hosted_harness_gateway import (
+        _ENTRYPOINT_COMMAND_ID_FILE,
+        _entrypoint_command_id,
+    )
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="cached-cmd-id"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-cmd-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    attempt.sandbox_runtime = {"entrypoint_command_id": "cached-cmd-42"}
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+
+    client = _Daytona()
+    downloaded_paths = []
+    orig_download = client.sandbox.fs.download_file
+
+    def _track_download(path, timeout=30):
+        downloaded_paths.append(path)
+        return orig_download(path, timeout)
+
+    client.sandbox.fs.download_file = _track_download
+    assert _entrypoint_command_id(attempt, client.sandbox) == "cached-cmd-42"
+    assert _ENTRYPOINT_COMMAND_ID_FILE not in downloaded_paths
+
+    # Fallback works when legacy attempts lack the cached key.
+    attempt.sandbox_runtime = {}
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+    assert _entrypoint_command_id(attempt, client.sandbox) == "command-1"
+    assert _ENTRYPOINT_COMMAND_ID_FILE in downloaded_paths
+
+
+@pytest.mark.django_db
+def test_pure_simulation_only_skips_authoring_probes_and_preserves_adjustments_and_miss_fill(
+    organization, workspace, monkeypatch
+):
+    from simulate.services.hosted_harness_gateway import (
+        _ADJUSTMENT_STATUS_PATH,
+        _read_harness_usage,
+    )
+
+    env_job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="prebuilt-env-parent",
+        workspace=workspace,
+    )
+    payload = _payload()
+    payload["metadata"] = {"simulation_only": True}
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key="pure-sim-only-skip",
+        workspace=workspace,
+    )
+    job.environment = env_job
+    job.save(update_fields=["environment", "updated_at"])
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-sim-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+
+    client = _Daytona()
+    downloaded_paths = []
+
+    def _track_download(path, timeout=30):
+        downloaded_paths.append(path)
+        raise FileNotFoundError(path)
+
+    client.sandbox.fs.download_file = _track_download
+    changed = HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert changed is False
+    assert downloaded_paths == ["/work/usage.json"]
+
+    # When adjustments are present, _sync_adjustment_progress still runs.
+    job.payload["metadata"]["adjustments"] = [{"id": "adj-1", "kind": "prompt"}]
+    job.save(update_fields=["payload", "updated_at"])
+    downloaded_paths.clear()
+    HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert _ADJUSTMENT_STATUS_PATH in downloaded_paths
+
+    # When bundle_cache.wants_fill is True (assembly miss), authoring probes are NOT skipped.
+    job.payload["metadata"].pop("adjustments", None)
+    job.save(update_fields=["payload", "updated_at"])
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.wants_fill",
+        lambda _job, _attempt_number: True,
+    )
+    downloaded_paths.clear()
+    HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert "/work/authoring/harness-events.jsonl" in downloaded_paths
+    monkeypatch.undo()
+
+    # _read_harness_usage ignores record_sandbox_runtime ticks when usage.json is unchanged.
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 5.0,
+    }
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+    usage_json = json.dumps(
+        {
+            "operation": "report",
+            "schema_version": "futureagi.harness-usage.v1",
+            "records": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "action": "text_call",
+                    "scenario_key": "scenario-1",
+                    "amount": 50,
+                    "occurred_at": timezone.now().isoformat(),
+                    "funding": "platform",
+                }
+            ],
+        }
+    ).encode("utf-8")
+    client.sandbox.fs.download_file = lambda path, timeout=30: (
+        usage_json
+        if path == "/work/usage.json"
+        else (_ for _ in ()).throw(FileNotFoundError(path))
+    )
+    assert _read_harness_usage(attempt, client.sandbox) is True
+    assert _read_harness_usage(attempt, client.sandbox) is False
+
+
+@pytest.mark.django_db(transaction=True)
+def test_quiet_poll_activity_signal_deadlines_throttle_and_zero_job_writes(
+    organization, monkeypatch
+):
+    import asyncio
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.hosted_harness_gateway import (
+        _record_harness_spend,
+    )
+    from simulate.temporal.activities import hosted_harness_gateway as gw_activities
+    from simulate.temporal.types.hosted_harness_gateway import HostedHarnessAttemptInput
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="quiet-poll-signal"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-quiet-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    job.refresh_from_db()
+    job.state = HostedHarnessJob.State.RUNNING
+    job.current_stage = "generating_scenarios"
+    job.save(update_fields=["state", "current_stage", "updated_at"])
+    attempt.state = HostedHarnessAttempt.State.RUNNING
+    attempt.event_watermark = 7
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 10.0,
+        "entrypoint_command_id": "cmd-quiet-1",
+    }
+    attempt.save(
+        update_fields=["state", "event_watermark", "sandbox_runtime", "updated_at"]
+    )
+
+    client = _Daytona()
+    client.sandbox.process.entrypoint_output = "steady"
+    client.sandbox.process.process_output = "steady"
+
+    uploads = []
+
+    class _Storage:
+        def put_object(self, **kwargs):
+            uploads.append(kwargs["data"].read())
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_diagnostics.get_storage_client",
+        lambda: _Storage(),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+        lambda _self, _job: {},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.resolve_platform_simulator_secrets",
+        lambda: {},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+        lambda: client,
+    )
+
+    # First poll captures diagnostics -> active=True.
+    first_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert first_out.done is False
+    assert first_out.active is True
+    assert first_out.event_watermark == 7
+    assert len(uploads) == 1
+
+    # Immediate second poll (within throttle window) -> throttled capture stays active=True.
+    throttled_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert throttled_out.active is True
+
+    # Move diagnostics_captured_at past throttle window -> unchanged logs -> active=False, 0 job UPDATEs, 0 S3 PUTs.
+    attempt.refresh_from_db()
+    attempt.diagnostics_captured_at = timezone.now() - timedelta(seconds=30)
+    attempt.save(update_fields=["diagnostics_captured_at", "updated_at"])
+
+    with CaptureQueriesContext(connection) as queries:
+        quiet_out = asyncio.run(
+            gw_activities.poll_hosted_harness_attempt(
+                HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+            )
+        )
+    assert quiet_out.done is False
+    assert quiet_out.active is False
+    assert quiet_out.event_watermark == 7
+    assert len(uploads) == 1
+    job_updates = [
+        q["sql"]
+        for q in queries
+        if q["sql"].lstrip().upper().startswith('UPDATE "SIMULATE_HOSTEDHARNESSJOB"')
+    ]
+    assert job_updates == []
+
+    # Unchanged _record_harness_spend skips DB UPDATE.
+    spend_cli = {"total_usd": 0.25, "unpriced_turns": 0, "stages": []}
+    assert _record_harness_spend(job, attempt.attempt_number, cli=spend_cli) is True
+    with CaptureQueriesContext(connection) as spend_queries:
+        assert (
+            _record_harness_spend(job, attempt.attempt_number, cli=spend_cli) is False
+        )
+    assert not [
+        q["sql"]
+        for q in spend_queries
+        if q["sql"].lstrip().upper().startswith("UPDATE")
+    ]
+
+    # Approaching job deadline_at (<= 120s) forces active=True even when quiet.
+    job.refresh_from_db()
+    job.deadline_at = timezone.now() + timedelta(seconds=60)
+    job.save(update_fields=["deadline_at", "updated_at"])
+    attempt.refresh_from_db()
+    attempt.diagnostics_captured_at = timezone.now() - timedelta(seconds=30)
+    attempt.save(update_fields=["diagnostics_captured_at", "updated_at"])
+    deadline_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert deadline_out.active is True

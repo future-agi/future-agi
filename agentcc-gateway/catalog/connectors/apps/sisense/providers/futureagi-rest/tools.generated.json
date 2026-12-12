@@ -1,0 +1,687 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://sisense.dev",
+    "sha256": "1ca738e1223b0d037a7842d747568ce3aadd026ff027d499272303b8b35dbae1"
+  },
+  "tools": [
+    {
+      "name": "list_sisense_dashboards",
+      "title": "List Sisense sisense dashboards",
+      "description": "Retrieve a paginated list of sisense dashboards from Sisense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sisense dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sisense_dashboard",
+      "title": "Get Sisense sisense dashboard",
+      "description": "Fetch full details for one Sisense sisense dashboard by sisense_dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dashboards/{sisense_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sisense_dashboard_id": {
+            "type": "string",
+            "description": "Sisense sisense dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "sisense_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sisense_dashboard",
+      "title": "Create Sisense sisense dashboard",
+      "description": "Create a new sisense dashboard record in Sisense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "datasource": {
+            "type": "string",
+            "description": "ElastiCube or Live model name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "title",
+          "datasource"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sisense_dashboard",
+      "title": "Update Sisense sisense dashboard",
+      "description": "Update fields on an existing Sisense sisense dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/dashboards/{sisense_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sisense_dashboard_id": {
+            "type": "string",
+            "description": "Sisense sisense dashboard identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "datasource": {
+            "type": "string",
+            "description": "ElastiCube or Live model name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "sisense_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sisense_dashboard",
+      "title": "Delete Sisense sisense dashboard",
+      "description": "Permanently delete a sisense dashboard from Sisense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/dashboards/{sisense_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sisense_dashboard_id": {
+            "type": "string",
+            "description": "Sisense sisense dashboard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "sisense_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_elasticubes",
+      "title": "List Sisense elasticubes",
+      "description": "Retrieve a paginated list of elasticubes from Sisense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/datamodels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum elasticubes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_elasticube",
+      "title": "Get Sisense elasticube",
+      "description": "Fetch full details for one Sisense elasticube by elasticube_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/datamodels/{elasticube_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "elasticube_id": {
+            "type": "string",
+            "description": "Sisense elasticube identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "elasticube_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_elasticube",
+      "title": "Create Sisense elasticube",
+      "description": "Create a new elasticube record in Sisense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/datamodels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Data model title"
+          },
+          "model_type": {
+            "type": "string",
+            "description": "extract or live"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "title",
+          "model_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_elasticube",
+      "title": "Update Sisense elasticube",
+      "description": "Update fields on an existing Sisense elasticube.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/datamodels/{elasticube_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "elasticube_id": {
+            "type": "string",
+            "description": "Sisense elasticube identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Data model title"
+          },
+          "model_type": {
+            "type": "string",
+            "description": "extract or live"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "elasticube_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dashboard_widgets",
+      "title": "List Sisense dashboard widgets",
+      "description": "Retrieve a paginated list of dashboard widgets from Sisense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dashboards/{dashboard_id}/widgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Dashboard ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dashboard widgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dashboard_widget",
+      "title": "Get Sisense dashboard widget",
+      "description": "Fetch full details for one Sisense dashboard widget by dashboard_widget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dashboards/{dashboard_id}/widgets/{dashboard_widget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Dashboard ID"
+          },
+          "dashboard_widget_id": {
+            "type": "string",
+            "description": "Sisense dashboard widget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "dashboard_id",
+          "dashboard_widget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dashboard_widget",
+      "title": "Create Sisense dashboard widget",
+      "description": "Create a new dashboard widget record in Sisense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dashboards/{dashboard_id}/widgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Dashboard ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Widget title"
+          },
+          "widget_type": {
+            "type": "string",
+            "description": "chart, indicator, or pivot"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "dashboard_id",
+          "title",
+          "widget_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dashboard_widget",
+      "title": "Update Sisense dashboard widget",
+      "description": "Update fields on an existing Sisense dashboard widget.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/dashboards/{dashboard_id}/widgets/{dashboard_widget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Dashboard ID"
+          },
+          "dashboard_widget_id": {
+            "type": "string",
+            "description": "Sisense dashboard widget identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Widget title"
+          },
+          "widget_type": {
+            "type": "string",
+            "description": "chart, indicator, or pivot"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "dashboard_id",
+          "dashboard_widget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_data_security_rules",
+      "title": "List Sisense data security rules",
+      "description": "Retrieve a paginated list of data security rules from Sisense.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/elasticubes/{cube_name}/datasecurity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_name": {
+            "type": "string",
+            "description": "ElastiCube name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum data security rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "cube_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_data_security_rule",
+      "title": "Get Sisense data security rule",
+      "description": "Fetch full details for one Sisense data security rule by data_security_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/elasticubes/{cube_name}/datasecurity/{data_security_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_name": {
+            "type": "string",
+            "description": "ElastiCube name"
+          },
+          "data_security_rule_id": {
+            "type": "string",
+            "description": "Sisense data security rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "cube_name",
+          "data_security_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_data_security_rule",
+      "title": "Create Sisense data security rule",
+      "description": "Create a new data security rule record in Sisense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/elasticubes/{cube_name}/datasecurity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cube_name": {
+            "type": "string",
+            "description": "ElastiCube name"
+          },
+          "table": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "column": {
+            "type": "string",
+            "description": "Row-level security column"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "cube_name",
+          "table",
+          "column"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "build_elasticube_model",
+      "title": "Build Sisense ElastiCube",
+      "description": "Start a full or accumulative build of a Sisense ElastiCube.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datamodel_id": {
+            "type": "string",
+            "description": "Data model OID"
+          },
+          "build_type": {
+            "type": "string",
+            "description": "full or by_table"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "datamodel_id",
+          "build_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_sisense_pdf",
+      "title": "Export Sisense dashboard PDF",
+      "description": "Render a formatted PDF report snapshot of a dashboard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dashboards/{dashboard_id}/export/pdf"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Dashboard ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sisense.com",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

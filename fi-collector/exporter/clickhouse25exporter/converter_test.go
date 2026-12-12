@@ -1676,3 +1676,107 @@ func TestSimulatorCallExecutionIDSkipsIdentity(t *testing.T) {
 		t.Fatalf("expected zero identity rows, got eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
 	}
 }
+
+func TestConvertTagTagsToTagsColumn(t *testing.T) {
+	t.Run("absent defaults to empty JSON array", func(t *testing.T) {
+		rows, err := Convert(buildOTLPSpan())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rows[0]["tags"]; got != "[]" {
+			t.Fatalf("tags = %#v, want %q", got, "[]")
+		}
+	})
+
+	t.Run("json encoded string array", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(
+			"tag.tags", `["prod","canary","team:core"]`,
+		)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["prod","canary","team:core"]`
+		if got := rows[0]["tags"]; got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("native OTLP slice array", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		slice := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutEmptySlice("tag.tags")
+		slice.AppendEmpty().SetStr("alpha")
+		slice.AppendEmpty().SetStr("beta")
+		slice.AppendEmpty().SetInt(7)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["alpha","beta","7"]`
+		if got := rows[0]["tags"]; got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("json array with mixed scalar values and nulls", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(
+			"tag.tags", `["env", 42, true, null, ""]`,
+		)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["env","42","true"]`
+		if got := rows[0]["tags"]; got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("empty and malformed encodings stay empty array", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			set  func(pcommon.Map)
+			want string
+		}{
+			{
+				name: "empty json array",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", "[]") },
+				want: "[]",
+			},
+			{
+				name: "empty slice",
+				set:  func(m pcommon.Map) { m.PutEmptySlice("tag.tags") },
+				want: "[]",
+			},
+			{
+				name: "plain single tag string",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", "smoke-tag") },
+				want: `["smoke-tag"]`,
+			},
+			{
+				name: "malformed json array",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `["unterminated`) },
+				want: "[]",
+			},
+			{
+				name: "json object ignored",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `{"k":"v"}`) },
+				want: "[]",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				traces := buildOTLPSpan()
+				tc.set(traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes())
+				rows, err := Convert(traces)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := rows[0]["tags"]; got != tc.want {
+					t.Fatalf("tags = %#v, want %q", got, tc.want)
+				}
+			})
+		}
+	})
+}

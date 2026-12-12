@@ -1,11 +1,14 @@
 package models
 
 import (
+	"bytes"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strconv"
 )
 
@@ -33,6 +36,14 @@ type ErrorDetail struct {
 	Type    string  `json:"type"`
 	Param   *string `json:"param"`
 	Code    string  `json:"code"`
+	// Metadata is the error's machine-readable detail, omitted when nil.
+	Metadata any `json:"metadata,omitempty"`
+	// Cause, Next and Refusal are written only on a refusal the gateway
+	// made on purpose (APIError.Refusal): one sentence on what was refused
+	// and why, one on what gets past it, and the refusal's kind and code.
+	Cause   string   `json:"cause,omitempty"`
+	Next    string   `json:"next,omitempty"`
+	Refusal *Refusal `json:"refusal,omitempty"`
 }
 
 // APIError is an error that carries HTTP status and OpenAI error details.
@@ -42,15 +53,68 @@ type APIError struct {
 	Code    string
 	Message string
 	Param   *string
+	// Metadata is written as error.metadata: the PaymentMeta of a payment
+	// or limit refusal (error-402-v1).
+	Metadata any
+	// RetryAfterSec, when positive, is sent as the Retry-After header.
+	RetryAfterSec int
+	// UpstreamStatus is the HTTP status the error was made with, when that
+	// is set: the openai and azure adapters put the provider's own status
+	// here when they parse its JSON error (parseProviderError), and
+	// ErrUpstreamProvider puts here the status it is given. That is the
+	// provider's status on an adapter's raw-body and unreadable-response
+	// paths and on the capability core's vendor 4xx, but a fixed 502 on
+	// some of the gateway's own failures (the provider returned no stream
+	// or closed it before any chunk, a provider or failover target is not
+	// found, a speech dial got no answer, a gemini speech answer has no
+	// audio the gateway can decode). It is 0 when the provider
+	// never answered (ErrUpstreamProvider(0, ...)), on the gateway's other
+	// errors, and also on the errors the anthropic, gemini, bedrock and
+	// cohere adapters parse from a provider's JSON body and on the speech
+	// relay's handshake refusals: those carry the provider's answer only in
+	// Code (provider_<status>, or the provider's error type or RPC status),
+	// from which routing's upstreamStatusOf reads a status when this is 0.
+	// Status is what the client gets (an upstream 5xx is a 502); retry,
+	// failover and circuit breaker status lists match either one. Never
+	// written to the client, except as x-agentcc-upstream-status when
+	// UpstreamStatusVisible is set.
+	UpstreamStatus int
+	// ProviderStatus is the HTTP status of the provider's own error answer
+	// that an adapter parsed into this error (the adapters' parse*Error);
+	// 0 on every other error. It marks the error as the provider's, so the
+	// answer the client gets can say which provider failed (the server's
+	// providerFailure); retry, failover and classification never read it.
+	// Never written to the client.
+	ProviderStatus int
+	// Provider is the ID of the provider whose answer this error is, set
+	// where the gateway called that provider; "" when unknown. Never written
+	// to the client.
+	Provider string
+	// ProviderRejected is set only by an adapter reading a real provider error
+	// response/envelope. UpstreamStatus alone also includes synthesized errors.
+	ProviderRejected bool `json:"-"`
+	// BillingEvidence is internal upstream evidence, not client error metadata.
+	BillingEvidence *ProviderBillingEvidence `json:"-"`
 
 	// RetryAfter, when set, is sent as the Retry-After header: an upstream's
 	// own value, passed on so the caller waits as long as the vendor asked.
+	// RetryAfterSec, the gateway's own value, wins when both are set.
 	RetryAfter string
 
-	// UpstreamStatus, when set, is the status the upstream answered with,
-	// sent as x-agentcc-upstream-status so a caller can tell the gateway's
-	// refusal from the vendor's.
-	UpstreamStatus int
+	// UpstreamStatusVisible sends UpstreamStatus to the client as
+	// x-agentcc-upstream-status, so a caller can tell the gateway's refusal
+	// from the vendor's. Only a decision vendor's answer sets it
+	// (DecisionUpstreamError, DecisionInvalidResponse): every other
+	// UpstreamStatus, which can be the gateway's own synthetic 502, stays
+	// internal.
+	UpstreamStatusVisible bool `json:"-"`
+
+	// Refusal, Cause and Next mark an error as the gateway's own refusal and
+	// are written as error.refusal, error.cause and error.next. Set only by
+	// the gateway's checks, never from a provider's answer.
+	Refusal *Refusal `json:"-"`
+	Cause   string   `json:"-"`
+	Next    string   `json:"-"`
 
 	// Set only by UpstreamRejection, never from the wire.
 	upstreamRejection bool
@@ -78,7 +142,6 @@ func (e *APIError) IsToolRefusal() bool { return e.toolRefusal }
 // value with each key named once per object. An upstream error with the same
 // code does not qualify.
 func (e *APIError) IsJSONBodyRefusal() bool { return e.jsonBodyRefusal }
-
 func (e *APIError) Error() string {
 	return fmt.Sprintf("%s: %s", e.Code, e.Message)
 }
@@ -91,11 +154,10 @@ func ErrorTypeAttr(err error) slog.Attr {
 // LoggedError is the text a log, span or audit event records for err. A
 // decision vendor's error text can quote the content being judged back, so a
 // decision call's API error is recorded as its code and status only
-// ("provider_error: Bad Gateway"); any other error as its text with
-// credentials removed: secrets, the provider credentials the request used,
-// and anything shaped like a provider key (see RedactSecrets). Every sink that
-// records a request's error goes through this, usually as
-// RequestContext.LoggedError.
+// ("provider_error: Bad Gateway"); any other error as itself, with
+// credentials redacted: a transport failure names the URL it called, and a
+// provider's parsed error body is not built by a redacting constructor.
+// Every sink that records a request's error goes through this.
 func LoggedError(endpointType string, err error, secrets ...string) string {
 	if err == nil {
 		return ""
@@ -185,8 +247,14 @@ func ErrInternal(message string) *APIError {
 	return newAPIError(http.StatusInternalServerError, ErrTypeServer, "internal_error", message)
 }
 
+// ErrUpstreamProvider is a provider's failure the gateway answers as a 502:
+// status is the provider's own HTTP status (0 when it never answered), kept
+// in the code ("provider_<status>") and as UpstreamStatus. Some of the
+// gateway's own failures pass a fixed 502 instead (see UpstreamStatus).
 func ErrUpstreamProvider(status int, message string) *APIError {
-	return newAPIError(http.StatusBadGateway, ErrTypeUpstream, fmt.Sprintf("provider_%d", status), message)
+	e := newAPIError(http.StatusBadGateway, ErrTypeUpstream, fmt.Sprintf("provider_%d", status), message)
+	e.UpstreamStatus = status
+	return e
 }
 
 func ErrGatewayTimeout(message string) *APIError {
@@ -197,28 +265,56 @@ func ErrGuardrailBlocked(code, message string) *APIError {
 	return newAPIError(http.StatusForbidden, ErrTypeGuardrail, code, message)
 }
 
+// CodeProviderBusy is the code of the 503 the gateway answers when every
+// upstream slot of a provider entry (its max_concurrent) stayed in use for the
+// entry's queue wait (queue_timeout). Nothing was sent upstream.
+const CodeProviderBusy = "provider_busy"
+
+// ProviderBusyRetryAfterSec is the Retry-After of a provider_busy refusal: a
+// slot frees as soon as any call on the entry ends, so the wait is short.
+const ProviderBusyRetryAfterSec = 1
+
+// ErrProviderBusy is the refusal of a call that found no free upstream slot on
+// provider entry within its queue wait. The message names the entry and
+// carries no request or configuration value; the code is repeated in it so
+// the Anthropic and Google dialects, whose bodies have no code field, still
+// show it.
+func ErrProviderBusy(entry string) *APIError {
+	e := newAPIError(http.StatusServiceUnavailable, ErrTypeServer, CodeProviderBusy,
+		fmt.Sprintf("%s: provider entry %q has no free upstream slot; the request was not sent upstream, retry after the Retry-After interval", CodeProviderBusy, entry))
+	e.RetryAfterSec = ProviderBusyRetryAfterSec
+	return e
+}
+
+// IsProviderBusy reports whether err is a provider_busy refusal the gateway
+// made (ErrProviderBusy): a call that was never dispatched.
+func IsProviderBusy(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Code == CodeProviderBusy &&
+		apiErr.Status == http.StatusServiceUnavailable && apiErr.UpstreamStatus == 0
+}
+
+// BearerChallenge is the WWW-Authenticate challenge on every 401 the gateway
+// writes. RFC 7235 requires a challenge on a 401, and MCP clients read it to
+// learn that the endpoint wants a bearer token.
+const BearerChallenge = `Bearer realm="agentcc-gateway"`
+
 // ErrGuardrailUnavailable distinguishes execution failures from content decisions.
 func ErrGuardrailUnavailable(message string) *APIError {
 	return newAPIError(http.StatusServiceUnavailable, "guardrail", "guardrail_unavailable", message)
 }
 
-// ErrGuardrailMisconfigured is ErrGuardrailUnavailable for a check that cannot
-// run because of its own configuration. It fails closed with the same status.
-func ErrGuardrailMisconfigured(message string) *APIError {
-	return newAPIError(http.StatusServiceUnavailable, "guardrail", "guardrail_misconfigured", message)
-}
-
-// WriteError writes an OpenAI-compatible error JSON response.
+// WriteError writes an OpenAI-compatible error JSON response. A 401 carries
+// BearerChallenge unless the caller set a challenge of its own.
 //
 // The message is redacted here as well as at construction. Most of this
-// package's errors are built by the constructors above, but 78 sites build an
-// APIError directly — a provider parsing an upstream error body, for one — and
-// those never pass through newAPIError. Redacting at the boundary every
-// response leaves through needs no site to remember.
+// package's errors are built by the constructors above, but many sites build
+// an APIError directly — a provider parsing an upstream error body, for one —
+// and those never pass through newAPIError. Redacting at the boundary every
+// response leaves through needs no site to remember. The type, the code and
+// the metadata's strings are redacted the same way: a provider's error answer
+// supplies them as well, as provider_type and provider_code too.
 func WriteError(w http.ResponseWriter, err *APIError) {
-	// Explicitly notify a guarded release boundary. It may replace an upstream
-	// error (which can quote uninspected content) with a safe terminal envelope.
-	// A raw WriteHeader(4xx/5xx) must never grant the same exemption.
 	if guarded, ok := w.(interface{ GuardrailError(*APIError) *APIError }); ok {
 		err = guarded.GuardrailError(err)
 	}
@@ -226,23 +322,396 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	if err.Code == "guardrail_unavailable" || err.Code == "guardrail_misconfigured" {
 		w.Header().Set("x-should-retry", "false")
 	}
+	if err.Type == ErrTypeGuardrail {
+		w.Header().Set("x-agentcc-guardrail-triggered", "true")
+	}
 	resp := ErrorResponse{
 		Error: ErrorDetail{
-			Message: RedactForCaller(err.Message),
-			Type:    err.Type,
-			Code:    err.Code,
-			Param:   err.Param,
+			Message:  RedactCredentials(err.Message),
+			Type:     RedactCredentials(err.Type),
+			Code:     RedactCredentials(err.Code),
+			Param:    RedactParam(err.Param),
+			Metadata: RedactErrorMetadata(err.Metadata),
 		},
 	}
-	w.Header().Set("Content-Type", "application/json")
-	if err.RetryAfter != "" {
-		w.Header().Set("Retry-After", err.RetryAfter)
+	if err.Refusal != nil {
+		refusal := *err.Refusal
+		resp.Error.Refusal = &refusal
+		resp.Error.Cause = RedactCredentials(err.Cause)
+		resp.Error.Next = RedactCredentials(err.Next)
 	}
-	if err.UpstreamStatus > 0 {
+	SetRetryAfter(w, err)
+	w.Header().Set("Content-Type", "application/json")
+	if err.Status == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
+		w.Header().Set("WWW-Authenticate", BearerChallenge)
+	}
+	if err.UpstreamStatusVisible && err.UpstreamStatus > 0 {
 		w.Header().Set("x-agentcc-upstream-status", strconv.Itoa(err.UpstreamStatus))
 	}
 	w.WriteHeader(err.Status)
 	json.NewEncoder(w).Encode(resp)
+}
+
+// RedactParam is an error's param as a client may see it, with its URL
+// credentials removed: a provider's param is relayed as the provider wrote
+// it, next to its metadata. A param with no credential, or none, is returned
+// itself; the caller's string is never modified.
+func RedactParam(param *string) *string {
+	if param == nil {
+		return nil
+	}
+	if r := RedactCredentials(*param); r != *param {
+		return &r
+	}
+	return param
+}
+
+// maxErrorMetadataDepth bounds how deep RedactErrorMetadata walks an error's
+// metadata. The gateway's own metadata is a level or two deep, and a
+// provider's error detail a few more; anything deeper is not read at all, so
+// a credential below the bound can never be written unread.
+const maxErrorMetadataDepth = 32
+
+// errMetadataUnreadable is why a metadata value cannot be walked safely: it
+// does not encode as JSON, it holds a cycle, or it is nested deeper than
+// maxErrorMetadataDepth.
+var errMetadataUnreadable = errors.New("error metadata cannot be read safely")
+
+// metadataRef identifies a map or slice on the walk's current path, so a
+// value that holds itself is seen as a cycle. A slice is identified by its
+// first element and its length, as encoding/json identifies it.
+type metadataRef struct {
+	ptr  uintptr
+	len  int
+	kind reflect.Kind
+}
+
+// RedactErrorMetadata is an error's metadata as a client may see it: every
+// string the client would read in it, however deep, with its URL credentials
+// removed (RedactCredentials). A provider's error type and code reach the
+// metadata (provider_type, provider_code) as the provider wrote them, a
+// provider's error detail can be relayed whole, and a provider can echo the
+// URL it was called with, key and all, in any of it.
+//
+// What a client sees of the metadata is its JSON encoding, so that is what is
+// read. Metadata built of strings, numbers, booleans, map[string]any,
+// []any, map[string]string and []string is walked as it is. Any other value
+// (a struct, a pointer, a typed map or slice, json.RawMessage, a type with
+// its own MarshalJSON or MarshalText) is encoded as JSON and decoded again,
+// numbers kept as written, and the decoded tree is walked in its place. When
+// a string in it had a credential, that redacted tree is returned instead of
+// the value: it encodes to the same JSON but for the credential, though a
+// struct's fields may then be written in key order.
+//
+// A byte slice is written as base64, which a client can decode, so its text
+// is read too. A []byte walked as it is has its text redacted and is still
+// written as base64; a byte slice inside a value read through its JSON
+// encoding cannot be redacted there, so when one holds a credential the whole
+// metadata is replaced by the placeholder.
+//
+// Metadata that cannot be read safely is replaced as a whole by the redaction
+// placeholder rather than written unread: a value JSON cannot encode (a
+// channel or a func, or a MarshalJSON that fails), a cycle, or nesting deeper
+// than maxErrorMetadataDepth. Map keys are written as they are; only values
+// are redacted.
+//
+// Metadata with no credential in it, and nil, is returned itself, and the
+// caller's metadata is never modified: a map or slice with a credential in it
+// is copied before its redacted value is set.
+func RedactErrorMetadata(metadata any) any {
+	if metadata == nil {
+		return nil
+	}
+	out, changed, err := redactMetadataValue(metadata, 0, map[metadataRef]bool{})
+	if err != nil {
+		return redacted
+	}
+	if changed {
+		return out
+	}
+	return metadata
+}
+
+// redactMetadataValue redacts v, found depth levels into an error's
+// metadata, and reports whether anything in it changed. path holds the maps
+// and slices v sits inside. A value that needs no change is returned itself.
+func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool, error) {
+	if depth > maxErrorMetadataDepth {
+		return nil, false, errMetadataUnreadable
+	}
+	switch val := v.(type) {
+	case nil, bool, json.Number, int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64, float32, float64:
+		return v, false, nil
+	case string:
+		if r := RedactCredentials(val); r != val {
+			return r, true, nil
+		}
+		return v, false, nil
+	case []byte:
+		// JSON writes a byte slice as base64, which hides a credential from
+		// a walk of the encoding but not from a client that decodes it. Its
+		// text is redacted instead, and it is still written as base64.
+		if r := RedactCredentials(string(val)); r != string(val) {
+			return []byte(r), true, nil
+		}
+		return v, false, nil
+	case map[string]string:
+		// Its values are strings, so it can hold neither a cycle nor more
+		// depth.
+		var out map[string]string
+		for k, s := range val {
+			if r := RedactCredentials(s); r != s {
+				if out == nil {
+					out = make(map[string]string, len(val))
+					for k2, v2 := range val {
+						out[k2] = v2
+					}
+				}
+				out[k] = r
+			}
+		}
+		if out != nil {
+			return out, true, nil
+		}
+		return v, false, nil
+	case []string:
+		var out []string
+		for i, s := range val {
+			if r := RedactCredentials(s); r != s {
+				if out == nil {
+					out = append([]string(nil), val...)
+				}
+				out[i] = r
+			}
+		}
+		if out != nil {
+			return out, true, nil
+		}
+		return v, false, nil
+	case map[string]any:
+		if len(val) == 0 {
+			return v, false, nil
+		}
+		ref := metadataRef{ptr: reflect.ValueOf(val).Pointer(), kind: reflect.Map}
+		if path[ref] {
+			return nil, false, errMetadataUnreadable
+		}
+		path[ref] = true
+		defer delete(path, ref)
+		var out map[string]any
+		for k, e := range val {
+			r, changed, err := redactMetadataValue(e, depth+1, path)
+			if err != nil {
+				return nil, false, err
+			}
+			if changed {
+				if out == nil {
+					out = make(map[string]any, len(val))
+					for k2, v2 := range val {
+						out[k2] = v2
+					}
+				}
+				out[k] = r
+			}
+		}
+		if out != nil {
+			return out, true, nil
+		}
+		return v, false, nil
+	case []any:
+		if len(val) == 0 {
+			return v, false, nil
+		}
+		ref := metadataRef{ptr: reflect.ValueOf(val).Pointer(), len: len(val), kind: reflect.Slice}
+		if path[ref] {
+			return nil, false, errMetadataUnreadable
+		}
+		path[ref] = true
+		defer delete(path, ref)
+		var out []any
+		for i, e := range val {
+			r, changed, err := redactMetadataValue(e, depth+1, path)
+			if err != nil {
+				return nil, false, err
+			}
+			if changed {
+				if out == nil {
+					out = append([]any(nil), val...)
+				}
+				out[i] = r
+			}
+		}
+		if out != nil {
+			return out, true, nil
+		}
+		return v, false, nil
+	default:
+		return redactEncodedMetadata(v, depth, path)
+	}
+}
+
+// redactEncodedMetadata redacts a metadata value of any other type through
+// its JSON encoding, which is what the client is written. encoding/json fails
+// on a value it cannot encode and on a cycle through pointers, maps or
+// slices, and either makes the whole metadata unreadable. The decoded tree
+// holds no cycle and is walked from the value's own depth, so the depth bound
+// counts its levels too.
+//
+// A byte slice in the value is encoded as base64, which the walk of the
+// encoding cannot read, so the value's byte slices are read first: when one
+// holds a credential, the whole metadata is unreadable.
+func redactEncodedMetadata(v any, depth int, path map[metadataRef]bool) (any, bool, error) {
+	held, err := metadataBytesHoldCredential(reflect.ValueOf(v), depth, map[metadataRef]bool{})
+	if err != nil || held {
+		return nil, false, errMetadataUnreadable
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, false, errMetadataUnreadable
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var tree any
+	if err := dec.Decode(&tree); err != nil {
+		return nil, false, errMetadataUnreadable
+	}
+	out, changed, err := redactMetadataValue(tree, depth, path)
+	if err != nil {
+		return nil, false, err
+	}
+	if changed {
+		return out, true, nil
+	}
+	switch v.(type) {
+	case json.RawMessage, *json.RawMessage:
+		return out, false, nil
+	}
+	if t := reflect.TypeOf(v); t != nil && (t.Implements(jsonMarshalerType) || t.Implements(textMarshalerType)) {
+		return out, true, nil
+	}
+	return out, false, nil
+}
+
+var (
+	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+)
+
+// metadataBytesHoldCredential reports whether a byte slice that encoding/json
+// would write as base64 in rv holds a credential (RedactCredentials changes
+// its text). It goes where encoding/json goes: not into a value that writes
+// its own encoding with MarshalJSON or MarshalText (that encoding is walked
+// afterwards), nor into unexported or "-" struct fields. depth counts the
+// JSON levels rv sits at, and nesting deeper than maxErrorMetadataDepth is an
+// error, as it is for the walk. seen holds the pointers, maps and slices
+// already read, so a value reached twice, or through a cycle, is read once;
+// encoding/json rejects the cycle itself.
+func metadataBytesHoldCredential(rv reflect.Value, depth int, seen map[metadataRef]bool) (bool, error) {
+	if depth > maxErrorMetadataDepth {
+		return false, errMetadataUnreadable
+	}
+	if !rv.IsValid() {
+		return false, nil
+	}
+	if t := rv.Type(); t.Implements(jsonMarshalerType) || t.Implements(textMarshalerType) {
+		return false, nil
+	}
+	if rv.CanAddr() {
+		if pt := reflect.PointerTo(rv.Type()); pt.Implements(jsonMarshalerType) || pt.Implements(textMarshalerType) {
+			return false, nil
+		}
+	}
+	switch rv.Kind() {
+	case reflect.Interface:
+		if rv.IsNil() {
+			return false, nil
+		}
+		return metadataBytesHoldCredential(rv.Elem(), depth, seen)
+	case reflect.Pointer:
+		if rv.IsNil() {
+			return false, nil
+		}
+		ref := metadataRef{ptr: rv.Pointer(), kind: reflect.Pointer}
+		if seen[ref] {
+			return false, nil
+		}
+		seen[ref] = true
+		return metadataBytesHoldCredential(rv.Elem(), depth, seen)
+	case reflect.Slice:
+		if rv.IsNil() {
+			return false, nil
+		}
+		if rv.Type().Elem().Kind() == reflect.Uint8 {
+			text := string(rv.Bytes())
+			return RedactCredentials(text) != text, nil
+		}
+		ref := metadataRef{ptr: rv.Pointer(), len: rv.Len(), kind: reflect.Slice}
+		if seen[ref] {
+			return false, nil
+		}
+		seen[ref] = true
+		return metadataElemsHoldCredential(rv, depth, seen)
+	case reflect.Array:
+		return metadataElemsHoldCredential(rv, depth, seen)
+	case reflect.Map:
+		if rv.IsNil() {
+			return false, nil
+		}
+		ref := metadataRef{ptr: rv.Pointer(), kind: reflect.Map}
+		if seen[ref] {
+			return false, nil
+		}
+		seen[ref] = true
+		// Map keys are written as they are, and a byte slice cannot be one.
+		iter := rv.MapRange()
+		for iter.Next() {
+			if held, err := metadataBytesHoldCredential(iter.Value(), depth+1, seen); err != nil || held {
+				return held, err
+			}
+		}
+	case reflect.Struct:
+		t := rv.Type()
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			if (!f.IsExported() && !f.Anonymous) || f.Tag.Get("json") == "-" {
+				continue
+			}
+			// An embedded struct's fields are written at its own level.
+			next := depth + 1
+			if f.Anonymous {
+				next = depth
+			}
+			if held, err := metadataBytesHoldCredential(rv.Field(i), next, seen); err != nil || held {
+				return held, err
+			}
+		}
+	}
+	return false, nil
+}
+
+// metadataElemsHoldCredential is metadataBytesHoldCredential over the
+// elements of a slice or an array, one JSON level below it.
+func metadataElemsHoldCredential(rv reflect.Value, depth int, seen map[metadataRef]bool) (bool, error) {
+	for i := 0; i < rv.Len(); i++ {
+		if held, err := metadataBytesHoldCredential(rv.Index(i), depth+1, seen); err != nil || held {
+			return held, err
+		}
+	}
+	return false, nil
+}
+
+// SetRetryAfter sets err's Retry-After header when it has one. Every writer
+// of an APIError calls it before writing the status, whatever the dialect of
+// the body.
+func SetRetryAfter(w http.ResponseWriter, err *APIError) {
+	switch {
+	case err == nil:
+	case err.RetryAfterSec > 0:
+		w.Header().Set("Retry-After", strconv.Itoa(err.RetryAfterSec))
+	case err.RetryAfter != "":
+		w.Header().Set("Retry-After", err.RetryAfter)
+	}
 }
 
 // WriteErrorFromError writes an error response from a generic error.
@@ -255,6 +724,6 @@ func WriteErrorFromError(w http.ResponseWriter, err error) {
 		return
 	}
 	// Log the real error server-side, return a generic message to the client.
-	slog.Warn("internal error sanitized for client", "error", RedactSecrets(err.Error()))
+	slog.Warn("internal error sanitized for client", "error", RedactCredentials(err.Error()))
 	WriteError(w, ErrInternal("internal server error"))
 }

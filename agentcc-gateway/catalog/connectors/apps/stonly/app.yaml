@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "stonly"
+version: "1.0.0"
+name: "Stonly"
+description: "Interactive step-by-step troubleshooting guides and decision trees for support agents and users."
+vendor:
+  name: "Stonly"
+  domains:
+    - "stonly.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "interactive-guides"
+  - "self-service"
+  - "customer-support"
+tags:
+  - "troubleshooting"
+  - "decision-trees"
+  - "guides"
+  - "cx"
+docsUrl: "https://stonly.com/guide/en/api-documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://stonly.com/guide/en/api-documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

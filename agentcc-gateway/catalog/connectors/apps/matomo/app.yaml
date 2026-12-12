@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "matomo"
+version: "1.0.0"
+name: "Matomo"
+description: "Privacy-first web analytics platform for sites, goals, segments, and heatmaps."
+vendor:
+  name: "InnoCraft"
+  domains:
+    - "matomo.org"
+    - "matomo.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "web-analytics"
+  - "open-source-analytics"
+  - "attribution"
+tags:
+  - "matomo"
+  - "piwik"
+  - "web-analytics"
+  - "goals"
+docsUrl: "https://developer.matomo.org"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.matomo.org"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

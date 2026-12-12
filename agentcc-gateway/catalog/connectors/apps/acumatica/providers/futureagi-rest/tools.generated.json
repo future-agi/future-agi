@@ -1,0 +1,726 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.acumatica.com/Help?ScreenId=ShowWiki&pageid=c5e2f30f-6034-43c5-a5d5-1d687b59e6a0",
+    "sha256": "cce1d1160bd88fb5e163431a2c4dfbb9656500b9dac4a4551512b03a9d2e6186"
+  },
+  "tools": [
+    {
+      "name": "list_acumatica_bills",
+      "title": "List Acumatica Cloud ERP acumatica bills",
+      "description": "Retrieve a paginated list of acumatica bills from Acumatica Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity/Default/23.200.001/Bill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Balanced/Open/Closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acumatica bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acumatica_bill",
+      "title": "Get Acumatica Cloud ERP acumatica bill",
+      "description": "Fetch full details for one Acumatica Cloud ERP acumatica bill by acumatica_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity/Default/23.200.001/Bill/{acumatica_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Balanced/Open/Closed"
+          },
+          "acumatica_bill_id": {
+            "type": "string",
+            "description": "Acumatica Cloud ERP acumatica bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "acumatica_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acumatica_bill",
+      "title": "Create Acumatica Cloud ERP acumatica bill",
+      "description": "Create a new acumatica bill record in Acumatica Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/entity/Default/23.200.001/Bill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Balanced/Open/Closed"
+          },
+          "vendor": {
+            "type": "string",
+            "description": "Vendor ID code"
+          },
+          "vendor_ref": {
+            "type": "string",
+            "description": "Vendor invoice ref"
+          },
+          "details": {
+            "type": "array",
+            "description": "AP bill detail rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "vendor",
+          "vendor_ref",
+          "details"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_acumatica_bill",
+      "title": "Delete Acumatica Cloud ERP acumatica bill",
+      "description": "Permanently delete a acumatica bill from Acumatica Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/entity/Default/23.200.001/Bill/{acumatica_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Balanced/Open/Closed"
+          },
+          "acumatica_bill_id": {
+            "type": "string",
+            "description": "Acumatica Cloud ERP acumatica bill identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "acumatica_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_acumatica_sales_ords",
+      "title": "List Acumatica Cloud ERP acumatica sales ords",
+      "description": "Retrieve a paginated list of acumatica sales ords from Acumatica Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity/Default/23.200.001/SalesOrder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed/BackOrder"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acumatica sales ords per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acumatica_sales_ord",
+      "title": "Get Acumatica Cloud ERP acumatica sales ord",
+      "description": "Fetch full details for one Acumatica Cloud ERP acumatica sales ord by acumatica_sales_ord_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity/Default/23.200.001/SalesOrder/{acumatica_sales_ord_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed/BackOrder"
+          },
+          "acumatica_sales_ord_id": {
+            "type": "string",
+            "description": "Acumatica Cloud ERP acumatica sales ord identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "acumatica_sales_ord_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acumatica_sales_ord",
+      "title": "Create Acumatica Cloud ERP acumatica sales ord",
+      "description": "Create a new acumatica sales ord record in Acumatica Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/entity/Default/23.200.001/SalesOrder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed/BackOrder"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer code"
+          },
+          "order_type": {
+            "type": "string",
+            "description": "SO/QT/IN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "customer_id",
+          "order_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_acumatica_sales_ord",
+      "title": "Delete Acumatica Cloud ERP acumatica sales ord",
+      "description": "Permanently delete a acumatica sales ord from Acumatica Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/entity/Default/23.200.001/SalesOrder/{acumatica_sales_ord_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed/BackOrder"
+          },
+          "acumatica_sales_ord_id": {
+            "type": "string",
+            "description": "Acumatica Cloud ERP acumatica sales ord identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "acumatica_sales_ord_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_acumatica_gl_batches",
+      "title": "List Acumatica Cloud ERP acumatica gl batches",
+      "description": "Retrieve a paginated list of acumatica gl batches from Acumatica Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity/Default/23.200.001/JournalTransaction"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Balanced/Posted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acumatica gl batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acumatica_gl_batch",
+      "title": "Get Acumatica Cloud ERP acumatica gl batch",
+      "description": "Fetch full details for one Acumatica Cloud ERP acumatica gl batch by acumatica_gl_batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity/Default/23.200.001/JournalTransaction/{acumatica_gl_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Balanced/Posted"
+          },
+          "acumatica_gl_batch_id": {
+            "type": "string",
+            "description": "Acumatica Cloud ERP acumatica gl batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "acumatica_gl_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acumatica_gl_batch",
+      "title": "Create Acumatica Cloud ERP acumatica gl batch",
+      "description": "Create a new acumatica gl batch record in Acumatica Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/entity/Default/23.200.001/JournalTransaction"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Balanced/Posted"
+          },
+          "ledger": {
+            "type": "string",
+            "description": "Ledger code ACTUAL"
+          },
+          "transaction_date": {
+            "type": "string",
+            "description": "Posting date"
+          },
+          "details": {
+            "type": "array",
+            "description": "GL debit/credit rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "ledger",
+          "transaction_date",
+          "details"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_acumatica_gl_batch",
+      "title": "Update Acumatica Cloud ERP acumatica gl batch",
+      "description": "Update fields on an existing Acumatica Cloud ERP acumatica gl batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/entity/Default/23.200.001/JournalTransaction/{acumatica_gl_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Balanced/Posted"
+          },
+          "acumatica_gl_batch_id": {
+            "type": "string",
+            "description": "Acumatica Cloud ERP acumatica gl batch identifier"
+          },
+          "ledger": {
+            "type": "string",
+            "description": "Ledger code ACTUAL"
+          },
+          "transaction_date": {
+            "type": "string",
+            "description": "Posting date"
+          },
+          "details": {
+            "type": "array",
+            "description": "GL debit/credit rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "acumatica_gl_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_acumatica_stock_items",
+      "title": "List Acumatica Cloud ERP acumatica stock items",
+      "description": "Retrieve a paginated list of acumatica stock items from Acumatica Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity/Default/23.200.001/StockItem"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_status": {
+            "type": "string",
+            "description": "Active/NoSales"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acumatica stock items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acumatica_stock_item",
+      "title": "Get Acumatica Cloud ERP acumatica stock item",
+      "description": "Fetch full details for one Acumatica Cloud ERP acumatica stock item by acumatica_stock_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity/Default/23.200.001/StockItem/{acumatica_stock_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_status": {
+            "type": "string",
+            "description": "Active/NoSales"
+          },
+          "acumatica_stock_item_id": {
+            "type": "string",
+            "description": "Acumatica Cloud ERP acumatica stock item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "acumatica_stock_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_acumatica_stock_item",
+      "title": "Create Acumatica Cloud ERP acumatica stock item",
+      "description": "Create a new acumatica stock item record in Acumatica Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/entity/Default/23.200.001/StockItem"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_status": {
+            "type": "string",
+            "description": "Active/NoSales"
+          },
+          "inventory_id": {
+            "type": "string",
+            "description": "SKU inventory code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Item description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "inventory_id",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_acumatica_stock_item",
+      "title": "Update Acumatica Cloud ERP acumatica stock item",
+      "description": "Update fields on an existing Acumatica Cloud ERP acumatica stock item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/entity/Default/23.200.001/StockItem/{acumatica_stock_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_status": {
+            "type": "string",
+            "description": "Active/NoSales"
+          },
+          "acumatica_stock_item_id": {
+            "type": "string",
+            "description": "Acumatica Cloud ERP acumatica stock item identifier"
+          },
+          "inventory_id": {
+            "type": "string",
+            "description": "SKU inventory code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Item description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "acumatica_stock_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "release_acumatica_bill",
+      "title": "Release Acumatica AP Bill",
+      "description": "Release a balanced Acumatica AP bill to update GL and vendor ledger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/entity/Default/23.200.001/Bill/ReleaseBill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bill_id": {
+            "type": "string",
+            "description": "Acumatica bill UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_acumatica_gi",
+      "title": "Query Acumatica Generic Inquiry",
+      "description": "Fetch structured rows from a configured Acumatica Generic Inquiry.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity/Default/23.200.001/odata/{inquiry_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inquiry_name": {
+            "type": "string",
+            "description": "Generic Inquiry name"
+          },
+          "top": {
+            "type": "integer",
+            "description": "Row limit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acumatica.com",
+        "required": [
+          "inquiry_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

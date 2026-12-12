@@ -1,0 +1,736 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api2-us-west-2.insided.com/docs/",
+    "sha256": "2955bb884f2a18c033f27558a1871be15404e1867c0cd412ffe3e9ef28161675"
+  },
+  "tools": [
+    {
+      "name": "list_insided_topics",
+      "title": "List Gainsight Customer Communities insided topics",
+      "description": "Retrieve a paginated list of insided topics from Gainsight Customer Communities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum insided topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_insided_topic",
+      "title": "Get Gainsight Customer Communities insided topic",
+      "description": "Fetch full details for one Gainsight Customer Communities insided topic by topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Gainsight Customer Communities insided topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_insided_topic",
+      "title": "Create Gainsight Customer Communities insided topic",
+      "description": "Create a new insided topic record in Gainsight Customer Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Community topic headline"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML topic body"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "title",
+          "content",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_insided_topic",
+      "title": "Update Gainsight Customer Communities insided topic",
+      "description": "Update fields on an existing Gainsight Customer Communities insided topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Gainsight Customer Communities insided topic identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Community topic headline"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML topic body"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_insided_topic",
+      "title": "Delete Gainsight Customer Communities insided topic",
+      "description": "Permanently delete a insided topic from Gainsight Customer Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Gainsight Customer Communities insided topic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_insided_articles",
+      "title": "List Gainsight Customer Communities insided articles",
+      "description": "Retrieve a paginated list of insided articles from Gainsight Customer Communities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum insided articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_insided_article",
+      "title": "Get Gainsight Customer Communities insided article",
+      "description": "Fetch full details for one Gainsight Customer Communities insided article by article_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Gainsight Customer Communities insided article identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_insided_article",
+      "title": "Create Gainsight Customer Communities insided article",
+      "description": "Create a new insided article record in Gainsight Customer Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Community guide title"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML body"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "title",
+          "content",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_insided_article",
+      "title": "Update Gainsight Customer Communities insided article",
+      "description": "Update fields on an existing Gainsight Customer Communities insided article.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Gainsight Customer Communities insided article identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Community guide title"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML body"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_insided_article",
+      "title": "Delete Gainsight Customer Communities insided article",
+      "description": "Permanently delete a insided article from Gainsight Customer Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Gainsight Customer Communities insided article identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_insided_ideas",
+      "title": "List Gainsight Customer Communities insided ideas",
+      "description": "Retrieve a paginated list of insided ideas from Gainsight Customer Communities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/ideas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum insided ideas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_insided_idea",
+      "title": "Get Gainsight Customer Communities insided idea",
+      "description": "Fetch full details for one Gainsight Customer Communities insided idea by idea_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/ideas/{idea_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idea_id": {
+            "type": "string",
+            "description": "Gainsight Customer Communities insided idea identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "idea_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_insided_idea",
+      "title": "Create Gainsight Customer Communities insided idea",
+      "description": "Create a new insided idea record in Gainsight Customer Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/ideas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Product idea headline"
+          },
+          "content": {
+            "type": "string",
+            "description": "Idea description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "title",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_insided_idea",
+      "title": "Update Gainsight Customer Communities insided idea",
+      "description": "Update fields on an existing Gainsight Customer Communities insided idea.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/ideas/{idea_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idea_id": {
+            "type": "string",
+            "description": "Gainsight Customer Communities insided idea identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Product idea headline"
+          },
+          "content": {
+            "type": "string",
+            "description": "Idea description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "idea_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_insided_badges",
+      "title": "List Gainsight Customer Communities insided badges",
+      "description": "Retrieve a paginated list of insided badges from Gainsight Customer Communities.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/gamification/badges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum insided badges per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_insided_badge",
+      "title": "Get Gainsight Customer Communities insided badge",
+      "description": "Fetch full details for one Gainsight Customer Communities insided badge by badge_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/gamification/badges/{badge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "badge_id": {
+            "type": "string",
+            "description": "Gainsight Customer Communities insided badge identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "badge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_insided_badge",
+      "title": "Create Gainsight Customer Communities insided badge",
+      "description": "Create a new insided badge record in Gainsight Customer Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/gamification/badges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Community badge title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Badge criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_insided_badge",
+      "title": "Delete Gainsight Customer Communities insided badge",
+      "description": "Permanently delete a insided badge from Gainsight Customer Communities.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/gamification/badges/{badge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "badge_id": {
+            "type": "string",
+            "description": "Gainsight Customer Communities insided badge identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "badge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_insided_badge",
+      "title": "Award Gainsight Community badge",
+      "description": "Grant a community achievement badge to a member profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/user/{user_id}/badges/{badge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "description": "Member ID"
+          },
+          "badge_id": {
+            "type": "integer",
+            "description": "Badge ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "user_id",
+          "badge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reply_insided_topic",
+      "title": "Reply to Gainsight Community topic",
+      "description": "Publish an official moderator or member reply on a community discussion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/topics/{topic_id}/replies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "integer",
+            "description": "Topic ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML reply"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2-us-west-2.insided.com",
+        "required": [
+          "topic_id",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

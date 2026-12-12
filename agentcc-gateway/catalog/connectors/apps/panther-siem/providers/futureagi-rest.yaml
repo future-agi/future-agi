@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "panther-siem"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/panther-siem/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Panther Cloud SIEM API key"
+      help: "API credential from your Panther Cloud SIEM developer settings."
+      helpUrl: "https://docs.panther.com/panther-developer-workflows/api"
+  verify:
+    tool: "list_panther_alerts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.panther.com/panther-developer-workflows/api"
+    format: "openapi-3"
+    sha256: "5cd3a2b67ac94361c8477d58650fab9e36d5f4a23c6f176f696fa0eb7eebb8a7"
+    licence: "Vendor API specification at panther.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.panther.com/panther-developer-workflows/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

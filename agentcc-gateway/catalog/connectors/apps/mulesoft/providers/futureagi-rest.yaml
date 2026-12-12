@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "mulesoft"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mulesoft/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "MuleSoft Anypoint API key"
+      help: "API credential from your MuleSoft Anypoint developer settings."
+      helpUrl: "https://docs.mulesoft.com"
+  verify:
+    tool: "list_mule_applications"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.mulesoft.com"
+    format: "openapi-3"
+    sha256: "509dfc7b009e4c2fa6b24837c8fdc90c7fbd6223fafa867e29e0fb1453e08b14"
+    licence: "Vendor API specification at mulesoft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.mulesoft.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1750,7 +1750,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # stored row: read their evidence, not their content, as the trace
         # detail does. A read that fails leaves the span unavailable.
         span_evidence = TraceSpanEvidence()
-        if getattr(detail_read, "has_unserved_span_rows", False):
+        if (
+            not hasattr(detail_read, "has_unserved_span_rows")
+            or detail_read.has_unserved_span_rows
+        ):
             evidence_key = simulation_recordings.trace_evidence_key(
                 row["project_id"], row["trace_id"]
             )

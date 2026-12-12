@@ -1,0 +1,635 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.ujet.co/",
+    "sha256": "801d2e7c7999d289f3a0ce8245fff0b247dc02b7f5b1940b4997a841f595d25f"
+  },
+  "tools": [
+    {
+      "name": "list_ujet_menus",
+      "title": "List UJET ujet menus",
+      "description": "Retrieve a paginated list of ujet menus from UJET.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/menus"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ujet menus per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ujet_menu",
+      "title": "Get UJET ujet menu",
+      "description": "Fetch full details for one UJET ujet menu by menu_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/menus/{menu_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "menu_id": {
+            "type": "string",
+            "description": "UJET ujet menu identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "menu_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ujet_menu",
+      "title": "Create UJET ujet menu",
+      "description": "Create a new ujet menu record in UJET.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/menus"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Support IVR/app menu title"
+          },
+          "channel": {
+            "type": "string",
+            "description": "voice or chat"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "name",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ujet_menu",
+      "title": "Update UJET ujet menu",
+      "description": "Update fields on an existing UJET ujet menu.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/menus/{menu_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "menu_id": {
+            "type": "string",
+            "description": "UJET ujet menu identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Support IVR/app menu title"
+          },
+          "channel": {
+            "type": "string",
+            "description": "voice or chat"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "menu_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ujet_calls",
+      "title": "List UJET ujet calls",
+      "description": "Retrieve a paginated list of ujet calls from UJET.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ujet calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ujet_call",
+      "title": "Get UJET ujet call",
+      "description": "Fetch full details for one UJET ujet call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "UJET ujet call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ujet_call",
+      "title": "Create UJET ujet call",
+      "description": "Create a new ujet call record in UJET.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "end_user_id": {
+            "type": "integer",
+            "description": "End user ID"
+          },
+          "menu_id": {
+            "type": "integer",
+            "description": "Entry menu ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "end_user_id",
+          "menu_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ujet_call",
+      "title": "Delete UJET ujet call",
+      "description": "Permanently delete a ujet call from UJET.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "UJET ujet call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ujet_chats",
+      "title": "List UJET ujet chats",
+      "description": "Retrieve a paginated list of ujet chats from UJET.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/chats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ujet chats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ujet_chat",
+      "title": "Get UJET ujet chat",
+      "description": "Fetch full details for one UJET ujet chat by chat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/chats/{chat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chat_id": {
+            "type": "string",
+            "description": "UJET ujet chat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "chat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ujet_chat",
+      "title": "Create UJET ujet chat",
+      "description": "Create a new ujet chat record in UJET.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/chats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "end_user_id": {
+            "type": "integer",
+            "description": "End user ID"
+          },
+          "menu_id": {
+            "type": "integer",
+            "description": "Support menu ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "end_user_id",
+          "menu_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ujet_chat",
+      "title": "Update UJET ujet chat",
+      "description": "Update fields on an existing UJET ujet chat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/{chat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chat_id": {
+            "type": "string",
+            "description": "UJET ujet chat identifier"
+          },
+          "end_user_id": {
+            "type": "integer",
+            "description": "End user ID"
+          },
+          "menu_id": {
+            "type": "integer",
+            "description": "Support menu ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "chat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_data_schemas",
+      "title": "List UJET custom data schemas",
+      "description": "Retrieve a paginated list of custom data schemas from UJET.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/custom_data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom data schemas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_data_schema",
+      "title": "Get UJET custom data schema",
+      "description": "Fetch full details for one UJET custom data schema by schema_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/custom_data/{schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_id": {
+            "type": "string",
+            "description": "UJET custom data schema identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_data_schema",
+      "title": "Create UJET custom data schema",
+      "description": "Create a new custom data schema record in UJET.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/custom_data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "In-app diagnostic key"
+          },
+          "label": {
+            "type": "string",
+            "description": "Agent display label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "key",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_data_schema",
+      "title": "Delete UJET custom data schema",
+      "description": "Permanently delete a custom data schema from UJET.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/custom_data/{schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schema_id": {
+            "type": "string",
+            "description": "UJET custom data schema identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ujet_queue_wait_time",
+      "title": "Get UJET estimated wait time",
+      "description": "Fetch real-time estimated wait seconds and agent availability for a menu.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/menus/{menu_id}/wait_time"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "menu_id": {
+            "type": "integer",
+            "description": "Menu ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "menu_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "request_ujet_verification",
+      "title": "Request UJET biometric verify",
+      "description": "Prompt a mobile app caller for biometric identity verification during a call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/calls/{call_id}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "integer",
+            "description": "Call ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ujet.co",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,936 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/rest/api/storagerp/",
+    "sha256": "8459d23f482500d44ba15cf3544466a0a9e33789d6f8f13404dc204f377ac567"
+  },
+  "tools": [
+    {
+      "name": "list_azblob_accounts",
+      "title": "List Azure Blob Storage azblob accounts",
+      "description": "Retrieve a paginated list of azblob accounts from Azure Blob Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azblob accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azblob_account",
+      "title": "Get Azure Blob Storage azblob account",
+      "description": "Fetch full details for one Azure Blob Storage azblob account by account_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Azure Blob Storage azblob account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azblob_account",
+      "title": "Create Azure Blob Storage azblob account",
+      "description": "Create a new azblob account record in Azure Blob Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "sku": {
+            "type": "object",
+            "description": "Standard_LRS or Standard_ZRS"
+          },
+          "kind": {
+            "type": "string",
+            "description": "StorageV2"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "location",
+          "sku",
+          "kind"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_azblob_account",
+      "title": "Update Azure Blob Storage azblob account",
+      "description": "Update fields on an existing Azure Blob Storage azblob account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Azure Blob Storage azblob account identifier"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "sku": {
+            "type": "object",
+            "description": "Standard_LRS or Standard_ZRS"
+          },
+          "kind": {
+            "type": "string",
+            "description": "StorageV2"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azblob_account",
+      "title": "Delete Azure Blob Storage azblob account",
+      "description": "Permanently delete a azblob account from Azure Blob Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Azure Blob Storage azblob account identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_azblob_containers",
+      "title": "List Azure Blob Storage azblob containers",
+      "description": "Retrieve a paginated list of azblob containers from Azure Blob Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/blobServices/default/containers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azblob containers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azblob_container",
+      "title": "Get Azure Blob Storage azblob container",
+      "description": "Fetch full details for one Azure Blob Storage azblob container by container_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/blobServices/default/containers/{container_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "container_name": {
+            "type": "string",
+            "description": "Azure Blob Storage azblob container identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name",
+          "container_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azblob_container",
+      "title": "Create Azure Blob Storage azblob container",
+      "description": "Create a new azblob container record in Azure Blob Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/blobServices/default/containers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "publicAccess": {
+            "type": "string",
+            "description": "None, Blob, or Container"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Container metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_azblob_container",
+      "title": "Update Azure Blob Storage azblob container",
+      "description": "Update fields on an existing Azure Blob Storage azblob container.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/blobServices/default/containers/{container_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "container_name": {
+            "type": "string",
+            "description": "Azure Blob Storage azblob container identifier"
+          },
+          "publicAccess": {
+            "type": "string",
+            "description": "None, Blob, or Container"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Container metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name",
+          "container_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azblob_container",
+      "title": "Delete Azure Blob Storage azblob container",
+      "description": "Permanently delete a azblob container from Azure Blob Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/blobServices/default/containers/{container_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "container_name": {
+            "type": "string",
+            "description": "Azure Blob Storage azblob container identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name",
+          "container_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_azblob_file_shares",
+      "title": "List Azure Blob Storage azblob file shares",
+      "description": "Retrieve a paginated list of azblob file shares from Azure Blob Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/fileServices/default/shares"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azblob file shares per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azblob_file_share",
+      "title": "Get Azure Blob Storage azblob file share",
+      "description": "Fetch full details for one Azure Blob Storage azblob file share by share_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/fileServices/default/shares/{share_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "share_name": {
+            "type": "string",
+            "description": "Azure Blob Storage azblob file share identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name",
+          "share_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azblob_file_share",
+      "title": "Create Azure Blob Storage azblob file share",
+      "description": "Create a new azblob file share record in Azure Blob Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/fileServices/default/shares"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "shareQuota": {
+            "type": "integer",
+            "description": "Quota in GiB"
+          },
+          "accessTier": {
+            "type": "string",
+            "description": "Hot, Cool, or TransactionOptimized"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name",
+          "shareQuota"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azblob_file_share",
+      "title": "Delete Azure Blob Storage azblob file share",
+      "description": "Permanently delete a azblob file share from Azure Blob Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/fileServices/default/shares/{share_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "share_name": {
+            "type": "string",
+            "description": "Azure Blob Storage azblob file share identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name",
+          "share_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azblob_policy",
+      "title": "Get Azure Blob Storage azblob policy",
+      "description": "Fetch full details for one Azure Blob Storage azblob policy by policy_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/managementPolicies/{policy_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "policy_name": {
+            "type": "string",
+            "description": "Azure Blob Storage azblob policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name",
+          "policy_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azblob_policy",
+      "title": "Create Azure Blob Storage azblob policy",
+      "description": "Create a new azblob policy record in Azure Blob Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/managementPolicies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "policy": {
+            "type": "object",
+            "description": "Lifecycle tiering and deletion rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name",
+          "policy"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azblob_policy",
+      "title": "Delete Azure Blob Storage azblob policy",
+      "description": "Permanently delete a azblob policy from Azure Blob Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/managementPolicies/{policy_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "policy_name": {
+            "type": "string",
+            "description": "Azure Blob Storage azblob policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name",
+          "policy_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_azblob_sas",
+      "title": "Generate Azure Blob SAS token",
+      "description": "Issue a time-scoped Shared Access Signature for a storage account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/ListAccountSas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          },
+          "signedServices": {
+            "type": "string",
+            "description": "b, f, q, or t"
+          },
+          "signedExpiry": {
+            "type": "string",
+            "description": "ISO expiry"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name",
+          "signedServices",
+          "signedExpiry"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "failover_azblob_account",
+      "title": "Failover geo-redundant storage",
+      "description": "Initiate customer-managed failover for an Azure GRS storage account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Storage/storageAccounts/{account_name}/failover"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Storage account name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "account_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

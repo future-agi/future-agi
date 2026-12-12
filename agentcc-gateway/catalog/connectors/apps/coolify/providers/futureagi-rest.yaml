@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "coolify"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/coolify/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Coolify API key"
+      help: "API credential from your Coolify developer settings."
+      helpUrl: "https://coolify.io/docs/api-reference/api/operations"
+  verify:
+    tool: "list_coolify_servers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://coolify.io/docs/api-reference/api/operations"
+    format: "openapi-3"
+    sha256: "0181da9e5cf8fe8b77b06802d064ddc244c74f83e07075edb065dab08768582a"
+    licence: "Vendor API specification at coolify.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://coolify.io/docs/api-reference/api/operations"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

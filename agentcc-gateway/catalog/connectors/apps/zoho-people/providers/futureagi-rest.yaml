@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "zoho-people"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zoho-people/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Zoho-oauthtoken "
+      secret: true
+      label: "Zoho People API key"
+      help: "API credential from your Zoho People developer settings."
+      helpUrl: "https://www.zoho.com/people/api"
+  verify:
+    tool: "list_zp_employees"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.zoho.com/people/api"
+    format: "openapi-3"
+    sha256: "9fdbc2495d3fd618b77f2f7b2c4d1987016bf7a8e4f646b37ffeb543b5e83027"
+    licence: "Vendor API specification at zoho.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.zoho.com/people/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

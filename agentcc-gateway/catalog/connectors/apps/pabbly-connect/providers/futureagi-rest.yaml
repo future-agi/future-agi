@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "pabbly-connect"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/pabbly-connect/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Pabbly Connect API key"
+      help: "API credential from your Pabbly Connect developer settings."
+      helpUrl: "https://www.pabbly.com/connect/integrations"
+  verify:
+    tool: "list_pabbly_workflows"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.pabbly.com/connect/integrations"
+    format: "openapi-3"
+    sha256: "5a344112c0096179fba5df0c03a07e648ecceefb27c784e47c659440daf31aa1"
+    licence: "Vendor API specification at pabbly.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.pabbly.com/connect/integrations"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

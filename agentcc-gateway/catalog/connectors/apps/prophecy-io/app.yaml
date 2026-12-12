@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "prophecy-io"
+version: "1.0.0"
+name: "Prophecy"
+description: "Low-code data transformation IDE generating Spark, SQL, and Airflow pipelines."
+vendor:
+  name: "Prophecy"
+  domains:
+    - "prophecy.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-transformation"
+  - "spark"
+  - "sql"
+tags:
+  - "prophecy"
+  - "spark"
+  - "databricks"
+  - "pipelines"
+docsUrl: "https://docs.prophecy.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.prophecy.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

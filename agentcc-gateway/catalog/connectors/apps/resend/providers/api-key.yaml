@@ -1,0 +1,76 @@
+# Resend documents API-key bearer authentication for headless clients of its
+# hosted MCP server; interactive OAuth is a separate connection option.
+schema: "connector-manifest/v1#provider"
+app: resend
+id: api-key
+version: 1.2.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.resend.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: API key
+      help: "Create a key on Resend's API Keys page. Sending-access keys can send email; full-access keys can manage other resources. Choose only the permissions your agent needs."
+      helpUrl: https://resend.com/docs/mcp-server
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_metered
+  source: https://resend.com/pricing
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://resend.com/docs/mcp-server
+    fetchedAt: 2026-11-09
+  - fact: transport.variant
+    url: https://resend.com/docs/mcp-server
+    fetchedAt: 2026-11-09
+  - fact: auth.kind
+    url: https://resend.com/docs/mcp-server
+    fetchedAt: 2026-11-09
+  - fact: auth.credentialParts
+    url: https://resend.com/docs/mcp-server
+    fetchedAt: 2026-11-09
+  # "All requests contain the following base URL:" followed by "https://api.resend.com".
+  - fact: x-gateway.proxy.baseUrl
+    url: https://resend.com/docs/api-reference/introduction.md
+    fetchedAt: 2026-11-16
+  # "To authenticate you need to add an Authorization header with the contents of the header being `Bearer re_xxxxxxxxx` where `re_xxxxxxxxx` is your API Key."
+  - fact: auth.credentialParts
+    url: https://resend.com/docs/api-reference/introduction.md
+    fetchedAt: 2026-11-16
+  # The example uses curl -X GET https://api.resend.com/emails/{id}.
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://resend.com/docs/api-reference/emails/retrieve-email.md
+    fetchedAt: 2026-11-16
+  # The example uses curl -X POST https://api.resend.com/emails.
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://resend.com/docs/api-reference/emails/send-email.md
+    fetchedAt: 2026-11-16
+  # "Update a scheduled email." The example uses curl -X PATCH.
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://resend.com/docs/api-reference/emails/update-email.md
+    fetchedAt: 2026-11-16
+  # "Remove an existing domain." The example uses curl -X DELETE.
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://resend.com/docs/api-reference/domains/delete-domain.md
+    fetchedAt: 2026-11-16
+# "All API requests must include a `User-Agent` header." The HTTP client/caller
+# must supply it; this declaration does not inject optional vendor headers.
+x-gateway:
+  proxy:
+    baseUrl: https://api.resend.com
+    allowedMethods: [GET, POST, PATCH, DELETE]

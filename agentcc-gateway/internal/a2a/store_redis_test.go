@@ -1,0 +1,185 @@
+package a2a
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+)
+
+func TestTasksNotFoundUsesFixedTextError(t *testing.T) {
+	s := newTestA2AServer()
+	defer s.Close()
+
+	const probeID = "secret-probe-task-999"
+	for _, method := range []string{MethodTasksGet, MethodTasksCancel} {
+		data, _ := json.Marshal(TaskGetParams{TaskID: probeID})
+		w := postA2A(t, s, &mcp.Message{
+			JSONRPC: "2.0",
+			ID:      json.RawMessage(`1`),
+			Method:  method,
+			Params:  data,
+		})
+		resp := decodeA2AResponse(t, w)
+		if resp.Error == nil {
+			t.Fatalf("%s: expected error for unknown task", method)
+		}
+		if resp.Error.Message != "task not found" {
+			t.Errorf("%s: error message = %q, want fixed text %q", method, resp.Error.Message, "task not found")
+		}
+		if strings.Contains(w.Body.String(), probeID) {
+			t.Errorf("%s: response echoed caller task ID: %s", method, w.Body.String())
+		}
+	}
+}
+
+func TestTasksStoreUnavailableReturns503(t *testing.T) {
+	s := NewServer(CardConfig{Name: "test-a2a"}, NewRegistry(nil), WithRedisTasks(nil, "test:a2a:unavail:"))
+	defer s.Close()
+
+	sendParams, _ := json.Marshal(MessageSendParams{
+		Message: Message{Role: "user", Parts: []MessagePart{{Type: "text", Text: "hi"}}},
+	})
+	getParams, _ := json.Marshal(TaskGetParams{TaskID: "task-1"})
+
+	for _, tc := range []struct {
+		method string
+		params json.RawMessage
+	}{
+		{MethodMessageSend, sendParams},
+		{MethodTasksGet, getParams},
+		{MethodTasksCancel, getParams},
+	} {
+		w := postA2A(t, s, &mcp.Message{
+			JSONRPC: "2.0",
+			ID:      json.RawMessage(`1`),
+			Method:  tc.method,
+			Params:  tc.params,
+		})
+		if w.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s: status = %d, want 503; body=%s", tc.method, w.Code, w.Body.String())
+		}
+		resp := decodeA2AResponse(t, w)
+		if resp.Error == nil || resp.Error.Message != "task store unavailable, try again" {
+			t.Errorf("%s: error = %+v, want fixed unavailable text", tc.method, resp.Error)
+		}
+	}
+}
+
+func TestRedisTasks_CrossReplicaReadCancelAndRestart(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	a2aPrefix := prefix + "a2a:v1:"
+
+	// 1. Sync echo task created on replica A is visible on replica B and after A restarts.
+	replicaA := NewServer(CardConfig{Name: "replica-a"}, NewRegistry(nil), WithRedisTasks(client, a2aPrefix))
+	replicaB := NewServer(CardConfig{Name: "replica-b"}, NewRegistry(nil), WithRedisTasks(client, a2aPrefix))
+	defer replicaB.Close()
+
+	sendData, _ := json.Marshal(MessageSendParams{
+		Message: Message{Role: "user", Parts: []MessagePart{{Type: "text", Text: "ping from A"}}},
+	})
+	w := postA2A(t, replicaA, &mcp.Message{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`1`),
+		Method:  MethodMessageSend,
+		Params:  sendData,
+	})
+	sendResp := decodeA2AResponse(t, w)
+	if sendResp.Error != nil {
+		t.Fatalf("message/send error: %s", sendResp.Error.Message)
+	}
+	var created Task
+	if err := json.Unmarshal(sendResp.Result, &created); err != nil {
+		t.Fatal(err)
+	}
+
+	// Read on replica B.
+	gotB := callTaskMethod(t, replicaB, MethodTasksGet, created.ID)
+	if gotB.ID != created.ID || gotB.Status.State != TaskStatusCompleted {
+		t.Fatalf("replica B tasks/get = %+v", gotB)
+	}
+
+	// Restart replica A -> replica C still reads the task.
+	if err := replicaA.Drain(context.Background()); err != nil {
+		t.Fatalf("replicaA.Drain: %v", err)
+	}
+	replicaC := NewServer(CardConfig{Name: "replica-c"}, NewRegistry(nil), WithRedisTasks(client, a2aPrefix))
+	defer replicaC.Close()
+
+	gotC := callTaskMethod(t, replicaC, MethodTasksGet, created.ID)
+	if gotC.ID != created.ID || gotC.Status.State != TaskStatusCompleted {
+		t.Fatalf("replica C tasks/get after restart = %+v", gotC)
+	}
+
+	// 2. returnImmediately task on replica A2 cancelled from replica B aborts A2's worker
+	// and cannot be overwritten by a late completion.
+	started := make(chan struct{})
+	canceledObserved := make(chan struct{})
+	release := make(chan struct{})
+	replicaA2 := NewServer(
+		CardConfig{Name: "replica-a2"},
+		NewRegistry(nil),
+		WithPipeline(pipeline.NewEngine(), &providers.Registry{}),
+		WithChatCompletionExecutor(func(ctx context.Context, _ string, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+			close(started)
+			select {
+			case <-ctx.Done():
+				close(canceledObserved)
+			case <-time.After(3 * time.Second):
+			}
+			<-release
+			return &models.ChatCompletionResponse{Choices: []models.Choice{{
+				Message: models.Message{Role: "assistant", Content: json.RawMessage(`"late"`)},
+			}}}, nil
+		}),
+		WithRedisTasks(client, a2aPrefix),
+		WithLeaseTTL(200*time.Millisecond),
+	)
+	defer replicaA2.Drain(context.Background())
+
+	// Give pub/sub subscriber a moment to register.
+	time.Sleep(30 * time.Millisecond)
+
+	sent := sendReturnImmediately(t, replicaA2)
+	<-started
+
+	// Replica B sees working state before cancellation.
+	workingB := callTaskMethod(t, replicaB, MethodTasksGet, sent.ID)
+	if workingB.Status.State != TaskStatusWorking {
+		t.Fatalf("replica B working state = %q, want %q", workingB.Status.State, TaskStatusWorking)
+	}
+
+	// Cancel from replica B.
+	canceledB := callTaskMethod(t, replicaB, MethodTasksCancel, sent.ID)
+	if canceledB.Status.State != TaskStatusCanceled {
+		t.Fatalf("replica B cancel state = %q, want %q", canceledB.Status.State, TaskStatusCanceled)
+	}
+
+	select {
+	case <-canceledObserved:
+	case <-time.After(3 * time.Second):
+		t.Fatal("replica A2 worker context was not canceled after replica B tasks/cancel")
+	}
+
+	close(release)
+	waitForTaskWorker(t, replicaA2, sent.ID)
+
+	finalC := callTaskMethod(t, replicaC, MethodTasksGet, sent.ID)
+	if finalC.Status.State != TaskStatusCanceled {
+		t.Fatalf("final state on replica C = %q, want %q", finalC.Status.State, TaskStatusCanceled)
+	}
+}

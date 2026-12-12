@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "happyfox"
+version: "1.0.0"
+name: "HappyFox"
+description: "Cloud helpdesk platform for multi-channel ticketing, smart rules, and canned agent actions."
+vendor:
+  name: "HappyFox"
+  domains:
+    - "happyfox.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "ticketing"
+  - "sla"
+tags:
+  - "ticketing"
+  - "canned-actions"
+  - "assets"
+  - "helpdesk"
+docsUrl: "https://support.happyfox.com/kb/article/242-api-for-happyfox/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.happyfox.com/kb/article/242-api-for-happyfox/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

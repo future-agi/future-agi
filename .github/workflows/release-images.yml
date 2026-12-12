@@ -77,6 +77,11 @@ on:
         required: false
         default: false
         type: boolean
+      ee_sha:
+        description: Optional explicit future-agi/ee commit SHA pin forwarded to dispatch-ee
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -692,6 +697,62 @@ jobs:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
 
+  # Release smoke gate: boot the default Standalone Compose stack at this
+  # release ref with `cp .env.example .env && docker compose up -d` and no
+  # version override, and fail the release if /health/ does not return HTTP 200
+  # within a hard deadline.
+  standalone-release-smoke:
+    needs: [guard, approve, standalone]
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.standalone.result == 'success' && contains(needs.guard.outputs.components, '"standalone"') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Boot default Standalone stack with no version override and verify /health/
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
+          deadline=$(( $(date +%s) + 600 ))
+          while true; do
+            app_logs=$(docker compose logs --no-color app 2>&1 || true)
+            if printf '%s\n' "$app_logs" | grep -Fq '[bootstrap] FAILED'; then
+              echo "::error::Standalone release smoke detected [bootstrap] FAILED in app logs"
+              docker compose ps -a || true
+              printf '%s\n' "$app_logs" | tail -n 200 || true
+              exit 1
+            fi
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8000/health/ || true)
+            if [ "$code" = "200" ]; then
+              post_logs=$(docker compose logs --no-color app 2>&1 || true)
+              if printf '%s\n' "$post_logs" | grep -Fq '[bootstrap] FAILED'; then
+                echo "::error::Standalone release smoke detected [bootstrap] FAILED in app logs"
+                docker compose ps -a || true
+                printf '%s\n' "$post_logs" | tail -n 200 || true
+                exit 1
+              fi
+              echo "Standalone release smoke passed: /health/ returned HTTP 200 with zero bootstrap failures"
+              exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Standalone release smoke timed out waiting for /health/ HTTP 200 (last status: ${code:-none})"
+              docker compose ps -a || true
+              docker compose logs --no-color --tail 200 app || true
+              exit 1
+            fi
+            sleep 5
+          done
+      - name: Tear down smoke stack
+        if: always()
+        shell: bash
+        run: docker compose down -v --remove-orphans || true
+
   resolve-sdk:
     needs: [guard, approve]
     if: contains(needs.guard.outputs.components, '"simulation-runner"')
@@ -782,12 +843,32 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           VERSION: ${{ needs.guard.outputs.version }}
+          REQUESTED_EE_SHA: ${{ inputs.ee_sha }}
+          VAR_EE_SHA: ${{ vars.EE_SHA }}
         run: |
           set -euo pipefail
+          ee_ref="${REQUESTED_EE_SHA:-${VAR_EE_SHA:-}}"
+          if [ -n "${ee_ref}" ]; then
+            if [[ ! "${ee_ref}" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+              echo "::error::'${ee_ref}' is not a valid EE commit SHA"
+              exit 1
+            fi
+            resolved_ee_sha=$(gh api "repos/future-agi/ee/commits/${ee_ref}" --jq '.sha')
+          elif resolved_ee_sha=$(gh api "repos/future-agi/ee/commits/${VERSION}" --jq '.sha' 2>/dev/null); then
+            :
+          else
+            echo "::error::No explicit EE SHA pin (ee_sha input / vars.EE_SHA) or matching future-agi/ee tag ${VERSION} found; refusing unpinned dispatch-ee"
+            exit 1
+          fi
+          if [[ ! "${resolved_ee_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Resolved EE commit '${resolved_ee_sha}' is not a 40-char SHA"
+            exit 1
+          fi
           body_b64=$(GH_TOKEN='${{ secrets.GITHUB_TOKEN }}' gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${VERSION}" --jq '.body' | base64 | tr -d '\n')
           gh api -X POST repos/future-agi/ee/dispatches \
             -f event_type=platform-release \
             -F 'client_payload[version]'="${VERSION}" \
+            -F 'client_payload[ee_sha]'="${resolved_ee_sha}" \
             -F 'client_payload[release_url]'="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${VERSION}" \
             -F 'client_payload[release_body_b64]'="${body_b64}"
 

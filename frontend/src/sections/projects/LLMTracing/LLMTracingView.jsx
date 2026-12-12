@@ -5260,16 +5260,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                           size="small"
                           variant="contained"
                           color="primary"
-                          sx={{
-                            "&:disabled": {
-                              color: "common.white",
-                              backgroundColor: "action.hover",
-                            },
-                          }}
                           startIcon={
                             <Iconify
                               icon="solar:add-linear"
-                              color="background.paper"
                               width="16px"
                               height="16px"
                             />

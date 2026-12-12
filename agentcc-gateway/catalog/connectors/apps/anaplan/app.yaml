@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "anaplan"
+version: "1.0.0"
+name: "Anaplan"
+description: "Enterprise connected planning platform powering FP&A models, budget cubes, and scenario imports."
+vendor:
+  name: "Anaplan"
+  domains:
+    - "anaplan.com"
+    - "apiary.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fpa"
+  - "planning"
+  - "finance"
+tags:
+  - "anaplan"
+  - "hyperblock"
+  - "modeling"
+  - "forecasting"
+docsUrl: "https://anaplanbulkapi20.docs.apiary.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://anaplanbulkapi20.docs.apiary.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

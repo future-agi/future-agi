@@ -20,6 +20,7 @@ const {
   runCallsQueryOptions,
   scenarioEvaluation,
   toScenarioRows,
+  scenarioSubGoals,
 } = await import("../runCalls");
 
 // A real-shaped executions payload: two evaluation columns (one Pass/Fail, one
@@ -1149,6 +1150,7 @@ describe("toScenarioRows", () => {
         reason: "Quoted Friday instead of Tuesday.",
         evidence: ["transcript"],
         cited_turn: 4,
+        trials: { met: 1, failed: 1, total: 2, failedIn: [2] },
       },
     ]);
     const subGoalCell = task.evalResults.find(
@@ -1217,6 +1219,7 @@ describe("toScenarioRows", () => {
         passed: false,
         verdict: "failed",
         reason: "Missed due date in trial 2.",
+        trials: { met: 1, failed: 1, total: 2, failedIn: [2] },
       },
       {
         name: "applies_waiver",
@@ -1225,6 +1228,7 @@ describe("toScenarioRows", () => {
         passed: false,
         verdict: "failed",
         reason: "Denied eligible waiver.",
+        trials: { met: 0, failed: 1, total: 2, failedIn: [2] },
       },
     ]);
   });
@@ -1467,5 +1471,45 @@ describe("toScenarioRows", () => {
       failed: 1,
       not_scored: 0,
     });
+  });
+});
+
+describe("scenarioSubGoals", () => {
+  const trial = (trialIndex, verdicts) => ({
+    trial_index: trialIndex,
+    sub_goal_results: Object.entries(verdicts).map(([name, passed]) => ({
+      name,
+      passed,
+    })),
+  });
+
+  it("counts each sub-goal over the trials and names the failing ones", () => {
+    const goals = scenarioSubGoals([
+      trial(1, { closing: false, owner: true, priority: false }),
+      trial(2, { closing: true, owner: true, priority: false }),
+      trial(3, { closing: true, owner: true, priority: null }),
+    ]);
+    const byName = Object.fromEntries(goals.map((goal) => [goal.name, goal]));
+    expect(byName.closing).toMatchObject({
+      passed: false,
+      trials: { met: 2, failed: 1, total: 3, failedIn: [1] },
+    });
+    expect(byName.owner.trials).toEqual({
+      met: 3,
+      failed: 0,
+      total: 3,
+      failedIn: [],
+    });
+    expect(byName.priority.trials).toEqual({
+      met: 0,
+      failed: 2,
+      total: 3,
+      failedIn: [1, 2],
+    });
+  });
+
+  it("adds no tally for a single trial", () => {
+    const [goal] = scenarioSubGoals([trial(1, { closing: false })]);
+    expect(goal.trials).toBeUndefined();
   });
 });

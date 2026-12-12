@@ -466,7 +466,7 @@ def retrieve_trace_detail_ch(
     project_id = detail_read.project_id
     span_evidence: tuple[SpanEvidence, ...] = ()
     evidence_strict = False
-    if detail_read.has_unserved_span_rows:
+    if getattr(detail_read, "has_unserved_span_rows", False):
         # A superseded or deleted row can still decide the recording verdict
         # the trace lists reach. Read its evidence, not its content, under
         # what is left of the detail's wall.
@@ -844,7 +844,7 @@ def retrieve_trace_detail_ch(
         request,
         span_map,
         trace_data,
-        resource_json_by_span=detail_read.resource_json_by_span,
+        resource_json_by_span=getattr(detail_read, "resource_json_by_span", None) or {},
         span_evidence=span_evidence,
         evidence_strict=evidence_strict,
         test_execution_id=test_execution_id,

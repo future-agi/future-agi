@@ -120,7 +120,7 @@ func TestNumericReadinessRealHTTP(t *testing.T) {
 					}
 					policy := runtimePolicy("content-moderation", tc.mode, tc.action, true, cfg)
 					policy.Checks["content-moderation"].ConfidenceThreshold = .8
-					gr := &tenant.GuardrailConfig{PipelineMode: pipelineMode, FailOpen: tc.failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}
+					gr := &tenant.GuardrailConfig{PipelineMode: pipelineMode, FailOpen: boolPtr(tc.failOpen), KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}
 					f, audit := newNumericHTTPFixture(t, gr, cfg, dynamic)
 					// First request constructs; subsequent requests hit the real dynamic
 					// cache (or reuse the untouched static fallback).

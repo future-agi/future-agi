@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bosdyn-spot-mcp"
+version: "1.0.0"
+name: "Boston Dynamics Orbit MCP"
+description: "Schedule autonomous Spot quadruped facility patrols and thermal gauge inspections via Orbit MCP."
+vendor:
+  name: "Boston Dynamics"
+  domains:
+    - "bostondynamics.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "robotics"
+  - "industrial-inspection"
+  - "mcp"
+tags:
+  - "spot-robot"
+  - "orbit"
+  - "autowalk"
+  - "mcp"
+docsUrl: "https://dev.bostondynamics.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.bostondynamics.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

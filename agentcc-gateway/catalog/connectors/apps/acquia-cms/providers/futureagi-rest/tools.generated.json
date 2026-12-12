@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloudapi-docs.acquia.com/",
+    "sha256": "14229ffca1533c6129c1df65c016383865cab3fe9914126cf316f861900d7523"
+  },
+  "tools": [
+    {
+      "name": "list_acquia_apps",
+      "title": "List Acquia Cloud DXP acquia apps",
+      "description": "Retrieve a paginated list of acquia apps from Acquia Cloud DXP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum acquia apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_acquia_app",
+      "title": "Get Acquia Cloud DXP acquia app",
+      "description": "Fetch full details for one Acquia Cloud DXP acquia app by application_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/applications/{application_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_uuid": {
+            "type": "string",
+            "description": "Acquia Cloud DXP acquia app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "application_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_acquia_apps",
+      "title": "Search Acquia Cloud DXP acquia apps",
+      "description": "Search and filter Acquia Cloud DXP acquia apps by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/applications/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for acquia apps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_acquia_app",
+      "title": "Update Acquia Cloud DXP acquia app",
+      "description": "Update fields on an existing Acquia Cloud DXP acquia app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/applications/{application_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_uuid": {
+            "type": "string",
+            "description": "Acquia Cloud DXP acquia app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Drupal application name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "application_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cms_environments",
+      "title": "List Acquia Cloud DXP cms environments",
+      "description": "Retrieve a paginated list of cms environments from Acquia Cloud DXP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/applications/{application_uuid}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_uuid": {
+            "type": "string",
+            "description": "Acquia Cloud DXP application uuid parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cms environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "application_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cms_environment",
+      "title": "Get Acquia Cloud DXP cms environment",
+      "description": "Fetch full details for one Acquia Cloud DXP cms environment by environment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/applications/{application_uuid}/environments/{environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_uuid": {
+            "type": "string",
+            "description": "Acquia Cloud DXP application uuid parameter"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP cms environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "application_uuid",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cms_environment",
+      "title": "Create Acquia Cloud DXP cms environment",
+      "description": "Create a new cms environment record in Acquia Cloud DXP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/applications/{application_uuid}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_uuid": {
+            "type": "string",
+            "description": "Acquia Cloud DXP application uuid parameter"
+          },
+          "label": {
+            "type": "string",
+            "description": "Dev, Stage, or Prod label"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git deployment branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "application_uuid",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cms_environment",
+      "title": "Update Acquia Cloud DXP cms environment",
+      "description": "Update fields on an existing Acquia Cloud DXP cms environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/applications/{application_uuid}/environments/{environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_uuid": {
+            "type": "string",
+            "description": "Acquia Cloud DXP application uuid parameter"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP cms environment identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Dev, Stage, or Prod label"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git deployment branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "application_uuid",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_site_domains",
+      "title": "List Acquia Cloud DXP site domains",
+      "description": "Retrieve a paginated list of site domains from Acquia Cloud DXP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/environments/{environment_id}/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP environment id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum site domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_site_domain",
+      "title": "Get Acquia Cloud DXP site domain",
+      "description": "Fetch full details for one Acquia Cloud DXP site domain by domain_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/environments/{environment_id}/domains/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP environment id parameter"
+          },
+          "domain_name": {
+            "type": "string",
+            "description": "Acquia Cloud DXP site domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "environment_id",
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_site_domain",
+      "title": "Create Acquia Cloud DXP site domain",
+      "description": "Create a new site domain record in Acquia Cloud DXP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/environments/{environment_id}/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP environment id parameter"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Custom editorial domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "environment_id",
+          "hostname"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_site_domain",
+      "title": "Delete Acquia Cloud DXP site domain",
+      "description": "Permanently delete a site domain from Acquia Cloud DXP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/environments/{environment_id}/domains/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP environment id parameter"
+          },
+          "domain_name": {
+            "type": "string",
+            "description": "Acquia Cloud DXP site domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "environment_id",
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cms_backups",
+      "title": "List Acquia Cloud DXP cms backups",
+      "description": "Retrieve a paginated list of cms backups from Acquia Cloud DXP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/environments/{environment_id}/databases/{db_name}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Acquia Cloud DXP db name parameter"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP environment id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cms backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "db_name",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cms_backup",
+      "title": "Get Acquia Cloud DXP cms backup",
+      "description": "Fetch full details for one Acquia Cloud DXP cms backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/environments/{environment_id}/databases/{db_name}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Acquia Cloud DXP db name parameter"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP environment id parameter"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP cms backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "db_name",
+          "environment_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cms_backup",
+      "title": "Create Acquia Cloud DXP cms backup",
+      "description": "Create a new cms backup record in Acquia Cloud DXP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/environments/{environment_id}/databases/{db_name}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP environment id parameter"
+          },
+          "db_name": {
+            "type": "string",
+            "description": "Drupal database name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "environment_id",
+          "db_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cms_backup",
+      "title": "Delete Acquia Cloud DXP cms backup",
+      "description": "Permanently delete a cms backup from Acquia Cloud DXP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/environments/{environment_id}/databases/{db_name}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_name": {
+            "type": "string",
+            "description": "Acquia Cloud DXP db name parameter"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP environment id parameter"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "Acquia Cloud DXP cms backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "db_name",
+          "environment_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clear_acquia_varnish_cache",
+      "title": "Purge Acquia CMS Varnish cache",
+      "description": "Flush edge Varnish page cache for specified Drupal editorial domains.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/environments/{environment_id}/domains/actions/clear-varnish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "domains": {
+            "type": "array",
+            "description": "Hostnames to purge",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "environment_id",
+          "domains"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_acquia_cms_code",
+      "title": "Deploy Acquia CMS release tag",
+      "description": "Switch a Drupal environment to a new Git release tag or branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/environments/{environment_id}/code/actions/switch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git tag or branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.acquia.com",
+        "required": [
+          "environment_id",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "snomed-ct-mcp"
+version: "1.0.0"
+name: "SNOMED CT MCP"
+description: "Search SNOMED CT clinical concepts, ECL hierarchies, and ICD-10 crosswalks via SNOMED MCP."
+vendor:
+  name: "SNOMED International"
+  domains:
+    - "snomed.org"
+    - "snomedtools.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "clinical-terminology"
+  - "healthcare"
+  - "mcp"
+tags:
+  - "snomed"
+  - "ecl"
+  - "icd10-map"
+  - "mcp"
+docsUrl: "https://docs.snomed.org/snomed-ct-specifications/snomed-ct-fhir-api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.snomed.org/snomed-ct-specifications/snomed-ct-fhir-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,540 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://search.patentsview.org/docs/",
+    "sha256": "0d6738f5dd3e406c239dab4e376d0368adddb14a3867c80cd1851e5b6334838d"
+  },
+  "tools": [
+    {
+      "name": "list_us_patents",
+      "title": "List USPTO PatentsView us patents",
+      "description": "Retrieve a paginated list of us patents from USPTO PatentsView.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/patent"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum us patents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_us_patent",
+      "title": "Get USPTO PatentsView us patent",
+      "description": "Fetch full details for one USPTO PatentsView us patent by patent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/patent/{patent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patent_id": {
+            "type": "string",
+            "description": "USPTO PatentsView us patent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "patent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_us_patents",
+      "title": "Search USPTO PatentsView us patents",
+      "description": "Search and filter USPTO PatentsView us patents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/patent/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for us patents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_patent_assignees",
+      "title": "List USPTO PatentsView patent assignees",
+      "description": "Retrieve a paginated list of patent assignees from USPTO PatentsView.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assignee"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum patent assignees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_patent_assignee",
+      "title": "Get USPTO PatentsView patent assignee",
+      "description": "Fetch full details for one USPTO PatentsView patent assignee by assignee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assignee/{assignee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assignee_id": {
+            "type": "string",
+            "description": "USPTO PatentsView patent assignee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "assignee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_patent_assignees",
+      "title": "Search USPTO PatentsView patent assignees",
+      "description": "Search and filter USPTO PatentsView patent assignees by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assignee/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for patent assignees"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_patent_inventors",
+      "title": "List USPTO PatentsView patent inventors",
+      "description": "Retrieve a paginated list of patent inventors from USPTO PatentsView.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/inventor"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum patent inventors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_patent_inventor",
+      "title": "Get USPTO PatentsView patent inventor",
+      "description": "Fetch full details for one USPTO PatentsView patent inventor by inventor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/inventor/{inventor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inventor_id": {
+            "type": "string",
+            "description": "USPTO PatentsView patent inventor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "inventor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_patent_inventors",
+      "title": "Search USPTO PatentsView patent inventors",
+      "description": "Search and filter USPTO PatentsView patent inventors by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/inventor/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for patent inventors"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cpc_classes",
+      "title": "List USPTO PatentsView cpc classes",
+      "description": "Retrieve a paginated list of cpc classes from USPTO PatentsView.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cpc_subclass"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cpc classes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cpc_class",
+      "title": "Get USPTO PatentsView cpc class",
+      "description": "Fetch full details for one USPTO PatentsView cpc class by cpc_subclass_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cpc_subclass/{cpc_subclass_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cpc_subclass_id": {
+            "type": "string",
+            "description": "USPTO PatentsView cpc class identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "cpc_subclass_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cpc_classes",
+      "title": "Search USPTO PatentsView cpc classes",
+      "description": "Search and filter USPTO PatentsView cpc classes by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/cpc_subclass/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for cpc classes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_patent_claims",
+      "title": "Search USPTO patent claims text",
+      "description": "Full-text search independent and dependent claims across granted US patents.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/g_claim/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "object",
+            "description": "JSON claim_text filter object"
+          },
+          "f": {
+            "type": "array",
+            "description": "Fields to return",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_patent_citations",
+      "title": "Fetch forward & backward citations",
+      "description": "Map prior-art references and forward citing patents for a US patent ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/patent/us_patent_citation/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "object",
+            "description": "Patent ID filter JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pregrant_pubs",
+      "title": "Search USPTO pre-grant applications",
+      "description": "Search published pending patent applications prior to grant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/publication/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "object",
+            "description": "Publication title or abstract query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_litigation_ip",
+      "title": "Search USPTO patent attorneys",
+      "description": "Look up patent prosecution firms and attorneys of record by patent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/attorney/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "object",
+            "description": "Attorney or firm name filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://search.patentsview.org",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

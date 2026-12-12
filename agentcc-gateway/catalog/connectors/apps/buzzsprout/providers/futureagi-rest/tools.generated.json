@@ -1,0 +1,862 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://github.com/Buzzsprout/buzzsprout-api",
+    "sha256": "a20c79905a95670bdee16288b888efd1126f4c62bed359b7e8dd6f2d47cba6af"
+  },
+  "tools": [
+    {
+      "name": "list_bz_episodes",
+      "title": "List Buzzsprout bz episodes",
+      "description": "Retrieve a paginated list of bz episodes from Buzzsprout.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{podcast_id}/episodes.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bz episodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "podcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bz_episode",
+      "title": "Get Buzzsprout bz episode",
+      "description": "Fetch full details for one Buzzsprout bz episode by episode_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{podcast_id}/episodes.json/{episode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout bz episode identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "podcast_id",
+          "episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bz_episode",
+      "title": "Create Buzzsprout bz episode",
+      "description": "Create a new bz episode record in Buzzsprout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{podcast_id}/episodes.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Episode title"
+          },
+          "audio_url": {
+            "type": "string",
+            "description": "Hosted audio URL"
+          },
+          "description": {
+            "type": "string",
+            "description": "HTML show notes"
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Draft visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "podcast_id",
+          "title",
+          "audio_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bz_episode",
+      "title": "Update Buzzsprout bz episode",
+      "description": "Update fields on an existing Buzzsprout bz episode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/{podcast_id}/episodes.json/{episode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout bz episode identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Episode title"
+          },
+          "audio_url": {
+            "type": "string",
+            "description": "Hosted audio URL"
+          },
+          "description": {
+            "type": "string",
+            "description": "HTML show notes"
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Draft visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "podcast_id",
+          "episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bz_episode",
+      "title": "Delete Buzzsprout bz episode",
+      "description": "Permanently delete a bz episode from Buzzsprout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/{podcast_id}/episodes.json/{episode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout bz episode identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "podcast_id",
+          "episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_episode_chapters",
+      "title": "List Buzzsprout episode chapters",
+      "description": "Retrieve a paginated list of episode chapters from Buzzsprout.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/chapters.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum episode chapters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_episode_chapter",
+      "title": "Get Buzzsprout episode chapter",
+      "description": "Fetch full details for one Buzzsprout episode chapter by chapter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/chapters.json/{chapter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "chapter_id": {
+            "type": "string",
+            "description": "Buzzsprout episode chapter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id",
+          "chapter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_episode_chapter",
+      "title": "Create Buzzsprout episode chapter",
+      "description": "Create a new episode chapter record in Buzzsprout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/chapters.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Chapter heading"
+          },
+          "start_time": {
+            "type": "integer",
+            "description": "Start offset seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id",
+          "title",
+          "start_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_episode_chapter",
+      "title": "Delete Buzzsprout episode chapter",
+      "description": "Permanently delete a episode chapter from Buzzsprout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/chapters.json/{chapter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "chapter_id": {
+            "type": "string",
+            "description": "Buzzsprout episode chapter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id",
+          "chapter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_episode_transcripts",
+      "title": "List Buzzsprout episode transcripts",
+      "description": "Retrieve a paginated list of episode transcripts from Buzzsprout.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/transcript.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum episode transcripts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_episode_transcript",
+      "title": "Get Buzzsprout episode transcript",
+      "description": "Fetch full details for one Buzzsprout episode transcript by transcript_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/transcript.json/{transcript_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "transcript_id": {
+            "type": "string",
+            "description": "Buzzsprout episode transcript identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id",
+          "transcript_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_episode_transcript",
+      "title": "Create Buzzsprout episode transcript",
+      "description": "Create a new episode transcript record in Buzzsprout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/transcript.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "format": {
+            "type": "string",
+            "description": "srt, vtt, or json"
+          },
+          "body": {
+            "type": "string",
+            "description": "Transcript contents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id",
+          "format",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_episode_transcript",
+      "title": "Update Buzzsprout episode transcript",
+      "description": "Update fields on an existing Buzzsprout episode transcript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/transcript.json/{transcript_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "transcript_id": {
+            "type": "string",
+            "description": "Buzzsprout episode transcript identifier"
+          },
+          "format": {
+            "type": "string",
+            "description": "srt, vtt, or json"
+          },
+          "body": {
+            "type": "string",
+            "description": "Transcript contents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id",
+          "transcript_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_podcast_clips",
+      "title": "List Buzzsprout podcast clips",
+      "description": "Retrieve a paginated list of podcast clips from Buzzsprout.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/clips.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum podcast clips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_podcast_clip",
+      "title": "Get Buzzsprout podcast clip",
+      "description": "Fetch full details for one Buzzsprout podcast clip by clip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/clips.json/{clip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "clip_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast clip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id",
+          "clip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_podcast_clip",
+      "title": "Create Buzzsprout podcast clip",
+      "description": "Create a new podcast clip record in Buzzsprout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/clips.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Soundbite clip title"
+          },
+          "start_sec": {
+            "type": "integer",
+            "description": "Clip start seconds"
+          },
+          "duration_sec": {
+            "type": "integer",
+            "description": "Clip length seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id",
+          "title",
+          "start_sec",
+          "duration_sec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_podcast_clip",
+      "title": "Delete Buzzsprout podcast clip",
+      "description": "Permanently delete a podcast clip from Buzzsprout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/clips.json/{clip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "episode_id": {
+            "type": "string",
+            "description": "Buzzsprout episode id parameter"
+          },
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "clip_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast clip identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "episode_id",
+          "podcast_id",
+          "clip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_buzzsprout_play_stats",
+      "title": "Get Buzzsprout episode play stats",
+      "description": "Retrieve total plays, apps breakdown, and listener regions for an episode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{podcast_id}/episodes/{episode_id}/stats.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "episode_id": {
+            "type": "integer",
+            "description": "Episode ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "podcast_id",
+          "episode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "schedule_buzzsprout_episode",
+      "title": "Schedule Buzzsprout episode release",
+      "description": "Set a future RSS publish timestamp for an uploaded podcast episode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/{podcast_id}/episodes/{episode_id}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podcast_id": {
+            "type": "string",
+            "description": "Buzzsprout podcast id parameter"
+          },
+          "episode_id": {
+            "type": "integer",
+            "description": "Episode ID"
+          },
+          "published_at": {
+            "type": "string",
+            "description": "ISO8601 release datetime"
+          },
+          "private": {
+            "type": "boolean",
+            "description": "False to publish"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.buzzsprout.com",
+        "required": [
+          "podcast_id",
+          "episode_id",
+          "published_at",
+          "private"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
