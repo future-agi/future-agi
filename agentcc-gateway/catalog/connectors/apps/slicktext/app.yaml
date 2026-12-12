@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "slicktext"
+version: "1.0.0"
+name: "SlickText"
+description: "Business SMS and MMS communication platform with automated text workflows and shared inbox."
+vendor:
+  name: "SlickText"
+  domains:
+    - "slicktext.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "business-sms"
+  - "text-messaging"
+  - "communications"
+tags:
+  - "sms"
+  - "workflows"
+  - "keywords"
+  - "inbox"
+docsUrl: "https://api.slicktext.com/docs/v2/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.slicktext.com/docs/v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

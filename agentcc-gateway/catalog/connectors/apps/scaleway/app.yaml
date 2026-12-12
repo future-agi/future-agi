@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "scaleway"
+version: "1.0.0"
+name: "Scaleway"
+description: "Manage Scaleway cloud instances, Kapsule clusters, Elastic Metal, and serverless containers."
+vendor:
+  name: "Scaleway"
+  domains:
+    - "scaleway.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-compute"
+  - "kubernetes"
+  - "european-cloud"
+tags:
+  - "scaleway"
+  - "kapsule"
+  - "serverless"
+  - "instances"
+docsUrl: "https://www.scaleway.com/en/developers/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.scaleway.com/en/developers/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

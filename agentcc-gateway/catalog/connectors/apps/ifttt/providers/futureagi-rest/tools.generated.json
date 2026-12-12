@@ -1,0 +1,653 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://ifttt.com/docs",
+    "sha256": "152f3ac259607774314b9084e92e5a12fedce8d32bdfb748fc2f48d85804aed3"
+  },
+  "tools": [
+    {
+      "name": "list_ifttt_connections",
+      "title": "List IFTTT ifttt connections",
+      "description": "Retrieve a paginated list of ifttt connections from IFTTT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ifttt connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ifttt_connection",
+      "title": "Get IFTTT ifttt connection",
+      "description": "Fetch full details for one IFTTT ifttt connection by ifttt_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/connections/{ifttt_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ifttt_connection_id": {
+            "type": "string",
+            "description": "IFTTT ifttt connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "ifttt_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ifttt_connection",
+      "title": "Create IFTTT ifttt connection",
+      "description": "Create a new ifttt connection record in IFTTT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Connection applet name"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Partner service slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "name",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ifttt_connection",
+      "title": "Update IFTTT ifttt connection",
+      "description": "Update fields on an existing IFTTT ifttt connection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/connections/{ifttt_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ifttt_connection_id": {
+            "type": "string",
+            "description": "IFTTT ifttt connection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connection applet name"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Partner service slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "ifttt_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ifttt_triggers",
+      "title": "List IFTTT ifttt triggers",
+      "description": "Retrieve a paginated list of ifttt triggers from IFTTT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ifttt triggers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ifttt_trigger",
+      "title": "Get IFTTT ifttt trigger",
+      "description": "Fetch full details for one IFTTT ifttt trigger by ifttt_trigger_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/triggers/{ifttt_trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ifttt_trigger_id": {
+            "type": "string",
+            "description": "IFTTT ifttt trigger identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "ifttt_trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ifttt_trigger",
+      "title": "Create IFTTT ifttt trigger",
+      "description": "Create a new ifttt trigger record in IFTTT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_slug": {
+            "type": "string",
+            "description": "Trigger slug"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Trigger configuration fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "trigger_slug",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ifttt_trigger",
+      "title": "Update IFTTT ifttt trigger",
+      "description": "Update fields on an existing IFTTT ifttt trigger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/triggers/{ifttt_trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ifttt_trigger_id": {
+            "type": "string",
+            "description": "IFTTT ifttt trigger identifier"
+          },
+          "trigger_slug": {
+            "type": "string",
+            "description": "Trigger slug"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Trigger configuration fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "ifttt_trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ifttt_actions",
+      "title": "List IFTTT ifttt actions",
+      "description": "Retrieve a paginated list of ifttt actions from IFTTT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ifttt actions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ifttt_action",
+      "title": "Get IFTTT ifttt action",
+      "description": "Fetch full details for one IFTTT ifttt action by ifttt_action_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/actions/{ifttt_action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ifttt_action_id": {
+            "type": "string",
+            "description": "IFTTT ifttt action identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "ifttt_action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ifttt_action",
+      "title": "Create IFTTT ifttt action",
+      "description": "Create a new ifttt action record in IFTTT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_slug": {
+            "type": "string",
+            "description": "Action slug"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Action field mappings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "action_slug",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ifttt_action",
+      "title": "Update IFTTT ifttt action",
+      "description": "Update fields on an existing IFTTT ifttt action.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/actions/{ifttt_action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ifttt_action_id": {
+            "type": "string",
+            "description": "IFTTT ifttt action identifier"
+          },
+          "action_slug": {
+            "type": "string",
+            "description": "Action slug"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Action field mappings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "ifttt_action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_realtime_notifs",
+      "title": "List IFTTT realtime notifs",
+      "description": "Retrieve a paginated list of realtime notifs from IFTTT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/realtime_notifications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum realtime notifs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_realtime_notif",
+      "title": "Get IFTTT realtime notif",
+      "description": "Fetch full details for one IFTTT realtime notif by realtime_notif_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/realtime_notifications/{realtime_notif_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realtime_notif_id": {
+            "type": "string",
+            "description": "IFTTT realtime notif identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "realtime_notif_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_realtime_notif",
+      "title": "Create IFTTT realtime notif",
+      "description": "Create a new realtime notif record in IFTTT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/realtime_notifications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "IFTTT user ID"
+          },
+          "trigger_identity": {
+            "type": "string",
+            "description": "Trigger identity key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "user_id",
+          "trigger_identity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_realtime_notif",
+      "title": "Delete IFTTT realtime notif",
+      "description": "Permanently delete a realtime notif from IFTTT.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/realtime_notifications/{realtime_notif_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realtime_notif_id": {
+            "type": "string",
+            "description": "IFTTT realtime notif identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "realtime_notif_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fire_ifttt_webhook",
+      "title": "Fire IFTTT Maker webhook",
+      "description": "Trigger an IFTTT Webhooks applet with up to three custom values.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/trigger/{event_name}/json/with/key/{webhook_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_name": {
+            "type": "string",
+            "description": "Webhook event slug"
+          },
+          "webhook_key": {
+            "type": "string",
+            "description": "Maker webhook key"
+          },
+          "payload": {
+            "type": "object",
+            "description": "JSON event payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "event_name",
+          "webhook_key",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_ifttt_connection",
+      "title": "Check IFTTT connection status",
+      "description": "Verify active user authorization status for an IFTTT connection.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/connections/{connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "description": "Connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://connect.ifttt.com",
+        "required": [
+          "connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

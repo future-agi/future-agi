@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: valyu
+version: 1.0.0
+name: Valyu
+description: "Search the web, filings and papers, read URLs and run cited research reports with Valyu."
+vendor:
+  name: Valyu
+  domains: [valyu.ai]
+eeCategory: research
+group: other
+categories: [search, deep-research]
+tags: [web-search, filings, papers]
+docsUrl: https://docs.valyu.ai/integrations/mcp-server.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.valyu.ai/integrations/mcp-server.md
+    fetchedAt: 2026-11-21

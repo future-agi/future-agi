@@ -1,0 +1,715 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://documentation.thoughtmachine.net/",
+    "sha256": "933edfea7a9ef71f9fc4c73f9fd32d7f6280dc1bcd8ecad68145485549be1661"
+  },
+  "tools": [
+    {
+      "name": "list_tm_customers",
+      "title": "List Thought Machine Vault tm customers",
+      "description": "Retrieve a paginated list of tm customers from Thought Machine Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tm customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tm_customer",
+      "title": "Get Thought Machine Vault tm customer",
+      "description": "Fetch full details for one Thought Machine Vault tm customer by tm_customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{tm_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tm_customer_id": {
+            "type": "string",
+            "description": "Thought Machine Vault tm customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "tm_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tm_customer",
+      "title": "Create Thought Machine Vault tm customer",
+      "description": "Create a new tm customer record in Thought Machine Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CUSTOMER_STATUS_ACTIVE"
+          },
+          "customer_details": {
+            "type": "object",
+            "description": "Customer profile details"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "status",
+          "customer_details"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tm_customer",
+      "title": "Update Thought Machine Vault tm customer",
+      "description": "Update fields on an existing Thought Machine Vault tm customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{tm_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tm_customer_id": {
+            "type": "string",
+            "description": "Thought Machine Vault tm customer identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "CUSTOMER_STATUS_ACTIVE"
+          },
+          "customer_details": {
+            "type": "object",
+            "description": "Customer profile details"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "tm_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tm_accounts",
+      "title": "List Thought Machine Vault tm accounts",
+      "description": "Retrieve a paginated list of tm accounts from Thought Machine Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCOUNT_STATUS_OPEN/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tm accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tm_account",
+      "title": "Get Thought Machine Vault tm account",
+      "description": "Fetch full details for one Thought Machine Vault tm account by tm_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{tm_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCOUNT_STATUS_OPEN/CLOSED"
+          },
+          "tm_account_id": {
+            "type": "string",
+            "description": "Thought Machine Vault tm account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "tm_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tm_account",
+      "title": "Create Thought Machine Vault tm account",
+      "description": "Create a new tm account record in Thought Machine Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCOUNT_STATUS_OPEN/CLOSED"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Smart Contract product ID"
+          },
+          "stakeholder_ids": {
+            "type": "array",
+            "description": "Customer UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "product_id",
+          "stakeholder_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tm_account",
+      "title": "Update Thought Machine Vault tm account",
+      "description": "Update fields on an existing Thought Machine Vault tm account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{tm_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCOUNT_STATUS_OPEN/CLOSED"
+          },
+          "tm_account_id": {
+            "type": "string",
+            "description": "Thought Machine Vault tm account identifier"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Smart Contract product ID"
+          },
+          "stakeholder_ids": {
+            "type": "array",
+            "description": "Customer UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "tm_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tm_postings",
+      "title": "List Thought Machine Vault tm postings",
+      "description": "Retrieve a paginated list of tm postings from Thought Machine Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posting-instruction-batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCEPTED/REJECTED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tm postings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tm_posting",
+      "title": "Get Thought Machine Vault tm posting",
+      "description": "Fetch full details for one Thought Machine Vault tm posting by tm_posting_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posting-instruction-batches/{tm_posting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCEPTED/REJECTED"
+          },
+          "tm_posting_id": {
+            "type": "string",
+            "description": "Thought Machine Vault tm posting identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "tm_posting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tm_posting",
+      "title": "Create Thought Machine Vault tm posting",
+      "description": "Create a new tm posting record in Thought Machine Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/posting-instruction-batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCEPTED/REJECTED"
+          },
+          "client_batch_id": {
+            "type": "string",
+            "description": "Idempotent batch key"
+          },
+          "posting_instructions": {
+            "type": "array",
+            "description": "Double-entry ledger legs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "client_batch_id",
+          "posting_instructions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tm_posting",
+      "title": "Update Thought Machine Vault tm posting",
+      "description": "Update fields on an existing Thought Machine Vault tm posting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/posting-instruction-batches/{tm_posting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCEPTED/REJECTED"
+          },
+          "tm_posting_id": {
+            "type": "string",
+            "description": "Thought Machine Vault tm posting identifier"
+          },
+          "client_batch_id": {
+            "type": "string",
+            "description": "Idempotent batch key"
+          },
+          "posting_instructions": {
+            "type": "array",
+            "description": "Double-entry ledger legs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "tm_posting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tm_plan_groups",
+      "title": "List Thought Machine Vault tm plan groups",
+      "description": "Retrieve a paginated list of tm plan groups from Thought Machine Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PLAN_STATUS_OPEN/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tm plan groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tm_plan_group",
+      "title": "Get Thought Machine Vault tm plan group",
+      "description": "Fetch full details for one Thought Machine Vault tm plan group by tm_plan_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plans/{tm_plan_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PLAN_STATUS_OPEN/CLOSED"
+          },
+          "tm_plan_group_id": {
+            "type": "string",
+            "description": "Thought Machine Vault tm plan group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "tm_plan_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tm_plan_group",
+      "title": "Create Thought Machine Vault tm plan group",
+      "description": "Create a new tm plan group record in Thought Machine Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PLAN_STATUS_OPEN/CLOSED"
+          },
+          "supervisor_contract_version_id": {
+            "type": "string",
+            "description": "Supervisor contract ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "supervisor_contract_version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tm_plan_group",
+      "title": "Update Thought Machine Vault tm plan group",
+      "description": "Update fields on an existing Thought Machine Vault tm plan group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/plans/{tm_plan_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PLAN_STATUS_OPEN/CLOSED"
+          },
+          "tm_plan_group_id": {
+            "type": "string",
+            "description": "Thought Machine Vault tm plan group identifier"
+          },
+          "supervisor_contract_version_id": {
+            "type": "string",
+            "description": "Supervisor contract ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "tm_plan_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_tm_account",
+      "title": "Close Vault Core Account",
+      "description": "Transition a Thought Machine Vault Core account to pending closure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/accounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Vault Core account ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "ACCOUNT_STATUS_PENDING_CLOSURE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "account_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "simulate_tm_contract",
+      "title": "Simulate Vault Smart Contract",
+      "description": "Dry-run a Python Smart Contract over simulated postings and interest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contracts:simulate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_code": {
+            "type": "string",
+            "description": "Python Smart Contract source"
+          },
+          "instructions": {
+            "type": "array",
+            "description": "Simulated event sequence",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vault.thoughtmachine.net",
+        "required": [
+          "contract_code",
+          "instructions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

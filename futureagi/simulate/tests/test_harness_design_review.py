@@ -438,7 +438,7 @@ class TestReviewApi:
         ) as start:
             response = _approve(client, workspace, waiting)
 
-        assert response.status_code == 500
+        assert response.status_code == 400
         assert response.json()["error"] == error
         start.assert_not_called()
         waiting.refresh_from_db()

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hevo-data"
+version: "1.0.0"
+name: "Hevo Data"
+description: "Automated no-code ELT pipelines, schema mapping, and warehouse loading."
+vendor:
+  name: "Hevo Data"
+  domains:
+    - "hevodata.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "etl"
+  - "data-pipelines"
+  - "data-integration"
+tags:
+  - "hevo"
+  - "elt"
+  - "cdc"
+  - "warehouse"
+docsUrl: "https://docs.hevodata.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.hevodata.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

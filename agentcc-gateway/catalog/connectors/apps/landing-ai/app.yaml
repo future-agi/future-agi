@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "landing-ai"
+version: "1.0.0"
+name: "LandingAI"
+description: "Agentic Document Extraction (ADE) and visual inspection AI endpoints."
+vendor:
+  name: "LandingAI"
+  domains:
+    - "landing.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "document-extraction"
+  - "computer-vision"
+  - "agentic-ocr"
+tags:
+  - "landing-ai"
+  - "ade"
+  - "vision"
+  - "ocr"
+docsUrl: "https://docs.landing.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.landing.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

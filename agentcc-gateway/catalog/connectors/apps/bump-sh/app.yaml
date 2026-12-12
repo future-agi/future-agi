@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bump-sh"
+version: "1.0.0"
+name: "Bump.sh"
+description: "Publish OpenAPI and AsyncAPI portals, detect breaking schema diffs, and manage Bump.sh hubs."
+vendor:
+  name: "Bump.sh"
+  domains:
+    - "bump.sh"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "api-docs"
+  - "openapi"
+  - "devtools"
+tags:
+  - "bump-sh"
+  - "openapi"
+  - "asyncapi"
+  - "changelogs"
+docsUrl: "https://docs.bump.sh/help/api-reference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.bump.sh/help/api-reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

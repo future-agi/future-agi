@@ -1,0 +1,716 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.zushealth.com/",
+    "sha256": "c1660dcc6c2f6ebafa8bb02e130f28561863de36db85e37742d941128da613f6"
+  },
+  "tools": [
+    {
+      "name": "list_upi_profiles",
+      "title": "List Zus Health upi profiles",
+      "description": "Retrieve a paginated list of upi profiles from Zus Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/Patient"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upi profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upi_profile",
+      "title": "Get Zus Health upi profile",
+      "description": "Fetch full details for one Zus Health upi profile by zus_patient_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/Patient/{zus_patient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zus_patient_id": {
+            "type": "string",
+            "description": "Zus Health upi profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "zus_patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_upi_profiles",
+      "title": "Search Zus Health upi profiles",
+      "description": "Search and filter Zus Health upi profiles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/Patient/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for upi profiles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upi_profile",
+      "title": "Create Zus Health upi profile",
+      "description": "Create a new upi profile record in Zus Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/Patient"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Patient given name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Patient surname"
+          },
+          "builder_id": {
+            "type": "string",
+            "description": "Zus tenant builder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "builder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_upi_profile",
+      "title": "Update Zus Health upi profile",
+      "description": "Update fields on an existing Zus Health upi profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fhir/Patient/{zus_patient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zus_patient_id": {
+            "type": "string",
+            "description": "Zus Health upi profile identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Patient given name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Patient surname"
+          },
+          "builder_id": {
+            "type": "string",
+            "description": "Zus tenant builder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "zus_patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_med_history_lenses",
+      "title": "List Zus Health med history lenses",
+      "description": "Retrieve a paginated list of med history lenses from Zus Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/MedicationStatement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum med history lenses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_med_history_lens",
+      "title": "Get Zus Health med history lens",
+      "description": "Fetch full details for one Zus Health med history lens by med_stmt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/MedicationStatement/{med_stmt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "med_stmt_id": {
+            "type": "string",
+            "description": "Zus Health med history lens identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "med_stmt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_med_history_lenses",
+      "title": "Search Zus Health med history lenses",
+      "description": "Search and filter Zus Health med history lenses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/MedicationStatement/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for med history lenses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_med_history_lens",
+      "title": "Create Zus Health med history lens",
+      "description": "Create a new med history lens record in Zus Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/MedicationStatement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "Zus patient ID"
+          },
+          "ndc_code": {
+            "type": "string",
+            "description": "NDC drug code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_care_tasks",
+      "title": "List Zus Health care tasks",
+      "description": "Retrieve a paginated list of care tasks from Zus Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/Task"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum care tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_care_task",
+      "title": "Get Zus Health care task",
+      "description": "Fetch full details for one Zus Health care task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/Task/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Zus Health care task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_care_task",
+      "title": "Create Zus Health care task",
+      "description": "Create a new care task record in Zus Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/Task"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Care coordination action item"
+          },
+          "priority": {
+            "type": "string",
+            "description": "routine or urgent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_care_task",
+      "title": "Update Zus Health care task",
+      "description": "Update fields on an existing Zus Health care task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fhir/Task/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Zus Health care task identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Care coordination action item"
+          },
+          "priority": {
+            "type": "string",
+            "description": "routine or urgent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_care_task",
+      "title": "Delete Zus Health care task",
+      "description": "Permanently delete a care task from Zus Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/fhir/Task/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Zus Health care task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_care_teams",
+      "title": "List Zus Health care teams",
+      "description": "Retrieve a paginated list of care teams from Zus Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/CareTeam"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum care teams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_care_team",
+      "title": "Get Zus Health care team",
+      "description": "Fetch full details for one Zus Health care team by team_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/CareTeam/{team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Zus Health care team identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_care_team",
+      "title": "Create Zus Health care team",
+      "description": "Create a new care team record in Zus Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/CareTeam"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Multidisciplinary care team name"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Assigned patient ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "name",
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_care_team",
+      "title": "Update Zus Health care team",
+      "description": "Update fields on an existing Zus Health care team.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fhir/CareTeam/{team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "Zus Health care team identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Multidisciplinary care team name"
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Assigned patient ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_zus_lens",
+      "title": "Query Zus summarized clinical lens",
+      "description": "Fetch deduplicated problem, medication, and encounter summaries.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/lens/v1/patients/{zus_patient_id}/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zus_patient_id": {
+            "type": "string",
+            "description": "Zus UPI patient ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "zus_patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_surescripts_fill",
+      "title": "Request Zus pharmacy fill history",
+      "description": "Initiate real-time PBM medication fill history enrichment for a patient.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/enrichment/v1/patients/{zus_patient_id}/medications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zus_patient_id": {
+            "type": "string",
+            "description": "Zus UPI patient ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zusapi.com",
+        "required": [
+          "zus_patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

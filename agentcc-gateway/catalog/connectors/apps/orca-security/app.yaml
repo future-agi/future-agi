@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "orca-security"
+version: "1.0.0"
+name: "Orca Security"
+description: "SideScanning CNAPP delivering agentless cloud workload scanning, DSPM, and attack path analysis."
+vendor:
+  name: "Orca Security"
+  domains:
+    - "orca.security"
+    - "orcasecurity.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cnapp"
+  - "cspm"
+  - "security"
+tags:
+  - "orca"
+  - "sidescanning"
+  - "cloud-security"
+  - "attack-paths"
+docsUrl: "https://docs.orcasecurity.io/reference/getting-started-with-your-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.orcasecurity.io/reference/getting-started-with-your-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

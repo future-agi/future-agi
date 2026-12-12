@@ -1,0 +1,696 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.squadcast.com/",
+    "sha256": "4fb8005085b216104297e682a65b0324d916743249beaaf65516bd207346c176"
+  },
+  "tools": [
+    {
+      "name": "list_sq_incidents",
+      "title": "List Squadcast sq incidents",
+      "description": "Retrieve a paginated list of sq incidents from Squadcast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sq incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sq_incident",
+      "title": "Get Squadcast sq incident",
+      "description": "Fetch full details for one Squadcast sq incident by incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Squadcast sq incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sq_incident",
+      "title": "Create Squadcast sq incident",
+      "description": "Create a new sq incident record in Squadcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Incident summary"
+          },
+          "description": {
+            "type": "string",
+            "description": "Incident details"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Service ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "message",
+          "description",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sq_services",
+      "title": "List Squadcast sq services",
+      "description": "Retrieve a paginated list of sq services from Squadcast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sq services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sq_service",
+      "title": "Get Squadcast sq service",
+      "description": "Fetch full details for one Squadcast sq service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Squadcast sq service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sq_service",
+      "title": "Create Squadcast sq service",
+      "description": "Create a new sq service record in Squadcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "escalation_policy_id": {
+            "type": "string",
+            "description": "Escalation policy ID"
+          },
+          "email_prefix": {
+            "type": "string",
+            "description": "Inbound alert email prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "name",
+          "escalation_policy_id",
+          "email_prefix"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sq_service",
+      "title": "Update Squadcast sq service",
+      "description": "Update fields on an existing Squadcast sq service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Squadcast sq service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "escalation_policy_id": {
+            "type": "string",
+            "description": "Escalation policy ID"
+          },
+          "email_prefix": {
+            "type": "string",
+            "description": "Inbound alert email prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sq_service",
+      "title": "Delete Squadcast sq service",
+      "description": "Permanently delete a sq service from Squadcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Squadcast sq service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sq_policies",
+      "title": "List Squadcast sq policies",
+      "description": "Retrieve a paginated list of sq policies from Squadcast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/escalation-policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sq policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sq_policy",
+      "title": "Get Squadcast sq policy",
+      "description": "Fetch full details for one Squadcast sq policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/escalation-policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Squadcast sq policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sq_policy",
+      "title": "Create Squadcast sq policy",
+      "description": "Create a new sq policy record in Squadcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/escalation-policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Escalation policy name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Notification escalation tiers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sq_policy",
+      "title": "Delete Squadcast sq policy",
+      "description": "Permanently delete a sq policy from Squadcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/escalation-policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Squadcast sq policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sq_slos",
+      "title": "List Squadcast sq slos",
+      "description": "Retrieve a paginated list of sq slos from Squadcast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/slo"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sq slos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sq_slo",
+      "title": "Get Squadcast sq slo",
+      "description": "Fetch full details for one Squadcast sq slo by slo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/slo/{slo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slo_id": {
+            "type": "string",
+            "description": "Squadcast sq slo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "slo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sq_slo",
+      "title": "Create Squadcast sq slo",
+      "description": "Create a new sq slo record in Squadcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/slo"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SLO name"
+          },
+          "target_slo": {
+            "type": "number",
+            "description": "Target reliability percentage"
+          },
+          "time_interval_type": {
+            "type": "string",
+            "description": "rolling or fixed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "name",
+          "target_slo",
+          "time_interval_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sq_slo",
+      "title": "Delete Squadcast sq slo",
+      "description": "Permanently delete a sq slo from Squadcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/slo/{slo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slo_id": {
+            "type": "string",
+            "description": "Squadcast sq slo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "slo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ack_sq_incident",
+      "title": "Acknowledge Squadcast incident",
+      "description": "Acknowledge a triggered Squadcast incident to halt escalation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/incidents/{incident_id}/acknowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Incident ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_sq_incident",
+      "title": "Resolve Squadcast incident",
+      "description": "Resolve an acknowledged Squadcast incident with post-incident notes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/incidents/{incident_id}/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Incident ID"
+          },
+          "resolution_reason": {
+            "type": "string",
+            "description": "Root cause summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reassign_sq_incident",
+      "title": "Reassign Squadcast incident",
+      "description": "Hand off a live Squadcast incident to another squad or responder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/incidents/{incident_id}/reassign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Incident ID"
+          },
+          "assigned_to_id": {
+            "type": "string",
+            "description": "Target user or squad ID"
+          },
+          "assigned_to_type": {
+            "type": "string",
+            "description": "user or squad"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.squadcast.com",
+        "required": [
+          "incident_id",
+          "assigned_to_id",
+          "assigned_to_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

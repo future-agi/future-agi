@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "hotjar"
+version: "1.0.0"
+name: "Hotjar"
+description: "Behavioral UX analytics for site surveys, user feedback responses, and recordings."
+vendor:
+  name: "Contentsquare"
+  domains:
+    - "hotjar.com"
+    - "hotjar.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "ux-analytics"
+  - "heatmaps"
+  - "surveys"
+tags:
+  - "hotjar"
+  - "heatmaps"
+  - "surveys"
+  - "feedback"
+docsUrl: "https://help.hotjar.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.hotjar.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "adobe-stock"
+version: "1.0.0"
+name: "Adobe Stock"
+description: "Search and license royalty-free stock photos, vectors, templates, and footage on Adobe Stock."
+vendor:
+  name: "Adobe"
+  domains:
+    - "stock.adobe.com"
+    - "adobe.io"
+    - "adobe.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "stock-media"
+  - "photography"
+  - "creative"
+tags:
+  - "stock"
+  - "licensing"
+  - "vectors"
+  - "footage"
+docsUrl: "https://developer.adobe.com/stock/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.adobe.com/stock/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

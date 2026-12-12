@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kayako"
+version: "1.0.0"
+name: "Kayako"
+description: "Unified customer service platform managing omnichannel cases, SLAs, and help center content."
+vendor:
+  name: "Kayako"
+  domains:
+    - "kayako.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "customer-support"
+  - "omnichannel"
+tags:
+  - "helpdesk"
+  - "cases"
+  - "helpcenter"
+  - "sla"
+docsUrl: "https://developer.kayako.com/api/v1/reference/introduction/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.kayako.com/api/v1/reference/introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

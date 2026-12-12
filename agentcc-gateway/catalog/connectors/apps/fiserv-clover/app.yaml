@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fiserv-clover"
+version: "1.0.0"
+name: "Clover Commerce"
+description: "Fiserv cloud point-of-sale and omnichannel payment platform for retail and hospitality merchants."
+vendor:
+  name: "Fiserv"
+  domains:
+    - "clover.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "payments"
+  - "pos"
+  - "merchant"
+tags:
+  - "clover"
+  - "fiserv"
+  - "point-of-sale"
+  - "ecommerce"
+docsUrl: "https://docs.clover.com/reference/api-reference-overview"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.clover.com/reference/api-reference-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

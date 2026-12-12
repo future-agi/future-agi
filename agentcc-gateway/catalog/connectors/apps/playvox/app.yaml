@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "playvox"
+version: "1.0.0"
+name: "Playvox"
+description: "Customer service quality assurance, coaching, and workforce optimization suite for support teams."
+vendor:
+  name: "NiCE"
+  domains:
+    - "playvox.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "support-qa"
+  - "wfm"
+  - "cx"
+tags:
+  - "qa"
+  - "coaching"
+  - "wfm"
+  - "contact-center"
+docsUrl: "https://developers.playvox.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.playvox.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

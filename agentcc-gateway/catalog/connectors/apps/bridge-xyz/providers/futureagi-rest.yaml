@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "bridge-xyz"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bridge-xyz/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Api-Key"
+      secret: true
+      label: "Bridge API key"
+      help: "API credential from your Bridge developer settings."
+      helpUrl: "https://apidocs.bridge.xyz/docs"
+  verify:
+    tool: "list_bridge_customers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.bridge.xyz/docs"
+    format: "openapi-3"
+    sha256: "689c6087b7a2301fbac3b25587a444834364572fefd935abeed86a4b9b1f80d8"
+    licence: "Vendor API specification at bridge.xyz"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.bridge.xyz/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

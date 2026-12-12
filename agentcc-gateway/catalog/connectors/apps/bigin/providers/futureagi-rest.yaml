@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bigin"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bigin/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Zoho-oauthtoken "
+      secret: true
+      label: "Bigin by Zoho API key"
+      help: "API credential from your Bigin by Zoho developer settings."
+      helpUrl: "https://www.bigin.com/developer/docs/apis/"
+  verify:
+    tool: "list_team_pipelines"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.bigin.com/developer/docs/apis/"
+    format: "openapi-3"
+    sha256: "a2ddeca9faf9952155c6b021fb7c29f16414cfc220594f804031e94715dcbf4b"
+    licence: "Vendor API specification at bigin.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.bigin.com/developer/docs/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

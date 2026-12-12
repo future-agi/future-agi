@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "collibra"
+version: "1.0.0"
+name: "Collibra"
+description: "Enterprise data intelligence cloud for governance domains, assets, and workflows."
+vendor:
+  name: "Collibra"
+  domains:
+    - "collibra.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-governance"
+  - "data-catalog"
+  - "metadata"
+tags:
+  - "collibra"
+  - "governance"
+  - "communities"
+  - "catalog"
+docsUrl: "https://developer.collibra.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.collibra.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

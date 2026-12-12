@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.dynatrace.com/docs/dynatrace-api",
+    "sha256": "1b74fbcdd4ce1f3853b48e3d5f4662a84ec8b40ea91b5b8fb4e3569ad9bcbb92"
+  },
+  "tools": [
+    {
+      "name": "list_dt_problems",
+      "title": "List Dynatrace dt problems",
+      "description": "Retrieve a paginated list of dt problems from Dynatrace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/problems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "problemSelector": {
+            "type": "string",
+            "description": "Dynatrace problem filter expression"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dt problems per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dt_problem",
+      "title": "Get Dynatrace dt problem",
+      "description": "Fetch full details for one Dynatrace dt problem by problem_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/problems/{problem_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "problemSelector": {
+            "type": "string",
+            "description": "Dynatrace problem filter expression"
+          },
+          "problem_id": {
+            "type": "string",
+            "description": "Dynatrace dt problem identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "problem_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dt_entities",
+      "title": "List Dynatrace dt entities",
+      "description": "Retrieve a paginated list of dt entities from Dynatrace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entitySelector": {
+            "type": "string",
+            "description": "Monitored entity selector"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dt entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dt_entity",
+      "title": "Get Dynatrace dt entity",
+      "description": "Fetch full details for one Dynatrace dt entity by entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/entities/{entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entitySelector": {
+            "type": "string",
+            "description": "Monitored entity selector"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Dynatrace dt entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dt_slos",
+      "title": "List Dynatrace dt slos",
+      "description": "Retrieve a paginated list of dt slos from Dynatrace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/slo"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dt slos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dt_slo",
+      "title": "Get Dynatrace dt slo",
+      "description": "Fetch full details for one Dynatrace dt slo by slo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/slo/{slo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slo_id": {
+            "type": "string",
+            "description": "Dynatrace dt slo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "slo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dt_slo",
+      "title": "Create Dynatrace dt slo",
+      "description": "Create a new dt slo record in Dynatrace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/slo"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SLO display name"
+          },
+          "metricExpression": {
+            "type": "string",
+            "description": "SLI metric expression"
+          },
+          "target": {
+            "type": "number",
+            "description": "Target percentage"
+          },
+          "warning": {
+            "type": "number",
+            "description": "Warning threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "name",
+          "metricExpression",
+          "target",
+          "warning"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dt_slo",
+      "title": "Update Dynatrace dt slo",
+      "description": "Update fields on an existing Dynatrace dt slo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/slo/{slo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slo_id": {
+            "type": "string",
+            "description": "Dynatrace dt slo identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SLO display name"
+          },
+          "metricExpression": {
+            "type": "string",
+            "description": "SLI metric expression"
+          },
+          "target": {
+            "type": "number",
+            "description": "Target percentage"
+          },
+          "warning": {
+            "type": "number",
+            "description": "Warning threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "slo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dt_slo",
+      "title": "Delete Dynatrace dt slo",
+      "description": "Permanently delete a dt slo from Dynatrace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/slo/{slo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slo_id": {
+            "type": "string",
+            "description": "Dynatrace dt slo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "slo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dt_synthetics",
+      "title": "List Dynatrace dt synthetics",
+      "description": "Retrieve a paginated list of dt synthetics from Dynatrace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/synthetic/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dt synthetics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dt_synthetic",
+      "title": "Get Dynatrace dt synthetic",
+      "description": "Fetch full details for one Dynatrace dt synthetic by monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/synthetic/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Dynatrace dt synthetic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dt_synthetic",
+      "title": "Create Dynatrace dt synthetic",
+      "description": "Create a new dt synthetic record in Dynatrace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/synthetic/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Synthetic monitor name"
+          },
+          "type": {
+            "type": "string",
+            "description": "HTTP or BROWSER"
+          },
+          "frequencyMin": {
+            "type": "integer",
+            "description": "Check frequency minutes"
+          },
+          "locations": {
+            "type": "array",
+            "description": "Synthetic probe locations",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "name",
+          "type",
+          "frequencyMin",
+          "locations"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dt_synthetic",
+      "title": "Update Dynatrace dt synthetic",
+      "description": "Update fields on an existing Dynatrace dt synthetic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/synthetic/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Dynatrace dt synthetic identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Synthetic monitor name"
+          },
+          "type": {
+            "type": "string",
+            "description": "HTTP or BROWSER"
+          },
+          "frequencyMin": {
+            "type": "integer",
+            "description": "Check frequency minutes"
+          },
+          "locations": {
+            "type": "array",
+            "description": "Synthetic probe locations",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dt_synthetic",
+      "title": "Delete Dynatrace dt synthetic",
+      "description": "Permanently delete a dt synthetic from Dynatrace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/synthetic/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitor_id": {
+            "type": "string",
+            "description": "Dynatrace dt synthetic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_dt_problem",
+      "title": "Close Dynatrace problem",
+      "description": "Manually close an open Dynatrace Davis AI problem with a root-cause comment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/problems/{problem_id}/close"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "problem_id": {
+            "type": "string",
+            "description": "Problem ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Resolution note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "problem_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_dt_metrics",
+      "title": "Query Dynatrace metrics v2",
+      "description": "Retrieve time-series metric points via Dynatrace metricSelector syntax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/metrics/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metricSelector": {
+            "type": "string",
+            "description": "Metric selector expression"
+          },
+          "from": {
+            "type": "string",
+            "description": "Start time (e.g. now-2h)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "metricSelector"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_dt_synthetic",
+      "title": "Run Dynatrace synthetic batch",
+      "description": "Trigger an on-demand execution of Dynatrace browser or HTTP synthetic monitors.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/synthetic/executions/batch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitors": {
+            "type": "array",
+            "description": "Monitor ID list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://live.dynatrace.com",
+        "required": [
+          "monitors"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "google-classroom"
+version: "1.0.0"
+name: "Google Classroom"
+description: "Automate K-12 classroom rosters, coursework, submissions, and guardians in Google Classroom."
+vendor:
+  name: "Google for Education"
+  domains:
+    - "edu.google.com"
+    - "googleapis.com"
+    - "google.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "edtech"
+  - "k12"
+  - "lms"
+tags:
+  - "google-classroom"
+  - "coursework"
+  - "rosters"
+  - "guardians"
+docsUrl: "https://developers.google.com/classroom/reference/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.google.com/classroom/reference/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
