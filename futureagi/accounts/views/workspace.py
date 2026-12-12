@@ -11,11 +11,16 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.invite_tokens import invite_token_generator
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.permissions import RefuseOrgApiKeyChanges, refuse_org_api_key_change
+from accounts.permissions import (
+    MemberWorkspaceScope,
+    RefuseOrgApiKeyChanges,
+    refuse_org_api_key_change,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     WorkspaceCreateRequestSerializer,
@@ -53,7 +58,7 @@ from tfc.permissions.rbac import (
     _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
-from tfc.permissions.utils import can_invite_at_level
+from tfc.permissions.utils import can_invite_at_level, get_org_membership
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
@@ -78,7 +83,9 @@ def _check_workspace_plan_limit(organization) -> dict | None:
     try:
         from ee.usage.deployment import DeploymentMode
 
-        if DeploymentMode.is_oss():
+        # Count limits are a cloud-plan concept (see Entitlements.can_create):
+        # OSS and self-hosted EE deployments are uncapped.
+        if not DeploymentMode.is_cloud():
             return None
     except ImportError:
         return None
@@ -124,12 +131,17 @@ def _check_workspace_plan_limit(organization) -> dict | None:
             "workspace_v2_limit_check_unavailable", org_id=org_id, exc_info=True
         )
 
-    # 2. Fallback to Entitlements.get_limit("workspaces") when ee.cloud is absent.
+    # 2. Fallback to Entitlements.get_entitlement("workspaces") when ee.cloud is absent.
     try:
         from ee.usage.services.entitlements import Entitlements
 
-        limit_val = Entitlements.get_limit(org_id, "workspaces")
-        if isinstance(limit_val, int) and limit_val >= 0 and current_count >= limit_val:
+        limit_val = Entitlements.get_entitlement(org_id, "workspaces")
+        if (
+            not isinstance(limit_val, bool)
+            and isinstance(limit_val, int)
+            and limit_val >= 0
+            and current_count >= limit_val
+        ):
             return {
                 "status": False,
                 "error_code": "PLAN_LIMIT_EXCEEDED",
@@ -766,7 +778,8 @@ class WorkspaceManagementView(APIView):
 
 
 class WorkspaceMembershipView(APIView):
-    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -791,12 +804,18 @@ class WorkspaceMembershipView(APIView):
         except Workspace.DoesNotExist:
             return self._gm.not_found("Workspace not found")
 
-        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN
-        org_role = resolve_org_role(user, organization)
-        has_org_permission = org_role and org_role in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]
+        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN,
+        # by the caller's stored levels; role text only where no membership
+        # row exists.
+        caller_membership = get_org_membership(user, organization=organization)
+        if caller_membership is not None:
+            has_org_permission = caller_membership.level_or_legacy >= Level.ADMIN
+        else:
+            org_role = resolve_org_role(user, organization)
+            has_org_permission = bool(
+                org_role
+                and org_role in [OrganizationRoles.OWNER, OrganizationRoles.ADMIN]
+            )
 
         has_workspace_permission = False
         if not has_org_permission:
@@ -805,7 +824,7 @@ class WorkspaceMembershipView(APIView):
                     workspace=workspace, user=user, is_active=True
                 )
                 has_workspace_permission = (
-                    workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+                    workspace_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
                 )
             except WorkspaceMembership.DoesNotExist:
                 pass

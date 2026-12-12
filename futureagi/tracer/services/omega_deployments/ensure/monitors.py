@@ -21,13 +21,11 @@ name) set the defaults up once.
   (``omega_agent_observe_alerts_deferred`` for an agent link).
 """
 
+from typing import Any
+
 import structlog
 from django.db.models import F
 from django.utils import timezone
-from tracer.services.omega_deployments.ensure.quota import (
-    AlertsDeferred,
-    defaults_deferred,
-)
 
 from accounts.models import User
 from tracer.models.monitor import UserAlertMonitor
@@ -42,6 +40,10 @@ from tracer.services.omega_deployments.ensure.defaults import (
     MonitorSpec,
     default_monitors_for,
     filters_for,
+)
+from tracer.services.omega_deployments.ensure.quota import (
+    AlertsDeferred,
+    defaults_deferred,
 )
 
 logger = structlog.get_logger(__name__)
@@ -194,7 +196,8 @@ def _create_monitor(
     # No request backs this internal creator, so the serializer's request-scoped
     # project relation would grant no rows and refuse the link's own project as
     # "Invalid pk". Bind it to exactly this link's live Observe project instead.
-    serializer.fields["project"].queryset = Project.no_workspace_objects.filter(
+    project_field: Any = serializer.fields["project"]
+    project_field.queryset = Project.no_workspace_objects.filter(
         pk=link.project_id,
         organization_id=link.organization_id,
         workspace_id=link.workspace_id,

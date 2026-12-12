@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setLaunchVisibilityProvider } from "../launchVisibility";
 import {
   KEYMAP,
   MOD_KEY_LABEL,
@@ -21,6 +22,17 @@ import {
 } from "../keyboard-guards";
 
 const ev = (key, mods = {}) => ({ key, ...mods });
+
+beforeEach(() => {
+  setLaunchVisibilityProvider({
+    isLaunchBuild: () => false,
+    isShortcutShown: () => true,
+  });
+});
+
+afterEach(() => {
+  setLaunchVisibilityProvider(null);
+});
 
 describe("keymap", () => {
   it("has one entry per action and every action has keys and caps", () => {

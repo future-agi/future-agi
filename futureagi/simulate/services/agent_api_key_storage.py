@@ -51,8 +51,11 @@ def decrypt_api_key(value: str | None) -> str:
         if not isinstance(value, str) or not value.startswith(PREFIX):
             raise ValueError
         payload = CredentialManager.decrypt(value[len(PREFIX) :].encode("utf-8"))
-        if not isinstance(payload, dict) or not isinstance(payload.get("v"), str):
+        if not isinstance(payload, dict):
             raise ValueError
-        return payload["v"]
+        raw = payload.get("v")
+        if not isinstance(raw, str):
+            raise ValueError
+        return raw
     except Exception:
         raise ValueError(ERROR) from None

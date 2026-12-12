@@ -25,8 +25,8 @@ func initMCPSessions(d *wiringDeps, deps *mcp.Deps) error {
 		return err
 	}
 	if cfg.SessionStore == config.MCPSessionStoreRedis {
-		if d.redis != nil {
-			deps.SessionStore = redisstate.NewMCPSessionStore(d.redis, "")
+		if d.stateRedis != nil {
+			deps.SessionStore = redisstate.NewMCPSessionStore(d.stateRedis, "")
 		} else {
 			slog.Warn("mcp sessions kept in memory: mcp.session_store is redis but Redis is unavailable; a session works only on the replica that opened it")
 		}

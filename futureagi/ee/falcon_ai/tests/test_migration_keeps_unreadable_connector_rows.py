@@ -164,11 +164,16 @@ def test_key_preflight_still_stops_before_reading_connectors(
     )
     # Whether any credentials are stored is the one question asked first, so an
     # installation that never stored one migrates without a key. No connector
-    # row is selected or rewritten before the key check.
+    # row is selected or rewritten before the key check, and no row of any table
+    # is locked or written.
     reads = [sql for sql in seen if "FALCON_AI_MCPCONNECTOR" in sql]
     check(
         len(reads) <= 1 and all(asks_only_existence(sql) for sql in reads),
         "connectors read before the key check",
+    )
+    check(
+        not any("FOR UPDATE" in sql or sql.startswith("UPDATE") for sql in seen),
+        "rows locked or written before the key check",
     )
     check(snapshot(connector) == before, "unsafe key changed persistent credentials")
     check("Connector credentials" not in output, "refused run printed a count")

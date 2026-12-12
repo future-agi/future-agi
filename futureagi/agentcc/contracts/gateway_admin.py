@@ -1272,6 +1272,7 @@ class CreateKeyRequest(GatewayAdminContractModel):
     models: list[str] | None = None
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
+    expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
 
 
 class UpdateKeyRequest(GatewayAdminContractModel):
@@ -1300,6 +1301,7 @@ class KeyResponse(GatewayAdminContractModel):
     updated_at: str | None = Field(None, validation_alias=AliasChoices('updated_at', 'updatedAt'))
     last_used_at: str | None = Field(None, validation_alias=AliasChoices('last_used_at', 'lastUsedAt'))
     credit_balance: float | None = Field(None, validation_alias=AliasChoices('credit_balance', 'creditBalance'))
+    expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
 
 
 class KeyListResponse(GatewayAdminContractModel):

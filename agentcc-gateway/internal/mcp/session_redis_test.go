@@ -190,3 +190,35 @@ func TestRedisSessions_CrossReplicaContinueRestartAndTTL(t *testing.T) {
 		t.Fatalf("expired GetErr = (%v, %v), want (nil, nil)", got, err)
 	}
 }
+
+func TestRedisSessions_IndexBoundedAcrossTTLCyclesWithoutCount(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	sm := NewRedisSessionManager(client, prefix+"mcp-prune:v1:", 35*time.Millisecond)
+	defer sm.Close()
+
+	const cycles = 4
+	const perCycle = 10
+	for cycle := 0; cycle < cycles; cycle++ {
+		for i := 0; i < perCycle; i++ {
+			if _, err := sm.CreateErr(Implementation{Name: "client", Version: "1"}, ClientCapabilities{}); err != nil {
+				t.Fatalf("CreateErr cycle %d/%d: %v", cycle, i, err)
+			}
+		}
+		if cycle < cycles-1 {
+			time.Sleep(60 * time.Millisecond)
+		}
+	}
+
+	card, err := client.Redis().ZCard(context.Background(), sm.redis.indexKey()).Result()
+	if err != nil {
+		t.Fatalf("ZCard indexKey: %v", err)
+	}
+	if card > perCycle {
+		t.Fatalf("mcp sessions index grew unbounded: ZCard=%d, want <= %d", card, perCycle)
+	}
+}
