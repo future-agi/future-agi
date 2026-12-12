@@ -194,10 +194,12 @@ func (h *Handlers) pollRun(w http.ResponseWriter, r *http.Request, ctx context.C
 // provider's own headers.
 func (h *Handlers) writeAssistantsAnswer(w http.ResponseWriter, rc *models.RequestContext, err error, statusCode int, respBody []byte, respHeaders http.Header) {
 	if err != nil {
-		models.WriteErrorFromError(w, providerFailure(rc, err))
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError), named for its provider as any other.
+		models.WriteErrorFromError(w, providerFailure(rc, withheldProviderError(rc, statusCode, err)))
 		return
 	}
-	if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.setAgentccHeaders(w, rc)
 		models.WriteError(w, failure)
 		return
@@ -215,6 +217,33 @@ func (h *Handlers) writeAssistantsAnswer(w http.ResponseWriter, rc *models.Reque
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 	w.Write(redactAnswerErrors(respBody))
+}
+
+// withheldErrorBody is an upstream error body that carries only
+// upstreamErrorWithheld as its message.
+var withheldErrorBody = []byte(`{"error":{"message":"` + upstreamErrorWithheld + `"}}`)
+
+// withheldNativeFailure is nativeProviderFailure for an upstream answer with
+// status and body. An error body that quotes a credential (see
+// withholdUpstreamError) is read as withheldErrorBody in its place: the
+// caller gets the failure for the upstream's status, named for its provider,
+// with the fixed message and none of the upstream's text. A body that quotes
+// a credential with any other status outside 2xx, such as a redirect the
+// provider did not follow, is answered the same way, with that status and the
+// code made from it, rather than passed on; with no such credential it is nil,
+// and the caller passes the answer on as it came.
+func withheldNativeFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
+	if status >= http.StatusBadRequest {
+		if withholdUpstreamError(rc, status, body) {
+			body = withheldErrorBody
+		}
+		return nativeProviderFailure(rc, status, body)
+	}
+	if status >= http.StatusContinue && (status < http.StatusOK || status >= http.StatusMultipleChoices) &&
+		withholdUpstreamError(rc, status, body) {
+		return nativeStatusFailure(rc, status, withheldErrorBody)
+	}
+	return nil
 }
 
 // forwardAssistantsHeaders copies the upstream headers a client may see onto
@@ -254,13 +283,18 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	err := h.runPassedThrough(ctx, r, rc, body, view, func(ctx context.Context, send []byte) (int, error) {
 		s, status, hdr, callErr := ap.StreamAssistantsRequest(ctx, "POST", upstreamPath, send, nil)
 		if callErr != nil {
+			// The upstream status beside the error, for the operator log of
+			// an error withheldProviderError holds back.
+			statusCode = status
 			return 0, callErr
 		}
 		stream, respHeaders, statusCode = s, hdr, status
 		return nativeOnlyStatus(status), nil
 	})
 	if err != nil {
-		models.WriteErrorFromError(w, providerFailure(rc, err))
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError), named for its provider as any other.
+		models.WriteErrorFromError(w, providerFailure(rc, withheldProviderError(rc, statusCode, err)))
 		return
 	}
 	if stream == nil {
@@ -275,7 +309,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	h.setAgentccHeaders(w, rc)
 	if statusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
-		models.WriteError(w, nativeProviderFailure(rc, statusCode, body))
+		models.WriteError(w, withheldNativeFailure(rc, statusCode, body))
 		return
 	}
 
@@ -302,8 +336,10 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the
 			// error event, it would hide that event from the client's parser.
-			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", readErr)
-			failAssistantsStream(w, flusher, ctx, rc, readErr)
+			// The client event names the kind of failure only; the operator
+			// log keeps the read error with request credentials removed.
+			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", rc.LoggedError(operatorReadError(readErr)))
+			failAssistantsStream(w, flusher, ctx, rc, relayStreamReadError(readErr, "assistants stream"))
 			return
 		}
 		if ev.Name == "error" {

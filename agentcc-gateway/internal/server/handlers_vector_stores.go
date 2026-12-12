@@ -85,10 +85,12 @@ func (h *Handlers) proxyVectorStoresChecked(w http.ResponseWriter, r *http.Reque
 		return statusCode, nil
 	})
 	if err != nil {
-		models.WriteErrorFromError(w, providerFailure(rc, err))
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError), named for its provider as any other.
+		models.WriteErrorFromError(w, providerFailure(rc, withheldProviderError(rc, statusCode, err)))
 		return
 	}
-	if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.setAgentccHeaders(w, rc)
 		models.WriteError(w, failure)
 		return
