@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Literal
 
 import structlog
 
@@ -124,6 +124,7 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
         dockerfile=unpinned,
     )
     if capacity.parallelism < min(requested, scenario_count, ceiling):
+        limited_by: WidthLimit
         if not enabled:
             limited_by = "flag_off"
         elif (
@@ -152,6 +153,12 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
     return capacity
 
 
+# Why a run or composition was offered fewer worlds than it asked for.
+WidthLimit = Literal[
+    "flag_off", "image_not_certified", "slot_limit", "sandbox_capacity"
+]
+
+
 @dataclass(frozen=True)
 class SandboxCapacity:
     name: str
@@ -163,7 +170,7 @@ class SandboxCapacity:
     snapshot_digest: str | None = None
     # Why fewer worlds than asked for were offered: flag_off, image_not_certified or
     # sandbox_capacity. None when the request (bounded by its scenarios) fits.
-    limited_by: str | None = field(default=None, compare=False)
+    limited_by: WidthLimit | None = field(default=None, compare=False)
 
 
 def _resource_slots(cpu_units: int, memory_mb: int) -> int:

@@ -1272,15 +1272,20 @@ def test_a_run_s_trials_are_counted_by_their_execution_keys(organization):
 # ── Alert when a run that asked for W>1 is held to one world (TH-14737) ───────
 
 
-def _clamp_logs(organization, key, payload, snapshot_digest=None):
-    job, _ = create_hosted_job(organization, payload, idempotency_key=key)
-    with capture_logs() as logs:
+def _attempt_alerts(capture, job_id, snapshot_digest=None):
+    # The alert is sent once the attempt commits, so the on-commit callbacks are run here.
+    with capture_logs() as logs, capture(execute=True):
         register_attempt(
-            job.id,
+            job_id,
             endpoint_base_url="https://platform.example",
             snapshot_digest=snapshot_digest,
         )
-    return job, [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+    return [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+
+
+def _clamp_logs(capture, organization, key, payload, snapshot_digest=None):
+    job, _ = create_hosted_job(organization, payload, idempotency_key=key)
+    return job, _attempt_alerts(capture, job.id, snapshot_digest)
 
 
 def _two_cpu_payload():
@@ -1300,7 +1305,14 @@ def _two_cpu_payload():
 )
 @pytest.mark.django_db
 def test_width_one_clamp_alerts_once_with_its_reason(
-    organization, flag, digests, max_slots, digest, payload, reason
+    organization,
+    django_capture_on_commit_callbacks,
+    flag,
+    digests,
+    max_slots,
+    digest,
+    payload,
+    reason,
 ):
     with override_settings(
         HARNESS_PARALLELISM_ENABLED=flag,
@@ -1310,7 +1322,13 @@ def test_width_one_clamp_alerts_once_with_its_reason(
         ALK_DAYTONA_DOCKERFILE="",
     ):
         body = _two_cpu_payload() if payload == "two_cpu" else _payload(parallelism=4)
-        job, alerts = _clamp_logs(organization, f"alert-{reason}", body, digest)
+        job, alerts = _clamp_logs(
+            django_capture_on_commit_callbacks,
+            organization,
+            f"alert-{reason}",
+            body,
+            digest,
+        )
         assert len(alerts) == 1
         # Error level: the deployed Sentry integration turns ERROR records into
         # issues and keeps WARNING records as breadcrumbs only.
@@ -1320,13 +1338,7 @@ def test_width_one_clamp_alerts_once_with_its_reason(
         assert alerts[0]["admitted"] == 1
         assert alerts[0]["reason"] == reason
         # A retry that keeps the same clamp does not alert again.
-        with capture_logs() as again:
-            register_attempt(
-                job.id,
-                endpoint_base_url="https://platform.example",
-                snapshot_digest=digest,
-            )
-        assert not [e for e in again if e["event"] == "harness_parallelism_clamped"]
+        assert _attempt_alerts(django_capture_on_commit_callbacks, job.id, digest) == []
 
 
 @override_settings(
@@ -1335,8 +1347,15 @@ def test_width_one_clamp_alerts_once_with_its_reason(
     ALK_DAYTONA_DOCKERFILE="",
 )
 @pytest.mark.django_db
-def test_width_one_request_does_not_alert(organization):
-    _, alerts = _clamp_logs(organization, "alert-w1", _payload(parallelism=1))
+def test_width_one_request_does_not_alert(
+    organization, django_capture_on_commit_callbacks
+):
+    _, alerts = _clamp_logs(
+        django_capture_on_commit_callbacks,
+        organization,
+        "alert-w1",
+        _payload(parallelism=1),
+    )
     assert alerts == []
 
 
@@ -1346,9 +1365,14 @@ def test_width_one_request_does_not_alert(organization):
     ALK_DAYTONA_DOCKERFILE="",
 )
 @pytest.mark.django_db
-def test_one_scenario_suite_does_not_alert(organization):
+def test_one_scenario_suite_does_not_alert(
+    organization, django_capture_on_commit_callbacks
+):
     _, alerts = _clamp_logs(
-        organization, "alert-one", _payload(parallelism=4, scenario_count=1)
+        django_capture_on_commit_callbacks,
+        organization,
+        "alert-one",
+        _payload(parallelism=4, scenario_count=1),
     )
     assert alerts == []
 
@@ -1359,9 +1383,15 @@ def test_one_scenario_suite_does_not_alert(organization):
     ALK_DAYTONA_DOCKERFILE="",
 )
 @pytest.mark.django_db
-def test_admitted_above_one_does_not_alert(organization):
+def test_admitted_above_one_does_not_alert(
+    organization, django_capture_on_commit_callbacks
+):
     _, alerts = _clamp_logs(
-        organization, "alert-admit", _payload(parallelism=4), "sha256:good"
+        django_capture_on_commit_callbacks,
+        organization,
+        "alert-admit",
+        _payload(parallelism=4),
+        "sha256:good",
     )
     assert alerts == []
 
@@ -1385,11 +1415,17 @@ _UNCERTIFIED_PROFILE = {
     ALK_DAYTONA_DOCKERFILE="",
 )
 @pytest.mark.django_db
-def test_uncertified_profile_alerts_as_image_not_certified(organization):
+def test_uncertified_profile_alerts_as_image_not_certified(
+    organization, django_capture_on_commit_callbacks
+):
     # The registered image is certified, but the sandbox profile the run is sized on
     # is not, so configured_capacity holds it to one world and says why.
     _, alerts = _clamp_logs(
-        organization, "alert-profile", _payload(parallelism=4), "sha256:good"
+        django_capture_on_commit_callbacks,
+        organization,
+        "alert-profile",
+        _payload(parallelism=4),
+        "sha256:good",
     )
     assert [a["reason"] for a in alerts] == ["image_not_certified"]
 
@@ -1397,7 +1433,7 @@ def test_uncertified_profile_alerts_as_image_not_certified(organization):
 @pytest.mark.parametrize(("flag", "alerts_expected"), [(False, 1), (True, 0)])
 @pytest.mark.django_db
 def test_two_scenarios_asking_for_four_alert_only_when_held_to_one(
-    organization, flag, alerts_expected
+    organization, django_capture_on_commit_callbacks, flag, alerts_expected
 ):
     with override_settings(
         HARNESS_PARALLELISM_ENABLED=flag,
@@ -1406,6 +1442,7 @@ def test_two_scenarios_asking_for_four_alert_only_when_held_to_one(
         ALK_DAYTONA_DOCKERFILE="",
     ):
         job, alerts = _clamp_logs(
+            django_capture_on_commit_callbacks,
             organization,
             f"alert-two-{flag}",
             _payload(parallelism=4, scenario_count=2),
@@ -1416,3 +1453,76 @@ def test_two_scenarios_asking_for_four_alert_only_when_held_to_one(
         2 if flag else 1
     )
     assert len(alerts) == alerts_expected
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=False,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=[],
+    HARNESS_RESOURCE_PROFILES=[],
+    ALK_DAYTONA_SNAPSHOT_DIGEST="",
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_a_clamp_recorded_at_submit_still_alerts_on_the_first_attempt(
+    organization, django_capture_on_commit_callbacks
+):
+    # The serializer's belt stores the same marker admission writes, so the marker is
+    # not new at the first attempt; the first attempt alerts anyway.
+    serializer = HarnessJobCreateSerializer(data=_create_data(parallelism=4))
+    assert serializer.is_valid(), serializer.errors
+    payload = serializer.validated_data
+    assert payload["metadata"]["parallelism_clamped"] == {"requested": 4, "admitted": 1}
+    job, _ = create_hosted_job(organization, payload, idempotency_key="alert-belt")
+
+    alerts = _attempt_alerts(django_capture_on_commit_callbacks, job.id)
+
+    assert [(a["reason"], a["requested"], a["admitted"]) for a in alerts] == [
+        ("flag_off", 4, 1)
+    ]
+    assert _attempt_alerts(django_capture_on_commit_callbacks, job.id) == []
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=False,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=[],
+    HARNESS_RESOURCE_PROFILES=[],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_a_run_that_inherits_its_environment_s_clamp_marker_alerts(
+    organization, django_capture_on_commit_callbacks
+):
+    # A run copies its environment's metadata, marker included, before its first attempt.
+    payload = _payload(parallelism=4)
+    payload["metadata"] = {"parallelism_clamped": {"requested": 4, "admitted": 1}}
+    _, alerts = _clamp_logs(
+        django_capture_on_commit_callbacks, organization, "alert-inherited", payload
+    )
+    assert [a["reason"] for a in alerts] == ["flag_off"]
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=False,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=[],
+    HARNESS_RESOURCE_PROFILES=[],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_an_attempt_refused_after_the_clamp_does_not_alert(
+    organization, django_capture_on_commit_callbacks, monkeypatch
+):
+    from simulate.services import hosted_harness
+
+    def refuse(job, admitted):
+        raise HostedHarnessError("run_too_large", "the run no longer fits")
+
+    monkeypatch.setattr(hosted_harness, "_rebudget_for_admitted", refuse)
+    job, _ = create_hosted_job(
+        organization, _payload(parallelism=4), idempotency_key="alert-refused"
+    )
+    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
+        with pytest.raises(HostedHarnessError):
+            register_attempt(job.id, endpoint_base_url="https://platform.example")
+    assert not [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+    job.refresh_from_db()
+    assert "parallelism_clamped" not in (job.payload.get("metadata") or {})

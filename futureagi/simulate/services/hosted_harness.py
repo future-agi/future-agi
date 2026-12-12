@@ -69,6 +69,7 @@ from tracer.services.observability_switch import (
 )
 
 if TYPE_CHECKING:
+    from simulate.services.harness_capacity import WidthLimit
     from simulate.services.harness_readiness.selection import RunSelection
 
 _CAPABILITY_SCHEMA_VERSION = "futureagi.harness-capabilities.v1"
@@ -276,15 +277,15 @@ def parallelism_w_gt_1_enabled(snapshot_digest: str | None) -> bool:
     return digest in allowlist
 
 
-def _guard_admission(
+def guard_admission(
     requested: int | None, snapshot_digest: str | None
-) -> tuple[int, str | None]:
+) -> tuple[int, WidthLimit | None]:
     """The W>1 guard's decision for a request: ``(admitted, reason)``, where reason
     says why fewer worlds were admitted (flag_off, image_not_certified, slot_limit)
     and is None when the request is admitted as asked."""
     value = requested or 1
     if value > 1 and not parallelism_w_gt_1_enabled(snapshot_digest):
-        reason = (
+        reason: WidthLimit = (
             "image_not_certified"
             if getattr(settings, "HARNESS_PARALLELISM_ENABLED", False)
             else "flag_off"
@@ -304,7 +305,7 @@ def clamp_parallelism(
     unchanged. The caller preserves the requested value separately so a later
     rerun re-evaluates against the then-current flag/digest.
     """
-    admitted, reason = _guard_admission(requested, snapshot_digest)
+    admitted, reason = guard_admission(requested, snapshot_digest)
     return admitted, reason is not None
 
 
@@ -316,12 +317,12 @@ def admitted_slots(payload: Mapping[str, Any], snapshot_digest: str | None) -> i
 
 def admission(
     payload: Mapping[str, Any], snapshot_digest: str | None
-) -> tuple[int, str | None]:
+) -> tuple[int, WidthLimit | None]:
     """``admitted_slots`` with the reason the guard or the sandbox gave for any cut."""
     from simulate.services.harness_capacity import configured_capacity
 
     requested = (payload.get("runtime") or {}).get("parallelism") or 1
-    admitted, reason = _guard_admission(requested, snapshot_digest)
+    admitted, reason = guard_admission(requested, snapshot_digest)
     capacity = configured_capacity(payload)
     if capacity.parallelism < admitted:
         admitted, reason = capacity.parallelism, capacity.limited_by
@@ -3626,19 +3627,27 @@ def _apply_parallelism_admission(
     changed = False
     if clamped:
         marker = {"requested": requested, "admitted": admitted}
-        if metadata.get("parallelism_clamped") != marker:
+        # The submit-time belt and a run's copy of its environment's metadata can already
+        # carry this marker, so a job's first attempt alerts even when the marker is not new.
+        new_marker = metadata.get("parallelism_clamped") != marker
+        if new_marker:
             metadata["parallelism_clamped"] = marker
             changed = True
-            if requested > 1 and admitted == 1 and reason:
-                # Error level so the deployed Sentry integration raises one issue
-                # (grouped by event, with a count) instead of a breadcrumb.
-                logger.error(
+        alert = new_marker or not job.current_attempt_number
+        if alert and requested > 1 and admitted == 1 and reason:
+            # Error level so the deployed Sentry integration raises one issue (grouped by
+            # event, with a count) instead of a breadcrumb; sent only once the attempt is
+            # committed, never for one that is refused and rolled back.
+            transaction.on_commit(
+                partial(
+                    logger.error,
                     "harness_parallelism_clamped",
                     job_id=str(job.id),
                     requested=requested,
                     admitted=admitted,
                     reason=reason,
                 )
+            )
     elif "parallelism_clamped" in metadata:
         metadata.pop("parallelism_clamped")
         changed = True

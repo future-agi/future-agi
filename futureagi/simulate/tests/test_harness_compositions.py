@@ -1308,8 +1308,8 @@ def _compose_alerts(capture, organization, workspace, archives, keys, key, lette
 
 @pytest.mark.django_db
 class TestCompositionWidthAlert:
-    """Runs inherit the width a composition stores, so a composition that misconfiguration
-    holds to one world is where the team is told (TH-14737)."""
+    """Runs inherit the width a composition stores and ask for no more, so a composition
+    held to one world is where the team is told (TH-14737)."""
 
     @pytest.fixture(autouse=True)
     def _lane(self, settings):
@@ -1392,6 +1392,59 @@ class TestCompositionWidthAlert:
             "compose-alert-image",
         )
         assert [a["reason"] for a in alerts] == ["image_not_certified"]
+
+    def test_a_slot_limit_of_one_alerts_as_slot_limit(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_MAX_WORLD_SLOTS = 1
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-slots",
+        )
+        assert [a["reason"] for a in alerts] == ["slot_limit"]
+
+    def test_a_one_world_sandbox_alerts_as_sandbox_capacity(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.ALK_DAYTONA_DOCKERFILE = ""
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["sha256:good"]
+        settings.HARNESS_RESOURCE_PROFILES = [
+            {
+                "name": "p2",
+                "connectors": ["hosted_agent", "vapi", "retell_chat"],
+                "cpu_units": 2,
+                "memory_mb": 2048,
+                "disk_gb": 10,
+                "max_parallelism": 1,
+                "snapshot_name": "snap",
+                "snapshot_digest": "sha256:good",
+            }
+        ]
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-small",
+        )
+        assert [a["reason"] for a in alerts] == ["sandbox_capacity"]
 
     def test_a_replayed_or_refused_compose_does_not_alert(
         self,
