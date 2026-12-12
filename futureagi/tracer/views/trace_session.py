@@ -907,7 +907,7 @@ def _resolve_ch_session_fields(request, trace_session_id):
         and TraceSessionOverlay._base_manager.using("default")
         .filter(
             trace_session_id=canonical_session_id,
-            project_id=project_id,
+            project_id=str(project_id),
             deleted=True,
         )
         .exists()
@@ -1225,9 +1225,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 .filter(pk=serializer.instance.pk)
                 .first()
             )
-            if (
-                locked_session is None
-                or str(locked_session.project_id) != str(original_project_id)
+            if locked_session is None or str(locked_session.project_id) != str(
+                original_project_id
             ):
                 raise ValidationError("Session ownership changed; refresh and retry.")
             instance = serializer.save()
@@ -1294,9 +1293,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         project_id = session_fields["project_id"]
         requested_project = validated.get("project")
-        if (
-            requested_project is not None
-            and str(requested_project.pk) != str(project_id)
+        if requested_project is not None and str(requested_project.pk) != str(
+            project_id
         ):
             raise ValidationError("Session ownership changed; refresh and retry.")
 
