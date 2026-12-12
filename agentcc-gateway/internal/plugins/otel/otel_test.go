@@ -92,8 +92,8 @@ func TestPlugin_NameAndPriority(t *testing.T) {
 	if p.Name() != "otel" {
 		t.Fatalf("Name() = %q, want otel", p.Name())
 	}
-	if p.Priority() != 999 {
-		t.Fatalf("Priority() = %d, want 999", p.Priority())
+	if p.Priority() != 34 {
+		t.Fatalf("Priority() = %d, want 34", p.Priority())
 	}
 }
 
@@ -302,6 +302,76 @@ func TestPlugin_CacheHitMetrics(t *testing.T) {
 	}
 	if m.CacheMisses != 1 {
 		t.Fatalf("CacheMisses = %d, want 1", m.CacheMisses)
+	}
+}
+
+func TestPlugin_GuardrailRefusalOmitsBodies(t *testing.T) {
+	p, _ := bodyPlugin(t, true)
+	rc := rcWithBodies()
+	rc.Flags.GuardrailTriggered = true
+	rc.Flags.ShortCircuited = true
+	rc.AddError(models.ErrGuardrailBlocked("blocked", "request declined"))
+	attrs := runOnce(p, rc)
+	if attrs["agentcc.guardrail_triggered"] != true {
+		t.Fatal("expected a refusal span")
+	}
+	for key := range attrs {
+		if strings.HasPrefix(key, "input.") || strings.HasPrefix(key, "output.") || strings.Contains(key, ".message.") {
+			t.Errorf("refused span included body attribute %q", key)
+		}
+	}
+}
+
+func TestPlugin_CacheHitReportsExplicitZeroCost(t *testing.T) {
+	tests := []struct {
+		name        string
+		cacheStatus string
+		cacheFlag   bool
+		metaCost    string
+		wantSet     bool
+		wantCost    float64
+	}{
+		{name: "exact hit without cost metadata", cacheStatus: "hit_exact", cacheFlag: true, wantSet: true, wantCost: 0.0},
+		{name: "exact hit reports zero despite metadata", cacheStatus: "hit_exact", cacheFlag: true, metaCost: "0.0123", wantSet: true, wantCost: 0.0},
+		{name: "semantic hit preserves recorded cost", cacheStatus: "hit_semantic", cacheFlag: true, metaCost: "0.0123", wantSet: true, wantCost: 0.0123},
+		{name: "conditional hit reports zero cost", cacheStatus: "hit_conditional", cacheFlag: true, wantSet: true, wantCost: 0.0},
+		{name: "cache flag alone reports zero cost", cacheFlag: true, wantSet: true, wantCost: 0.0},
+		{name: "cache miss preserves computed cost", cacheStatus: "miss", metaCost: "0.0042", wantSet: true, wantCost: 0.0042},
+		{name: "cache miss without cost leaves attribute unset", cacheStatus: "miss", wantSet: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			exp := &captureExporter{}
+			p := NewWithExporter(exp, 1.0, true)
+			rc := newTestRC()
+			rc.Flags.CacheHit = tt.cacheFlag
+			if tt.cacheStatus != "" {
+				rc.Metadata["cache_status"] = tt.cacheStatus
+			}
+			if tt.metaCost != "" {
+				rc.Metadata["cost"] = tt.metaCost
+			}
+
+			p.ProcessRequest(context.Background(), rc)
+			p.ProcessResponse(context.Background(), rc)
+
+			spans := exp.Spans()
+			if len(spans) != 1 {
+				t.Fatalf("expected 1 span, got %d", len(spans))
+			}
+			got, ok := spans[0].Attributes["gen_ai.cost.total"]
+			if ok != tt.wantSet {
+				t.Fatalf("gen_ai.cost.total set = %v (val=%v), want %v", ok, got, tt.wantSet)
+			}
+			if !tt.wantSet {
+				return
+			}
+			val, isFloat := got.(float64)
+			if !isFloat || val != tt.wantCost {
+				t.Fatalf("gen_ai.cost.total = %#v (%T), want float64(%v)", got, got, tt.wantCost)
+			}
+		})
 	}
 }
 

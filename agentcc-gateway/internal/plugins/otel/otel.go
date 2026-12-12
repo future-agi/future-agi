@@ -128,8 +128,12 @@ func NewWithExporter(exp otelpkg.SpanExporter, sampleRate float64, enabled bool)
 	}
 }
 
-func (p *Plugin) Name() string         { return "otel" }
-func (p *Plugin) Priority() int        { return 999 }
+func (p *Plugin) Name() string { return "otel" }
+
+// Priority places tracing after ipacl (10), auth (20), and rbac (30), and
+// before cache (35). Those three early refusals produce no span. Later
+// refusals and authorized cache hits still reach the response hook.
+func (p *Plugin) Priority() int        { return 34 }
 func (p *Plugin) IsPostParallel() bool { return true } // Span export, safe to parallelize.
 
 // Metrics returns the plugin's metrics counters.
@@ -243,22 +247,27 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		p.metrics.OutputTokens.Add(int64(usage.CompletionTokens))
 	}
 
-	// Cost from metadata (set by cost plugin).
-	if costStr, ok := rc.Metadata["cost"]; ok {
+	// Cache status from metadata.
+	cacheHit := rc.Flags.CacheHit
+	if cacheStatus, ok := rc.Metadata["cache_status"]; ok {
+		span.SetAttribute("agentcc.cache_status", cacheStatus)
+		if strings.HasPrefix(cacheStatus, "hit") {
+			cacheHit = true
+			p.metrics.CacheHits.Add(1)
+		} else if cacheStatus == "miss" {
+			p.metrics.CacheMisses.Add(1)
+		}
+	}
+
+	// Only exact hits always skip pricing. Prefer recorded costs for other
+	// hits and use zero when there is no cost to report for a cache hit.
+	if rc.Metadata["cache_status"] == "hit_exact" || (cacheHit && rc.Metadata["cost"] == "") {
+		span.SetAttribute("gen_ai.cost.total", 0.0)
+	} else if costStr, ok := rc.Metadata["cost"]; ok {
 		if cost, err := strconv.ParseFloat(costStr, 64); err == nil {
 			// Honoured ahead of the platform's own token-based estimate, which
 			// cannot price Azure deployment names correctly.
 			span.SetAttribute("gen_ai.cost.total", cost)
-		}
-	}
-
-	// Cache status from metadata.
-	if cacheStatus, ok := rc.Metadata["cache_status"]; ok {
-		span.SetAttribute("agentcc.cache_status", cacheStatus)
-		if strings.HasPrefix(cacheStatus, "hit") {
-			p.metrics.CacheHits.Add(1)
-		} else if cacheStatus == "miss" {
-			p.metrics.CacheMisses.Add(1)
 		}
 	}
 
@@ -293,7 +302,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// are not gated on include_bodies.
 	p.attachEndpointAttributes(span, rc)
 
-	if p.includeBodies {
+	if p.includeBodies && !(rc.Flags.GuardrailTriggered && rc.Flags.ShortCircuited) {
 		p.attachBodies(span, rc)
 	}
 
