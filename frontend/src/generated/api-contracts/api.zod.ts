@@ -96379,6 +96379,8 @@ export const simulateApiHarnessJobsListResponseStatusInputRequestFieldsItemRequi
   true;
 export const simulateApiHarnessJobsListResponseStatusCheckpointRoundsMin = 0;
 
+export const simulateApiHarnessJobsListResponseConversationBlockingInputEvidenceItemPathMax = 200;
+
 export const simulateApiHarnessJobsListResponseConversationEventWatermarkMin = 0;
 
 export const simulateApiHarnessJobsListResponseConsumptionTextSimTokensMin = 0;
@@ -96697,12 +96699,31 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
       stage: zod.string().min(1),
       active_invocation_id: zod.string().min(1),
       blocking_input: zod.object({
+        schema_version: zod.number().optional(),
+        source: zod.enum(["chat", "build"]).optional(),
         message_id: zod.string().min(1),
         kind: zod
           .string()
           .min(1)
-          .describe("question_requested or confirmation_requested."),
+          .describe(
+            "question_requested, confirmation_requested, or build_question.",
+          ),
+        question_id: zod.string().min(1).optional(),
+        type: zod
+          .enum([
+            "supply_missing_env_var",
+            "choose_entrypoint",
+            "choose_build_override",
+          ])
+          .optional(),
+        subject: zod.string().min(1).optional(),
+        secret: zod.boolean().optional(),
+        multi: zod.boolean().optional(),
         prompt: zod.string().optional(),
+        title: zod.string().optional(),
+        body: zod.string().optional(),
+        primary_label: zod.string().optional(),
+        helper_text: zod.string().optional(),
         options: zod.array(zod.object({}).passthrough()).optional(),
         options_only: zod
           .boolean()
@@ -96710,6 +96731,22 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
           .describe(
             "True when only one of its options answers it: free text is not an answer.",
           ),
+        evidence: zod
+          .array(
+            zod.object({
+              path: zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsListResponseConversationBlockingInputEvidenceItemPathMax,
+                ),
+              line: zod.number().min(1),
+            }),
+          )
+          .optional(),
+        warm_until: zod.string().datetime({ offset: true }).optional(),
+        parked: zod.boolean().optional(),
+        expires_at: zod.string().datetime({ offset: true }).optional(),
       }),
       messages: zod.array(
         zod.object({
@@ -98138,6 +98175,9 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
 
 export const simulateApiHarnessJobsPreflightResponseElapsedMsMin = 0;
 
+export const simulateApiHarnessJobsPreflightResponseSourceCandidatesDefault =
+  [];
+
 export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   ready_to_submit: zod.boolean(),
   state: zod.enum(["connected", "failed"]),
@@ -98191,7 +98231,11 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   source: zod
     .object({
       languages: zod.array(zod.string().min(1)).optional(),
-      candidates: zod.array(zod.string().min(1)).optional(),
+      candidates: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessJobsPreflightResponseSourceCandidatesDefault,
+        ),
       entrypoint_candidates: zod.array(zod.string().min(1)).optional(),
       python_extras: zod.array(zod.string().min(1)).optional(),
     })
@@ -98328,6 +98372,8 @@ export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemValid
 export const simulateApiHarnessJobsReadResponseStatusInputRequestFieldsItemRequiredDefault =
   true;
 export const simulateApiHarnessJobsReadResponseStatusCheckpointRoundsMin = 0;
+
+export const simulateApiHarnessJobsReadResponseConversationBlockingInputEvidenceItemPathMax = 200;
 
 export const simulateApiHarnessJobsReadResponseConversationEventWatermarkMin = 0;
 
@@ -98647,12 +98693,31 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
       stage: zod.string().min(1),
       active_invocation_id: zod.string().min(1),
       blocking_input: zod.object({
+        schema_version: zod.number().optional(),
+        source: zod.enum(["chat", "build"]).optional(),
         message_id: zod.string().min(1),
         kind: zod
           .string()
           .min(1)
-          .describe("question_requested or confirmation_requested."),
+          .describe(
+            "question_requested, confirmation_requested, or build_question.",
+          ),
+        question_id: zod.string().min(1).optional(),
+        type: zod
+          .enum([
+            "supply_missing_env_var",
+            "choose_entrypoint",
+            "choose_build_override",
+          ])
+          .optional(),
+        subject: zod.string().min(1).optional(),
+        secret: zod.boolean().optional(),
+        multi: zod.boolean().optional(),
         prompt: zod.string().optional(),
+        title: zod.string().optional(),
+        body: zod.string().optional(),
+        primary_label: zod.string().optional(),
+        helper_text: zod.string().optional(),
         options: zod.array(zod.object({}).passthrough()).optional(),
         options_only: zod
           .boolean()
@@ -98660,6 +98725,22 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
           .describe(
             "True when only one of its options answers it: free text is not an answer.",
           ),
+        evidence: zod
+          .array(
+            zod.object({
+              path: zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsReadResponseConversationBlockingInputEvidenceItemPathMax,
+                ),
+              line: zod.number().min(1),
+            }),
+          )
+          .optional(),
+        warm_until: zod.string().datetime({ offset: true }).optional(),
+        parked: zod.boolean().optional(),
+        expires_at: zod.string().datetime({ offset: true }).optional(),
       }),
       messages: zod.array(
         zod.object({
@@ -98888,6 +98969,32 @@ export const SimulateApiHarnessJobsAdjustBody = zod.object({
 });
 
 /**
+ * The value is write-only, never stored in message rows or job payloads, and
+triggers a park-and-relaunch with a freshly minted secret_ref.
+ * @summary Submit a secret value for an open secret build question (PLAT-3 §6.6).
+ */
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretParams =
+  zod.object({
+    id: zod.string(),
+    question_id: zod.string(),
+  });
+
+export const simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax = 4096;
+
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBody =
+  zod.object({
+    value: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax),
+  });
+
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse =
+  zod.object({
+    status: zod.enum(["accepted"]),
+  });
+
+/**
  * Validates the v1.6 request contract and delegates execution to the public backend selected by
 ``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently
 selects its managed sandbox runtime.
@@ -98925,6 +99032,8 @@ export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemVal
 export const simulateApiHarnessJobsCancelResponseStatusInputRequestFieldsItemRequiredDefault =
   true;
 export const simulateApiHarnessJobsCancelResponseStatusCheckpointRoundsMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseConversationBlockingInputEvidenceItemPathMax = 200;
 
 export const simulateApiHarnessJobsCancelResponseConversationEventWatermarkMin = 0;
 
@@ -99244,12 +99353,31 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
       stage: zod.string().min(1),
       active_invocation_id: zod.string().min(1),
       blocking_input: zod.object({
+        schema_version: zod.number().optional(),
+        source: zod.enum(["chat", "build"]).optional(),
         message_id: zod.string().min(1),
         kind: zod
           .string()
           .min(1)
-          .describe("question_requested or confirmation_requested."),
+          .describe(
+            "question_requested, confirmation_requested, or build_question.",
+          ),
+        question_id: zod.string().min(1).optional(),
+        type: zod
+          .enum([
+            "supply_missing_env_var",
+            "choose_entrypoint",
+            "choose_build_override",
+          ])
+          .optional(),
+        subject: zod.string().min(1).optional(),
+        secret: zod.boolean().optional(),
+        multi: zod.boolean().optional(),
         prompt: zod.string().optional(),
+        title: zod.string().optional(),
+        body: zod.string().optional(),
+        primary_label: zod.string().optional(),
+        helper_text: zod.string().optional(),
         options: zod.array(zod.object({}).passthrough()).optional(),
         options_only: zod
           .boolean()
@@ -99257,6 +99385,22 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
           .describe(
             "True when only one of its options answers it: free text is not an answer.",
           ),
+        evidence: zod
+          .array(
+            zod.object({
+              path: zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsCancelResponseConversationBlockingInputEvidenceItemPathMax,
+                ),
+              line: zod.number().min(1),
+            }),
+          )
+          .optional(),
+        warm_until: zod.string().datetime({ offset: true }).optional(),
+        parked: zod.boolean().optional(),
+        expires_at: zod.string().datetime({ offset: true }).optional(),
       }),
       messages: zod.array(
         zod.object({
@@ -162569,29 +162713,3 @@ export const WorkspaceConfigStateListResponse = zod.object({
       .optional(),
   }),
 });
-
-/**
- * The value is write-only, never stored in message rows or job payloads, and
-triggers a park-and-relaunch with a freshly minted secret_ref.
- * @summary Submit a secret value for an open secret build question (PLAT-3 §6.6).
- */
-export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretParams =
-  zod.object({
-    id: zod.string(),
-    question_id: zod.string(),
-  });
-
-export const simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax = 4096;
-
-export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBody =
-  zod.object({
-    value: zod
-      .string()
-      .min(1)
-      .max(simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax),
-  });
-
-export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse =
-  zod.object({
-    status: zod.enum(["accepted"]),
-  });
