@@ -71,8 +71,43 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
                         {
                             "type": "text",
                             "text": (
-                                "Review the following {{language}} diff:\n\n{{code_diff}}"
+                                "Review the following {{language}} code:\n\n```{{language}}\n"
+                                "{{code}}\n```"
                             ),
+                        }
+                    ],
+                },
+            ],
+            "configuration": {
+                "model_detail": {"type": "llm"},
+                "output_format": "string",
+                "temperature": 0.2,
+            },
+        },
+    },
+    {
+        "name": "Research Paper Summarizer",
+        "category": "Research",
+        "prompt_config_snapshot": {
+            "messages": [
+                {
+                    "role": "system",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "You are a research analyst. Summarize technical material into "
+                                "Key Findings, Methodology, Limitations, and Practical Takeaways."
+                            ),
+                        }
+                    ],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Summarize the following source text:\n\n{{source_text}}",
                         }
                     ],
                 },
@@ -95,9 +130,9 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
                         {
                             "type": "text",
                             "text": (
-                                "Extract only facts explicitly stated in the source text and "
-                                "return a valid JSON object matching the requested fields. "
-                                "Use null for missing values."
+                                "Extract only facts explicitly stated in the input into valid "
+                                "JSON matching the requested fields. Use null when a field is "
+                                "absent; never fabricate values."
                             ),
                         }
                     ],
@@ -108,7 +143,7 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
                         {
                             "type": "text",
                             "text": (
-                                "Fields: {{fields}}\n\nSource text:\n{{source_text}}"
+                                "Fields to extract: {{fields}}\n\nInput text:\n{{input_text}}"
                             ),
                         }
                     ],
@@ -116,13 +151,13 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
             ],
             "configuration": {
                 "model_detail": {"type": "llm"},
-                "output_format": "json",
+                "output_format": "json_object",
                 "temperature": 0.0,
             },
         },
     },
     {
-        "name": "Customer Support Triage",
+        "name": "Customer Support Responder",
         "category": "Support",
         "prompt_config_snapshot": {
             "messages": [
@@ -132,8 +167,9 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
                         {
                             "type": "text",
                             "text": (
-                                "You are a calm, empathetic support specialist. Classify the "
-                                "customer's issue, note urgency, and draft a helpful reply."
+                                "You are a helpful customer support specialist. Draft an "
+                                "empathetic, accurate response grounded strictly in the "
+                                "provided policy and product context."
                             ),
                         }
                     ],
@@ -145,7 +181,7 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
                             "type": "text",
                             "text": (
                                 "Customer message:\n{{customer_message}}\n\n"
-                                "Product context:\n{{product_context}}"
+                                "Reference context:\n{{policy_context}}"
                             ),
                         }
                     ],
@@ -154,13 +190,13 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
             "configuration": {
                 "model_detail": {"type": "llm"},
                 "output_format": "string",
-                "temperature": 0.4,
+                "temperature": 0.3,
             },
         },
     },
     {
-        "name": "Executive Summary",
-        "category": "Summarization",
+        "name": "Data Analysis & Insights",
+        "category": "Analysis",
         "prompt_config_snapshot": {
             "messages": [
                 {
@@ -169,8 +205,8 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
                         {
                             "type": "text",
                             "text": (
-                                "Summarize long documents into key takeaways, open risks, "
-                                "and concrete next steps in under 200 words."
+                                "You are a data analyst. Highlight the most important trends, "
+                                "anomalies, and recommended next actions supported by the data."
                             ),
                         }
                     ],
@@ -180,7 +216,9 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
                     "content": [
                         {
                             "type": "text",
-                            "text": "Summarize the following document:\n\n{{document}}",
+                            "text": (
+                                "Analyze the following metrics for {{goal}}:\n\n{{metrics_data}}"
+                            ),
                         }
                     ],
                 },
@@ -189,41 +227,6 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
                 "model_detail": {"type": "llm"},
                 "output_format": "string",
                 "temperature": 0.2,
-            },
-        },
-    },
-    {
-        "name": "SQL Query Builder",
-        "category": "Data",
-        "prompt_config_snapshot": {
-            "messages": [
-                {
-                    "role": "system",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": (
-                                "Write clean, read-only SQL queries that answer the user's "
-                                "question using only the tables and columns in the provided "
-                                "schema."
-                            ),
-                        }
-                    ],
-                },
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": "Schema:\n{{schema}}\n\nQuestion:\n{{question}}",
-                        }
-                    ],
-                },
-            ],
-            "configuration": {
-                "model_detail": {"type": "llm"},
-                "output_format": "string",
-                "temperature": 0.0,
             },
         },
     },
@@ -271,30 +274,53 @@ class PromptBaseTemplate(BaseModel):
 
     @classmethod
     def create_default_sample_templates(cls):
-        """Idempotently seed starter global sample templates for the template library."""
-        created = []
-        for spec in DEFAULT_SAMPLE_PROMPT_TEMPLATES:
-            existing = cls.no_workspace_objects.filter(
-                name=spec["name"],
-                is_sample=True,
-                organization__isnull=True,
-                workspace__isnull=True,
-                deleted=False,
-            ).first()
-            if existing is None:
-                created.append(
-                    cls.no_workspace_objects.create(
-                        name=spec["name"],
-                        category=spec["category"],
-                        is_sample=True,
-                        organization=None,
-                        workspace=None,
-                        prompt_config_snapshot=copy.deepcopy(
-                            spec["prompt_config_snapshot"]
-                        ),
-                    )
+        """Create global starter prompt base templates if missing (idempotent)."""
+        from tfc.middleware.workspace_context import (
+            clear_workspace_context,
+            get_current_organization,
+            get_current_user,
+            get_current_workspace,
+            no_workspace_access_bound,
+            set_workspace_context,
+        )
+
+        created_templates = []
+        current_workspace = get_current_workspace()
+        current_organization = get_current_organization()
+        current_user = get_current_user()
+        no_workspace_access = no_workspace_access_bound()
+        clear_workspace_context()
+        try:
+            for spec in DEFAULT_SAMPLE_PROMPT_TEMPLATES:
+                existing = cls.no_workspace_objects.filter(
+                    name=spec["name"],
+                    organization__isnull=True,
+                    workspace__isnull=True,
+                    is_sample=True,
+                    deleted=False,
+                ).first()
+                if existing is not None:
+                    continue
+                template = cls.no_workspace_objects.create(
+                    name=spec["name"],
+                    organization=None,
+                    workspace=None,
+                    created_by=None,
+                    is_sample=True,
+                    category=spec["category"],
+                    prompt_config_snapshot=copy.deepcopy(
+                        spec["prompt_config_snapshot"]
+                    ),
                 )
-        return created
+                created_templates.append(template)
+        finally:
+            set_workspace_context(
+                workspace=current_workspace,
+                organization=current_organization,
+                user=current_user,
+                no_workspace_access=no_workspace_access,
+            )
+        return created_templates
 
     class Meta:
         db_table = "model_hub_prompt_base_template"
