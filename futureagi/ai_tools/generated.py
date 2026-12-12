@@ -48,6 +48,19 @@ def category_for_group(group: str) -> str:
     return GROUP_TO_CATEGORY.get(group, group)
 
 
+def _error_code(status_code: int, data: dict | None) -> str:
+    # An agent an environment manages is refused with a 409 that tells the caller
+    # to change it from that environment: an expected refusal, not a broken tool.
+    # Other 409s keep the table's mapping.
+    if (
+        status_code == 409
+        and data is not None
+        and data.get("code") == "managed_by_environment"
+    ):
+        return error_codes.VALIDATION_ERROR
+    return _STATUS_TO_ERROR_CODE.get(status_code, error_codes.INTERNAL_ERROR)
+
+
 class GeneratedAPITool(BaseTool):
     """A catalog tool executed through ``DjangoAPIExecutor``.
 
@@ -105,9 +118,7 @@ class GeneratedAPITool(BaseTool):
             return ToolResult.error(
                 str(exc),
                 data=data,
-                error_code=_STATUS_TO_ERROR_CODE.get(
-                    exc.status_code, error_codes.INTERNAL_ERROR
-                ),
+                error_code=_error_code(exc.status_code, data),
             )
         except Exception as exc:
             from ai_tools.error_codes import code_from_exception

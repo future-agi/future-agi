@@ -11,12 +11,13 @@ from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import EvalTemplate
-from simulate.models import AgentDefinition
+from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
 from simulate.models.agent_version import AgentVersion
 from simulate.models.scenarios import Scenarios
 from simulate.models.simulator_agent import SimulatorAgent
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import Project
 from tracer.models.replay_session import ReplaySession, ReplaySessionStep
 from tracer.tests.test_replay_session_utils import (
@@ -361,3 +362,192 @@ def test_replay_session_routes_hide_out_of_scope_projects_and_sessions(
             data={"project_id": str(project.id)},
         )
         assert eval_configs_response.status_code == status.HTTP_404_NOT_FOUND
+
+
+MANAGED = "An environment manages this agent; change it from there"
+# A new name and description, so generating would write the linked agent.
+RENAMED = {
+    "agent_name": "Renamed from replay",
+    "agent_description": "Rewritten from replay",
+    "scenario_name": "Replay Scenario",
+    "agent_type": "text",
+    "generate_graph": False,
+}
+
+
+def _linked_agent(project, workspace, owner):
+    """An agent the project's Observe provider links to; ``owner`` is who made it."""
+    provider = ObservabilityProvider.objects.create(
+        project=project,
+        provider=ProviderChoices.OTHERS,
+        organization=project.organization,
+        workspace=workspace,
+    )
+    agent = AgentDefinition.objects.create(
+        agent_name="Code Agent",
+        description="Agent description",
+        agent_type="text",
+        inbound=True,
+        organization=project.organization,
+        workspace=workspace,
+        languages=["en"],
+        observability_provider=provider,
+    )
+    version = agent.create_version("Initial", "First version", status="active")
+    if owner is not None:
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=agent,
+            organization=agent.organization,
+            workspace=agent.workspace,
+            hash="sha256:" + "e" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            trigger=HarnessAgentVersionRuntime.Trigger.CREATION,
+            agent_payload={"definition_owner": owner},
+        )
+    return agent
+
+
+def _init_replay_session(project, trace_session):
+    return ReplaySession.no_workspace_objects.create(
+        project=project,
+        replay_type="session",
+        ids=[str(trace_session.id)],
+        select_all=False,
+        current_step=ReplaySessionStep.INIT,
+    )
+
+
+def _stub_generation(monkeypatch, agent):
+    """Stub the transcript read, the scenario and the workflow; returns their calls."""
+    simulator_agent = SimulatorAgent.objects.create(
+        name="Replay Simulator",
+        prompt="Replay prompt",
+        voice_provider="openai",
+        voice_name="alloy",
+        model="gpt-4o-mini",
+        organization=agent.organization,
+        workspace=agent.workspace,
+    )
+    scenario = Scenarios.objects.create(
+        name="Replay Scenario",
+        description="Replay scenario description",
+        source="Session Replay",
+        scenario_type=Scenarios.ScenarioTypes.GRAPH,
+        organization=agent.organization,
+        workspace=agent.workspace,
+        status=StatusType.PROCESSING.value,
+        agent_definition=agent,
+        simulator_agent=simulator_agent,
+        metadata={"created_from": "test"},
+    )
+    calls = []
+    monkeypatch.setattr(
+        "tracer.views.replay_session.get_transcripts", lambda **kwargs: None
+    )
+    monkeypatch.setattr(
+        "tracer.views.replay_session.create_scenario",
+        lambda **kwargs: calls.append("scenario") or scenario,
+    )
+    monkeypatch.setattr(
+        "tracer.views.replay_session.start_create_graph_scenario_workflow_sync",
+        lambda **kwargs: calls.append("workflow") or "workflow-test",
+    )
+    return calls
+
+
+def _stored(agent):
+    """The agent's row and its versions."""
+    versions = AgentVersion.no_workspace_objects.filter(agent_definition=agent)
+    return (
+        AgentDefinition.no_workspace_objects.filter(pk=agent.pk).values().get(),
+        list(versions.order_by("version_number").values()),
+    )
+
+
+@pytest.mark.django_db
+def test_generate_scenario_refuses_an_agent_an_environment_made(
+    auth_client, observe_project, trace_session, workspace, monkeypatch
+):
+    agent = _linked_agent(observe_project, workspace, owner="environment")
+    replay_session = _init_replay_session(observe_project, trace_session)
+    calls = _stub_generation(monkeypatch, agent)
+    before = _stored(agent)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert (body["code"], body["message"]) == ("managed_by_environment", MANAGED)
+    assert _stored(agent) == before
+    assert calls == []
+    replay_session.refresh_from_db()
+    assert replay_session.current_step == ReplaySessionStep.INIT
+    assert replay_session.agent_definition_id is None
+    assert replay_session.scenario_id is None
+
+
+@pytest.mark.django_db
+def test_generate_scenario_refuses_an_agent_an_environment_made_with_its_own_values(
+    auth_client, observe_project, trace_session, workspace, monkeypatch
+):
+    # Nothing would change, and it is still refused: the refusal does not wait for
+    # a change.
+    agent = _linked_agent(observe_project, workspace, owner="environment")
+    replay_session = _init_replay_session(observe_project, trace_session)
+    calls = _stub_generation(monkeypatch, agent)
+    before = _stored(agent)
+    unchanged = {
+        **RENAMED,
+        "agent_name": agent.agent_name,
+        "agent_description": agent.description,
+        "agent_type": agent.agent_type,
+    }
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=unchanged,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert (body["code"], body["message"]) == ("managed_by_environment", MANAGED)
+    assert _stored(agent) == before
+    assert calls == []
+    replay_session.refresh_from_db()
+    assert replay_session.current_step == ReplaySessionStep.INIT
+    assert replay_session.agent_definition_id is None
+    assert replay_session.scenario_id is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("owner", [None, "connected"])
+def test_generate_scenario_still_updates_an_agent_no_environment_made(
+    auth_client, observe_project, trace_session, workspace, monkeypatch, owner
+):
+    agent = _linked_agent(observe_project, workspace, owner=owner)
+    replay_session = _init_replay_session(observe_project, trace_session)
+    calls = _stub_generation(monkeypatch, agent)
+    _, versions_before = _stored(agent)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    row, versions = _stored(agent)
+    assert row["agent_name"] == RENAMED["agent_name"]
+    assert row["description"] == RENAMED["agent_description"]
+    assert len(versions) == len(versions_before) + 1
+    assert versions[-1]["status"] == AgentVersion.StatusChoices.ACTIVE
+    assert versions[-1]["commit_message"] == "Updated from replay session"
+    assert calls == ["scenario", "workflow"]
+    replay_session.refresh_from_db()
+    assert replay_session.agent_definition_id == agent.id

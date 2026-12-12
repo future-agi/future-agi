@@ -7999,7 +7999,7 @@
     },
     {
       "name": "create_agent",
-      "description": "Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. An agent registered here, and any later version of it, cannot be built into a test environment on this release; to test a Vapi, Retell, LiveKit or phone agent, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead; only a code agent's versions are built from with create_environment_build's agent version body.",
+      "description": "Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. An agent registered here, and any later version of it, cannot be built into a test environment on this release; to test a Vapi, Retell, LiveKit or phone agent, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead; only a code agent's versions are built from with create_environment_build's agent version body. Changing the production project of an agent an environment manages, or taking the project of such an agent, is refused with managed_by_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -8377,7 +8377,7 @@
     },
     {
       "name": "update_agent",
-      "description": "Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version.",
+      "description": "Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version. An agent an environment manages is refused with managed_by_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -9176,7 +9176,7 @@
     },
     {
       "name": "connect_agent",
-      "description": "Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder's archive_artifact_id. Both take a name and optionally env_values, the values its code reads; get_agent_scan gives subfolder and entry. The platform reads the code in a sandbox, which makes model calls and may incur usage charges. The same repository and folder connected again returns the agent already there (exists). Returns agent_id and version_id; poll get_agent_version until its check has passed, show the user what the reading found (get_agent_reading), and confirm it with confirm_agent_found_check before building.",
+      "description": "Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder's archive_artifact_id. Both take a name and optionally env_values, the values its code reads; get_agent_scan gives subfolder and entry. The platform reads the code in a sandbox, which makes model calls and may incur usage charges. The same repository and folder connected again returns the agent already there (exists). Returns agent_id and version_id; poll get_agent_version until its check has passed, show the user what the reading found (get_agent_reading), and confirm it with confirm_agent_found_check before building. Taking the production project of an agent an environment manages is refused with managed_by_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",

@@ -31,6 +31,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from simulate.models import AgentDefinition
 from simulate.services.agent_setup import agent_summary
+from tfc.routers import force_primary
 from tfc.utils.api_errors import build_error_envelope
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import Project, ProjectSourceChoices
@@ -446,6 +447,23 @@ def _project_matches_scope(
     return bool(project.workspace is not None and project.workspace.is_default)
 
 
+def _refuse_environment_owned(locked: AgentDefinition) -> None:
+    """Refuse a production-project write for an agent an environment made."""
+    from simulate.services.harness_agent_versions import environment_owned
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    # Read on the primary under the agent's row lock, which making a version of it
+    # also takes, so an environment taking it after the caller's check is refused.
+    with force_primary():
+        owned = environment_owned(locked.pk)
+    if owned:
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change it from there",
+            status_code=409,
+        )
+
+
 def reserve_production_project(
     *,
     agent_definition: AgentDefinition,
@@ -467,6 +485,7 @@ def reserve_production_project(
             .select_related("observability_provider__project", "organization")
             .get(pk=agent_definition.pk)
         )
+        _refuse_environment_owned(locked)
         locked_is_source = _is_source_agent(locked)
         if _has_active_hosted_poller(locked, is_source=locked_is_source):
             raise ProductionProjectError(
@@ -553,6 +572,9 @@ def link_production_project(
     confirm_move: bool = False,
 ) -> Project | None:
     """Point any agent at an Observe project of its workspace, or clear the link."""
+    from simulate.services.harness_agent_versions import environment_owned
+    from simulate.services.hosted_harness import HostedHarnessError
+
     with transaction.atomic():
         lock_org_project_links(agent_definition.organization_id)
         if project_id is None:
@@ -562,6 +584,7 @@ def link_production_project(
                 .select_related("observability_provider__project")
                 .get(pk=agent_definition.pk)
             )
+            _refuse_environment_owned(locked)
             locked_is_source = _is_source_agent(locked)
             if _has_active_hosted_poller(locked, is_source=locked_is_source):
                 raise ProductionProjectError(
@@ -627,6 +650,7 @@ def link_production_project(
         )
         locked_by_id = {row.pk: row for row in locked_rows}
         locked = locked_by_id[agent_definition.pk]
+        _refuse_environment_owned(locked)
         if not _project_matches_scope(
             project, agent_definition=locked, workspace=workspace
         ):
@@ -648,6 +672,19 @@ def link_production_project(
                 other, project_id=project.id, is_source=is_source_by_id[other.pk]
             )
         ]
+        # An environment decides its agent's production project, so no other agent
+        # takes that project from it, even with confirm_move.
+        with force_primary():
+            managed = next(
+                (other for other in other_agents if environment_owned(other.pk)), None
+            )
+        if managed is not None:
+            raise HostedHarnessError(
+                "managed_by_environment",
+                f"That tracing project is linked to {managed.agent_name}, which an "
+                "environment manages; change it from there",
+                status_code=409,
+            )
         if other_agents:
             poller_owner = next(
                 (
@@ -796,6 +833,30 @@ def apply_production_project_selection(
             confirm_move=selection.confirm_move,
         )
     return None
+
+
+def selection_writes_existing_agent(
+    agent_definition: AgentDefinition,
+    selection: ProductionProjectSelection,
+) -> bool:
+    """Whether ``apply_production_project_selection(existing_agent=True)`` would link
+    or reserve a project for this agent instead of keeping the one it has.
+
+    Follows that function's re-connect branches: on a live project, the same
+    ``production_project_id``, an explicit null or a bare ``reserve_project`` write
+    nothing.
+    """
+    if not selection.has_any:
+        return False
+    if _has_live_production_project(agent_definition):
+        if selection.project_id is not None:
+            return selection.project_id != agent_definition.production_project_id
+        return selection.project_name is not None
+    return (
+        selection.project_id is not None
+        or selection.project_name is not None
+        or selection.reserve_project
+    )
 
 
 def project_has_traces(project_id: uuid.UUID | str) -> bool | None:

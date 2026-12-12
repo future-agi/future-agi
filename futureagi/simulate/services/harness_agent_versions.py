@@ -3672,7 +3672,6 @@ class CreationCheck:
 
 def environment_owned(definition_id: Any) -> bool:
     """Whether an agent was made by and for environments, rather than connected."""
-    # TODO: refuse Agents-page and MCP edits with managed_by_environment (step 11).
     return HarnessAgentVersionRuntime._base_manager.filter(
         agent_definition_id=definition_id,
         agent_payload__definition_owner="environment",
