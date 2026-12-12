@@ -30,7 +30,11 @@ from tracer.utils.create_otel_span import (
     redact_span_id,
     rejected_id_groups,
 )
-from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
+from tracer.utils.pii_scrubber import (
+    PIIScrubError,
+    scrub_pii_in_metadata,
+    scrub_pii_in_value,
+)
 from tracer.utils.pii_settings import get_pii_settings_for_projects
 
 logger = structlog.get_logger(__name__)
@@ -138,7 +142,11 @@ def _redacted_fields(body: dict, fields: tuple[str, ...]) -> dict:
     for field in fields:
         value: object = redacted.get(field)
         if value is not None:
-            scrubbed: object = scrub_pii_in_value(value, strict=True)
+            scrubbed: object
+            if field == "metadata":
+                scrubbed = scrub_pii_in_metadata(value, strict=True)
+            else:
+                scrubbed = scrub_pii_in_value(value, strict=True)
             redacted[field] = _cut_to_columns(field, value, scrubbed)
     return redacted
 
