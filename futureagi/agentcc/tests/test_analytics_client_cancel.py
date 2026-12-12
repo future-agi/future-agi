@@ -106,7 +106,7 @@ class TestAnalyticsClientCancelledExclusion:
         assert kpis["error_rate"]["value"] == 20.0
 
         ts = get_usage_timeseries(qs, period_start, period_end, granularity="hour")
-        assert sum(row["error_count"] for row in ts["timeseries"]) == 1
+        assert sum(row["error_count"] for row in ts["series"]) == 1
 
         breakdown = get_error_breakdown(
             qs, period_start, period_end, granularity="hour"
