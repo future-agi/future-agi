@@ -229,10 +229,41 @@ def serialize_span_full(span: Any) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def resolve_mcp_workspace_id(
+    organization_id: Any,
+    workspace: Any = None,
+) -> Any:
+    """Return the workspace id in ``organization_id`` to scope MCP connectors to.
+
+    Prefers an explicit ``workspace`` and otherwise falls back to the active
+    request workspace context. Returns ``None`` when no workspace is bound or
+    when the workspace belongs to another organization so callers fail closed.
+    """
+    if not organization_id:
+        return None
+    target = workspace
+    if target is None:
+        from tfc.middleware.workspace_context import (
+            get_current_workspace,
+            no_workspace_access_bound,
+        )
+
+        if no_workspace_access_bound():
+            return None
+        target = get_current_workspace()
+    if target is None:
+        return None
+    target_org_id = getattr(target, "organization_id", None)
+    if target_org_id is not None and str(target_org_id) != str(organization_id):
+        return None
+    return getattr(target, "id", target)
+
+
 def gather_available_resources(
     organization_id: str,
     eval_template_id: str | None = None,
     kb_id: str | None = None,
+    workspace: Any = None,
 ) -> dict:
     """
     Collect what external resources are connected to this eval.
@@ -242,6 +273,7 @@ def gather_available_resources(
         eval_template_id: UUID of the EvalTemplate (for feedback count).
         organization_id:  Org UUID from request context.
         kb_id:            KnowledgeBaseFile UUID, or None.
+        workspace:        Workspace instance or UUID to scope MCP connectors to.
 
     Returns:
         {
@@ -298,30 +330,33 @@ def gather_available_resources(
         except Exception as e:
             logger.debug("Could not fetch feedback count", error=str(e))
 
-    # MCP tools — fetch from Falcon AI connectors for this org
+    # MCP tools — fetch from Falcon AI connectors for this org and workspace
     try:
         from ee.falcon_ai.models import MCPConnector
 
-        connectors = MCPConnector.objects.filter(
-            organization_id=organization_id,
-            is_active=True,
-            is_verified=True,
-        )
-        mcp_tools = []
-        for connector in connectors:
-            discovered = connector.discovered_tools or []
-            enabled = connector.enabled_tool_names or []
-            for tool_schema in discovered:
-                tool_name = tool_schema.get("name", "")
-                # If enabled list is set, only include enabled tools
-                if enabled and tool_name not in enabled:
-                    continue
-                mcp_tools.append(
-                    {
-                        "name": tool_name,
-                        "description": tool_schema.get("description", ""),
-                    }
-                )
+        workspace_id = resolve_mcp_workspace_id(organization_id, workspace)
+        mcp_tools: list[dict[str, Any]] = []
+        if workspace_id is not None:
+            connectors = MCPConnector.no_workspace_objects.filter(
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+                is_active=True,
+                is_verified=True,
+            )
+            for connector in connectors:
+                discovered = connector.discovered_tools or []
+                enabled = connector.enabled_tool_names or []
+                for tool_schema in discovered:
+                    tool_name = tool_schema.get("name", "")
+                    # If enabled list is set, only include enabled tools
+                    if enabled and tool_name not in enabled:
+                        continue
+                    mcp_tools.append(
+                        {
+                            "name": tool_name,
+                            "description": tool_schema.get("description", ""),
+                        }
+                    )
         resources["mcp_tools"] = mcp_tools
     except Exception as e:
         logger.debug("Could not fetch MCP tools", error=str(e))

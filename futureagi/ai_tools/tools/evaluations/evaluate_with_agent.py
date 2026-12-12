@@ -341,12 +341,18 @@ class EvaluateWithAgentTool(BaseTool):
         # whether it finished or failed part way.
         usage: list[dict] = []
         try:
+            from tfc.middleware.workspace_context import restored_workspace_context
+
             # Gather external resources (KB, feedback examples, MCP tools)
-            available_resources = gather_available_resources(
-                organization_id=str(context.organization_id),
-                eval_template_id=params.eval_template_id,
-                kb_id=params.kb_id,
-            )
+            with restored_workspace_context(
+                workspace=context.workspace,
+                organization=context.organization,
+            ):
+                available_resources = gather_available_resources(
+                    organization_id=str(context.organization_id),
+                    eval_template_id=params.eval_template_id,
+                    kb_id=params.kb_id,
+                )
 
             # Build a lightweight input summary for the Scout pre-pass
             input_summary = build_input_summary(params.input_scope, params.source_id)

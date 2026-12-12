@@ -1108,13 +1108,19 @@ class EvalOrchestrator:
             }
 
         try:
-            from ee.falcon_ai.models import MCPConnector
+            from ee.agenthub.eval_orchestrator.utils import resolve_mcp_workspace_id
             from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+            from ee.falcon_ai.models import MCPConnector
 
             org_id = self._resolve_organization_id()
-            # Find the connector that has this tool
-            connectors = MCPConnector.objects.filter(
+            workspace_id = resolve_mcp_workspace_id(org_id, self.eval_config.workspace)
+            if not org_id or workspace_id is None:
+                return {"error": f"No connector found with tool '{tool_name}'"}
+
+            # Find the connector in the current workspace that has this tool
+            connectors = MCPConnector.no_workspace_objects.filter(
                 organization_id=org_id,
+                workspace_id=workspace_id,
                 is_active=True,
                 is_verified=True,
             )
