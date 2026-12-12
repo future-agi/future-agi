@@ -487,4 +487,34 @@ describe("tabWaits", () => {
       "Stopped: your agent started but returned no reply to the test message.",
     );
   });
+
+  it("renders tool_not_bound wording instead of worldCheck during validating_environment", () => {
+    const step = stepOfStage("validating_environment");
+    const withPersonMessage = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "tool_not_bound",
+        person_message:
+          "We couldn't connect your agent's tools to the test world. verify_requester: factory-created",
+      },
+    };
+    expect(stopSentence(withPersonMessage, step)).toBe(
+      withPersonMessage.failure.person_message,
+    );
+    expect(stopSentence(withPersonMessage, step)).not.toContain(
+      "didn't answer truthfully",
+    );
+
+    const withoutPersonMessage = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "tool_not_bound",
+      },
+    };
+    const fallback = stopSentence(withoutPersonMessage, step);
+    expect(fallback).toContain("connect your agent's tools to the test world");
+    expect(fallback).not.toContain("didn't answer truthfully");
+  });
 });

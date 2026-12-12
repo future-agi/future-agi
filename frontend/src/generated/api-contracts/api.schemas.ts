@@ -26860,10 +26860,24 @@ export type StoredModelSourceApi = {
   line: number | null;
 } | null;
 
+export interface StoredToolBindingEntryApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  binding: string;
+  path: string | null;
+  line: number | null;
+}
+
+export type StoredToolBindingApi = {
+  tools: StoredToolBindingEntryApi[];
+} | null;
+
 export interface StoredExtensionApi {
   framework: StoredFrameworkApi;
   source: StoredSourceEchoApi;
   model_source: StoredModelSourceApi | null;
+  tool_binding: StoredToolBindingApi | null;
 }
 
 export interface StoredAgentApi {
