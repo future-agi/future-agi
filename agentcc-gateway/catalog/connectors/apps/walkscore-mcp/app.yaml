@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "walkscore-mcp"
+version: "1.0.0"
+name: "Walk Score MCP"
+description: "Retrieve neighborhood Walk Score, Transit Score, and Bike Score ratings via Walk Score MCP."
+vendor:
+  name: "Redfin Walk Score"
+  domains:
+    - "walkscore.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "real-estate"
+  - "walkability"
+  - "transit"
+tags:
+  - "walkscore"
+  - "bike-score"
+  - "neighborhoods"
+  - "mcp"
+docsUrl: "https://www.walkscore.com/professional/api.php"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.walkscore.com/professional/api.php"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

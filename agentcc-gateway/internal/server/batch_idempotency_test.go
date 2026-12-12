@@ -17,10 +17,12 @@ import (
 
 func postBatch(t *testing.T, s *Server, key, body string) (int, map[string]interface{}) {
 	t.Helper()
+	if len(s.cfg.Admin.Token) < 32 {
+		prepareBatch733(t, s)
+	}
 	r := httptest.NewRequest("POST", "/-/batches", strings.NewReader(body))
 	r.RemoteAddr = "192.0.2.10:1234"
-	r.Header.Set("Authorization", "Bearer synthetic-network-admin")
-	r.Header.Set(batchOwnerHeader, "org-a")
+	signBatch733(s, r, body)
 	if key != "" {
 		r.Header.Set(batchIdempotencyKeyHeader, key)
 	}
@@ -45,7 +47,7 @@ func TestBatchSubmitWithTheSameIdempotencyKeyReturnsTheSameBatch(t *testing.T) {
 		calls[batch.ItemRequestID(ctx)]++
 		mu.Unlock()
 		return &models.ChatCompletionResponse{Model: req.Model}, nil, nil
-	})
+	}, batch.WithKeyStore(s.keyStore, true))
 	t.Cleanup(proc.Stop)
 	s.batchProcessor = proc
 
@@ -62,7 +64,7 @@ func TestBatchSubmitWithTheSameIdempotencyKeyReturnsTheSameBatch(t *testing.T) {
 
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		b, err := proc.Lookup(context.Background(), "org-a", id)
+		b, err := proc.Lookup(context.Background(), delegated733Org, id)
 		if err == nil && b.GetCompletedAt() != nil {
 			break
 		}

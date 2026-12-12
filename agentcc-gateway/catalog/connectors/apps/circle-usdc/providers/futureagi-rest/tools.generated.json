@@ -1,0 +1,733 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.circle.com/api-reference",
+    "sha256": "0020eb5f1752c286a9a409407b7b8072390f97959d98922d024f8f7454dc3187"
+  },
+  "tools": [
+    {
+      "name": "list_circle_wallet_sets",
+      "title": "List Circle Programmable Wallets circle wallet sets",
+      "description": "Retrieve a paginated list of circle wallet sets from Circle Programmable Wallets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/w3s/developer/walletSets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custody_type": {
+            "type": "string",
+            "description": "DEVELOPER or ENDUSER"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum circle wallet sets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_circle_wallet_set",
+      "title": "Get Circle Programmable Wallets circle wallet set",
+      "description": "Fetch full details for one Circle Programmable Wallets circle wallet set by circle_wallet_set_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/w3s/developer/walletSets/{circle_wallet_set_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custody_type": {
+            "type": "string",
+            "description": "DEVELOPER or ENDUSER"
+          },
+          "circle_wallet_set_id": {
+            "type": "string",
+            "description": "Circle Programmable Wallets circle wallet set identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "circle_wallet_set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_circle_wallet_set",
+      "title": "Create Circle Programmable Wallets circle wallet set",
+      "description": "Create a new circle wallet set record in Circle Programmable Wallets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/w3s/developer/walletSets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custody_type": {
+            "type": "string",
+            "description": "DEVELOPER or ENDUSER"
+          },
+          "name": {
+            "type": "string",
+            "description": "Wallet set name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_circle_wallet_set",
+      "title": "Update Circle Programmable Wallets circle wallet set",
+      "description": "Update fields on an existing Circle Programmable Wallets circle wallet set.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/w3s/developer/walletSets/{circle_wallet_set_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custody_type": {
+            "type": "string",
+            "description": "DEVELOPER or ENDUSER"
+          },
+          "circle_wallet_set_id": {
+            "type": "string",
+            "description": "Circle Programmable Wallets circle wallet set identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Wallet set name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "circle_wallet_set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_circle_wallets",
+      "title": "List Circle Programmable Wallets circle wallets",
+      "description": "Retrieve a paginated list of circle wallets from Circle Programmable Wallets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/w3s/wallets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blockchain": {
+            "type": "string",
+            "description": "Filter by chain"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum circle wallets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_circle_wallet",
+      "title": "Get Circle Programmable Wallets circle wallet",
+      "description": "Fetch full details for one Circle Programmable Wallets circle wallet by circle_wallet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/w3s/wallets/{circle_wallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blockchain": {
+            "type": "string",
+            "description": "Filter by chain"
+          },
+          "circle_wallet_id": {
+            "type": "string",
+            "description": "Circle Programmable Wallets circle wallet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "circle_wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_circle_wallet",
+      "title": "Create Circle Programmable Wallets circle wallet",
+      "description": "Create a new circle wallet record in Circle Programmable Wallets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/w3s/wallets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blockchain": {
+            "type": "string",
+            "description": "Filter by chain"
+          },
+          "wallet_set_id": {
+            "type": "string",
+            "description": "Wallet set UUID"
+          },
+          "blockchains": {
+            "type": "array",
+            "description": "ETH/SOL/BASE/ARB",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "wallet_set_id",
+          "blockchains"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_circle_wallet",
+      "title": "Update Circle Programmable Wallets circle wallet",
+      "description": "Update fields on an existing Circle Programmable Wallets circle wallet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/w3s/wallets/{circle_wallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blockchain": {
+            "type": "string",
+            "description": "Filter by chain"
+          },
+          "circle_wallet_id": {
+            "type": "string",
+            "description": "Circle Programmable Wallets circle wallet identifier"
+          },
+          "wallet_set_id": {
+            "type": "string",
+            "description": "Wallet set UUID"
+          },
+          "blockchains": {
+            "type": "array",
+            "description": "ETH/SOL/BASE/ARB",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "circle_wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_circle_transfers",
+      "title": "List Circle Programmable Wallets circle transfers",
+      "description": "Retrieve a paginated list of circle transfers from Circle Programmable Wallets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/w3s/developer/transactions/transfer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "INITIATED/CONFIRMED/COMPLETE"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum circle transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_circle_transfer",
+      "title": "Get Circle Programmable Wallets circle transfer",
+      "description": "Fetch full details for one Circle Programmable Wallets circle transfer by circle_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/w3s/developer/transactions/transfer/{circle_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "INITIATED/CONFIRMED/COMPLETE"
+          },
+          "circle_transfer_id": {
+            "type": "string",
+            "description": "Circle Programmable Wallets circle transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "circle_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_circle_transfer",
+      "title": "Create Circle Programmable Wallets circle transfer",
+      "description": "Create a new circle transfer record in Circle Programmable Wallets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/w3s/developer/transactions/transfer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "INITIATED/CONFIRMED/COMPLETE"
+          },
+          "wallet_id": {
+            "type": "string",
+            "description": "Source wallet UUID"
+          },
+          "destination_address": {
+            "type": "string",
+            "description": "On-chain address"
+          },
+          "amounts": {
+            "type": "array",
+            "description": "Token amounts",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "wallet_id",
+          "destination_address",
+          "amounts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_circle_transfer",
+      "title": "Update Circle Programmable Wallets circle transfer",
+      "description": "Update fields on an existing Circle Programmable Wallets circle transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/w3s/developer/transactions/transfer/{circle_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "INITIATED/CONFIRMED/COMPLETE"
+          },
+          "circle_transfer_id": {
+            "type": "string",
+            "description": "Circle Programmable Wallets circle transfer identifier"
+          },
+          "wallet_id": {
+            "type": "string",
+            "description": "Source wallet UUID"
+          },
+          "destination_address": {
+            "type": "string",
+            "description": "On-chain address"
+          },
+          "amounts": {
+            "type": "array",
+            "description": "Token amounts",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "circle_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_circle_contracts",
+      "title": "List Circle Programmable Wallets circle contracts",
+      "description": "Retrieve a paginated list of circle contracts from Circle Programmable Wallets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/w3s/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum circle contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_circle_contract",
+      "title": "Get Circle Programmable Wallets circle contract",
+      "description": "Fetch full details for one Circle Programmable Wallets circle contract by circle_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/w3s/contracts/{circle_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "circle_contract_id": {
+            "type": "string",
+            "description": "Circle Programmable Wallets circle contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "circle_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_circle_contract",
+      "title": "Create Circle Programmable Wallets circle contract",
+      "description": "Create a new circle contract record in Circle Programmable Wallets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/w3s/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Smart contract label"
+          },
+          "blockchain": {
+            "type": "string",
+            "description": "Target network"
+          },
+          "address": {
+            "type": "string",
+            "description": "Contract address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "name",
+          "blockchain",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_circle_contract",
+      "title": "Update Circle Programmable Wallets circle contract",
+      "description": "Update fields on an existing Circle Programmable Wallets circle contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/w3s/contracts/{circle_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "circle_contract_id": {
+            "type": "string",
+            "description": "Circle Programmable Wallets circle contract identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Smart contract label"
+          },
+          "blockchain": {
+            "type": "string",
+            "description": "Target network"
+          },
+          "address": {
+            "type": "string",
+            "description": "Contract address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "circle_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_circle_tx",
+      "title": "Cancel Circle Pending Tx",
+      "description": "Submit a replacement cancellation for a stuck on-chain transaction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/w3s/developer/transactions/{tx_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tx_id": {
+            "type": "string",
+            "description": "Circle transaction UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "tx_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_circle_gas",
+      "title": "Estimate Circle Transfer Fee",
+      "description": "Estimate blockchain gas fees for a USDC programmable wallet transfer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/w3s/transactions/transfer/estimateFee"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Source wallet UUID"
+          },
+          "destination_address": {
+            "type": "string",
+            "description": "Recipient address"
+          },
+          "amounts": {
+            "type": "array",
+            "description": "Transfer amounts",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.circle.com",
+        "required": [
+          "wallet_id",
+          "destination_address",
+          "amounts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

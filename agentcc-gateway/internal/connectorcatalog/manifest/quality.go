@@ -1,0 +1,306 @@
+package manifest
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+// englishDoubleWords are valid English consecutive repetitions that are not
+// template-generation bugs (unlike "List Abacum abacum datasets").
+var englishDoubleWords = map[string]bool{
+	"that": true,
+	"had":  true,
+	"is":   true,
+	"in":   true,
+	"to":   true,
+}
+
+// IsLikelyHTMLDocsURL reports whether raw looks like a human-facing docs root
+// or HTML page rather than a machine-readable OpenAPI, Swagger, Postman, or
+// Google Discovery specification document.
+func IsLikelyHTMLDocsURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	path := strings.ToLower(strings.TrimSpace(u.Path))
+	if strings.HasSuffix(path, ".html") || strings.HasSuffix(path, ".htm") {
+		return true
+	}
+	if (path == "" || path == "/") && u.RawQuery == "" {
+		return true
+	}
+	return false
+}
+
+// FindDoubledWord detects consecutive duplicate word tokens in s
+// (case-insensitive, e.g. "List Abacum abacum datasets" -> "abacum").
+func FindDoubledWord(s string) (string, bool) {
+	tokens := splitWords(s)
+	for i := 1; i < len(tokens); i++ {
+		prev := strings.ToLower(tokens[i-1])
+		cur := strings.ToLower(tokens[i])
+		if len(cur) < 2 || cur != prev || englishDoubleWords[cur] {
+			continue
+		}
+		// Ignore purely numeric sequences like "10 10".
+		if isAllDigits(cur) {
+			continue
+		}
+		return cur, true
+	}
+	return "", false
+}
+
+func splitWords(s string) []string {
+	var out []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+			cur.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return out
+}
+
+func isAllDigits(s string) bool {
+	for _, r := range s {
+		if !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+// checkRestSpecQuality enforces L1 spec & template-output hygiene on active
+// REST providers:
+//  1. upstream.spec.url must point to a machine-readable spec path, not a bare
+//     docs site root or .html page.
+//  2. REST tool titles and descriptions must not contain template doubled words
+//     (e.g. "List Abacum abacum datasets").
+func checkRestSpecQuality(p *Provider, tools []Tool) []error {
+	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" {
+		return nil
+	}
+	var errs []error
+	if p.Upstream != nil && p.Upstream.Spec != nil {
+		if IsLikelyHTMLDocsURL(p.Upstream.Spec.URL) {
+			errs = append(errs, fmt.Errorf("%s: upstream.spec.url %s points to a site root or HTML docs page rather than a machine-readable %s specification",
+				p.path, p.Upstream.Spec.URL, p.Upstream.Spec.Format))
+		}
+	}
+	for i, t := range tools {
+		if word, ok := FindDoubledWord(t.Title); ok {
+			errs = append(errs, fmt.Errorf("%s: tool %s title %q repeats the word %q", p.toolFile(i), t.Name, t.Title, word))
+		}
+		if word, ok := FindDoubledWord(t.Description); ok {
+			errs = append(errs, fmt.Errorf("%s: tool %s description repeats the word %q", p.toolFile(i), t.Name, word))
+		}
+	}
+	return errs
+}
+
+// AnalyzeSVGQuality inspects a valid SVG brand mark and reports whether it is
+// a trivial single-primitive placeholder (e.g. a lone circle, rect, or cross).
+func AnalyzeSVGQuality(svg string) (isPlaceholder bool, reason string) {
+	dec := xml.NewDecoder(strings.NewReader(svg))
+	dec.Strict = true
+	var paths, polygons, simpleShapes int
+	var maxPathLen int
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return true, "unparseable SVG"
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		switch se.Name.Local {
+		case "path":
+			paths++
+			for _, a := range se.Attr {
+				if a.Name.Local == "d" && len(a.Value) > maxPathLen {
+					maxPathLen = len(a.Value)
+				}
+			}
+		case "polygon", "polyline":
+			polygons++
+		case "circle", "rect", "ellipse", "line":
+			simpleShapes++
+		}
+	}
+	totalShapes := paths + polygons + simpleShapes
+	if totalShapes == 0 {
+		return true, "contains no vector shapes"
+	}
+	if paths == 0 && polygons == 0 && simpleShapes <= 1 {
+		return true, "single basic geometric primitive (likely placeholder)"
+	}
+	if totalShapes == 1 && paths == 1 && maxPathLen < 12 {
+		return true, "trivial single-segment path (likely placeholder)"
+	}
+	return false, ""
+}
+
+// IconAudit summarizes brand logo coverage, placeholder marks, and shared suite marks.
+type IconAudit struct {
+	WithIcon            int        `json:"withIcon"`
+	MissingIcon         int        `json:"missingIcon"`
+	CoveragePct         float64    `json:"coveragePct"`
+	PlaceholderApps     []string   `json:"placeholderApps,omitempty"`
+	DuplicateIconGroups [][]string `json:"duplicateIconGroups,omitempty"`
+}
+
+// AppDepth records inline operation and trigger counts for an app.
+type AppDepth struct {
+	AppID        string `json:"appId"`
+	BestTier     string `json:"bestTier"`
+	InlineTools  int    `json:"inlineTools"`
+	TriggerCount int    `json:"triggerCount"`
+}
+
+// DepthAudit summarizes operation depth and trigger coverage across active apps.
+type DepthAudit struct {
+	AppsWithInlineTools    int        `json:"appsWithInlineTools"`
+	AppsWithoutInlineTools int        `json:"appsWithoutInlineTools"`
+	ProvidersWithTriggers  int        `json:"providersWithTriggers"`
+	TotalInlineTools       int        `json:"totalInlineTools"`
+	TotalTriggers          int        `json:"totalTriggers"`
+	ThinTopTierApps        []AppDepth `json:"thinTopTierApps,omitempty"`
+}
+
+// QualityReport aggregates catalog quality checks across duplicate apps, REST
+// spec hygiene, brand logo coverage, and operation/trigger depth.
+type QualityReport struct {
+	AppsTotal       int                `json:"appsTotal"`
+	ActiveApps      int                `json:"activeApps"`
+	ProvidersTotal  int                `json:"providersTotal"`
+	ActiveProviders int                `json:"activeProviders"`
+	Duplicates      []DuplicateFinding `json:"duplicates,omitempty"`
+	RestSpecIssues  []string           `json:"restSpecIssues,omitempty"`
+	Icons           IconAudit          `json:"icons"`
+	Depth           DepthAudit         `json:"depth"`
+}
+
+// AuditQuality evaluates a catalog across deduplication, REST spec quality,
+// brand icon coverage/uniqueness, and operation/trigger depth.
+func AuditQuality(cat *Catalog) QualityReport {
+	var rep QualityReport
+	if cat == nil {
+		return rep
+	}
+	rep.AppsTotal = len(cat.Apps)
+	rep.Duplicates = FindDuplicates(cat)
+
+	iconGroups := map[string][]string{}
+	for _, app := range cat.Apps {
+		rep.ProvidersTotal += len(app.Providers)
+		if app.Lifecycle.Status == "sunset" || app.Lifecycle.Status == StatusTest {
+			continue
+		}
+		rep.ActiveApps++
+
+		// Icon coverage & uniqueness audit.
+		if app.Icon != nil && strings.TrimSpace(app.Icon.Light) != "" {
+			rep.Icons.WithIcon++
+			if placeholder, _ := AnalyzeSVGQuality(app.Icon.Light); placeholder {
+				rep.Icons.PlaceholderApps = append(rep.Icons.PlaceholderApps, app.ID)
+			}
+			sum := sha256.Sum256([]byte(strings.TrimSpace(app.Icon.Light)))
+			h := hex.EncodeToString(sum[:])
+			iconGroups[h] = append(iconGroups[h], app.ID)
+		} else {
+			rep.Icons.MissingIcon++
+		}
+
+		appTools := 0
+		appTriggers := 0
+		bestTier := "listed"
+		hasREST := false
+		for _, p := range app.Providers {
+			if p.Lifecycle.Status == "sunset" || p.Lifecycle.Status == StatusTest {
+				continue
+			}
+			rep.ActiveProviders++
+			tools := p.AllTools()
+			appTools += len(tools)
+			rep.Depth.TotalInlineTools += len(tools)
+			if p.Triggers != nil && len(p.Triggers.Events) > 0 {
+				rep.Depth.ProvidersWithTriggers++
+				appTriggers += len(p.Triggers.Events)
+				rep.Depth.TotalTriggers += len(p.Triggers.Events)
+			}
+			if p.Kind == KindREST {
+				hasREST = true
+				for _, err := range checkRestSpecQuality(p, tools) {
+					rep.RestSpecIssues = append(rep.RestSpecIssues, err.Error())
+				}
+			}
+			if tierOrder(p.Quality.Tier) < tierOrder(bestTier) {
+				bestTier = p.Quality.Tier
+			}
+		}
+
+		if appTools > 0 {
+			rep.Depth.AppsWithInlineTools++
+		} else {
+			rep.Depth.AppsWithoutInlineTools++
+		}
+		if hasREST && (bestTier == "verified" || bestTier == "optimized") && (appTools < 15 || appTriggers == 0) {
+			rep.Depth.ThinTopTierApps = append(rep.Depth.ThinTopTierApps, AppDepth{
+				AppID:        app.ID,
+				BestTier:     bestTier,
+				InlineTools:  appTools,
+				TriggerCount: appTriggers,
+			})
+		}
+	}
+
+	if rep.ActiveApps > 0 {
+		rep.Icons.CoveragePct = float64(rep.Icons.WithIcon) * 100.0 / float64(rep.ActiveApps)
+	}
+	slices.Sort(rep.Icons.PlaceholderApps)
+	slices.Sort(rep.RestSpecIssues)
+
+	for _, apps := range iconGroups {
+		if len(apps) > 1 {
+			slices.Sort(apps)
+			rep.Icons.DuplicateIconGroups = append(rep.Icons.DuplicateIconGroups, apps)
+		}
+	}
+	slices.SortFunc(rep.Icons.DuplicateIconGroups, func(a, b []string) int {
+		return strings.Compare(a[0], b[0])
+	})
+	return rep
+}
+
+func tierOrder(tier string) int {
+	switch tier {
+	case "optimized":
+		return 0
+	case "verified":
+		return 1
+	default:
+		return 2
+	}
+}

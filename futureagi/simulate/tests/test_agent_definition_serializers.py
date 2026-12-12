@@ -614,6 +614,7 @@ class TestAgentVersionResponseSerializer:
             "check_step",
             "check_failure",
             "check_started_at",
+            "reading_environment",
             "environments_count",
             "api_key",
             "created_at",

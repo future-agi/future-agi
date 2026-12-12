@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clio"
+version: "1.0.0"
+name: "Clio Manage"
+description: "Cloud legal practice management API for matters, timekeeping, bills, and trust ledgers."
+vendor:
+  name: "Clio"
+  domains:
+    - "clio.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal-practice"
+  - "matters"
+  - "legal-billing"
+tags:
+  - "clio"
+  - "law-firms"
+  - "timekeeping"
+  - "trust-accounting"
+docsUrl: "https://app.clio.com/api/v4/documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://app.clio.com/api/v4/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

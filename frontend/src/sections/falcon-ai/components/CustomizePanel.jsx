@@ -24,6 +24,7 @@ import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { safeOAuthAuthorizationUrl } from "src/utils/oauth-redirect";
+import { HOST_API } from "src/config-global";
 import {
   listSkills,
   fetchConnectors,

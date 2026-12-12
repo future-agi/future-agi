@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "northflank-mcp"
+version: "1.0.0"
+name: "Northflank Cloud MCP"
+description: "Remote MCP server to manage Northflank container services, build jobs, secrets, and clusters."
+vendor:
+  name: "Northflank"
+  domains:
+    - "northflank.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "kubernetes"
+  - "mcp"
+tags:
+  - "northflank"
+  - "containers"
+  - "jobs"
+  - "mcp"
+docsUrl: "https://northflank.com/docs/v1/application/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://northflank.com/docs/v1/application/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

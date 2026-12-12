@@ -1,0 +1,584 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.home-assistant.io/docs/api/rest/",
+    "sha256": "9b46af24ad7ffc6f5a92b4c24f0918fa359789393b042aa6cfb166d61659c9ff"
+  },
+  "tools": [
+    {
+      "name": "list_ha_states",
+      "title": "List Home Assistant ha states",
+      "description": "Retrieve a paginated list of ha states from Home Assistant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/states"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ha states per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ha_state",
+      "title": "Get Home Assistant ha state",
+      "description": "Fetch full details for one Home Assistant ha state by entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/states/{entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Home Assistant ha state identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ha_state",
+      "title": "Create Home Assistant ha state",
+      "description": "Create a new ha state record in Home Assistant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/states"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "New entity state string"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Entity attribute metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ha_state",
+      "title": "Update Home Assistant ha state",
+      "description": "Update fields on an existing Home Assistant ha state.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/states/{entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Home Assistant ha state identifier"
+          },
+          "state": {
+            "type": "string",
+            "description": "New entity state string"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Entity attribute metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ha_state",
+      "title": "Delete Home Assistant ha state",
+      "description": "Permanently delete a ha state from Home Assistant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/states/{entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Home Assistant ha state identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ha_services",
+      "title": "List Home Assistant ha services",
+      "description": "Retrieve a paginated list of ha services from Home Assistant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ha services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ha_service",
+      "title": "Get Home Assistant ha service",
+      "description": "Fetch full details for one Home Assistant ha service by domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/services/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Home Assistant ha service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ha_services",
+      "title": "Search Home Assistant ha services",
+      "description": "Search and filter Home Assistant ha services by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/services/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ha services"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ha_calendars",
+      "title": "List Home Assistant ha calendars",
+      "description": "Retrieve a paginated list of ha calendars from Home Assistant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/calendars"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ha calendars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ha_calendar",
+      "title": "Get Home Assistant ha calendar",
+      "description": "Fetch full details for one Home Assistant ha calendar by calendar_entity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/calendars/{calendar_entity}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calendar_entity": {
+            "type": "string",
+            "description": "Home Assistant ha calendar identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "calendar_entity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ha_logbooks",
+      "title": "List Home Assistant ha logbooks",
+      "description": "Retrieve a paginated list of ha logbooks from Home Assistant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/logbook"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ha logbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ha_logbook",
+      "title": "Get Home Assistant ha logbook",
+      "description": "Fetch full details for one Home Assistant ha logbook by timestamp.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/logbook/{timestamp}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "description": "Home Assistant ha logbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "timestamp"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ha_logbooks",
+      "title": "Search Home Assistant ha logbooks",
+      "description": "Search and filter Home Assistant ha logbooks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/logbook/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ha logbooks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "call_ha_service",
+      "title": "Call Home Assistant service",
+      "description": "Invoke any domain service such as climate.set_temperature or light.turn_on.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/services/{domain}/{service}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Entity domain e.g. climate"
+          },
+          "service": {
+            "type": "string",
+            "description": "Service action e.g. set_temperature"
+          },
+          "service_data": {
+            "type": "object",
+            "description": "Target entity_id and parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "domain",
+          "service",
+          "service_data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fire_ha_event",
+      "title": "Fire Home Assistant bus event",
+      "description": "Publish a custom event payload onto the Home Assistant event bus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/events/{event_type}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_type": {
+            "type": "string",
+            "description": "Event type slug"
+          },
+          "event_data": {
+            "type": "object",
+            "description": "Event payload JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "event_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "render_ha_template",
+      "title": "Evaluate Jinja2 HA template",
+      "description": "Render a live Home Assistant Jinja2 state template expression.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/template"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template": {
+            "type": "string",
+            "description": "Jinja2 template expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com",
+        "required": [
+          "template"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_ha_config",
+      "title": "Validate Home Assistant YAML",
+      "description": "Verify Home Assistant core configuration validity before reload.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/config/core/check_config"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.nabucasa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

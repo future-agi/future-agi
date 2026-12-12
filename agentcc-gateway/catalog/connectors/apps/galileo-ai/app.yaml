@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "galileo-ai"
+version: "1.0.0"
+name: "Galileo"
+description: "GenAI evaluation, hallucination detection, and real-time Protect guardrails."
+vendor:
+  name: "Galileo Technologies"
+  domains:
+    - "rungalileo.io"
+    - "galileo.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-evals"
+  - "guardrails"
+  - "hallucination-detection"
+tags:
+  - "galileo"
+  - "luna"
+  - "guardrails"
+  - "evals"
+docsUrl: "https://docs.rungalileo.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rungalileo.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

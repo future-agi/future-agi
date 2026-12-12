@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.oracle.com/en/cloud/saas/financials/24a/farfa/index.html",
+    "sha256": "8ccd264cec3331c37fd448916e0be09a7d63263678cb4fc7d0e59ea20857871e"
+  },
+  "tools": [
+    {
+      "name": "list_fusion_ap_invoices",
+      "title": "List Oracle Fusion Cloud ERP fusion ap invoices",
+      "description": "Retrieve a paginated list of fusion ap invoices from Oracle Fusion Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fscmRestApi/resources/11.13.18.05/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "validation_status": {
+            "type": "string",
+            "description": "Validated/Needs Revalidation"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fusion ap invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fusion_ap_invoice",
+      "title": "Get Oracle Fusion Cloud ERP fusion ap invoice",
+      "description": "Fetch full details for one Oracle Fusion Cloud ERP fusion ap invoice by fusion_ap_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fscmRestApi/resources/11.13.18.05/invoices/{fusion_ap_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "validation_status": {
+            "type": "string",
+            "description": "Validated/Needs Revalidation"
+          },
+          "fusion_ap_invoice_id": {
+            "type": "string",
+            "description": "Oracle Fusion Cloud ERP fusion ap invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "fusion_ap_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fusion_ap_invoice",
+      "title": "Create Oracle Fusion Cloud ERP fusion ap invoice",
+      "description": "Create a new fusion ap invoice record in Oracle Fusion Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fscmRestApi/resources/11.13.18.05/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "validation_status": {
+            "type": "string",
+            "description": "Validated/Needs Revalidation"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Supplier invoice number"
+          },
+          "supplier": {
+            "type": "string",
+            "description": "Supplier name"
+          },
+          "invoice_amount": {
+            "type": "number",
+            "description": "Invoice total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "invoice_number",
+          "supplier",
+          "invoice_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fusion_ap_invoice",
+      "title": "Delete Oracle Fusion Cloud ERP fusion ap invoice",
+      "description": "Permanently delete a fusion ap invoice from Oracle Fusion Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/fscmRestApi/resources/11.13.18.05/invoices/{fusion_ap_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "validation_status": {
+            "type": "string",
+            "description": "Validated/Needs Revalidation"
+          },
+          "fusion_ap_invoice_id": {
+            "type": "string",
+            "description": "Oracle Fusion Cloud ERP fusion ap invoice identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "fusion_ap_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fusion_ar_invoices",
+      "title": "List Oracle Fusion Cloud ERP fusion ar invoices",
+      "description": "Retrieve a paginated list of fusion ar invoices from Oracle Fusion Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fscmRestApi/resources/11.13.18.05/receivablesInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit": {
+            "type": "string",
+            "description": "Filter by business unit"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fusion ar invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fusion_ar_invoice",
+      "title": "Get Oracle Fusion Cloud ERP fusion ar invoice",
+      "description": "Fetch full details for one Oracle Fusion Cloud ERP fusion ar invoice by fusion_ar_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fscmRestApi/resources/11.13.18.05/receivablesInvoices/{fusion_ar_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit": {
+            "type": "string",
+            "description": "Filter by business unit"
+          },
+          "fusion_ar_invoice_id": {
+            "type": "string",
+            "description": "Oracle Fusion Cloud ERP fusion ar invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "fusion_ar_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fusion_ar_invoice",
+      "title": "Create Oracle Fusion Cloud ERP fusion ar invoice",
+      "description": "Create a new fusion ar invoice record in Oracle Fusion Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fscmRestApi/resources/11.13.18.05/receivablesInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit": {
+            "type": "string",
+            "description": "Filter by business unit"
+          },
+          "bill_to_customer": {
+            "type": "string",
+            "description": "Customer account number"
+          },
+          "transaction_type": {
+            "type": "string",
+            "description": "Invoice/Credit Memo"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "bill_to_customer",
+          "transaction_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fusion_ar_invoice",
+      "title": "Update Oracle Fusion Cloud ERP fusion ar invoice",
+      "description": "Update fields on an existing Oracle Fusion Cloud ERP fusion ar invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fscmRestApi/resources/11.13.18.05/receivablesInvoices/{fusion_ar_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit": {
+            "type": "string",
+            "description": "Filter by business unit"
+          },
+          "fusion_ar_invoice_id": {
+            "type": "string",
+            "description": "Oracle Fusion Cloud ERP fusion ar invoice identifier"
+          },
+          "bill_to_customer": {
+            "type": "string",
+            "description": "Customer account number"
+          },
+          "transaction_type": {
+            "type": "string",
+            "description": "Invoice/Credit Memo"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "fusion_ar_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fusion_suppliers",
+      "title": "List Oracle Fusion Cloud ERP fusion suppliers",
+      "description": "Retrieve a paginated list of fusion suppliers from Oracle Fusion Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fscmRestApi/resources/11.13.18.05/suppliers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or INACTIVE"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fusion suppliers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fusion_supplier",
+      "title": "Get Oracle Fusion Cloud ERP fusion supplier",
+      "description": "Fetch full details for one Oracle Fusion Cloud ERP fusion supplier by fusion_supplier_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fscmRestApi/resources/11.13.18.05/suppliers/{fusion_supplier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or INACTIVE"
+          },
+          "fusion_supplier_id": {
+            "type": "string",
+            "description": "Oracle Fusion Cloud ERP fusion supplier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "fusion_supplier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fusion_suppliers",
+      "title": "Search Oracle Fusion Cloud ERP fusion suppliers",
+      "description": "Search and filter Oracle Fusion Cloud ERP fusion suppliers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fscmRestApi/resources/11.13.18.05/suppliers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or INACTIVE"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fusion suppliers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fusion_supplier",
+      "title": "Create Oracle Fusion Cloud ERP fusion supplier",
+      "description": "Create a new fusion supplier record in Oracle Fusion Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fscmRestApi/resources/11.13.18.05/suppliers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or INACTIVE"
+          },
+          "supplier_name": {
+            "type": "string",
+            "description": "Legal supplier name"
+          },
+          "tax_organization_type": {
+            "type": "string",
+            "description": "Corporation/Partnership"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "supplier_name",
+          "tax_organization_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fusion_supplier",
+      "title": "Update Oracle Fusion Cloud ERP fusion supplier",
+      "description": "Update fields on an existing Oracle Fusion Cloud ERP fusion supplier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fscmRestApi/resources/11.13.18.05/suppliers/{fusion_supplier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE or INACTIVE"
+          },
+          "fusion_supplier_id": {
+            "type": "string",
+            "description": "Oracle Fusion Cloud ERP fusion supplier identifier"
+          },
+          "supplier_name": {
+            "type": "string",
+            "description": "Legal supplier name"
+          },
+          "tax_organization_type": {
+            "type": "string",
+            "description": "Corporation/Partnership"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "fusion_supplier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fusion_gl_balances",
+      "title": "List Oracle Fusion Cloud ERP fusion gl balances",
+      "description": "Retrieve a paginated list of fusion gl balances from Oracle Fusion Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fscmRestApi/resources/11.13.18.05/ledgerBalances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accounting_period": {
+            "type": "string",
+            "description": "Period name e.g. Jan-26"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fusion gl balances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fusion_gl_balance",
+      "title": "Get Oracle Fusion Cloud ERP fusion gl balance",
+      "description": "Fetch full details for one Oracle Fusion Cloud ERP fusion gl balance by fusion_gl_balance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fscmRestApi/resources/11.13.18.05/ledgerBalances/{fusion_gl_balance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accounting_period": {
+            "type": "string",
+            "description": "Period name e.g. Jan-26"
+          },
+          "fusion_gl_balance_id": {
+            "type": "string",
+            "description": "Oracle Fusion Cloud ERP fusion gl balance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "fusion_gl_balance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fusion_gl_balances",
+      "title": "Search Oracle Fusion Cloud ERP fusion gl balances",
+      "description": "Search and filter Oracle Fusion Cloud ERP fusion gl balances by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fscmRestApi/resources/11.13.18.05/ledgerBalances/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accounting_period": {
+            "type": "string",
+            "description": "Period name e.g. Jan-26"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fusion gl balances"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_fusion_invoice",
+      "title": "Validate Fusion Payables Invoice",
+      "description": "Execute Oracle Fusion payables validation and tax calculation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fscmRestApi/resources/11.13.18.05/invoices/{invoice_id}/action/validateInvoice"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Fusion invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_fusion_invoice",
+      "title": "Cancel Fusion Payables Invoice",
+      "description": "Cancel an unpaid Oracle Fusion AP invoice and reverse distributions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/fscmRestApi/resources/11.13.18.05/invoices/{invoice_id}/action/cancelInvoice"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Fusion invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fa.oraclecloud.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

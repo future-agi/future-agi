@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.elationhealth.com/",
+    "sha256": "502283e3ca2bb5dfde270b42d4d034440a5c816e2b6c46e8a375464c80aee909"
+  },
+  "tools": [
+    {
+      "name": "list_visit_notes",
+      "title": "List Elation Health visit notes",
+      "description": "Retrieve a paginated list of visit notes from Elation Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/visit_notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum visit notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_visit_note",
+      "title": "Get Elation Health visit note",
+      "description": "Fetch full details for one Elation Health visit note by note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/visit_notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Elation Health visit note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_visit_note",
+      "title": "Create Elation Health visit note",
+      "description": "Create a new visit note record in Elation Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/visit_notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "integer",
+            "description": "Elation patient numeric ID"
+          },
+          "physician_id": {
+            "type": "integer",
+            "description": "Authoring physician ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "patient_id",
+          "physician_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_visit_note",
+      "title": "Update Elation Health visit note",
+      "description": "Update fields on an existing Elation Health visit note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/2.0/visit_notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Elation Health visit note identifier"
+          },
+          "patient_id": {
+            "type": "integer",
+            "description": "Elation patient numeric ID"
+          },
+          "physician_id": {
+            "type": "integer",
+            "description": "Authoring physician ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_visit_note",
+      "title": "Delete Elation Health visit note",
+      "description": "Permanently delete a visit note from Elation Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/2.0/visit_notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Elation Health visit note identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_referral_letters",
+      "title": "List Elation Health referral letters",
+      "description": "Retrieve a paginated list of referral letters from Elation Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/letters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum referral letters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_referral_letter",
+      "title": "Get Elation Health referral letter",
+      "description": "Fetch full details for one Elation Health referral letter by letter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/letters/{letter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "letter_id": {
+            "type": "string",
+            "description": "Elation Health referral letter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "letter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_referral_letter",
+      "title": "Create Elation Health referral letter",
+      "description": "Create a new referral letter record in Elation Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/letters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "integer",
+            "description": "Elation patient ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Specialist referral letter body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "patient_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_referral_letter",
+      "title": "Update Elation Health referral letter",
+      "description": "Update fields on an existing Elation Health referral letter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/2.0/letters/{letter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "letter_id": {
+            "type": "string",
+            "description": "Elation Health referral letter identifier"
+          },
+          "patient_id": {
+            "type": "integer",
+            "description": "Elation patient ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Specialist referral letter body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "letter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_elation_allergies",
+      "title": "List Elation Health elation allergies",
+      "description": "Retrieve a paginated list of elation allergies from Elation Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/allergies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum elation allergies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_elation_allergy",
+      "title": "Get Elation Health elation allergy",
+      "description": "Fetch full details for one Elation Health elation allergy by allergy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/allergies/{allergy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "allergy_id": {
+            "type": "string",
+            "description": "Elation Health elation allergy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "allergy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_elation_allergy",
+      "title": "Create Elation Health elation allergy",
+      "description": "Create a new elation allergy record in Elation Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/allergies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "integer",
+            "description": "Patient ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Allergen substance name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "patient_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_elation_allergy",
+      "title": "Delete Elation Health elation allergy",
+      "description": "Permanently delete a elation allergy from Elation Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/2.0/allergies/{allergy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "allergy_id": {
+            "type": "string",
+            "description": "Elation Health elation allergy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "allergy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_history_items",
+      "title": "List Elation Health history items",
+      "description": "Retrieve a paginated list of history items from Elation Health.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/histories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum history items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_history_item",
+      "title": "Get Elation Health history item",
+      "description": "Fetch full details for one Elation Health history item by history_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/histories/{history_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "history_id": {
+            "type": "string",
+            "description": "Elation Health history item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "history_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_history_item",
+      "title": "Create Elation Health history item",
+      "description": "Create a new history item record in Elation Health.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/histories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "integer",
+            "description": "Patient ID"
+          },
+          "history_type": {
+            "type": "string",
+            "description": "Past, Family, or Social"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "patient_id",
+          "history_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_history_item",
+      "title": "Update Elation Health history item",
+      "description": "Update fields on an existing Elation Health history item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/2.0/histories/{history_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "history_id": {
+            "type": "string",
+            "description": "Elation Health history item identifier"
+          },
+          "patient_id": {
+            "type": "integer",
+            "description": "Patient ID"
+          },
+          "history_type": {
+            "type": "string",
+            "description": "Past, Family, or Social"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "history_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sign_elation_visit_note",
+      "title": "Sign Elation visit note",
+      "description": "Lock and electronically co-sign a completed primary care visit note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2.0/visit_notes/{note_id}/sign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Visit note ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_elation_vitals",
+      "title": "List Elation patient vitals",
+      "description": "Retrieve longitudinal BP, BMI, and pulse measurements from Elation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2.0/vitals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient": {
+            "type": "integer",
+            "description": "Elation patient ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.elationemr.com",
+        "required": [
+          "patient"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "financial-modeling-prep"
+version: "1.0.0"
+name: "Financial Modeling Prep"
+description: "Fundamental equity API providing 30-year financials, DCF values, 13F filings, and transcripts."
+vendor:
+  name: "FMP"
+  domains:
+    - "financialmodelingprep.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "market-data"
+  - "fundamentals"
+  - "valuation"
+tags:
+  - "fmp"
+  - "dcf"
+  - "form-13f"
+  - "sec-filings"
+  - "ratios"
+docsUrl: "https://site.financialmodelingprep.com/developer/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://site.financialmodelingprep.com/developer/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

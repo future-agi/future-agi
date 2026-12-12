@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "matrix-element"
+version: "1.0.0"
+name: "Element Matrix"
+description: "Decentralized end-to-end encrypted Matrix messaging and room management server."
+vendor:
+  name: "New Vector"
+  domains:
+    - "element.io"
+    - "matrix.org"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "federated-chat"
+  - "encrypted-messaging"
+  - "open-source-chat"
+tags:
+  - "matrix"
+  - "element"
+  - "e2ee"
+  - "federated"
+docsUrl: "https://spec.matrix.org/latest/client-server-api/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://spec.matrix.org/latest/client-server-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

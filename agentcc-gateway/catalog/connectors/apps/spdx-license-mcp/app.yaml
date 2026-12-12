@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "spdx-license-mcp"
+version: "1.0.0"
+name: "SPDX Legal SBOM MCP"
+description: "Audit SPDX software bills of materials and open-source legal license obligations locally."
+vendor:
+  name: "Linux Foundation SPDX"
+  domains:
+    - "spdx.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "open-source-legal"
+  - "sbom"
+  - "mcp-local"
+tags:
+  - "spdx"
+  - "licenses"
+  - "compliance"
+  - "stdio"
+docsUrl: "https://spdx.dev/specifications/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://spdx.dev/specifications/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

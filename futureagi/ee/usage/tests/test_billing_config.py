@@ -13,8 +13,17 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+# billing.yaml ships only with the private cloud overlay. Classes that assert
+# against the real file carry this marker; the schema and lookup tests build
+# their own config and run everywhere. The missing-file behavior is covered by
+# test_billing_config_missing.py.
+from django.conf import settings as _settings
+from django.test import override_settings
+from pydantic import ValidationError
+
 from ee.usage.models.usage import PlanChoices
 from ee.usage.schemas.billing_config import (
+    VALID_PLANS,
     AICreditModelConfig,
     ApiCallTypeConfig,
     BillingConfigSchema,
@@ -24,14 +33,10 @@ from ee.usage.schemas.billing_config import (
     PricingTier,
     expand_all_shorthand,
 )
+from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.services.config import BillingConfig, BillingConfigError
 
-# billing.yaml ships only with the private cloud overlay; this whole module
-# asserts against the real file. The missing-file behavior is covered by
-# test_billing_config_missing.py, which runs everywhere.
-from django.conf import settings as _settings
-
-pytestmark = pytest.mark.skipif(
+requires_billing_yaml = pytest.mark.skipif(
     not os.path.exists(
         getattr(
             _settings,
@@ -46,9 +51,9 @@ pytestmark = pytest.mark.skipif(
 # Helpers
 # ---------------------------------------------------------------------------
 
+BASE_PLAN_KEYS = {"free", "payg", "boost", "scale", "enterprise", "custom"}
 VALID_PLAN_KEYS = {c.value for c in PlanChoices}
-# The metered dimensions billing.yaml declares, sandbox_minutes included.
-DIMENSIONS = {
+BASE_DIMENSIONS = {
     "storage",
     "ai_credits",
     "gateway_requests",
@@ -58,6 +63,27 @@ DIMENSIONS = {
     "tracing_events",
     "sandbox_minutes",
 }
+OPTIONAL_GATEWAY_DIMENSIONS = {
+    BillingEventType.GATEWAY_LOG_BYTES.value: "gateway_logs_gb",
+    BillingEventType.GATEWAY_MANAGED_SPEND.value: "managed_spend",
+}
+
+
+def shipped_plans(declared):
+    """Startup is a lookup alias unless the catalog has an explicit row."""
+    return BASE_PLAN_KEYS | ({"startup"} & set(declared))
+
+
+def shipped_dimensions(raw):
+    """Each optional gateway dimension must ship with its event mapping."""
+    calls = raw["api_call_types"]
+    expected = BASE_DIMENSIONS.copy()
+    for event, dimension in OPTIONAL_GATEWAY_DIMENSIONS.items():
+        assert (event in calls) == (dimension in raw["dimensions"])
+        if event in calls:
+            assert calls[event]["dimension"] == dimension
+            expected.add(dimension)
+    return expected
 
 
 def get_billing_yaml_path():
@@ -78,6 +104,7 @@ def load_raw_yaml():
 # ---------------------------------------------------------------------------
 
 
+@requires_billing_yaml
 class TestBillingYamlFile:
     def test_file_exists(self):
         assert os.path.exists(get_billing_yaml_path())
@@ -107,14 +134,16 @@ class TestBillingYamlFile:
 # ---------------------------------------------------------------------------
 
 
+@requires_billing_yaml
 class TestPlansSection:
     def test_has_all_plan_choices(self):
         raw = load_raw_yaml()
-        assert len(raw["plans"]) == len(PlanChoices)
+        assert len(raw["plans"]) == len(shipped_plans(raw["plans"]))
 
     def test_plan_keys_match_enum(self):
         raw = load_raw_yaml()
-        assert set(raw["plans"].keys()) == VALID_PLAN_KEYS
+        assert VALID_PLAN_KEYS == VALID_PLANS == BASE_PLAN_KEYS | {"startup"}
+        assert set(raw["plans"]) == shipped_plans(raw["plans"])
 
     def test_every_plan_has_required_fields(self):
         raw = load_raw_yaml()
@@ -154,24 +183,16 @@ class TestPlansSection:
 # ---------------------------------------------------------------------------
 
 
+@requires_billing_yaml
 class TestDimensionsSection:
-    def test_has_eight_dimensions(self):
+    def test_has_seven_dimensions_or_eight_with_managed_spend(self):
+        """Count the eight base dimensions plus mapped gateway dimensions."""
         raw = load_raw_yaml()
-        assert len(raw["dimensions"]) == 8
+        assert len(raw["dimensions"]) == len(shipped_dimensions(raw))
 
     def test_expected_dimensions(self):
         raw = load_raw_yaml()
-        expected = {
-            "storage",
-            "ai_credits",
-            "gateway_requests",
-            "gateway_cache_hits",
-            "text_sim_tokens",
-            "voice_sim_minutes",
-            "tracing_events",
-            "sandbox_minutes",
-        }
-        assert set(raw["dimensions"].keys()) == expected
+        assert set(raw["dimensions"]) == shipped_dimensions(raw)
 
     def test_every_dimension_has_required_fields(self):
         raw = load_raw_yaml()
@@ -205,6 +226,7 @@ class TestDimensionsSection:
 # ---------------------------------------------------------------------------
 
 
+@requires_billing_yaml
 class TestPricingTiersSection:
     def test_keys_match_dimensions(self):
         raw = load_raw_yaml()
@@ -258,6 +280,7 @@ class TestPricingTiersSection:
 # ---------------------------------------------------------------------------
 
 
+@requires_billing_yaml
 class TestEntitlementsSection:
     def test_has_monitors(self):
         raw = load_raw_yaml()
@@ -299,6 +322,7 @@ class TestEntitlementsSection:
 # ---------------------------------------------------------------------------
 
 
+@requires_billing_yaml
 class TestApiCallTypesSection:
     def test_dimensions_exist(self):
         raw = load_raw_yaml()
@@ -323,6 +347,7 @@ class TestApiCallTypesSection:
 # ---------------------------------------------------------------------------
 
 
+@requires_billing_yaml
 class TestCrossSectionConsistency:
     def test_entitlement_plans_match_enum(self):
         raw = load_raw_yaml()
@@ -338,8 +363,12 @@ class TestCrossSectionConsistency:
         """The real billing.yaml should pass full Pydantic validation."""
         raw = load_raw_yaml()
         schema = BillingConfigSchema(**raw)
-        assert len(schema.plans) == len(PlanChoices)
-        assert set(schema.dimensions) == DIMENSIONS
+        expected_plans = shipped_plans(raw["plans"])
+        expected_dimensions = shipped_dimensions(raw)
+        assert len(schema.plans) == len(expected_plans)
+        assert set(schema.plans) == set(raw["plans"]) == expected_plans
+        assert len(schema.dimensions) == len(expected_dimensions)
+        assert set(schema.dimensions) == set(raw["dimensions"]) == expected_dimensions
 
 
 # ---------------------------------------------------------------------------
@@ -355,13 +384,13 @@ class TestPydanticSchemas:
         assert pc.platform_fee == Decimal("100")
 
     def test_plan_config_rejects_negative_fee(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             PlanConfig(
                 display_name="Test", platform_fee=Decimal("-1"), usage_caps="soft"
             )
 
     def test_plan_config_rejects_invalid_caps(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             PlanConfig(
                 display_name="Test", platform_fee=Decimal("0"), usage_caps="maybe"
             )
@@ -377,7 +406,7 @@ class TestPydanticSchemas:
         assert dc.display_unit == "GB"
 
     def test_dimension_rejects_invalid_aggregation(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             DimensionConfig(
                 display_name="Test",
                 native_unit="x",
@@ -387,7 +416,7 @@ class TestPydanticSchemas:
             )
 
     def test_dimension_rejects_zero_divisor(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             DimensionConfig(
                 display_name="Test",
                 native_unit="x",
@@ -405,11 +434,11 @@ class TestPydanticSchemas:
         assert pt.up_to is None
 
     def test_pricing_tier_rejects_negative_price(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             PricingTier(up_to=Decimal("100"), price_per_unit=Decimal("-0.01"))
 
     def test_api_call_type_requires_amount_source(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             ApiCallTypeConfig(dimension="storage")
 
     def test_api_call_type_with_per_call(self):
@@ -434,6 +463,7 @@ class TestPydanticSchemas:
 # ---------------------------------------------------------------------------
 
 
+@requires_billing_yaml
 class TestBillingConfigService:
     def test_get_returns_instance(self):
         config = BillingConfig.get()
@@ -463,12 +493,21 @@ class TestBillingConfigService:
             config.get_plan("platinum")
 
     def test_get_all_plans(self):
+        raw = load_raw_yaml()
         config = BillingConfig.get()
         plans = config.get_all_plans()
-        assert len(plans) == len(PlanChoices)
-        assert "free" in plans
-        assert "enterprise" in plans
-        assert "custom" in plans
+        expected = shipped_plans(raw["plans"])
+        assert len(plans) == len(expected)
+        assert set(plans) == set(raw["plans"]) == expected
+
+    def test_get_plan_for_every_choice(self):
+        config = BillingConfig.get()
+        plans = load_raw_yaml()["plans"]
+        for choice in PlanChoices:
+            key = choice.value
+            if key == "startup" and key not in plans:
+                key = "payg"
+            assert config.get_plan(choice.value) == PlanConfig(**plans[key])
 
     def test_get_dimension(self):
         config = BillingConfig.get()
@@ -477,9 +516,15 @@ class TestBillingConfigService:
         assert storage.native_to_display_divisor == 1073741824
 
     def test_get_all_dimensions(self):
+        raw = load_raw_yaml()
         config = BillingConfig.get()
         dims = config.get_all_dimensions()
-        assert set(dims) == DIMENSIONS
+        expected = shipped_dimensions(raw)
+        assert len(dims) == len(expected)
+        assert set(dims) == set(raw["dimensions"]) == expected
+        for event, dimension in OPTIONAL_GATEWAY_DIMENSIONS.items():
+            if dimension in expected:
+                assert config.get_call_type(event).dimension == dimension
 
     def test_get_pricing_tiers(self):
         config = BillingConfig.get()
@@ -556,6 +601,7 @@ class TestBillingConfigService:
 # ---------------------------------------------------------------------------
 
 
+@requires_billing_yaml
 class TestBillingConfigErrors:
     def test_missing_file_raises_error(self):
         BillingConfig._instance = None  # reset singleton
@@ -582,7 +628,7 @@ class TestBillingConfigErrors:
         """YAML without plans section should fail validation."""
         raw = load_raw_yaml()
         del raw["plans"]
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             BillingConfigSchema(**raw)
 
     def test_invalid_plan_key(self):
@@ -618,3 +664,171 @@ class TestBillingConfigErrors:
         """Reset singleton after error tests."""
         BillingConfig._instance = None
         BillingConfig.get()  # reload valid config
+
+
+# ---------------------------------------------------------------------------
+# Plan lookup, dimension settlement and event-type → dimension lookup
+#
+# These build their own config, so they run with or without billing.yaml.
+# ---------------------------------------------------------------------------
+
+
+def _dimension(**overrides):
+    fields = {
+        "display_name": "Gateway managed models",
+        "native_unit": "usd_micros",
+        "display_unit": "USD",
+        "native_to_display_divisor": 1_000_000,
+        "aggregation": "sum",
+    }
+    fields.update(overrides)
+    return fields
+
+
+def _raw_config(*, map_managed_spend):
+    api_call_types = {
+        "gateway_request": {"dimension": "gateway_requests", "per_call": 1},
+    }
+    if map_managed_spend:
+        api_call_types["gateway_managed_spend"] = {
+            "dimension": "managed_spend",
+            "amount_from": "billed_micros",
+        }
+    return {
+        "plans": {},
+        "dimensions": {
+            "gateway_requests": _dimension(
+                display_name="Gateway requests",
+                native_unit="requests",
+                display_unit="requests",
+                native_to_display_divisor=1,
+                aggregation="count",
+            ),
+            "managed_spend": _dimension(settlement="prepaid"),
+        },
+        "pricing_tiers": {},
+        "entitlements": {},
+        "api_call_types": api_call_types,
+        "ee_bands": {},
+        "ai_credit_models": {},
+    }
+
+
+def _config(*, map_managed_spend):
+    return BillingConfig(
+        BillingConfigSchema(**_raw_config(map_managed_spend=map_managed_spend))
+    )
+
+
+@pytest.fixture
+def billing_singleton():
+    """Swap the BillingConfig singleton for a test and restore it after."""
+    saved = BillingConfig._instance
+    yield
+    BillingConfig._instance = saved
+
+
+class TestPlanLookup:
+    @pytest.mark.parametrize(
+        ("available", "expected"),
+        [
+            (("free", "payg", "startup"), "startup"),
+            (("free", "payg"), "payg"),
+            (("free",), "free"),
+        ],
+    )
+    def test_startup_plan_precedence(self, available, expected):
+        raw = _raw_config(map_managed_spend=True)
+        payg = {"display_name": "PAYG", "platform_fee": 0, "usage_caps": "soft"}
+        plans = {
+            "free": {"display_name": "Free", "platform_fee": 0, "usage_caps": "hard"},
+            "payg": payg,
+            "startup": {**payg, "display_name": "Startup"},
+        }
+        raw["plans"] = {key: plans[key] for key in available}
+        schema = BillingConfigSchema(**raw)
+        config = BillingConfig(schema)
+        assert config.get_plan("startup") is schema.plans[expected]
+        assert set(config.get_all_plans()) == set(available)
+
+
+class TestDimensionSettlement:
+    def test_settlement_defaults_to_metered(self):
+        assert DimensionConfig(**_dimension()).settlement == "metered"
+
+    def test_prepaid_parses(self):
+        assert DimensionConfig(**_dimension(settlement="prepaid")).settlement == (
+            "prepaid"
+        )
+
+    @pytest.mark.parametrize("value", ["postpaid", "", "PREPAID", None])
+    def test_invalid_settlement_rejected(self, value):
+        with pytest.raises(ValueError, match="settlement"):
+            DimensionConfig(**_dimension(settlement=value))
+
+    def test_prepaid_parses_through_the_full_schema(self):
+        schema = BillingConfigSchema(**_raw_config(map_managed_spend=True))
+        assert schema.dimensions["managed_spend"].settlement == "prepaid"
+        assert schema.dimensions["gateway_requests"].settlement == "metered"
+
+    def test_dimension_settlement_reads_each_dimension(self):
+        config = _config(map_managed_spend=True)
+        assert config.dimension_settlement("managed_spend") == "prepaid"
+        assert config.dimension_settlement("gateway_requests") == "metered"
+
+    def test_dimension_settlement_unknown_dimension_raises(self):
+        with pytest.raises(KeyError, match="bandwidth"):
+            _config(map_managed_spend=True).dimension_settlement("bandwidth")
+
+
+class TestEventTypeDimension:
+    def test_returns_none_when_unmapped(self, billing_singleton):
+        BillingConfig._instance = _config(map_managed_spend=False)
+        assert BillingConfig.event_type_dimension("gateway_managed_spend") is None
+
+    def test_returns_dimension_name_when_mapped(self, billing_singleton):
+        BillingConfig._instance = _config(map_managed_spend=True)
+        assert (
+            BillingConfig.event_type_dimension("gateway_managed_spend")
+            == "managed_spend"
+        )
+
+    def test_accepts_the_enum_member(self, billing_singleton):
+        BillingConfig._instance = _config(map_managed_spend=True)
+        assert (
+            BillingConfig.event_type_dimension(BillingEventType.GATEWAY_MANAGED_SPEND)
+            == "managed_spend"
+        )
+
+    def test_returns_none_when_config_cannot_load(self, billing_singleton):
+        BillingConfig._instance = None
+        with (
+            override_settings(BILLING_CONFIG_PATH="/nonexistent/billing.yaml"),
+            patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True),
+        ):
+            assert BillingConfig.event_type_dimension("gateway_managed_spend") is None
+        assert BillingConfig._instance is None
+
+    def test_returns_none_when_config_is_invalid(self, billing_singleton, tmp_path):
+        bad = tmp_path / "billing.yaml"
+        bad.write_text("plans:\n  free:\n    - this is invalid\n")
+        BillingConfig._instance = None
+        with override_settings(BILLING_CONFIG_PATH=str(bad)):
+            assert BillingConfig.event_type_dimension("gateway_managed_spend") is None
+
+    def test_returns_none_when_config_file_cannot_be_read(
+        self, billing_singleton, tmp_path
+    ):
+        # The path exists but is a directory, so open() raises an OSError
+        # that _load does not wrap.
+        BillingConfig._instance = None
+        with override_settings(BILLING_CONFIG_PATH=str(tmp_path)):
+            assert BillingConfig.event_type_dimension("gateway_managed_spend") is None
+
+    def test_returns_none_when_config_is_empty_on_oss(self, billing_singleton):
+        BillingConfig._instance = None
+        with (
+            override_settings(BILLING_CONFIG_PATH="/nonexistent/billing.yaml"),
+            patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=False),
+        ):
+            assert BillingConfig.event_type_dimension("gateway_managed_spend") is None

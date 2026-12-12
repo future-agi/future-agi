@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "opal-security"
+version: "1.0.0"
+name: "Opal Security"
+description: "Modern identity security platform for just-in-time access requests and least-privilege reviews."
+vendor:
+  name: "Opal"
+  domains:
+    - "opal.dev"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "iga"
+  - "iam"
+  - "governance"
+tags:
+  - "opal"
+  - "jit-access"
+  - "least-privilege"
+  - "reviews"
+docsUrl: "https://docs.opal.dev/reference"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.opal.dev/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

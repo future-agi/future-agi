@@ -747,6 +747,9 @@ export const DRAFTS_COPY = {
   busy: "Chat is working; save when it finishes",
   refreshingGeneratedScenarios: "Refreshing the generated scenarios…",
   saveError: "Couldn't save the changes. Try again in a moment.",
+  decideError: "Couldn't record your decisions. Try again.",
+  decideNetworkError:
+    "Couldn't reach the server, so your decisions may not have been recorded. Try again.",
   validateError: "Couldn't start validating. Try again in a moment.",
   validation: {
     validating: "Validating the changes. Save opens when it's done.",
@@ -769,6 +772,10 @@ export const DRAFTS_COPY = {
   errors: {
     draft_changed:
       "Someone changed these edits a moment ago; review them and save again",
+    draft_busy:
+      "These changes are being edited right now. Try again in a moment.",
+    review_stale:
+      "The changes moved since you reviewed them. Review them again.",
     chat_working:
       "Chat is still saving its last changes; try again in a moment",
     rebuild_running: "An update is running; try again when it finishes",
@@ -981,6 +988,9 @@ export const REVIEW_COPY = {
   emptyBody: "Every edit is saved.",
   loadError: "Couldn't load the changes",
   loadErrorBody: "Your edits are still there. Try again in a moment.",
+  refreshError:
+    "Couldn't refresh the changes. What's shown may be out of date.",
+  retry: "Try again",
   announced: {
     accepted: (summary) => `Accepted: ${summary}`,
     rejected: (summary) => `Rejected: ${summary}`,
@@ -1013,6 +1023,7 @@ export const REVIEW_COPY = {
     `This needs "${title}", which is rejected. Restore that one first.`,
   acceptAll: "Accept all",
   acceptRemaining: "Accept all remaining",
+  accepting: "Accepting…",
   progress: ({ total, accepted, rejected, undecided }) =>
     [
       `${total - undecided} of ${total} decided`,
@@ -1112,11 +1123,43 @@ export const AGENT_MOVE_COPY = {
   dismiss: "Dismiss",
 };
 
-export const BUILD_STOPPED_COPY = {
+export const SUPPORTED_AGENTS_DOCS_HREF =
+  "https://docs.futureagi.com/docs/environments/reference/supported-agents";
+export const TOOL_SHAPES_DOCS_HREF = `${SUPPORTED_AGENTS_DOCS_HREF}#tool-shapes`;
+
+export const HELD_END_COPY = {
+  canceled:
+    "Stopped before it started, while the agent version was being checked",
+  failed: "Never started: the agent version failed its check",
+};
+
+export const FAILURE_ATTRIBUTION_COPY = {
   badge: "Build stopped",
   needsInputBadge: "Needs input",
   agentCodeBadge: "Issue in your agent code",
   agentConfigBadge: "Configuration issue",
+  titles: {
+    outside_scope: "This agent isn't supported yet",
+    user_actionable: "Your repo needs a change",
+    platform_internal: "Something went wrong on our side",
+    canceled: "Build stopped",
+  },
+  fallbacks: {
+    outside_scope:
+      "This agent isn't supported yet. Changing the repo won't fix this today.",
+    user_actionable:
+      "Your repo needs a change before we can build this environment.",
+    platform_internal:
+      "Something went wrong on our side. Retrying usually works.",
+    canceled: "You stopped the build before it finished.",
+  },
+  whatWeSupport: "What we support",
+  whatWeSupportHref: SUPPORTED_AGENTS_DOCS_HREF,
+  toolShapes: "Supported tool shapes",
+  toolShapesHref: TOOL_SHAPES_DOCS_HREF,
+  answerQuestion: "Answer question",
+  copyRef: "Copy reference",
+  copiedRef: "Copied",
   sentence: {
     needsInput:
       "The build paused because required inputs are missing. Earlier steps are saved.",
@@ -1128,6 +1171,8 @@ export const BUILD_STOPPED_COPY = {
       "A tool didn't answer truthfully, so the world wasn't finished.",
     toolUntruthful: (tool) =>
       `${tool} didn't answer truthfully, so the world wasn't finished.`,
+    toolNotBound:
+      "We couldn't connect your agent's tools to the test world. Change the unbindable tools to a shape the world can bind, then build again.",
     world: "The world couldn't be written for every use case.",
     scenarios: "Some use cases got no scenario that passed all three checks.",
     checks: "Couldn't reach your agent.",
@@ -1139,6 +1184,7 @@ export const BUILD_STOPPED_COPY = {
   checkConnection: "Check the connection",
   startOver: "Start over from step 1",
   retry: {
+    default: "Try again",
     start: (readsAgent) =>
       readsAgent ? "Try again from the start" : "Try again from the world",
     world: "Resume from world",
@@ -1151,8 +1197,7 @@ export const BUILD_STOPPED_COPY = {
       readsAgent
         ? "Reads the agent and builds again."
         : "Builds again from your approved design.",
-    world:
-      "The agent contract is kept; resumes directly at world generation.",
+    world: "The agent contract is kept; resumes directly at world generation.",
     scenarios:
       "The agent contract and world are kept; resumes directly at scenario generation.",
     validation:
@@ -1174,7 +1219,8 @@ export const BUILD_STOPPED_COPY = {
     uploadFile: "Upload credential file",
     replaceFile: "Replace file",
     uploadedFile: (name) => `Uploaded ${name}`,
-    uploadFailed: "Couldn't upload the credential file. Check the file and try again.",
+    uploadFailed:
+      "Couldn't upload the credential file. Check the file and try again.",
     validationFailed:
       "Please fix the highlighted fields before resuming the build.",
     requestFailed: "Couldn't resume the build. Try again.",
@@ -1196,6 +1242,74 @@ export const BUILD_STOPPED_COPY = {
   retryFailed: "Couldn't start the build again. Try again.",
 };
 
+// Backwards-compatible alias for existing callers and tests.
+export const BUILD_STOPPED_COPY = FAILURE_ATTRIBUTION_COPY;
+
+export const BUILD_QUESTION_COPY = {
+  badge: {
+    waiting: "Action needed",
+    parked: "Build paused",
+  },
+  types: {
+    supply_missing_env_var: {
+      title: (name) => `${name} is needed to run your agent`,
+      body: (name, evidence) =>
+        evidence
+          ? `Your code reads ${name} at ${evidence}, but it isn't set. Add it and the build continues from where it stopped.`
+          : `Your code reads ${name}, but it isn't set. Add it and the build continues from where it stopped.`,
+      secretHelper:
+        "Stored encrypted. Never shown to the build agent or in logs.",
+      primarySecret: "Add and continue",
+      primaryNonSecret: "Continue",
+      placeholderSecret: "Paste the secret value",
+      placeholderNonSecret: "Enter value",
+    },
+    choose_entrypoint: {
+      title: "Which file starts your agent?",
+      body: "We found more than one way to start it.",
+      primary: "Continue",
+    },
+    choose_build_override: {
+      python_version: {
+        title: "Pick a Python version",
+        body: "Your project doesn't build on the default version.",
+        primary: "Continue",
+      },
+      node_lockfile: {
+        title: "package-lock.json is out of date",
+        body: "Choose how to install Node dependencies.",
+        primary: "Continue",
+        optionLabels: {
+          use_committed: "Keep the committed lockfile",
+          ignore_and_resolve:
+            "Install from package.json and ignore the lockfile",
+        },
+      },
+      python_extras: {
+        title: "Include optional dependencies?",
+        body: "Select the optional dependencies to include.",
+        primary: "Continue",
+      },
+      fallback: {
+        title: "Choose a build option",
+        body: "Select how the build should continue.",
+        primary: "Continue",
+      },
+    },
+  },
+  warmBanner: (mmss) =>
+    `The build resumes the moment you answer (${mmss} left).`,
+  warmExpiredBanner:
+    "The build is pausing and will resume as soon as you answer.",
+  parkedBanner:
+    "Build paused. Answer any time in the next 7 days; it picks up from where it stopped.",
+  parkedExpires: (dateText) => `Available until ${dateText}.`,
+  stopBuild: "Stop build",
+  composerBuildFrozen: "Chat opens when the build finishes.",
+  buildInProgressNotice:
+    "You can chat again once the build finishes. Answer the question above or stop the build.",
+};
+
 export const TAB_UNAVAILABLE_COPY = {
   runs: "Runs opens once this environment has a run. Showing the Overview.",
   improvements:
@@ -1211,6 +1325,7 @@ export const TAB_WAITING_COPY = {
 
 export const STOPPED_NOTE_COPY = {
   text: (step) => `Not written. The build stopped at ${step}.`,
+  neverStarted: "Not written. The build never started.",
   tip: (reason) => `${reason} The strip at the top says what to do next.`,
   why: "Why it stopped",
 };

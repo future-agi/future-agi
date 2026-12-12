@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "pandadoc"
+version: "1.0.0"
+name: "PandaDoc"
+description: "List, create, and send proposals, quotes, and eSignature contracts via the PandaDoc Public REST."
+vendor:
+  name: "PandaDoc"
+  domains:
+    - "pandadoc.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal"
+  - "sales"
+tags:
+  - "hr-security"
+  - "legal"
+  - "sales"
+docsUrl: "https://developers.pandadoc.com/reference/about"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.pandadoc.com/reference/about"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developers.pandadoc.com/reference/about"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

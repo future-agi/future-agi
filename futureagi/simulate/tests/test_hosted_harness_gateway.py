@@ -345,6 +345,8 @@ def test_claude_authoring_uses_separate_remote_gateway_key(monkeypatch):
     values = _platform_simulator_material()
 
     assert values["AGENTCC_API_KEY"] == "remote-virtual-key"
+    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == "remote-virtual-key"
+    assert "local-internal-key" not in values.values()
     assert values["AGENTCC_BASE_URL"] == "https://gateway.futureagi.com"
 
 
@@ -359,16 +361,19 @@ def test_hosted_runs_require_sandbox_reachable_gateway(monkeypatch):
     assert exc.value.code == "agentcc_not_configured"
 
 
-def test_claude_authoring_falls_back_to_internal_key(monkeypatch):
+def test_sandbox_authoring_refuses_internal_key_fallback(monkeypatch):
     monkeypatch.setenv("ALK_HARNESS", "claude")
     monkeypatch.delenv("AGENTCC_HARNESS_API_KEY", raising=False)
     monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "internal-evaluator-key")
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
 
-    values = _platform_simulator_material()
+    with pytest.raises(HostedHarnessError) as exc:
+        _platform_simulator_material()
 
-    assert values["AGENTCC_API_KEY"] == "internal-evaluator-key"
-    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == "internal-evaluator-key"
+    assert exc.value.code == "agentcc_not_configured"
+    assert exc.value.status_code == 503
+    assert "AGENTCC_HARNESS_API_KEY" in str(exc.value)
+    assert "internal-evaluator-key" not in str(exc.value)
 
 
 def test_provider_egress_includes_vertex_auth_and_both_model_regions():
@@ -3948,6 +3953,7 @@ def test_daytona_adjustment_is_persisted_and_delivered_to_active_authoring(
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -4002,6 +4008,7 @@ def test_adjustment_goes_to_the_stage_the_chat_names(organization, settings, tmp
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -4092,6 +4099,7 @@ def test_daytona_adjustment_takes_the_scenario_count_it_is_given(
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -4231,17 +4239,18 @@ def test_gateway_polls_diagnostics_to_s3_and_finalizes_before_cleanup(
     assert attempt.diagnostics_size == len(uploaded[-1])
     assert client.lifecycle[-2:] == ["upload", "delete"]
     assert resolver_calls == [job.id]
-    assert serialize_job(job)["runtime"] == {
-        "sandbox_id": "sandbox-1",
-        "diagnostics": {
-            "object_key": attempt.diagnostics_object_key,
-            "sha256": attempt.diagnostics_sha256,
-            "size": attempt.diagnostics_size,
-            "captured_at": attempt.diagnostics_captured_at.isoformat(),
-            "final": True,
-            "error": "",
-        },
-    }
+    with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False):
+        assert serialize_job(job)["runtime"] == {
+            "sandbox_id": "sandbox-1",
+            "diagnostics": {
+                "object_key": attempt.diagnostics_object_key,
+                "sha256": attempt.diagnostics_sha256,
+                "size": attempt.diagnostics_size,
+                "captured_at": attempt.diagnostics_captured_at.isoformat(),
+                "final": True,
+                "error": "",
+            },
+        }
 
 
 @pytest.mark.django_db
@@ -4649,6 +4658,8 @@ def test_reconcile_terminal_and_authoring_exits_never_retry(
 def test_guest_failure_cause_is_a_bounded_read_that_never_raises(
     exit_code, result, cause
 ):
+    from simulate.services.harness_failure_attribution import GuestFailureRecord
+
     commands = []
 
     def run(command, **kwargs):
@@ -4658,8 +4669,9 @@ def test_guest_failure_cause_is_a_bounded_read_that_never_raises(
     sandbox = SimpleNamespace(process=SimpleNamespace(exec=run))
     attempt = SimpleNamespace(id="attempt-1")
 
-    assert HostedHarnessGateway._guest_failure_cause(attempt, sandbox) == cause
-    assert commands == ["head -c 512 /run/futureagi/failure-cause.json 2>/dev/null"]
+    expected = GuestFailureRecord(cause=cause) if cause is not None else None
+    assert HostedHarnessGateway._guest_failure_cause(attempt, sandbox) == expected
+    assert commands == ["head -c 8193 /run/futureagi/failure-cause.json 2>/dev/null"]
 
 
 def test_guest_failure_cause_reads_none_when_the_provider_fails():
@@ -4754,7 +4766,8 @@ def test_reconcile_exit_78_chat_ingress_unsupported_is_non_retryable_and_ee_free
         attempt.refresh_from_db()
         terminal_failure = attempt.terminal_failure
         coding_message = coding_agent_failure_message(terminal_failure)
-        person_message = person_failure_message(terminal_failure)
+        with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False):
+            person_message = person_failure_message(terminal_failure)
         attributed_failure = check_failure(terminal_failure)
 
     mark_failed.assert_called_once()
@@ -6206,6 +6219,7 @@ def test_relaunch_of_one_lost_call_keeps_the_runs_parallelism(
     assert "parallelism_clamped" not in job.payload["metadata"]
 
 
+@override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False)
 @pytest.mark.django_db
 def test_reconcile_exit0_scores_the_run_from_its_calls_when_the_relaunch_runs_out(
     organization, monkeypatch

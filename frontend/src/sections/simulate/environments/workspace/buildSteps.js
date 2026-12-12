@@ -6,7 +6,7 @@ import {
 } from "src/pages/dashboard/harness/harnessShared";
 import { CAPTURE_FAILURE_COPY } from "../buildEnvironment/buildPipeline.constants";
 import { AWAITING_USER_INPUT_STAGE } from "../myEnvironments.constants";
-import { BUILD_STOPPED_COPY } from "./workspace.constants";
+import { FAILURE_ATTRIBUTION_COPY, HELD_END_COPY } from "./workspace.constants";
 import { isConnectOnly, worldTableCount } from "./world/world.constants";
 
 export const BUILD_STEP_TOTAL = 12;
@@ -85,6 +85,8 @@ const BUILD_STEPS = [
   { no: 12, phase: "checks", stage: "cleaning_up", label: "Cleaning up" },
 ];
 
+export const HELD_FOR_CHECK_STAGE = "waiting_for_agent_check";
+
 // A design build (Build from scratch) reports no job stages: its steps are the design's own,
 // reached as the builder's tools succeed.
 const SEAL_PHASE = {
@@ -162,6 +164,7 @@ const BEFORE_FIRST_STEP = new Set([
   "queued",
   "admitted",
   "received",
+  HELD_FOR_CHECK_STAGE,
   "acquiring_source",
 ]);
 
@@ -219,7 +222,18 @@ export function atLeastResumePoint(step, status) {
   return step && resumeStep && resumeStep.no > step.no ? resumeStep : step;
 }
 
-export function stoppedStep(status, { events, outputs, designApproved } = {}) {
+export function endedAtHold(status, metadata) {
+  if (status?.stage === "failed")
+    return status.failure?.stage === HELD_FOR_CHECK_STAGE;
+  return status?.stage === "canceled" && Boolean(metadata?.agent_check_hold);
+}
+
+export function stoppedStep(
+  status,
+  { events, outputs, designApproved, metadata } = {},
+) {
+  if (endedAtHold(status, metadata))
+    return { ...BUILD_STEPS[0], held: status.stage };
   let step = null;
   if (status?.stage === AWAITING_USER_INPUT_STAGE) {
     const failedStage =
@@ -320,6 +334,10 @@ export function phaseRows(
   return phases.map((phase, index) => {
     const steps = stepsOf(step).filter((one) => one.phase === phase.id);
     const base = { id: phase.id, label: phase.label, range: rangeOf(steps) };
+    if (step.held)
+      return index
+        ? { ...base, state: "next", note: "Not run" }
+        : { ...base, state: "stopped", note: HELD_END_COPY[step.held] };
     if (index < at) {
       const made = madeNote(phase.id, counts);
       const isPhaseKept =
@@ -450,6 +468,7 @@ export function tabWaits(
       now: !stopped && (written || step.phase === phaseId),
       stopped,
       step: step.label,
+      held: Boolean(step.held),
       reason: stopped ? reason : null,
     };
   });
@@ -461,17 +480,19 @@ export function stopCase(status, step) {
     return "needsInput";
   }
   if (status?.stage === "canceled") return "canceled";
+  const publicAttribution = status?.public_failure?.attribution;
+  if (publicAttribution) return publicAttribution;
   const summaryOwner = status?.failure_summary?.owner;
   if (summaryOwner === "agent_code") return "agentCode";
   if (summaryOwner === "agent_config") return "agentConfig";
   const failure = status?.failure || {};
   if (failure.domain === "infrastructure") return "ours";
-  if (step.phase === "agent") return "agent";
-  if (step.phase === "checks")
+  if (step?.phase === "agent") return "agent";
+  if (step?.phase === "checks")
     return step.stage === "connecting_agent" || failure.domain === "agent"
       ? "checks"
       : "checksOther";
-  if (step.phase === "scenarios") return "scenarios";
+  if (step?.phase === "scenarios") return "scenarios";
   return "world";
 }
 
@@ -481,8 +502,20 @@ const rejectedTool = (failure) =>
   REJECTED_TOOL.exec(failure?.message || "")?.[1] || null;
 
 export function stopSentence(status, step) {
+  if (status?.stage === "canceled") {
+    return FAILURE_ATTRIBUTION_COPY.fallbacks.canceled;
+  }
+  const publicFailure = status?.public_failure;
+  if (publicFailure) {
+    return (
+      publicFailure.message ||
+      publicFailure.title ||
+      FAILURE_ATTRIBUTION_COPY.fallbacks[publicFailure.attribution] ||
+      FAILURE_ATTRIBUTION_COPY.fallbacks.platform_internal
+    );
+  }
   const kind = stopCase(status, step);
-  const words = BUILD_STOPPED_COPY.sentence;
+  const words = FAILURE_ATTRIBUTION_COPY.sentence;
   if (kind === "needsInput") {
     return status?.input_request?.summary || words.needsInput;
   }
@@ -521,18 +554,20 @@ export function stopSentence(status, step) {
     return failure.person_message;
   }
   if (kind === "checks") return status?.failure?.person_message || words.checks;
-  if (kind === "agent")
-    return (
-      status?.failure?.person_message || status?.failure?.message || words.agent
-    );
+  if (kind === "agent") return status?.failure?.person_message || words.agent;
   if (
     (kind === "world" || kind === "scenarios") &&
-    step.stage === "validating_environment"
+    step?.stage === "validating_environment"
   ) {
     const tool = rejectedTool(status?.failure);
     if (tool) return words.toolUntruthful(tool);
     if (status?.failure?.person_message) return status.failure.person_message;
+    if (status?.failure?.cause === "tool_not_bound") return words.toolNotBound;
     return words.worldCheck;
   }
-  return words[kind];
+  return (
+    words[kind] ||
+    FAILURE_ATTRIBUTION_COPY.fallbacks[kind] ||
+    FAILURE_ATTRIBUTION_COPY.fallbacks.platform_internal
+  );
 }

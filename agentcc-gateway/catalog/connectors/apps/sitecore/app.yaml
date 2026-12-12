@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sitecore"
+version: "1.0.0"
+name: "Sitecore XM Cloud"
+description: "Enterprise SaaS composable CMS and DXP managing multi-site experiences, pages, and deployments."
+vendor:
+  name: "Sitecore"
+  domains:
+    - "sitecore.com"
+    - "sitecorecloud.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "enterprise-cms"
+  - "dxp"
+  - "headless-cms"
+tags:
+  - "xm-cloud"
+  - "enterprise-cms"
+  - "sites"
+  - "deployments"
+docsUrl: "https://doc.sitecore.com/xmc/en/developers/xm-cloud/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://doc.sitecore.com/xmc/en/developers/xm-cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

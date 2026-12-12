@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "elation-health"
+version: "1.0.0"
+name: "Elation Health"
+description: "Manage independent primary care patient charts, visit notes, lab orders, and referrals in Elation."
+vendor:
+  name: "Elation Health"
+  domains:
+    - "elationhealth.com"
+    - "elationemr.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "healthcare"
+  - "ehr"
+  - "primary-care"
+tags:
+  - "elation"
+  - "direct-primary-care"
+  - "visit-notes"
+  - "letters"
+docsUrl: "https://docs.elationhealth.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.elationhealth.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

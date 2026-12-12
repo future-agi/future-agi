@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "polars-mcp"
+version: "1.0.0"
+name: "Polars DataFrame MCP"
+description: "High-speed local DataFrame transformations and Parquet profiling powered by Polars."
+vendor:
+  name: "Polars"
+  domains:
+    - "pola.rs"
+eeCategory: "data"
+group: "other"
+categories:
+  - "dataframes"
+  - "data-processing"
+  - "rust-python"
+tags:
+  - "polars"
+  - "parquet"
+  - "dataframes"
+  - "lazy-eval"
+docsUrl: "https://docs.pola.rs"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.pola.rs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

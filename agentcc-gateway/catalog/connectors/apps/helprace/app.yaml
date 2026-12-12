@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "helprace"
+version: "1.0.0"
+name: "Helprace"
+description: "Customer service portal combining helpdesk ticketing, knowledge base, and feedback community."
+vendor:
+  name: "Helprace"
+  domains:
+    - "helprace.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "community-support"
+  - "knowledge-base"
+tags:
+  - "helpdesk"
+  - "community"
+  - "ideas"
+  - "kb"
+docsUrl: "https://helprace.com/api-docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://helprace.com/api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "loinc-mcp"
+version: "1.0.0"
+name: "LOINC Terminology MCP"
+description: "Map laboratory test panels, vital signs, and clinical document codes via LOINC MCP."
+vendor:
+  name: "Regenstrief Institute"
+  domains:
+    - "loinc.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "lab-terminology"
+  - "healthcare"
+  - "mcp"
+tags:
+  - "loinc"
+  - "lab-codes"
+  - "fhir"
+  - "mcp"
+docsUrl: "https://loinc.org/fhir/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://loinc.org/fhir/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

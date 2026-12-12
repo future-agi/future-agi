@@ -12,31 +12,35 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="rlsession",
             name="first_message",
-            field=models.TextField(blank=True, default=""),
+            field=models.TextField(blank=True, db_default="", default=""),
         ),
         migrations.AddField(
             model_name="rlsession",
             name="log_error_count",
-            field=models.PositiveIntegerField(default=0),
+            field=models.PositiveIntegerField(db_default=0, default=0),
         ),
         migrations.AddField(
             model_name="rlsession",
             name="log_key",
-            field=models.CharField(blank=True, default="", max_length=512),
+            field=models.CharField(
+                blank=True, db_default="", default="", max_length=512
+            ),
         ),
         migrations.AddField(
             model_name="rlsession",
             name="log_truncated",
-            field=models.BooleanField(default=False),
+            field=models.BooleanField(db_default=False, default=False),
         ),
         migrations.AddField(
             model_name="rlsession",
             name="moves_truncated",
-            field=models.BooleanField(default=False),
+            field=models.BooleanField(db_default=False, default=False),
         ),
         migrations.AddField(
             model_name="rlsession",
             name="speech_tool",
-            field=models.CharField(blank=True, default="", max_length=64),
+            field=models.CharField(
+                blank=True, db_default="", default="", max_length=64
+            ),
         ),
     ]

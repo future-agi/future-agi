@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -21,6 +22,7 @@ __all__ = [
     "schedule_agent_document_reading",
     "schedule_agent_preflight",
     "schedule_design_reading",
+    "sweep_held_builds",
     "sweep_stale_design_readings",
 ]
 
@@ -99,16 +101,24 @@ DESIGN_READING_ATTEMPTS = 2
 DESIGN_READING_DEADLINE_SECONDS = (
     READING_ACTIVITY_TIMEOUT_SECONDS * DESIGN_READING_ATTEMPTS + 300
 )
-_CRASHED_MESSAGE = "Reading the agent stopped before it finished. Build again."
+_CRASHED_MESSAGE = (
+    "Reading the agent stopped before it finished. Retry to read it again."
+)
 
 
 def _retries_left(info) -> bool:
     return info is not None and info.attempt < DESIGN_READING_ATTEMPTS
 
 
-def _read_contract(version_id: str, **context: str) -> ReadOutcome:
+def _read_contract(
+    version_id: str,
+    *,
+    still_wanted: Callable[[], bool] | None = None,
+    **context: str,
+) -> ReadOutcome:
     from simulate.services.agent_reading_sandbox import (
         CRASHED,
+        READING_STOPPED,
         ReadOutcome,
         read_version_contract,
     )
@@ -120,8 +130,14 @@ def _read_contract(version_id: str, **context: str) -> ReadOutcome:
             version_id,
             check_id=info.workflow_run_id if info else None,
             environment_id=context.get("environment_id"),
+            still_wanted=still_wanted,
         )
     except Exception as exc:
+        if getattr(exc, "code", "") == READING_STOPPED:
+            logger.info(
+                "design_reading_stopped", agent_version_id=version_id, **context
+            )
+            return ReadOutcome("failed", code=READING_STOPPED, retryable=False)
         retryable = bool(getattr(exc, "retryable", True))
         if retryable and _retries_left(info):
             raise
@@ -158,7 +174,11 @@ def read_agent_for_design_review(job_id: str) -> str:
         version_id = reading_version_id(job_id)
         if version_id is None:
             return "closed"
-        outcome = _read_contract(version_id, environment_id=job_id)
+        outcome = _read_contract(
+            version_id,
+            environment_id=job_id,
+            still_wanted=lambda: reading_version_id(job_id) is not None,
+        )
         failed = outcome.status == "failed"
         return open_review_after_reading(
             job_id,
@@ -186,10 +206,21 @@ def schedule_design_reading(job_id: Any):
     max_retries=DESIGN_READING_ATTEMPTS - 1,
     queue="simulation_runner",
 )
-def read_harness_agent_version_contract(version_id: str) -> str:
+def read_harness_agent_version_contract(
+    version_id: str, preparation_id: str | None = None
+) -> str:
     close_old_connections()
     try:
         outcome = _read_contract(version_id)
+        if preparation_id is not None:
+            from simulate.services.ready_agent_reading import finish_ready_agent_reading
+
+            finish_ready_agent_reading(
+                version_id,
+                preparation_id,
+                failed=outcome.status == "failed",
+                message=outcome.message,
+            )
         if outcome.status == "failed":
             logger.warning(
                 "agent_contract_reading_failed",
@@ -202,12 +233,15 @@ def read_harness_agent_version_contract(version_id: str) -> str:
         close_old_connections()
 
 
-def schedule_agent_contract_reading(version_id: Any):
+def schedule_agent_contract_reading(
+    version_id: Any, *, preparation_id: str | None = None
+):
     from temporalio.common import WorkflowIDConflictPolicy
 
     return read_harness_agent_version_contract.apply_async(
-        args=[str(version_id)],
-        task_id=f"harness-agent-contract-{version_id}",
+        args=[str(version_id), preparation_id] if preparation_id else [str(version_id)],
+        task_id=f"harness-agent-contract-{version_id}"
+        + (f"-{preparation_id}" if preparation_id else ""),
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )
 
@@ -219,5 +253,16 @@ def sweep_stale_design_readings() -> dict[str, int]:
     close_old_connections()
     try:
         return sweep_stale_readings()
+    finally:
+        close_old_connections()
+
+
+@temporal_activity(time_limit=300, max_retries=0, queue="default")
+def sweep_held_builds() -> dict[str, int]:
+    from simulate.services.harness_held_builds import sweep_held_builds as sweep
+
+    close_old_connections()
+    try:
+        return sweep()
     finally:
         close_old_connections()

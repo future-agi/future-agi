@@ -1,0 +1,723 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.assembled.com/reference",
+    "sha256": "cd01242eaeea5a234e9d91daa551f4eaf37b59c8e0740f20c9b9b1a7d3187ce2"
+  },
+  "tools": [
+    {
+      "name": "list_wfm_people",
+      "title": "List Assembled wfm people",
+      "description": "Retrieve a paginated list of wfm people from Assembled.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wfm people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wfm_person",
+      "title": "Get Assembled wfm person",
+      "description": "Fetch full details for one Assembled wfm person by person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Assembled wfm person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wfm_person",
+      "title": "Create Assembled wfm person",
+      "description": "Create a new wfm person record in Assembled.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Agent work email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "channels": {
+            "type": "array",
+            "description": "Supported channels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "email",
+          "first_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wfm_person",
+      "title": "Update Assembled wfm person",
+      "description": "Update fields on an existing Assembled wfm person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Assembled wfm person identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Agent work email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "channels": {
+            "type": "array",
+            "description": "Supported channels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wfm_person",
+      "title": "Delete Assembled wfm person",
+      "description": "Permanently delete a wfm person from Assembled.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Assembled wfm person identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agent_activities",
+      "title": "List Assembled agent activities",
+      "description": "Retrieve a paginated list of agent activities from Assembled.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agent activities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agent_activity",
+      "title": "Get Assembled agent activity",
+      "description": "Fetch full details for one Assembled agent activity by activity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/activities/{activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "description": "Assembled agent activity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agent_activity",
+      "title": "Create Assembled agent activity",
+      "description": "Create a new agent activity record in Assembled.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Agent ID"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "Shift activity type ID"
+          },
+          "start_time": {
+            "type": "integer",
+            "description": "Unix start time"
+          },
+          "end_time": {
+            "type": "integer",
+            "description": "Unix end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "agent_id",
+          "type_id",
+          "start_time",
+          "end_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_agent_activity",
+      "title": "Delete Assembled agent activity",
+      "description": "Permanently delete a agent activity from Assembled.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/activities/{activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "description": "Assembled agent activity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wfm_queues",
+      "title": "List Assembled wfm queues",
+      "description": "Retrieve a paginated list of wfm queues from Assembled.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wfm queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wfm_queue",
+      "title": "Get Assembled wfm queue",
+      "description": "Fetch full details for one Assembled wfm queue by queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Assembled wfm queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wfm_queue",
+      "title": "Create Assembled wfm queue",
+      "description": "Create a new wfm queue record in Assembled.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Forecasted support queue"
+          },
+          "channel": {
+            "type": "string",
+            "description": "phone, email, or chat"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "name",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wfm_queue",
+      "title": "Update Assembled wfm queue",
+      "description": "Update fields on an existing Assembled wfm queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Assembled wfm queue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Forecasted support queue"
+          },
+          "channel": {
+            "type": "string",
+            "description": "phone, email, or chat"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_timeoff_requests",
+      "title": "List Assembled timeoff requests",
+      "description": "Retrieve a paginated list of timeoff requests from Assembled.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/time_off_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum timeoff requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_timeoff_request",
+      "title": "Get Assembled timeoff request",
+      "description": "Fetch full details for one Assembled timeoff request by request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/time_off_requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Assembled timeoff request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_timeoff_request",
+      "title": "Create Assembled timeoff request",
+      "description": "Create a new timeoff request record in Assembled.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/time_off_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Agent ID"
+          },
+          "start_time": {
+            "type": "integer",
+            "description": "Start Unix timestamp"
+          },
+          "end_time": {
+            "type": "integer",
+            "description": "End Unix timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "agent_id",
+          "start_time",
+          "end_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_timeoff_request",
+      "title": "Update Assembled timeoff request",
+      "description": "Update fields on an existing Assembled timeoff request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/time_off_requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Assembled timeoff request identifier"
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Agent ID"
+          },
+          "start_time": {
+            "type": "integer",
+            "description": "Start Unix timestamp"
+          },
+          "end_time": {
+            "type": "integer",
+            "description": "End Unix timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_assembled_forecast",
+      "title": "Get Assembled volume forecast",
+      "description": "Fetch predicted inbound ticket volume and required staffing per interval.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/forecast/total"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_time": {
+            "type": "integer",
+            "description": "Start Unix epoch"
+          },
+          "end_time": {
+            "type": "integer",
+            "description": "End Unix epoch"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Support channel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "start_time",
+          "end_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_assembled_adherence",
+      "title": "Get Assembled agent adherence",
+      "description": "Compare live agent statuses against scheduled shifts for adherence scoring.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/agent_states/adherence"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_time": {
+            "type": "integer",
+            "description": "Start Unix epoch"
+          },
+          "end_time": {
+            "type": "integer",
+            "description": "End Unix epoch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.assembledhq.com",
+        "required": [
+          "start_time",
+          "end_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

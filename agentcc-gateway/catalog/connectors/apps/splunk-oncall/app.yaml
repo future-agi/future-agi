@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "splunk-oncall"
+version: "1.0.0"
+name: "Splunk On-Call"
+description: "Orchestrate Splunk On-Call incidents, escalation policies, on-call rotations, and routing."
+vendor:
+  name: "Splunk"
+  domains:
+    - "splunk.com"
+    - "victorops.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "incident-management"
+  - "on-call"
+  - "observability"
+tags:
+  - "victorops"
+  - "splunk"
+  - "rotations"
+  - "incidents"
+docsUrl: "https://portal.victorops.com/public/api-docs.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://portal.victorops.com/public/api-docs.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

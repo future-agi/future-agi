@@ -14,6 +14,13 @@ import {
   errorMessage,
 } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
+import {
+  adaptationRun,
+  automaticRunOutcome,
+  refreshAfterRunStart,
+  runSimulationTarget,
+} from "src/api/simulate-environments/runs";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEnvironmentBuildLogs } from "src/api/simulate-environments/sandboxLogs";
 import {
@@ -34,10 +41,6 @@ import { toScenarioRow } from "src/api/simulate-environments/harnessDetail";
 import { useWorkspaceChat } from "src/api/simulate-environments/workspaceChat";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { runHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
-import {
-  refreshAfterRunStart,
-  runSimulationTarget,
-} from "src/api/simulate-environments/runs";
 import {
   environmentVersionsKey,
   useEnvironmentVersions,
@@ -91,11 +94,12 @@ import useWorkspaceTab, {
 } from "./helpers/useWorkspaceTab";
 import { gapsByTab, counts } from "./helpers/workspaceGaps";
 import { forkEnvironment as buildFork } from "./helpers/forkEnvironment";
-import { WORKSPACE_COPY } from "./workspace.constants";
+import { BUILD_QUESTION_COPY, WORKSPACE_COPY } from "./workspace.constants";
 import { blockedReason } from "./runBlocked";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import BuildStoppedStrip from "./BuildStoppedStrip";
 import {
+  HELD_FOR_CHECK_STAGE,
   buildStartTime,
   designBuildStep,
   designStartTime,
@@ -203,6 +207,7 @@ export default function EnvironmentWorkspace() {
   const buildPausedOrFailed = buildFailed || buildNeedsInput;
   const [buildLogsOpen, setBuildLogsOpen] = useState(false);
   const [buildLogsFocusLineId, setBuildLogsFocusLineId] = useState(null);
+  const [answerOpenCount, setAnswerOpenCount] = useState(0);
   const buildLogsQuery = useEnvironmentBuildLogs(envId, {
     enabled: Boolean(backed && envId && (buildLogsOpen || buildPausedOrFailed)),
     live: Boolean(building && buildLogsOpen),
@@ -598,8 +603,12 @@ export default function EnvironmentWorkspace() {
         events: jobEvents,
         outputs: jobQuery.data?.stage_outputs,
         designApproved: Boolean(env?.designApproved),
+        metadata,
       })
     : null;
+  const stoppedCopy = stopStep?.held
+    ? CONSOLE_COPY.stoppedUnstarted
+    : CONSOLE_COPY.stopped;
   const buildVersions = useEnvironmentVersions(envId, {
     enabled: backed && building && Boolean(env?.versioning?.enabled),
   });
@@ -653,15 +662,45 @@ export default function EnvironmentWorkspace() {
   const usageLimit = jobQuery.data?.usage_limit;
   // An adaptation is followed here as a job; once it finishes, the environment is the
   // composition it made, so the page moves there (the job itself has no details to load).
+  const automaticRun = jobQuery.data?.job?.metadata?.adaptation?.mode === "run";
+  const inspectingAdaptation =
+    automaticRun && searchParams.get("view") === "adaptation";
   const compositionId =
     jobQuery.data?.job?.metadata?.adaptation_result?.composition_id;
+  const automaticRunStarted = automaticRunOutcome(jobQuery.data) === "started";
   useEffect(() => {
-    if (compositionId && compositionId !== envId) {
-      navigate(paths.dashboard.simulate.environments.detail(compositionId), {
-        replace: true,
-      });
+    if (inspectingAdaptation) return;
+    if (
+      compositionId &&
+      compositionId !== envId &&
+      (!automaticRun || automaticRunStarted)
+    ) {
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      navigate(
+        automaticRun
+          ? paths.dashboard.simulate.environments.workspaceTab(
+              compositionId,
+              "runs",
+            )
+          : paths.dashboard.simulate.environments.detail(compositionId),
+        { replace: true },
+      );
+    } else if (automaticRun && searchParams.get("tab") !== "runs") {
+      navigate(
+        paths.dashboard.simulate.environments.workspaceTab(envId, "runs"),
+        { replace: true },
+      );
     }
-  }, [compositionId, envId, navigate]);
+  }, [
+    automaticRun,
+    automaticRunStarted,
+    queryClient,
+    compositionId,
+    envId,
+    navigate,
+    inspectingAdaptation,
+    searchParams,
+  ]);
   const hadRemoteUsageLimit = useRef(false);
   useEffect(() => {
     if (usageLimit) {
@@ -694,6 +733,18 @@ export default function EnvironmentWorkspace() {
   const improvementMatch = useMatch(IMPROVEMENT_PATTERN);
   const compareMatch = useMatch(COMPARE_PATTERN);
 
+  // Automatic preparation belongs to the existing Runs table. Until the
+  // execution exists, it reads the job; it must never invent an execution ID.
+  if (inspectingAdaptation) {
+    return (
+      <ReviewTheDesign
+        jobId={envId}
+        job={jobQuery.data}
+        chat={chat}
+        automatic
+      />
+    );
+  }
   // Adapt to my agent opens its design at once, before the job has anything else to show;
   // nothing is built until it's approved, so the build stage never shows.
   if (
@@ -767,12 +818,87 @@ export default function EnvironmentWorkspace() {
     );
   }
 
+  if (automaticRun) {
+    if (!env) return <LoadingScreen />;
+    const pending = adaptationRun(jobQuery.data);
+    const pendingEnv = {
+      ...env,
+      buildingLabel:
+        pending.runState === "booting" ? pending.statusLabel : undefined,
+      buildingTooltip: pending.statusReason,
+      status: pending.runState === "booting" ? "building" : pending.runState,
+      buildStatus: ["failed", "cancelled"].includes(pending.runState)
+        ? "failed"
+        : "building",
+      awaitingApproval: false,
+      adaptationJobId: envId,
+      platform: {},
+    };
+    const pendingState = { ...envState, runs: [pending] };
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          height: "100%",
+          minHeight: 0,
+        }}
+      >
+        <WorkspaceHeader
+          env={pendingEnv}
+          envState={pendingState}
+          canRun={false}
+          runBlockedReason={pending.statusReason}
+          locked
+          backed
+        />
+        {jobQuery.error && (
+          <Alert
+            severity="warning"
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => jobQuery.refetch()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            {
+              "Couldn't refresh this run's status. The job continues on the server."
+            }
+          </Alert>
+        )}
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <WorkspacePanels
+            env={pendingEnv}
+            envState={pendingState}
+            tab="runs"
+            onTabChange={setTab}
+            locked
+            buildMode
+            tabWaits={Object.fromEntries(
+              ["overview", "world", "scenarios", "evals"].map((id) => [
+                id,
+                { phase: "adaptation" },
+              ]),
+            )}
+          />
+        </Box>
+      </Box>
+    );
+  }
+
   // Still resolving the id. Until the job loads the page can't tell a build
   // from a built environment, so it shows the app's loader (the same one the
   // route shows while its code loads), never a blank page or a flash of
   // "not found". A build's layout also waits for its job, which says whether it
   // is a design.
-  if (!env || (backed && (building || buildPausedOrFailed) && jobQuery.isPending)) {
+  if (
+    !env ||
+    (backed && (building || buildPausedOrFailed) && jobQuery.isPending)
+  ) {
     return <LoadingScreen />;
   }
 
@@ -1249,9 +1375,7 @@ export default function EnvironmentWorkspace() {
       onStartRun={startRunFromTab}
       runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
       runPlan={
-        runDialog
-          ? { keys: runDialog.ids, exclude: runDialog.exclude }
-          : null
+        runDialog ? { keys: runDialog.ids, exclude: runDialog.exclude } : null
       }
       trialsInPlan={planned}
       onRunPlanKeysChange={setRunPlanKeys}
@@ -1335,6 +1459,11 @@ export default function EnvironmentWorkspace() {
           readsAgent={readsAgent}
           brief={design?.requirements}
           onOpenLogs={backed ? () => openBuildLogs(null) : undefined}
+          heldFor={
+            buildStage === HELD_FOR_CHECK_STAGE
+              ? metadata.agent_check_hold?.version_label || ""
+              : undefined
+          }
         />
       )}
       {building && sourcedReview && (
@@ -1353,6 +1482,8 @@ export default function EnvironmentWorkspace() {
         <BuildStoppedStrip
           envId={envId}
           status={jobStatus}
+          publicFailure={jobStatus?.public_failure}
+          onAnswer={() => setAnswerOpenCount((n) => n + 1)}
           step={stopStep}
           counts={{
             tools: backedDetail?.contract?.tools?.length || 0,
@@ -1425,7 +1556,10 @@ export default function EnvironmentWorkspace() {
             busy={
               chat.running || chat.inFlight || chat.waiting || chat.nudgePending
             }
-            openKey={fixChat.activeId}
+            openKey={
+              fixChat.activeId ||
+              (answerOpenCount ? `answer-${answerOpenCount}` : null)
+            }
             chat={({ collapse, open, collapseRef }) => (
               <WorkspaceConsole
                 key={envId}
@@ -1442,9 +1576,19 @@ export default function EnvironmentWorkspace() {
                 frozenReason={
                   !envLive && !designBuilds
                     ? buildPausedOrFailed
-                      ? CONSOLE_COPY.stopped
-                      : CONSOLE_COPY.frozen
+                      ? stoppedCopy
+                      : BUILD_QUESTION_COPY.composerBuildFrozen
                     : chat.frozenReason
+                }
+                preComposer={
+                  chat.buildInProgressNotice && !envLive ? (
+                    <Alert
+                      severity="info"
+                      data-testid="build-in-progress-notice"
+                    >
+                      {chat.buildInProgressNotice}
+                    </Alert>
+                  ) : undefined
                 }
                 unavailable={chat.unavailable}
                 initialDraft={consoleDraftRef.current.value}
@@ -1452,8 +1596,10 @@ export default function EnvironmentWorkspace() {
                 emptyMessage={
                   !envLive && !designBuilds
                     ? buildPausedOrFailed
-                      ? CONSOLE_COPY.stopped
-                      : CONSOLE_COPY.emptyBuilding
+                      ? stoppedCopy
+                      : buildStage === HELD_FOR_CHECK_STAGE
+                        ? CONSOLE_COPY.emptyHeld
+                        : CONSOLE_COPY.emptyBuilding
                     : undefined
                 }
                 answerWithOptions={chat.answerWithOptions}

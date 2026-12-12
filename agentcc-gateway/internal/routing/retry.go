@@ -5,8 +5,9 @@ import (
 	"errors"
 	"math"
 	"math/rand"
-	"net"
-	"os"
+	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -56,47 +57,79 @@ func (r *Retryer) IsEnabled() bool {
 	return r != nil && r.cfg.Enabled
 }
 
-// ShouldRetry returns true if the error is retryable.
+// ShouldRetry returns true if the error is retryable: its status or its
+// provider's own status is in the retry list (contract K5: a list naming 503
+// matches an upstream 503 the gateway answers as 502), or it is a provider
+// timeout and on_timeout is set. A fallback hop the gateway refused
+// (ErrHopSkipped) never is: retrying it would run its admission, and take
+// its hold, again. Nor is a provider_busy refusal: a retry on the same entry
+// would wait out its queue again; failover may still move to another target.
+// IsGatewayToolRefusal reports a 400 the gateway raised itself before any
+// upstream call because the request's tool settings cannot be carried.
+func IsGatewayToolRefusal(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == 400 && apiErr.IsToolRefusal()
+}
+
 func (r *Retryer) ShouldRetry(err error) bool {
-	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
+	if err == nil || DispatchRejection(err) != nil || IsHopSkipped(err) || models.IsProviderBusy(err) || IsGatewayToolRefusal(err) {
 		return false
 	}
 
 	var apiErr *models.APIError
-	if errors.As(err, &apiErr) {
-		return r.codes[apiErr.Status]
+	if errors.As(err, &apiErr) && matchesStatus(r.codes, apiErr) {
+		return true
 	}
-
-	if r.cfg.OnTimeout {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return true
-		}
-		var netErr net.Error
-		if errors.As(err, &netErr) && netErr.Timeout() {
-			return true
-		}
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			return true
-		}
-	}
-
-	return false
+	return r.cfg.OnTimeout && isProviderTimeout(err)
 }
 
 // Execute runs fn with retry logic. Returns the number of retries performed and the final error.
 // retries=0 means the first call succeeded (or failed with a non-retryable error).
 func (r *Retryer) Execute(ctx context.Context, fn func() error) (int, error) {
+	return r.ExecuteObserved(ctx, fn, nil)
+}
+
+// ExecuteObserved is Execute that reports every try to onTry as it ends: n is
+// the try's number (0 for the first call), err its result. onTry may be nil.
+// A retryer that is nil or disabled makes one try. The request's retry
+// headers, when ctx carries them (WithRetryOverrides), tighten the number of
+// tries and may choose the delays; they never add tries.
+func (r *Retryer) ExecuteObserved(ctx context.Context, fn func() error, onTry func(n int, err error)) (int, error) {
+	try := func(n int) error {
+		err := fn()
+		if onTry != nil {
+			onTry(n, err)
+		}
+		return err
+	}
+	overrides, _ := RetryOverridesFromContext(ctx)
+	if overrides.Disabled {
+		return 0, try(0)
+	}
 	if !r.IsEnabled() {
-		return 0, fn()
+		if !overrides.AllowEnable || overrides.MaxAttempts == 1 {
+			return 0, try(0)
+		}
+		r = requestConfigRetryer(overrides)
 	}
 
+	plan := r.planFor(overrides)
 	var lastErr error
-	for attempt := 0; attempt <= r.cfg.MaxRetries; attempt++ {
+	for attempt := 0; attempt <= plan.retries; attempt++ {
 		if attempt > 0 {
-			delay := r.backoff(attempt - 1)
-			select {
-			case <-time.After(delay):
-			case <-ctx.Done():
+			delay := plan.delayFor(attempt-1, lastErr)
+			if delay > 0 {
+				timer := time.NewTimer(delay)
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					timer.Stop()
+					if lastErr != nil {
+						return attempt, lastErr
+					}
+					return attempt, ctx.Err()
+				}
+			} else if ctx.Err() != nil {
 				if lastErr != nil {
 					return attempt, lastErr
 				}
@@ -104,18 +137,51 @@ func (r *Retryer) Execute(ctx context.Context, fn func() error) (int, error) {
 			}
 		}
 
-		err := fn()
+		err := try(attempt)
 		if err == nil {
 			return attempt, nil
 		}
 
 		lastErr = err
-		if !r.ShouldRetry(err) {
+		if !plan.shouldRetry(err) {
 			return attempt, err
 		}
 	}
 
-	return r.cfg.MaxRetries, lastErr
+	return plan.retries, lastErr
+}
+
+// retryAfterDelay extracts a bounded wait duration from an APIError's
+// Retry-After hint (integer seconds or HTTP-date), returning 0 when absent,
+// invalid, or in the past.
+func retryAfterDelay(err error, capDelay time.Duration) time.Duration {
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) {
+		return 0
+	}
+	var d time.Duration
+	switch {
+	case apiErr.RetryAfterSec > 0:
+		d = time.Duration(apiErr.RetryAfterSec) * time.Second
+	case apiErr.RetryAfter != "":
+		raw := strings.TrimSpace(apiErr.RetryAfter)
+		if secs, parseErr := strconv.Atoi(raw); parseErr == nil && secs > 0 {
+			d = time.Duration(secs) * time.Second
+		} else if secsF, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil && !math.IsNaN(secsF) && !math.IsInf(secsF, 0) && secsF > 0 {
+			d = time.Duration(secsF * float64(time.Second))
+		} else if t, parseErr := http.ParseTime(raw); parseErr == nil {
+			if delta := time.Until(t); delta > 0 {
+				d = delta
+			}
+		}
+	}
+	if d <= 0 {
+		return 0
+	}
+	if capDelay > 0 && d > capDelay {
+		return capDelay
+	}
+	return d
 }
 
 // backoff calculates the delay for a given retry attempt using full jitter.
