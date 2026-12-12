@@ -1,5 +1,7 @@
 import json
 import re
+import uuid
+from typing import Any
 
 import django_filters
 import structlog
@@ -9,9 +11,10 @@ from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
-from model_hub.models.choices import ProviderLogoUrls
+from model_hub.models.choices import OwnerChoices, ProviderLogoUrls
 from model_hub.models.prompt_folders import PromptFolder
 from model_hub.models.run_prompt import (
+    PromptEvalConfig,
     PromptTemplate,
     PromptVersion,
     SchemaTypeChoices,
@@ -21,9 +24,93 @@ from model_hub.utils.utils import get_model_mode
 from model_hub.utils.workspace_scope import (
     request_organization,
     request_workspace_filter,
+    workspace_filter,
 )
 
 logger = structlog.get_logger(__name__)
+
+
+def _eval_binding_scope_q(template: PromptTemplate, *, request: Any = None) -> Q:
+    """Return the visibility filter for PromptEvalConfig bindings on a template."""
+    active_filter = Q(eval_template__deleted=False)
+    system_scope = Q(eval_template__owner=OwnerChoices.SYSTEM.value)
+    if template.organization_id is None:
+        return active_filter & system_scope
+
+    caller_scope: Q = request_workspace_filter(
+        request, field_name="eval_template__workspace"
+    )
+    if template.workspace_id is not None:
+        target_scope: Q = workspace_filter(
+            template.workspace, field_name="eval_template__workspace"
+        )
+    else:
+        target_scope = Q(eval_template__workspace__isnull=True) | Q(
+            eval_template__workspace__is_default=True,
+            eval_template__workspace__organization_id=template.organization_id,
+        )
+
+    user_scope = (
+        Q(
+            eval_template__owner=OwnerChoices.USER.value,
+            eval_template__organization_id=template.organization_id,
+        )
+        & caller_scope
+        & target_scope
+    )
+    return active_filter & (system_scope | user_scope)
+
+
+def filter_prompt_version_evaluation_results(
+    version: PromptVersion,
+    raw_results: Any,
+    *,
+    request: Any = None,
+) -> Any:
+    """Keep only evaluation results from bindings visible in the version's scope."""
+    if not isinstance(raw_results, dict) or not raw_results:
+        return raw_results
+
+    try:
+        template = version.original_template
+    except PromptTemplate.DoesNotExist:
+        return {}
+    if template is None:
+        return {}
+
+    caller_org = request_organization(request)
+    if (
+        caller_org is not None
+        and template.organization_id is not None
+        and caller_org.id != template.organization_id
+    ):
+        return {}
+
+    parsed_keys: dict[str, uuid.UUID] = {}
+    for key in raw_results:
+        if not isinstance(key, str):
+            continue
+        try:
+            parsed_keys[key] = uuid.UUID(key)
+        except (ValueError, AttributeError):
+            continue
+
+    if not parsed_keys:
+        return {}
+
+    allowed_ids = set(
+        PromptEvalConfig.no_workspace_objects.filter(
+            _eval_binding_scope_q(template, request=request),
+            id__in=parsed_keys.values(),
+            prompt_template_id=template.id,
+            deleted=False,
+        ).values_list("id", flat=True)
+    )
+    return {
+        key: value
+        for key, value in raw_results.items()
+        if parsed_keys.get(key) in allowed_ids
+    }
 
 
 class VersionDefaultSerializer(serializers.Serializer):
@@ -579,6 +666,16 @@ class PromptHistoryExecutionSerializer(serializers.ModelSerializer):
                 value.extend([""] * (max_len - len(value)))
         return var_names
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "evaluation_results" in data:
+            data["evaluation_results"] = filter_prompt_version_evaluation_results(
+                instance,
+                data["evaluation_results"],
+                request=self.context.get("request"),
+            )
+        return data
+
 
 class PromptVersionSerializer(serializers.ModelSerializer):
     class Meta:
@@ -602,6 +699,16 @@ class PromptVersionSerializer(serializers.ModelSerializer):
             "prompt_base_template",
         ]
         read_only_fields = ["id", "output", "created_at", "updated_at"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "evaluation_results" in data:
+            data["evaluation_results"] = filter_prompt_version_evaluation_results(
+                instance,
+                data["evaluation_results"],
+                request=self.context.get("request"),
+            )
+        return data
 
 
 class PromptHistoryExecutionFilter(django_filters.FilterSet):
