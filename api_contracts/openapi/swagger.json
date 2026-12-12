@@ -117629,9 +117629,6 @@
                         "blocked": {
                             "type": "boolean"
                         },
-                        "remaining_attempts": {
-                            "type": "integer"
-                        },
                         "block_time": {
                             "type": "integer"
                         },
@@ -121130,9 +121127,6 @@
                         },
                         "blocked": {
                             "type": "boolean"
-                        },
-                        "remaining_attempts": {
-                            "type": "integer"
                         },
                         "block_time": {
                             "type": "integer"

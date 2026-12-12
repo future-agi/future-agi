@@ -65410,9 +65410,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             blocked: {
               type: "boolean",
             },
-            remaining_attempts: {
-              type: "integer",
-            },
             block_time: {
               type: "integer",
             },
@@ -119449,9 +119446,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
             blocked: {
               type: "boolean",
-            },
-            remaining_attempts: {
-              type: "integer",
             },
             block_time: {
               type: "integer",

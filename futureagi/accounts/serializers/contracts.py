@@ -11,7 +11,6 @@ ACCOUNTS_ERROR_RESULT_SCHEMA = {
         "error_code": {"type": "string"},
         "message": {"type": "string"},
         "blocked": {"type": "boolean"},
-        "remaining_attempts": {"type": "integer"},
         "block_time": {"type": "integer"},
         "block_time_remaining": {"type": "integer"},
     },
