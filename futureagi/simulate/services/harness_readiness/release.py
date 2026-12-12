@@ -12,7 +12,7 @@ readiness check.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict, get_args
 
 from django.core.cache import cache
 
@@ -29,11 +29,8 @@ RELEASE_CHECKS = (
     "wrong_answer_fails",
     "hidden_checks_kept",
 )
-_PROOF_CHECK_NAMES: tuple[ProofCheckName, ...] = (
-    "reference_passes",
-    "wrong_answer_fails",
-    "hidden_checks_kept",
-)
+_PROOF_CHECK_NAMES: tuple[ProofCheckName, ...] = get_args(ProofCheckName)
+_UNSET = object()
 HISTORY_PAGE = 50
 # How long the harness version an organization's runs use now is remembered.
 _HARNESS_VERSION_TTL_SECONDS = 600
@@ -242,7 +239,11 @@ def _proof_release_results(
     return reference, wrong, hidden
 
 
-def record_proof_release_checks(environment_version: HarnessEnvironmentVersion) -> None:
+def record_proof_release_checks(
+    environment_version: HarnessEnvironmentVersion,
+    *,
+    default_suite_id: Any = _UNSET,
+) -> None:
     """Recompute ``reference_passes``, ``wrong_answer_fails`` and ``hidden_checks_kept``
     on the version, from its validation on the environment's default suite; the newest
     one only when the environment has none."""
@@ -251,7 +252,11 @@ def record_proof_release_checks(environment_version: HarnessEnvironmentVersion) 
     validations = HarnessSuiteValidation.no_workspace_objects.filter(
         environment_version_id=environment_version.id
     )
-    default_suite = getattr(environment_version.job, "suite_version_id", None)
+    default_suite = (
+        getattr(environment_version.job, "suite_version_id", None)
+        if default_suite_id is _UNSET
+        else default_suite_id
+    )
     latest = (
         validations.filter(suite_version_id=default_suite).first()
         if default_suite

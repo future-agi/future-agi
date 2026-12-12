@@ -4006,6 +4006,16 @@ class TestReleaseChecks:
         )
         assert release_checks(na_reset)["checks"]["resets"] == "not_applicable"
         assert release_checks(na_reset)["status"] == "ready"
+        na_reset_with_failure = self._version(
+            environment,
+            checks={**PASSED, "reset_equivalence": "not_applicable"},
+            recorded=failed,
+        )
+        assert (
+            release_checks(na_reset_with_failure)["checks"]["resets"]
+            == "not_applicable"
+        )
+        assert release_checks(na_reset_with_failure)["status"] == "failed"
 
     def test_the_version_list_carries_them_on_environment_versions_only(
         self, user, workspace, storage, auth_client
