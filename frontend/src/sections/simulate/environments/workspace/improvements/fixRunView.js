@@ -381,6 +381,10 @@ export const displayState = (fix) =>
       ? "ready"
       : fix.state;
 
+// Trials only their must-pass check refused, which may ship on the user's reason.
+export const overridableOf = (fix) =>
+  (fix.candidates || []).filter((c) => c.override?.allowed);
+
 export const isShipped = (fix, candidate) =>
   !!candidate &&
   candidate.agent_version_id === fix.environment?.default_agent_version_id;

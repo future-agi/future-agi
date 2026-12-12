@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Box,
@@ -217,6 +217,12 @@ export interface ShipCandidateDrawerProps {
   busy?: boolean;
   onClose: () => void;
   onConfirm: (overrideReason?: string) => void | Promise<void>;
+  // Which candidate ships, when more than one can; leads the drawer.
+  picker?: ReactNode;
+  // The caller's own must-pass override fields (a trial shipped anyway), in
+  // place of the drawer's; the caller holds the reason and gates confirm.
+  overrideFields?: ReactNode;
+  confirmDisabled?: boolean;
 }
 
 // Ship drawer: reviews destination, file diff summary, validation caveats,
@@ -229,6 +235,9 @@ export default function ShipCandidateDrawer({
   busy = false,
   onClose,
   onConfirm,
+  picker = null,
+  overrideFields = null,
+  confirmDisabled: callerDisabled = false,
 }: ShipCandidateDrawerProps) {
   const titleId = useId();
   const [overrideReason, setOverrideReason] = useState("");
@@ -247,12 +256,14 @@ export default function ShipCandidateDrawer({
     : `${strength}: ${held} held back to prove this change.`;
 
   const needsOverride = Boolean(
-    winner.override?.allowed && !winner.override.at,
+    !overrideFields && winner.override?.allowed && !winner.override.at,
   );
   const regressions = winner.override?.regressions ?? [];
   const summaryText = winner.wording?.changes || winner.summary || "";
   const confirmDisabled =
-    busy || (needsOverride && overrideReason.trim().length === 0);
+    busy ||
+    callerDisabled ||
+    (needsOverride && overrideReason.trim().length === 0);
   const candidateNum = candidateNumber(winner, fix.candidates);
 
   const handleDownloadPatch = async () => {
@@ -304,6 +315,7 @@ export default function ShipCandidateDrawer({
           spacing={2.5}
           sx={{ px: 2.5, py: 2, flex: 1, minHeight: 0, overflowY: "auto" }}
         >
+          {picker}
           <Stack spacing={1}>
             {github ? (
               <>
@@ -373,6 +385,7 @@ export default function ShipCandidateDrawer({
             </Stack>
           )}
 
+          {overrideFields}
           {needsOverride && (
             <Stack
               spacing={1.25}
