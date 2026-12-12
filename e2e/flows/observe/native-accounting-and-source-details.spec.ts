@@ -104,14 +104,16 @@ test(
             body: JSON.stringify({ traces, sessions }),
             contentType: "application/json",
           });
-          const costLabel =
-            stage.cost === 0
-              ? "Observed-only · $0.00"
-              : "Observed-only · Unknown";
+          const costValue = stage.cost === 0 ? "$0.00" : "Unknown";
+          const costLabel = `${costValue}*`;
           const tokenLabel =
-            stage.tokens === 0
-              ? "Observed-only · 0 tokens"
-              : "Observed-only · 43,071 tokens";
+            stage.tokens === 0 ? "0 tokens*" : "43,071 tokens*";
+          const coverageNote = [
+            stage.count
+              ? `Counts only the ${stage.count} model calls we received.`
+              : "We haven't received any model calls.",
+            "The agent's own run summary isn't added, so the real total may be higher.",
+          ].join(" ");
           for (const [path, rowId, costCol, tokenCol] of [
             ["llm-tracing?tab=traces", stage.traceId, "cost", "total_tokens"],
             ["sessions", stage.sessionId, "total_cost", "total_tokens"],
@@ -173,7 +175,7 @@ test(
             ).toHaveText(tokenLabel, { timeout: UI_READY });
             await cost.getByText(costLabel, { exact: true }).hover();
             await expect(page.getByRole("tooltip")).toHaveText(
-              `${costLabel}. Capture coverage unknown. ${stage.count} observed requests. Source summaries are nonadditive; observed amounts do not prove complete capture.`,
+              `${costValue}. ${coverageNote}`,
               { timeout: UI_READY },
             );
             await shot(page, testInfo, `capture-${stage.stage}-${costCol}`);
