@@ -11,6 +11,7 @@ Covers every store sharing this key set across installed apps:
   - ``agentcc.AgentccEmailAlert.encrypted_config``
   - ``agentcc.AgentccAccountPoolOAuthConfig.encrypted_client_secret``
   - ``agentcc.AgentccAccountPoolRecord.encrypted_credentials``
+  - ``tracer.ProjectOtlpForwarding.headers_encrypted``
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
   - ``simulate.ProviderCredentials.api_key`` and ``api_secret``
