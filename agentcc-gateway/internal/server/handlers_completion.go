@@ -444,7 +444,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// Commit to the 200 only once the upstream has produced a chunk, so a
 	// stream that fails to start — a provider's 4xx included — answers with
 	// its own status, as /v1/chat/completions does.
-	first, startErr := waitForFirstStreamChunk(ctx, chunks, errCh)
+	first, errCh, startErr := waitForFirstStreamChunkWithErrCh(ctx, chunks, errCh)
 	if startErr != nil {
 		lease.Complete(ctx, startErr)
 		h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart), startErr)

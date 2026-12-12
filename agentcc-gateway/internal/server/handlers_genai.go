@@ -769,7 +769,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		var err error
 		first, errCh, err = waitForFirstStreamChunkWithErrCh(ctx, rawChunkCh, errCh)
 		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			if errors.Is(ctx.Err(), context.Canceled) {
 				clientCanceled = true
 				return nil
 			}
@@ -814,7 +814,15 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	// Translate OpenAI chunks into Gemini SSE events.
 	// Gemini's translator uses blocking sends (cap 32); the consumer here drives
 	// the drain so backpressure is handled naturally.
-	eventCh, translatorErrCh := translator.StreamEventsFromCanonical(ctx, chunkCh)
+	var eventCh <-chan []byte
+	var translatorErrCh <-chan error
+	if gemini, ok := translator.(*geminitrans.Translator); ok {
+		// The accumulator needs the provider outcome before it flushes
+		// pending tool arguments. Keep forwarded errors on the provider path.
+		eventCh, errCh = gemini.StreamEventsFromCanonicalWithProviderErrors(ctx, chunkCh, errCh)
+	} else {
+		eventCh, translatorErrCh = translator.StreamEventsFromCanonical(ctx, chunkCh)
+	}
 
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "text/event-stream")
