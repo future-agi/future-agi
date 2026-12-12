@@ -610,7 +610,11 @@ export default function ChatCallDrawer({
               )}
               <Meta
                 label="Provider"
-                value={callDetail?.provider || task.provider || "-"}
+                value={
+                  (callDetail && "provider" in callDetail
+                    ? callDetail.provider
+                    : task.provider) || "-"
+                }
               />
             </Stack>
           </Box>
