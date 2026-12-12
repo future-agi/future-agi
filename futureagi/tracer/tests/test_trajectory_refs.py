@@ -714,6 +714,9 @@ def test_rca_search_keeps_the_dev_sql_outside_a_compacted_scope(monkeypatch):
             # The logical statement filters on the trace scope in PREWHERE.
             prewhere = "PREWHERE project_id = %(pid)s AND toString(trace_id) IN ("
             assert (prewhere in sql) is logical
+            # Each side's relation is joined once, never repeated as IN sets.
+            assert sql.count("LEFT ANY JOIN") == (2 if logical else 0)
+            assert "lc_code" not in sql
 
 
 def test_rca_search_marker_failure_is_a_typed_error_not_no_matches(monkeypatch):
