@@ -154,6 +154,14 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(str(error)) from None
         return value
 
+    def validate_slack_webhook_url(self, value):
+        if value:
+            try:
+                validate_webhook_url(value)
+            except SsrfBlocked as error:
+                raise serializers.ValidationError(str(error)) from None
+        return value
+
     def validate_notification_emails(self, value):
         if value and len(value) > 5:
             raise serializers.ValidationError(

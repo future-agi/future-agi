@@ -1,4 +1,5 @@
 import copy
+from typing import Any
 
 import structlog
 
@@ -14,6 +15,7 @@ from sdk.utils.helpers import (
 )
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.temporal import temporal_activity
+from tfc.utils.ssrf_httpx import check_outbound_url, pinned_client
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     PlatformChoices,
@@ -435,11 +437,20 @@ def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
 def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
-    langfuse = Langfuse(
-        secret_key=config.credentials.get("langfuse_secret_key"),
-        public_key=config.credentials.get("langfuse_public_key"),
-        host=config.credentials.get("langfuse_host"),
-    )
+    credentials = config.credentials or {}
+    host: Any = credentials.get("langfuse_host")
+    check_outbound_url(host, allow_unresolvable=True)
+    http_client = pinned_client(follow_redirects=False)
+    try:
+        langfuse = Langfuse(
+            secret_key=credentials.get("langfuse_secret_key"),
+            public_key=credentials.get("langfuse_public_key"),
+            host=host,
+            httpx_client=http_client,
+        )
+    except BaseException:
+        http_client.close()
+        raise
 
     langfuse.create_score(
         trace_id=str(config.credentials.get("trace_id")),
