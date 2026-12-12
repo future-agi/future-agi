@@ -12,6 +12,7 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeyUpdateSerializer,
 )
 from agentcc.services import auth_bridge
+from agentcc.services.auth_bridge import APIKeyRevoked
 from agentcc.services.gateway_client import GatewayClientError
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.utils.base_viewset import (
@@ -21,6 +22,20 @@ from tfc.utils.base_viewset import (
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+# What an update or a revoke reports when it is saved but the gateway has yet
+# to confirm it: the notice sweeper (auth_bridge.sweep_gateway_key_notices)
+# sends it again until the gateway does.
+UPDATE_GATEWAY_PENDING_WARNING = (
+    "Saved. The gateway has not confirmed this change yet; it is re-sent until "
+    "the gateway confirms it."
+)
+REVOKE_GATEWAY_PENDING_WARNING = (
+    "Revoked. The gateway has not confirmed this change yet; it is re-sent "
+    "until the gateway confirms it."
+)
+
+REVOKED_KEY_UPDATE_MESSAGE = "Cannot update a revoked key"
 
 
 class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -125,17 +140,29 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             api_key = self.get_object()
             if api_key.status == AgentccAPIKey.REVOKED:
-                return self._gm.bad_request("Cannot update a revoked key")
+                return self._gm.bad_request(REVOKED_KEY_UPDATE_MESSAGE)
 
-            serializer = AgentccAPIKeyUpdateSerializer(data=request.data)
+            serializer = AgentccAPIKeyUpdateSerializer(
+                data=request.data,
+                context={"api_key": api_key},
+            )
             if not serializer.is_valid():
                 return self._gm.bad_request(self._format_errors(serializer.errors))
 
-            api_key = auth_bridge.update_key(api_key, **serializer.validated_data)
-            return self._gm.success_response(AgentccAPIKeySerializer(api_key).data)
+            api_key, gateway_pending = auth_bridge.update_key(
+                api_key, **serializer.validated_data
+            )
+            data = AgentccAPIKeySerializer(api_key).data
+            if gateway_pending:
+                data["warning"] = UPDATE_GATEWAY_PENDING_WARNING
+            return self._gm.success_response(data)
 
         except Http404:
             return self._gm.not_found("API key not found")
+        except APIKeyRevoked:
+            # Revoked or deleted after the check above, before the update
+            # could be saved.
+            return self._gm.bad_request(REVOKED_KEY_UPDATE_MESSAGE)
         except GatewayClientError as e:
             logger.exception("api_key_update_gateway_error", error=str(e))
             return self._gm.bad_request(f"Gateway error: {e}")
@@ -150,10 +177,7 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             api_key, gateway_failed = auth_bridge.revoke_key(api_key)
             data = AgentccAPIKeySerializer(api_key).data
             if gateway_failed:
-                data["warning"] = (
-                    "Key revoked locally but the gateway could not be reached. "
-                    "The gateway will be updated on next sync."
-                )
+                data["warning"] = REVOKE_GATEWAY_PENDING_WARNING
             return self._gm.success_response(data)
         except Exception as e:
             logger.exception("api_key_revoke_error", error=str(e))

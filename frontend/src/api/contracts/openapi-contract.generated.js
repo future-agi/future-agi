@@ -5148,10 +5148,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/agentcc/api-keys/bulk/": {
       get: {
         operationId: "agentcc_api-keys_bulk_list",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/APIKeyBulkResponse",
@@ -65220,7 +65235,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     APIKeyBulkResponse: {
-      required: ["status", "result"],
+      required: ["status", "result", "versioned"],
       type: "object",
       properties: {
         status: {
@@ -65232,6 +65247,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/APIKeyBulkItem",
           },
+        },
+        versioned: {
+          title: "Versioned",
+          description:
+            "Always true: every key carries its sync_version. A walk is read as versioned only when every page carries it.",
+          type: "boolean",
+        },
+        next_cursor: {
+          title: "Next cursor",
+          description:
+            "Sent when the request asked for a page: the cursor of the next page, or null on the last one.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -125876,6 +125905,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "providers",
         "metadata",
         "expires_at",
+        "sync_version",
       ],
       type: "object",
       properties: {
@@ -125929,6 +125959,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           "x-nullable": true,
+        },
+        sync_version: {
+          title: "Sync version",
+          description:
+            "The key's version. It rises with every change to the key the gateway loads; the gateway loads this row only when it is at or above the version it has for the key, and not when it has the key disabled at or above it.",
+          type: "integer",
+          minimum: 1,
         },
       },
     },

@@ -178,6 +178,7 @@ import type {
   AgentccAnalyticsOverviewParams,
   AgentccAnalyticsUsageTimeseries200,
   AgentccAnalyticsUsageTimeseriesParams,
+  AgentccApiKeysBulkListParams,
   AgentccApiKeysList200,
   AgentccApiKeysListParams,
   AgentccBlocklistApi,
@@ -12481,22 +12482,53 @@ export type agentccApiKeysBulkListResponse =
   | agentccApiKeysBulkListResponseSuccess
   | agentccApiKeysBulkListResponseError;
 
-export const getAgentccApiKeysBulkListUrl = () => {
-  return `/agentcc/api-keys/bulk/`;
+export const getAgentccApiKeysBulkListUrl = (
+  params?: AgentccApiKeysBulkListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/api-keys/bulk/?${stringifiedParams}`
+    : `/agentcc/api-keys/bulk/`;
 };
 
 /**
- * Bulk endpoint for gateway startup key sync.
-Returns all active keys with their hashes so the gateway can restore
-its in-memory KeyStore on restart.
+ * Bulk endpoint for gateway key sync.
+Returns the active keys with their hashes so the gateway can restore
+its in-memory KeyStore on restart and keep it in step after.
+
+Every response carries ``"versioned": true`` and each key its
+``sync_version`` (1 or more): the gateway loads a key row only when its
+version is at or above the one it has for the key, unless it has the key
+disabled at or above that version. A gateway reads a walk as versioned
+only when every page says so.
+
+With ``page_size`` (and ``cursor`` after the first page) the keys come a
+page at a time in a fixed order, and ``next_cursor`` names the next page,
+null on the last. With neither, every key comes in one response, as
+gateways that predate paging read it. A key over the per-key size limit
+is left out of both. Both read the writer (see _walk_keys).
 
 Authenticated by admin token (not user JWT).
  */
 export const agentccApiKeysBulkList = async (
+  params?: AgentccApiKeysBulkListParams,
   options?: RequestInit,
 ): Promise<agentccApiKeysBulkListResponse> => {
   return apiMutator<agentccApiKeysBulkListResponse>(
-    getAgentccApiKeysBulkListUrl(),
+    getAgentccApiKeysBulkListUrl(params),
     {
       ...options,
       method: "GET",

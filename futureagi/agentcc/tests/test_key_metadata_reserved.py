@@ -165,15 +165,22 @@ class TestUpdateKeyReservedMetadata:
         assert key.metadata == {"env": "dev", "org_id": str(organization.id)}
 
     def test_plain_metadata_resends_the_keys_own_org_id(
-        self, auth_client, organization, workspace, gateway_client
+        self,
+        auth_client,
+        organization,
+        workspace,
+        gateway_client,
+        django_capture_on_commit_callbacks,
     ):
         key = self._key(organization, workspace)
 
-        response = auth_client.patch(
-            f"/agentcc/api-keys/{key.id}/",
-            {"metadata": {"env": "prod"}},
-            format="json",
-        )
+        # The gateway is told once the change commits.
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.patch(
+                f"/agentcc/api-keys/{key.id}/",
+                {"metadata": {"env": "prod"}},
+                format="json",
+            )
 
         assert response.status_code == status.HTTP_200_OK, response.json()
         gateway_client.update_key.assert_called_once()
@@ -203,17 +210,32 @@ class TestAuthBridgeUpdateKeyMetadata:
         )
 
     def test_reserved_names_are_dropped_and_org_id_is_the_keys_own(
-        self, organization, workspace, other_organization, gateway_client
+        self,
+        organization,
+        workspace,
+        other_organization,
+        gateway_client,
+        django_capture_on_commit_callbacks,
     ):
         key = self._key(organization, workspace, other_organization)
 
-        auth_bridge.update_key(
-            key, metadata={"org_id": "other", "type": "internal", "env": "prod"}
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            auth_bridge.update_key(
+                key, metadata={"org_id": "other", "type": "internal", "env": "prod"}
+            )
 
         expected = {"env": "prod", "org_id": str(organization.id)}
+        # The notice carries the five update fields as saved, at the new
+        # version.
         gateway_client.update_key.assert_called_once_with(
-            "gw-key-bridge-update", metadata=expected
+            "gw-key-bridge-update",
+            timeout=auth_bridge.GATEWAY_KEY_NOTICE_TIMEOUT,
+            sync_version=2,
+            name="bridge-update-key",
+            owner="",
+            models=[],
+            providers=[],
+            metadata=expected,
         )
         sent = gateway_client.update_key.call_args.kwargs["metadata"]
         assert _stringify_metadata(sent) == expected
@@ -224,7 +246,12 @@ class TestAuthBridgeUpdateKeyMetadata:
 
     @patch("agentcc.services.gateway_client.httpx.Client")
     def test_request_body_sent_to_the_gateway(
-        self, mock_client_cls, organization, workspace, other_organization
+        self,
+        mock_client_cls,
+        organization,
+        workspace,
+        other_organization,
+        django_capture_on_commit_callbacks,
     ):
         key = self._key(organization, workspace, other_organization)
         mock_resp = MagicMock()
@@ -241,23 +268,25 @@ class TestAuthBridgeUpdateKeyMetadata:
             "agentcc.services.auth_bridge.get_gateway_client",
             return_value=GatewayClient("http://localhost:8080", "token"),
         ):
-            auth_bridge.update_key(
-                key,
-                metadata={
-                    "org_id": "other",
-                    "type": "internal",
-                    "key_team": "admins",
-                    "env": "prod",
-                    "debug": True,
-                },
-            )
+            with django_capture_on_commit_callbacks(execute=True):
+                auth_bridge.update_key(
+                    key,
+                    metadata={
+                        "org_id": "other",
+                        "type": "internal",
+                        "key_team": "admins",
+                        "env": "prod",
+                        "debug": True,
+                    },
+                )
 
-        request_json = mock_client_instance.request.call_args.kwargs["json"]
-        assert request_json["metadata"] == {
+        request = mock_client_instance.request.call_args
+        assert request.kwargs["json"]["metadata"] == {
             "env": "prod",
             "debug": "true",
             "org_id": str(organization.id),
         }
+        assert request.kwargs["params"] == {"sync_version": "2"}
 
 
 @pytest.mark.integration
@@ -556,16 +585,22 @@ class TestPlatformSpeechRelayMarker:
         assert key.metadata == {"env": "dev"}
 
     def test_an_update_keeps_the_platforms_marker(
-        self, auth_client, organization, workspace, gateway_client
+        self,
+        auth_client,
+        organization,
+        workspace,
+        gateway_client,
+        django_capture_on_commit_callbacks,
     ):
         marker = platform_speech_marker("gw-key-speech")
         key = self._key(organization, workspace, {"auth_platform_speech": marker})
 
-        response = auth_client.patch(
-            f"/agentcc/api-keys/{key.id}/",
-            {"metadata": {"env": "prod"}},
-            format="json",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.patch(
+                f"/agentcc/api-keys/{key.id}/",
+                {"metadata": {"env": "prod"}},
+                format="json",
+            )
 
         assert response.status_code == status.HTTP_200_OK, response.json()
         sent = gateway_client.update_key.call_args.kwargs["metadata"]
@@ -584,11 +619,16 @@ class TestPlatformSpeechRelayMarker:
         assert synced["auth_platform_speech"] == "true"
 
     def test_an_update_does_not_keep_a_callers_stored_value(
-        self, organization, workspace, gateway_client
+        self,
+        organization,
+        workspace,
+        gateway_client,
+        django_capture_on_commit_callbacks,
     ):
         key = self._key(organization, workspace, {"auth_platform_speech": "true"})
 
-        auth_bridge.update_key(key, metadata={"env": "prod"})
+        with django_capture_on_commit_callbacks(execute=True):
+            auth_bridge.update_key(key, metadata={"env": "prod"})
 
         sent = gateway_client.update_key.call_args.kwargs["metadata"]
         assert "auth_platform_speech" not in sent

@@ -2550,11 +2550,23 @@ export interface APIKeyBulkItemApi {
   providers: string[];
   metadata: APIKeyBulkItemApiMetadata;
   expires_at: string | null;
+  /**
+   * The key's version. It rises with every change to the key the gateway loads; the gateway loads this row only when it is at or above the version it has for the key, and not when it has the key disabled at or above it.
+   * @minimum 1
+   */
+  sync_version: number;
 }
 
 export interface APIKeyBulkResponseApi {
   status: boolean;
   result: APIKeyBulkItemApi[];
+  /** Always true: every key carries its sync_version. A walk is read as versioned only when every page carries it. */
+  versioned: boolean;
+  /**
+   * Sent when the request asked for a page: the cursor of the next page, or null on the last one.
+   * @minLength 1
+   */
+  next_cursor?: string;
 }
 
 export type AgentccErrorResponseApiType =
@@ -63902,6 +63914,18 @@ export type AgentccApiKeysList200 = {
   next?: string;
   previous?: string;
   results: AgentccAPIKeyApi[];
+};
+
+export type AgentccApiKeysBulkListParams = {
+  /**
+   * Keys per page; a value over the endpoint's page limit reads as that limit. With neither page_size nor cursor, every key comes in one response.
+   * @minimum 1
+   */
+  page_size?: number;
+  /**
+   * The next_cursor of the previous page; absent for the first.
+   */
+  cursor?: string;
 };
 
 export type AgentccBlocklistsListParams = {

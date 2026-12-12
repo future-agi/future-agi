@@ -1,15 +1,20 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 )
 
 // helper: create empty keystore with admin token
@@ -678,5 +683,465 @@ func TestImportKeys_RequiresAdmin(t *testing.T) {
 	}
 	if h.keyStore.Count() != 0 {
 		t.Error("key loaded without the admin token")
+	}
+}
+
+// --- Versioned notices ---
+
+// sendKey sends method to the key handler handle, with query as the URL's
+// query (key_id and sync_version, as the router hands them on) and body.
+func sendKey(handle func(http.ResponseWriter, *http.Request), method, query, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "/-/keys", strings.NewReader(body))
+	req.URL.RawQuery = query
+	req.Header.Set("Content-Type", "application/json")
+	setAdminAuth(req, "admin-secret")
+	rec := httptest.NewRecorder()
+	handle(rec, req)
+	return rec
+}
+
+// errorCode is the code of the error a handler answered with, "" for none.
+func errorCode(rec *httptest.ResponseRecorder) string {
+	var body map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &body)
+	errObj, _ := body["error"].(map[string]any)
+	code, _ := errObj["code"].(string)
+	return code
+}
+
+// createKey creates a key through the handler at version 1 and returns its
+// ID.
+func createKey(t *testing.T, h *KeyHandlers, body string) string {
+	t.Helper()
+	rec := sendKey(h.CreateKey, http.MethodPost, "sync_version=1", body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	var key map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &key)
+	return key["id"].(string)
+}
+
+// publishedNotice is one broadcast a handler asked for; update is nil for a
+// disable.
+type publishedNotice struct {
+	keyID   string
+	version int64
+	update  *gatewayadmin.UpdateKeyRequest
+}
+
+// recordingPublisher records the broadcasts the handlers ask for, and fails
+// each one while err is set.
+type recordingPublisher struct {
+	mu       sync.Mutex
+	err      error
+	disables []publishedNotice
+	updates  []publishedNotice
+}
+
+func (p *recordingPublisher) PublishDisable(_ context.Context, keyID string, version int64) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.disables = append(p.disables, publishedNotice{keyID: keyID, version: version})
+	return p.err
+}
+
+func (p *recordingPublisher) PublishUpdate(_ context.Context, keyID string, version int64, update gatewayadmin.UpdateKeyRequest) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.updates = append(p.updates, publishedNotice{keyID: keyID, version: version, update: &update})
+	return p.err
+}
+
+func (p *recordingPublisher) setErr(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.err = err
+}
+
+func (p *recordingPublisher) published() (disables, updates []publishedNotice) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.disables), slices.Clone(p.updates)
+}
+
+// keyControlPlane serves the rows it is given as one page of the key set,
+// with "versioned": true when versioned is set.
+type keyControlPlane struct {
+	mu        sync.Mutex
+	rows      []map[string]any
+	versioned bool
+	url       string
+}
+
+func newKeyControlPlane(t *testing.T, versioned bool) *keyControlPlane {
+	t.Helper()
+	cp := &keyControlPlane{rows: []map[string]any{}, versioned: versioned}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cp.mu.Lock()
+		defer cp.mu.Unlock()
+		body := map[string]any{"status": true, "result": cp.rows}
+		if cp.versioned {
+			body["versioned"] = true
+		}
+		json.NewEncoder(w).Encode(body)
+	}))
+	t.Cleanup(srv.Close)
+	cp.url = srv.URL
+	return cp
+}
+
+// serve makes rows the key set the control plane serves.
+func (cp *keyControlPlane) serve(rows ...map[string]any) {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	cp.rows = append([]map[string]any{}, rows...)
+}
+
+// walk runs one key walk of cp into ks.
+func (cp *keyControlPlane) walk(t *testing.T, ks *auth.KeyStore) {
+	t.Helper()
+	if err := auth.SyncKeysFromControlPlane(context.Background(), cp.url, "", ks); err != nil {
+		t.Fatalf("SyncKeysFromControlPlane: %v", err)
+	}
+}
+
+// keyRowAt is a key as the control plane serves it at version v; 0 leaves
+// sync_version out, as a control plane that predates versions does.
+func keyRowAt(id, raw string, v int64) map[string]any {
+	row := map[string]any{"id": id, "name": id, "key_hash": auth.HashKey(raw)}
+	if v > 0 {
+		row["sync_version"] = v
+	}
+	return row
+}
+
+// A versioned update carries the update contract's fields and applies only
+// when it is newer than the version this gateway keeps: an older one leaves
+// the key as it is, and is answered with the key as kept.
+func TestUpdateKey_SyncVersionKeepsTheNewerChange(t *testing.T) {
+	h := newTestHandlers("admin-secret")
+	keyID := createKey(t, h, `{"name":"k","metadata":{"org_id":"org-1","env":"dev"}}`)
+
+	third := sendKey(h.UpdateKey, http.MethodPut, "key_id="+keyID+"&sync_version=3",
+		`{"name":"third","owner":"","models":["o1"],"providers":[],"metadata":{"org_id":"org-1"}}`)
+	older := sendKey(h.UpdateKey, http.MethodPut, "key_id="+keyID+"&sync_version=2",
+		`{"name":"second","owner":"","models":["gpt-4o"],"providers":[],"metadata":{"org_id":"org-1","env":"prod"}}`)
+
+	for name, rec := range map[string]*httptest.ResponseRecorder{"newer": third, "older": older} {
+		var body map[string]any
+		json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusOK || body["name"] != "third" {
+			t.Errorf("%s update = %d %v, want 200 with the key at version 3", name, rec.Code, body)
+		}
+	}
+	k := h.keyStore.Get(keyID)
+	if k == nil || k.Name != "third" || len(k.Metadata) != 1 || k.Metadata["org_id"] != "org-1" {
+		t.Errorf("key = %+v, want version 3's fields, its metadata whole", k)
+	}
+}
+
+// A versioned revoke for a key this gateway does not have yet is taken, and
+// keeps the key out of an import read before it. An unversioned one for such
+// a key is still not found, as before versions.
+func TestRevokeKey_VersionedRevokeOfAKeyNotHeld(t *testing.T) {
+	h := newTestHandlers("admin-secret")
+
+	revoked := sendKey(h.RevokeKey, http.MethodDelete, "key_id=key_new&sync_version=2", "")
+	if revoked.Code != http.StatusOK {
+		t.Fatalf("versioned revoke = %d %s, want 200", revoked.Code, revoked.Body.String())
+	}
+	imported := sendKey(h.ImportKeys, http.MethodPost, "",
+		`{"keys":[{"id":"key_new","key_hash":"`+auth.HashKey("sk-agentcc-new")+`"}]}`)
+	var resp map[string]int
+	json.Unmarshal(imported.Body.Bytes(), &resp)
+	if imported.Code != http.StatusOK || resp["loaded"] != 0 {
+		t.Errorf("import = %d %v, want 200 with nothing loaded", imported.Code, resp)
+	}
+	if k := h.keyStore.Authenticate("sk-agentcc-new"); k != nil {
+		t.Errorf("key revoked before it loaded authenticated as %+v", k)
+	}
+
+	if rec := sendKey(h.RevokeKey, http.MethodDelete, "key_id=key_other", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("unversioned revoke of a key not held = %d, want 404", rec.Code)
+	}
+}
+
+// A sync_version that is not a whole number is refused on every notice, and
+// nothing changes.
+func TestKeyNotices_RefuseAMalformedSyncVersion(t *testing.T) {
+	for _, bad := range []string{"-1", "two", "1.5", ""} {
+		h := newTestHandlers("admin-secret")
+		key, _ := h.keyStore.Create("k", "", nil, nil, nil)
+		for name, rec := range map[string]*httptest.ResponseRecorder{
+			"create": sendKey(h.CreateKey, http.MethodPost, "sync_version="+bad, `{"name":"new"}`),
+			"update": sendKey(h.UpdateKey, http.MethodPut, "key_id="+key.ID+"&sync_version="+bad, `{"name":"renamed"}`),
+			"revoke": sendKey(h.RevokeKey, http.MethodDelete, "key_id="+key.ID+"&sync_version="+bad, ""),
+		} {
+			if rec.Code != http.StatusBadRequest || errorCode(rec) != "invalid_sync_version" {
+				t.Errorf("%s with sync_version=%q = %d %s, want 400 invalid_sync_version", name, bad, rec.Code, rec.Body.String())
+			}
+		}
+		if k := h.keyStore.Get(key.ID); k == nil || k.Name != "k" || k.Status != "active" || h.keyStore.Count() != 1 {
+			t.Errorf("store changed by refused notices: %+v, %d keys", k, h.keyStore.Count())
+		}
+	}
+}
+
+// An explicit sync_version of 0 is malformed, on a notice and on a walk row.
+// A notice with it is answered 400 and changes nothing. A versioned walk
+// leaves out a row at 0, and one with no sync_version, while the rest of its
+// set loads.
+func TestExplicitZeroVersionIsRejected(t *testing.T) {
+	h := newTestHandlers("admin-secret")
+	keyID := createKey(t, h, `{"name":"k"}`)
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"create": sendKey(h.CreateKey, http.MethodPost, "sync_version=0", `{"name":"new"}`),
+		"update": sendKey(h.UpdateKey, http.MethodPut, "key_id="+keyID+"&sync_version=0", `{"name":"renamed"}`),
+		"revoke": sendKey(h.RevokeKey, http.MethodDelete, "key_id="+keyID+"&sync_version=0", ""),
+	} {
+		if rec.Code != http.StatusBadRequest || errorCode(rec) != "invalid_sync_version" {
+			t.Errorf("%s with sync_version=0 = %d %s, want 400 invalid_sync_version", name, rec.Code, rec.Body.String())
+		}
+	}
+	if k := h.keyStore.Get(keyID); k == nil || k.Name != "k" || k.Status != "active" || h.keyStore.Count() != 1 {
+		t.Errorf("store changed by refused notices: %+v, %d keys", k, h.keyStore.Count())
+	}
+
+	ks := auth.NewKeyStore(config.AuthConfig{})
+	cp := newKeyControlPlane(t, true)
+	zero := keyRowAt("key_zero", "sk-agentcc-zero", 0)
+	zero["sync_version"] = 0
+	cp.serve(keyRowAt("key_ok", "sk-agentcc-ok", 1), zero, keyRowAt("key_none", "sk-agentcc-none", 0))
+	cp.walk(t, ks)
+
+	if ks.Authenticate("sk-agentcc-ok") == nil {
+		t.Error("the row at version 1 did not load")
+	}
+	if k := ks.Lookup("sk-agentcc-zero"); k != nil {
+		t.Errorf("a row at sync_version 0 loaded as %+v, want it left out", k)
+	}
+	if k := ks.Lookup("sk-agentcc-none"); k != nil {
+		t.Errorf("a versioned row with no sync_version loaded as %+v, want it left out", k)
+	}
+}
+
+// The revoke handler broadcasts a revoke whenever it takes it: again for a
+// notice at the version it already applied, so a notice sent again after a
+// broadcast that failed reaches the other replicas, and for a key this
+// gateway does not have.
+func TestRevokeHandlerRepublishesOnEqualVersion(t *testing.T) {
+	h := newTestHandlers("admin-secret")
+	pub := &recordingPublisher{}
+	h.SetRevocationPublisher(pub)
+	keyID := createKey(t, h, `{"name":"k"}`)
+
+	for i := range 2 {
+		if rec := sendKey(h.RevokeKey, http.MethodDelete, "key_id="+keyID+"&sync_version=2", ""); rec.Code != http.StatusOK {
+			t.Fatalf("revoke %d = %d %s, want 200", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := sendKey(h.RevokeKey, http.MethodDelete, "key_id=key_elsewhere&sync_version=4", ""); rec.Code != http.StatusOK {
+		t.Fatalf("revoke of a key not held = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+
+	disables, _ := pub.published()
+	want := []publishedNotice{{keyID: keyID, version: 2}, {keyID: keyID, version: 2}, {keyID: "key_elsewhere", version: 4}}
+	if !slices.Equal(disables, want) {
+		t.Errorf("disables broadcast = %+v, want %+v", disables, want)
+	}
+}
+
+// With a publisher set, a versioned revoke whose broadcast fails is answered
+// 503, though it applied here; sent again, it is broadcast again and answered
+// 200. An unversioned revoke answers 200 as before versions.
+func TestRevokeHandlerAnswers503WhenPublishFails(t *testing.T) {
+	h := newTestHandlers("admin-secret")
+	pub := &recordingPublisher{}
+	h.SetRevocationPublisher(pub)
+	keyID := createKey(t, h, `{"name":"k"}`)
+	pub.setErr(errors.New("broker unavailable"))
+
+	rec := sendKey(h.RevokeKey, http.MethodDelete, "key_id="+keyID+"&sync_version=2", "")
+	if rec.Code != http.StatusServiceUnavailable || errorCode(rec) != "key_broadcast_failed" {
+		t.Fatalf("revoke with a failed broadcast = %d %s, want 503 key_broadcast_failed", rec.Code, rec.Body.String())
+	}
+	if k := h.keyStore.Get(keyID); k == nil || k.Status != "revoked" {
+		t.Errorf("key = %+v, want it revoked here though the broadcast failed", k)
+	}
+
+	pub.setErr(nil)
+	if rec := sendKey(h.RevokeKey, http.MethodDelete, "key_id="+keyID+"&sync_version=2", ""); rec.Code != http.StatusOK {
+		t.Fatalf("revoke sent again = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	disables, _ := pub.published()
+	if len(disables) != 2 || disables[1] != (publishedNotice{keyID: keyID, version: 2}) {
+		t.Errorf("disables broadcast = %+v, want the revoke at 2 broadcast again", disables)
+	}
+
+	other := createKey(t, h, `{"name":"other"}`)
+	pub.setErr(errors.New("broker unavailable"))
+	if rec := sendKey(h.RevokeKey, http.MethodDelete, "key_id="+other, ""); rec.Code != http.StatusOK {
+		t.Errorf("unversioned revoke with a failed broadcast = %d, want 200 as before versions", rec.Code)
+	}
+}
+
+// A versioned update is broadcast with the notice's fields whatever it
+// changed here: when it applies, when its version is the one this gateway
+// already keeps, and for a key this gateway does not have, which is answered
+// 200 pending. An unversioned update is not broadcast, as before versions.
+func TestUpdateHandlerPublishesOnNoopAndUnheld(t *testing.T) {
+	h := newTestHandlers("admin-secret")
+	pub := &recordingPublisher{}
+	h.SetRevocationPublisher(pub)
+	keyID := createKey(t, h, `{"name":"k","models":["gpt-4o","o1"]}`)
+	body := `{"name":"k2","owner":"","models":["o1"],"providers":[],"metadata":{"org_id":"org-1"}}`
+
+	for i := range 2 {
+		if rec := sendKey(h.UpdateKey, http.MethodPut, "key_id="+keyID+"&sync_version=2", body); rec.Code != http.StatusOK {
+			t.Fatalf("update %d = %d %s, want 200", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	rec := sendKey(h.UpdateKey, http.MethodPut, "key_id=key_elsewhere&sync_version=3", body)
+	var pending map[string]string
+	json.Unmarshal(rec.Body.Bytes(), &pending)
+	if rec.Code != http.StatusOK || pending["id"] != "key_elsewhere" || pending["status"] != "pending" {
+		t.Errorf("update of a key not held = %d %s, want 200 {id, status: pending}", rec.Code, rec.Body.String())
+	}
+	if rec := sendKey(h.UpdateKey, http.MethodPut, "key_id="+keyID, `{"name":"k3"}`); rec.Code != http.StatusOK {
+		t.Errorf("unversioned update = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+
+	_, updates := pub.published()
+	if len(updates) != 3 {
+		t.Fatalf("updates broadcast = %+v, want 3 (applied, equal version, not held)", updates)
+	}
+	for i, want := range []publishedNotice{{keyID: keyID, version: 2}, {keyID: keyID, version: 2}, {keyID: "key_elsewhere", version: 3}} {
+		got := updates[i]
+		u := got.update
+		if got.keyID != want.keyID || got.version != want.version || u == nil || u.Name == nil || *u.Name != "k2" ||
+			!slices.Equal(u.Models, []string{"o1"}) || u.Providers == nil || len(u.Providers) != 0 ||
+			len(u.Metadata) != 1 || u.Metadata["org_id"] != "org-1" {
+			t.Errorf("update broadcast %d = %+v (%+v), want %s at %d with the notice's fields", i, got, u, want.keyID, want.version)
+		}
+	}
+}
+
+// With a publisher set, a versioned update whose broadcast fails is answered
+// 503, for a key this gateway does not have as well; sent again, it is
+// answered 200.
+func TestUpdateHandlerAnswers503WhenPublishFails(t *testing.T) {
+	h := newTestHandlers("admin-secret")
+	pub := &recordingPublisher{}
+	h.SetRevocationPublisher(pub)
+	keyID := createKey(t, h, `{"name":"k"}`)
+	body := `{"name":"k2","owner":"","models":["o1"],"providers":[],"metadata":{"org_id":"org-1"}}`
+	pub.setErr(errors.New("broker unavailable"))
+
+	for _, query := range []string{"key_id=" + keyID + "&sync_version=2", "key_id=key_elsewhere&sync_version=3"} {
+		if rec := sendKey(h.UpdateKey, http.MethodPut, query, body); rec.Code != http.StatusServiceUnavailable || errorCode(rec) != "key_broadcast_failed" {
+			t.Errorf("update %s with a failed broadcast = %d %s, want 503 key_broadcast_failed", query, rec.Code, rec.Body.String())
+		}
+	}
+	if k := h.keyStore.Get(keyID); k == nil || k.Name != "k2" {
+		t.Errorf("key = %+v, want the update applied here though the broadcast failed", k)
+	}
+
+	pub.setErr(nil)
+	for _, query := range []string{"key_id=" + keyID + "&sync_version=2", "key_id=key_elsewhere&sync_version=3"} {
+		if rec := sendKey(h.UpdateKey, http.MethodPut, query, body); rec.Code != http.StatusOK {
+			t.Errorf("update %s sent again = %d %s, want 200", query, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// The update notice carries only the update contract's fields, so a control
+// plane edit of key_hash or expires_at reaches this gateway as a notice at the
+// new version and then as the walk row at that version. The row loads, though
+// its version is the one the notice already applied.
+func TestEqualVersionWalkRowCompletesAnUpdate(t *testing.T) {
+	notice := `{"name":"key_x","owner":"","models":[],"providers":[],"metadata":{}}`
+
+	t.Run("key_hash edit", func(t *testing.T) {
+		h := newTestHandlers("admin-secret")
+		cp := newKeyControlPlane(t, true)
+		cp.serve(keyRowAt("key_x", "sk-agentcc-first", 1))
+		cp.walk(t, h.keyStore)
+		if h.keyStore.Authenticate("sk-agentcc-first") == nil {
+			t.Fatal("the key did not load at version 1")
+		}
+
+		if rec := sendKey(h.UpdateKey, http.MethodPut, "key_id=key_x&sync_version=2", notice); rec.Code != http.StatusOK {
+			t.Fatalf("update notice at 2 = %d %s, want 200", rec.Code, rec.Body.String())
+		}
+		cp.serve(keyRowAt("key_x", "sk-agentcc-second", 2))
+		cp.walk(t, h.keyStore)
+
+		if k := h.keyStore.Authenticate("sk-agentcc-second"); k == nil || k.ID != "key_x" {
+			t.Errorf("new hash authenticated as %+v, want key_x", k)
+		}
+		if k := h.keyStore.Authenticate("sk-agentcc-first"); k != nil {
+			t.Errorf("old hash still authenticated as %+v", k)
+		}
+	})
+
+	t.Run("expiry extended", func(t *testing.T) {
+		h := newTestHandlers("admin-secret")
+		cp := newKeyControlPlane(t, true)
+		expired := keyRowAt("key_x", "sk-agentcc-x", 1)
+		expired["expires_at"] = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+		cp.serve(expired)
+		cp.walk(t, h.keyStore)
+		if k := h.keyStore.Authenticate("sk-agentcc-x"); k != nil {
+			t.Fatalf("expired key authenticated as %+v", k)
+		}
+
+		if rec := sendKey(h.UpdateKey, http.MethodPut, "key_id=key_x&sync_version=2", notice); rec.Code != http.StatusOK {
+			t.Fatalf("update notice at 2 = %d %s, want 200", rec.Code, rec.Body.String())
+		}
+		extended := keyRowAt("key_x", "sk-agentcc-x", 2)
+		extended["expires_at"] = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+		cp.serve(extended)
+		cp.walk(t, h.keyStore)
+
+		if h.keyStore.Authenticate("sk-agentcc-x") == nil {
+			t.Error("key whose expiry was extended at 2 did not authenticate after the row at 2")
+		}
+	})
+}
+
+// Against a control plane that predates versions (no flag, no sync_version)
+// the gateway behaves as before versions: the walk loads its set, an update or
+// a revoke for a key it does not have is not found, an empty walk changes
+// nothing, and a walk that serves a revoked key active loads it again.
+func TestLegacyControlPlaneKeepsDevBehaviour(t *testing.T) {
+	h := newTestHandlers("admin-secret")
+	cp := newKeyControlPlane(t, false)
+	cp.serve(keyRowAt("key_a", "sk-agentcc-a", 0))
+	cp.walk(t, h.keyStore)
+	if h.keyStore.Authenticate("sk-agentcc-a") == nil {
+		t.Fatal("the legacy walk did not load key_a")
+	}
+
+	if rec := sendKey(h.UpdateKey, http.MethodPut, "key_id=key_absent", `{"name":"x"}`); rec.Code != http.StatusNotFound || errorCode(rec) != "key_not_found" {
+		t.Errorf("unversioned update of a key not held = %d %s, want 404 key_not_found", rec.Code, rec.Body.String())
+	}
+	if rec := sendKey(h.RevokeKey, http.MethodDelete, "key_id=key_absent", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("unversioned revoke of a key not held = %d, want 404", rec.Code)
+	}
+
+	cp.serve()
+	cp.walk(t, h.keyStore)
+	if h.keyStore.Authenticate("sk-agentcc-a") == nil {
+		t.Error("an empty legacy walk dropped key_a")
+	}
+
+	if rec := sendKey(h.RevokeKey, http.MethodDelete, "key_id=key_a", ""); rec.Code != http.StatusOK {
+		t.Fatalf("unversioned revoke = %d, want 200", rec.Code)
+	}
+	cp.serve(keyRowAt("key_a", "sk-agentcc-a", 0))
+	cp.walk(t, h.keyStore)
+	if h.keyStore.Authenticate("sk-agentcc-a") == nil {
+		t.Error("a legacy walk serving the revoked key active did not load it, as before versions")
 	}
 }

@@ -117,7 +117,8 @@ func shortenStartupSync(t *testing.T, firstRetry, maxRetry, warnAfter, warnEvery
 // orgsFailNext or keysFailNext makes it answer 500 to that many more requests;
 // setting noKeys makes the keys endpoint answer an empty key set, as on a
 // fresh install, and setting orgsHang makes the orgs endpoint hold each request
-// (counted in orgsHanging) until the client gives up.
+// (counted in orgsHanging) until the client gives up. keysDelay (nanoseconds)
+// makes each keys request wait that long before it is answered.
 type fakeControlPlane struct {
 	*httptest.Server
 	orgRequests  atomic.Int32
@@ -129,6 +130,7 @@ type fakeControlPlane struct {
 	noKeys       atomic.Bool
 	orgsHang     atomic.Bool
 	orgsHanging  atomic.Int32
+	keysDelay    atomic.Int64
 }
 
 // takeFailure reports whether a request should fail because n asked for more
@@ -171,6 +173,7 @@ func newFakeControlPlane(t *testing.T, down func() bool) *fakeControlPlane {
 			})
 		case "/agentcc/api-keys/bulk/":
 			cp.keyRequests.Add(1)
+			time.Sleep(time.Duration(cp.keysDelay.Load()))
 			if cp.keysBroken.Load() || takeFailure(&cp.keysFailNext) {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
@@ -253,6 +256,27 @@ func TestSyncOnStartup_DoesNotGiveUp(t *testing.T) {
 	defer cancel()
 	if !syncOnStartup(ctx, cp.URL, "token", store, ks, &syncLoaded{}) {
 		t.Fatal("syncOnStartup gave up")
+	}
+	assertSynced(t, store, ks)
+}
+
+// startupSyncTimeout bounds an org sync request, not the key sync: that comes a
+// page at a time and times its own pages, so keys that take longer than
+// startupSyncTimeout to arrive still load.
+func TestSyncOnStartup_KeySyncIsNotHeldToTheOrgRequestTimeout(t *testing.T) {
+	recordLogs(t)
+	shortenStartupSync(t, time.Millisecond, time.Millisecond, time.Hour, time.Hour)
+	saved := startupSyncTimeout
+	startupSyncTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { startupSyncTimeout = saved })
+	cp := newFakeControlPlane(t, func() bool { return false })
+	cp.keysDelay.Store(int64(400 * time.Millisecond))
+	store, ks := NewStore(), auth.NewKeyStore(config.AuthConfig{})
+
+	ctx, endRun := context.WithTimeout(context.Background(), 10*time.Second)
+	defer endRun()
+	if !syncOnStartup(ctx, cp.URL, "token", store, ks, &syncLoaded{}) {
+		t.Fatal("syncOnStartup gave up: the key sync was held to startupSyncTimeout")
 	}
 	assertSynced(t, store, ks)
 }
@@ -640,6 +664,38 @@ func TestRunControlPlaneSync_ShutdownIsNotAPeriodicSyncFailure(t *testing.T) {
 		if info, warn := logs.count(slog.LevelInfo, msg), logs.count(slog.LevelWarn, msg); info != 1 || warn != 0 {
 			t.Errorf("%q logged %d INFO and %d WARN, want only the missed sync: 1 and 0 (WARN records %q)",
 				msg, info, warn, logs.messages(slog.LevelWarn))
+		}
+	}
+}
+
+// The periodic key sync does not share the org sync's timeout: an org sync that
+// runs out of time leaves the key sync after it all of its own.
+func TestRunControlPlaneSync_KeySyncDoesNotShareTheOrgSyncTimeout(t *testing.T) {
+	logs := recordLogs(t)
+	saved := periodicOrgSyncTimeout
+	periodicOrgSyncTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { periodicOrgSyncTimeout = saved })
+	cp := newFakeControlPlane(t, func() bool { return false })
+	cp.orgsHang.Store(true)
+	store, ks := NewStore(), auth.NewKeyStore(config.AuthConfig{})
+
+	ctx, endRun := context.WithTimeout(context.Background(), 10*time.Second)
+	done := make(chan struct{})
+	go func() {
+		RunControlPlaneSync(ctx, false, 5*time.Millisecond, cp.URL, "token", store, ks)
+		close(done)
+	}()
+	defer func() {
+		endRun()
+		<-done
+	}()
+
+	waitFor(t, "a periodic key sync after an org sync that ran out of time", func() bool {
+		return cp.orgsHanging.Load() >= 1 && ks.Authenticate("sk-agentcc-ui-key") != nil
+	})
+	for _, level := range []slog.Level{slog.LevelInfo, slog.LevelWarn} {
+		if n := logs.count(level, "periodic key sync failed"); n != 0 {
+			t.Errorf("logged %d %s key sync failures, want 0", n, level)
 		}
 	}
 }

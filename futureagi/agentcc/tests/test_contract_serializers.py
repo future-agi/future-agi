@@ -205,12 +205,36 @@ def test_api_key_bulk_response_is_typed():
                     "providers": ["openai"],
                     "metadata": {"purpose": "gateway-startup"},
                     "expires_at": None,
+                    "sync_version": 3,
                 }
             ],
+            "versioned": True,
         }
     )
 
     assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.parametrize("sync_version", [0, -1, None])
+def test_api_key_bulk_item_needs_a_sync_version_of_one_or_more(sync_version):
+    item = {
+        "id": "gateway-key-1",
+        "name": "Production key",
+        "owner": "platform",
+        "key_hash": "sha256:abc",
+        "key_prefix": "sk-agentcc-a...",
+        "models": [],
+        "providers": [],
+        "metadata": {},
+        "expires_at": None,
+        "sync_version": sync_version,
+    }
+    serializer = APIKeyBulkResponseSerializer(
+        data={"status": True, "result": [item], "versioned": True}
+    )
+
+    assert not serializer.is_valid()
+    assert "result" in serializer.errors
 
 
 def test_api_key_bulk_response_rejects_untyped_result_object():

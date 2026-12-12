@@ -17,6 +17,7 @@ import (
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/contentmod"
@@ -639,17 +640,26 @@ func main() {
 		slog.Info("model catalogue sync off; pricing from the bundled catalogue")
 	}
 
-	// Set up Redis pub/sub for multi-replica key revocation.
-	// When one replica revokes a key, all others revoke it immediately
-	// instead of waiting for the next periodic sync (up to 15s).
+	// Set up Redis pub/sub for multi-replica key revocations and updates.
+	// When one replica applies a revoke, or an update's five update-contract
+	// fields, all others apply it immediately instead of waiting for their
+	// next key walk. key_hash, key_prefix and expires_at are in no notice:
+	// they load with the next walk row at their version. Without Redis, the
+	// replica that answers a notice is the only one it reaches.
 	if redisClient != nil && keyStore != nil {
 		broadcaster := redisstate.NewKeyRevocationBroadcaster(redisClient)
 		srv.SetKeyRevocationPublisher(broadcaster)
 
-		// Start subscriber goroutine — listens for revocations from other replicas.
-		go broadcaster.Subscribe(syncCtxBg, func(keyID string) {
-			keyStore.Revoke(keyID)
-		})
+		// A key walk after every (re)subscribe reads what was broadcast
+		// while the subscriber was not connected.
+		var walks *auth.KeyWalks
+		if cfg.ControlPlane.URL != "" {
+			walks = auth.NewKeyWalks(cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, keyStore)
+			go walks.Run(syncCtxBg)
+		}
+
+		// Start subscriber goroutine — listens for key notices from other replicas.
+		go broadcaster.Subscribe(syncCtxBg, keyNoticeHandlers(keyStore, walks))
 		slog.Info("key revocation pub/sub enabled")
 	}
 
@@ -717,6 +727,26 @@ func legacyConfigBalanceCheck(store *redisstate.CreditStore) func(id string) boo
 		exists, ok := store.HasBalance(id)
 		return exists || !ok
 	}
+}
+
+// keyNoticeHandlers applies the key notices other replicas broadcast to
+// keyStore: a disable revokes the key at its version (0 for a bare id), and an
+// update applies the update contract's fields at its version, recording a
+// pending floor for a key not held. After every (re)subscribe it asks walks,
+// when set, for a key walk.
+func keyNoticeHandlers(keyStore *auth.KeyStore, walks *auth.KeyWalks) redisstate.KeyNoticeHandlers {
+	h := redisstate.KeyNoticeHandlers{
+		OnDisable: func(keyID string, version int64) {
+			keyStore.RevokeVersioned(keyID, version)
+		},
+		OnUpdate: func(keyID string, version int64, update gatewayadmin.UpdateKeyRequest) {
+			keyStore.UpdateVersioned(keyID, version, update.Name, update.Owner, update.Models, update.Providers, update.Metadata)
+		},
+	}
+	if walks != nil {
+		h.OnSubscribed = walks.Request
+	}
+	return h
 }
 
 // registerConfigKeyPolicies registers each config key's guardrail policy under

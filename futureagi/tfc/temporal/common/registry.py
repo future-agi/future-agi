@@ -34,6 +34,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "agentcc.services.email_sender",
     # agentcc gateway config re-sync after a health check on a cold sync cache
     "agentcc.services.config_push",
+    # agentcc gateway API key notices: the sweeper and the orphan-key disable
+    "agentcc.services.auth_bridge",
     # model_hub tasks
     "model_hub.tasks.run_prompt",
     "model_hub.tasks.experiment_runner",

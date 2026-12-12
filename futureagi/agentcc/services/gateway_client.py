@@ -60,9 +60,28 @@ _note_missing_admin_token(AGENTCC_ADMIN_TOKEN)
 
 
 class GatewayClientError(Exception):
-    def __init__(self, message, status_code=None):
+    """A gateway call that failed. ``status_code`` is the HTTP status, or
+    ``None`` when no answer came (no connection, a timeout). ``error_code``
+    is the gateway's own code from an error body
+    (``{"error": {"code": ...}}``), or ``None``. The message carries the
+    answer's text and the address, so callers that log only by key ID log
+    the codes, never the message."""
+
+    def __init__(self, message, status_code=None, error_code=None):
         super().__init__(message)
         self.status_code = status_code
+        self.error_code = error_code
+
+
+def _error_code(response):
+    """The gateway's error code in ``response``'s body, or ``None``."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return code if isinstance(code, str) else None
 
 
 class GatewayClient:
@@ -78,10 +97,21 @@ class GatewayClient:
             headers["Authorization"] = f"Bearer {self.admin_token}"
         return headers
 
-    def _request(self, method, path, params=None, json_body=None, extra_headers=None):
+    def _request(
+        self,
+        method,
+        path,
+        params=None,
+        json_body=None,
+        extra_headers=None,
+        timeout=None,
+    ):
+        """``timeout`` is in seconds; DEFAULT_TIMEOUT when not given."""
         url = f"{self.base_url}{path}"
+        if timeout is None:
+            timeout = DEFAULT_TIMEOUT
         try:
-            with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
+            with httpx.Client(timeout=timeout) as client:
                 resp = client.request(
                     method,
                     url,
@@ -89,10 +119,13 @@ class GatewayClient:
                     params=params,
                     json=json_body,
                 )
-            if resp.status_code >= 400:
+            # Only a 2xx is a success: a redirect means the request did not
+            # reach the route it was sent to.
+            if not 200 <= resp.status_code < 300:
                 raise GatewayClientError(
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
+                    error_code=_error_code(resp),
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
@@ -124,7 +157,17 @@ class GatewayClient:
     def list_keys(self):
         return self._request("GET", "/-/keys")
 
-    def create_key(self, name, owner="", models=None, providers=None, metadata=None):
+    def create_key(
+        self,
+        name,
+        owner="",
+        models=None,
+        providers=None,
+        metadata=None,
+        sync_version=None,
+    ):
+        """``sync_version`` is the version the new key is stored at; see
+        _sync_version_params."""
         body = CreateKeyRequest(
             name=name,
             owner=owner or None,
@@ -132,20 +175,49 @@ class GatewayClient:
             providers=providers or None,
             metadata=_stringify_metadata(metadata) if metadata else None,
         ).model_dump(exclude_none=True)
-        return self._request("POST", "/-/keys", json_body=body)
+        return self._request(
+            "POST",
+            "/-/keys",
+            params=_sync_version_params(sync_version),
+            json_body=body,
+        )
 
     def get_key(self, key_id):
         return self._request("GET", f"/-/keys/{key_id}")
 
-    def revoke_key(self, key_id):
-        return self._request("DELETE", f"/-/keys/{key_id}")
+    def revoke_key(self, key_id, sync_version=None, timeout=None):
+        """Disable a key. ``sync_version`` is the key's version as disabled;
+        see _sync_version_params. ``timeout`` is in seconds; DEFAULT_TIMEOUT
+        when not given."""
+        return self._request(
+            "DELETE",
+            f"/-/keys/{key_id}",
+            params=_sync_version_params(sync_version),
+            timeout=timeout,
+        )
 
     def import_keys(self, keys):
-        """Load keys the gateway lacks, by hash; see gateway_key_payload."""
+        """Load keys the gateway lacks, by hash; see gateway_key_payload.
+
+        Each key's sync_version is left out: the import request has no such
+        field, and the gateway refuses a field it does not know. Imported
+        keys load unversioned, and the next key walk gives them their
+        version.
+        """
+        keys = [
+            {name: value for name, value in key.items() if name != "sync_version"}
+            for key in keys
+        ]
         body = ImportKeysRequest(keys=keys).model_dump(exclude_none=True)
         return self._request("POST", "/-/keys/sync", json_body=body)
 
-    def update_key(self, key_id, **kwargs):
+    def update_key(self, key_id, timeout=None, sync_version=None, **kwargs):
+        """Send the update-contract fields given in ``kwargs`` (name, owner,
+        models, providers, metadata; nothing else). ``sync_version`` is the
+        key's version as updated; see _sync_version_params. Sent with it, the
+        five fields are the key's whole state at that version, and the
+        gateway replaces its copy of them. ``timeout`` is in seconds;
+        DEFAULT_TIMEOUT when not given."""
         body = {}
         for field in ("name", "owner", "models", "providers", "metadata"):
             if field in kwargs:
@@ -155,7 +227,13 @@ class GatewayClient:
                     else kwargs[field]
                 )
         body = UpdateKeyRequest.model_validate(body).model_dump(exclude_none=True)
-        return self._request("PUT", f"/-/keys/{key_id}", json_body=body)
+        return self._request(
+            "PUT",
+            f"/-/keys/{key_id}",
+            params=_sync_version_params(sync_version),
+            json_body=body,
+            timeout=timeout,
+        )
 
     # --- Config Management ---
 
@@ -290,6 +368,21 @@ def get_gateway_client():
         base_url=AGENTCC_GATEWAY_INTERNAL_URL,
         admin_token=AGENTCC_ADMIN_TOKEN,
     )
+
+
+def _sync_version_params(sync_version):
+    """The query a key notice carries the key's version in, or ``None`` for
+    an unversioned notice (a gateway-only key, as the playground's).
+
+    The gateway applies a versioned notice only when its version is above
+    the one it has for the key. The version travels as a query parameter,
+    not in the body: a gateway that predates versions refuses a body field
+    it does not know, but ignores a parameter, and applies the notice as
+    before.
+    """
+    if sync_version is None:
+        return None
+    return {"sync_version": str(int(sync_version))}
 
 
 def _stringify_metadata(metadata):

@@ -13,6 +13,7 @@ const key = {
   providers: [],
   metadata: { org_id: "8f2c9e61-2b1c-4a5e-9d0f-6a4b7c1d2e3f" },
   expires_at: null,
+  sync_version: 1,
 };
 
 describe("generated AgentCC bulk key contract", () => {
@@ -23,6 +24,7 @@ describe("generated AgentCC bulk key contract", () => {
     const payload = {
       status: true,
       result: [{ ...key, expires_at: expiresAt }],
+      versioned: true,
     };
 
     expect(AgentccApiKeysBulkListResponse.parse(payload)).toEqual(payload);
@@ -33,6 +35,7 @@ describe("generated AgentCC bulk key contract", () => {
     const parsed = AgentccApiKeysBulkListResponse.safeParse({
       status: true,
       result: [withoutExpiry],
+      versioned: true,
     });
 
     expect(parsed.success).toBe(false);
