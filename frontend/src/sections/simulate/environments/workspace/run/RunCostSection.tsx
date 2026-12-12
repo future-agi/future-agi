@@ -8,18 +8,15 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { formatRunCreditsRange } from "src/api/simulate-environments/runCost";
+import { formatRunCreditsUsd } from "src/api/simulate-environments/runCost";
 import type { HarnessRunCostEstimateApi } from "src/generated/api-contracts/api.schemas";
-import {
-  unavailableCostReasonText,
-  validateRunMaxCredits,
-} from "./runCostValidation";
+import { validateRunMaxCredits } from "./runCostValidation";
 
 const STOP_AT_TOOLTIP =
-  "Credits used at list rates (simulation + platform evaluations, before your monthly free tier). New calls stop once billed spend plus held pending evaluations reaches this limit. Running calls finish.";
+  "Simulation credits used at standard rates (100 simulation credits = $1.00; $0.01 per credit, covering active sandbox compute, model credits, and Evals before included plan allowances). New calls stop once billed spend plus held pending evaluations reaches this limit. Running calls finish.";
 
 const OPTION_A_LIMIT_NOTE =
-  "At the limit, new calls stop while running calls finish. Pending evaluations count toward the limit at list rates.";
+  "At the limit, new calls stop while running calls finish. Pending evaluations count toward the limit at standard rates.";
 
 export interface RunCostSectionProps {
   cost: HarnessRunCostEstimateApi | null | undefined;
@@ -32,8 +29,7 @@ export interface RunCostSectionProps {
 }
 
 /**
- * Cost section in the Run simulation dialog: history-based credit range at
- * list rates (or an honest "Can't estimate" state) plus the per-run Stop at
+ * Cost section in the Run simulation dialog: total calls and the per-run Stop at
  * credit limit capped by the workspace maximum.
  */
 export default function RunCostSection({
@@ -49,9 +45,6 @@ export default function RunCostSection({
 
   const validation = validateRunMaxCredits(value, cost, voice);
   const inputError = validation.error || serverError;
-  const unavailableLine = !cost.available
-    ? unavailableCostReasonText(cost.reason, voice)
-    : null;
 
   const effectiveLimit = validation.error
     ? null
@@ -91,31 +84,7 @@ export default function RunCostSection({
     >
       <Typography sx={{ typography: "m3" }}>Cost</Typography>
 
-      <Stack spacing={0.5}>
-        {totalCalls != null && totalCalls > 0 && (
-          <Stack
-            direction="row"
-            alignItems="baseline"
-            justifyContent="space-between"
-            spacing={1.5}
-          >
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              Total calls
-            </Typography>
-            <Typography
-              data-testid="run-cost-total-calls"
-              sx={{
-                typography: "s1",
-                fontWeight: 600,
-                fontVariantNumeric: "tabular-nums",
-                textAlign: "right",
-              }}
-            >
-              {totalCalls.toLocaleString("en-US")}
-            </Typography>
-          </Stack>
-        )}
-
+      {totalCalls != null && totalCalls > 0 && (
         <Stack
           direction="row"
           alignItems="baseline"
@@ -123,10 +92,10 @@ export default function RunCostSection({
           spacing={1.5}
         >
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            Estimated cost
+            Total calls
           </Typography>
           <Typography
-            data-testid="run-cost-estimate"
+            data-testid="run-cost-total-calls"
             sx={{
               typography: "s1",
               fontWeight: 600,
@@ -134,30 +103,10 @@ export default function RunCostSection({
               textAlign: "right",
             }}
           >
-            {cost.available && cost.low != null && cost.high != null
-              ? formatRunCreditsRange(cost.low, cost.high)
-              : "Can't estimate"}
+            {totalCalls.toLocaleString("en-US")}
           </Typography>
         </Stack>
-
-        {cost.available && cost.assumptions.length > 0 && (
-          <Typography
-            data-testid="run-cost-assumptions"
-            sx={{ typography: "s3", color: "text.secondary" }}
-          >
-            {cost.assumptions.join(" ")}
-          </Typography>
-        )}
-
-        {!cost.available && unavailableLine && (
-          <Typography
-            data-testid="run-cost-unavailable-reason"
-            sx={{ typography: "s3", color: "text.secondary" }}
-          >
-            {unavailableLine}
-          </Typography>
-        )}
-      </Stack>
+      )}
 
       <Stack
         direction="row"
@@ -241,7 +190,21 @@ export default function RunCostSection({
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              {`max ${cost.max_allowed.toLocaleString("en-US")}`}
+              {`max ${cost.max_allowed.toLocaleString("en-US")} (${formatRunCreditsUsd(cost.max_allowed)})`}
+            </Typography>
+          )}
+          {effectiveLimit != null && !inputError && (
+            <Typography
+              data-testid="run-cost-usd-equivalent"
+              sx={{
+                typography: "s3",
+                color: "text.tertiary",
+                textAlign: "right",
+                mt: 0.25,
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {`= ${formatRunCreditsUsd(effectiveLimit)} ($0.01/credit)`}
             </Typography>
           )}
         </Box>

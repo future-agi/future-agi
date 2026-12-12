@@ -142,12 +142,13 @@ export const DB_REUSE_LOADS: Record<string, Record<number, number>> = {
 };
 
 export const LAST_SHARD_LOADS: Record<string, number> = {
-  // Once-per-stack work on the last shard (E2E_LAST_SHARD=true), measured across
-  // 48615453146 & 48615152391 (Flow catalog + SDK install + Py/TS SDK live suites):
-  // distributed: 374, 357 s (mean 365.5 s at 1.924 u/s -> 705);
-  // standalone:  300, 342 s (mean 321.0 s at 2.182 u/s -> 700).
-  distributed: 705,
-  standalone: 700,
+  // Once-per-stack work on the last shard (E2E_LAST_SHARD=true): Flow catalog
+  // + SDK install + Py/TS SDK live suites. Baseline from 48615453146 &
+  // 48615152391 minus the measured Flow catalog speedup on 48711220146
+  // (distributed: 91.5 -> 34 s = -57.5 s -> 308 s at 1.924 u/s -> 590;
+  // standalone: 81 -> 45 s = -36 s -> 285 s at 2.182 u/s -> 625).
+  distributed: 590,
+  standalone: 625,
 };
 
 /**

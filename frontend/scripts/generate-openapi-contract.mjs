@@ -121,12 +121,16 @@ Object.keys(swagger.paths || {})
   });
 
 const definitions = {};
+const danglingDefinitions = [];
 const pending = [...neededDefinitionNames].sort();
 while (pending.length) {
   const name = pending.shift();
   if (definitions[name]) continue;
   const definition = swagger.definitions?.[name];
-  if (!definition) continue;
+  if (!definition) {
+    danglingDefinitions.push(`#/definitions/${name}`);
+    continue;
+  }
   definitions[name] = definition;
 
   const before = neededDefinitionNames.size;
@@ -139,6 +143,13 @@ while (pending.length) {
       .sort()
       .forEach((nextName) => pending.push(nextName));
   }
+}
+
+if (danglingDefinitions.length > 0) {
+  console.error(
+    `OpenAPI contract contains ${danglingDefinitions.length} dangling $ref(s): ${danglingDefinitions.slice(0, 20).join(", ")}`,
+  );
+  process.exit(1);
 }
 
 const contract = {

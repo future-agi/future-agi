@@ -106,12 +106,11 @@ const accountStep = ({ authenticated, accountExists }) => {
   return "Create your account on the next screen. You become the owner of a new workspace.";
 };
 
-// FI_BASE_URL is the API (API calls), FI_TRACES_URL the collector (spans).
 export const nextSteps = ({
   authenticated,
   accountExists,
-  apiUrl,
   collectorUrl,
+  apiUrl,
 }) => [
   {
     id: "account",
@@ -121,12 +120,12 @@ export const nextSteps = ({
   {
     id: "keys",
     icon: "solar:key-bold",
-    text: "Open Keys in the sidebar, select Add API Key, and copy the new API key and secret key from the creation dialog before closing it.",
+    text: "Open API keys in the sidebar. Create an API key, then save your personal API key and secret key when they are shown once.",
   },
   {
     id: "trace",
     icon: "solar:code-square-linear",
-    text: `Send your first trace from this machine: \`pip install -U "fi-instrumentation-otel>=1.5.0"\`, set \`FI_API_KEY\`, \`FI_SECRET_KEY\`, \`FI_BASE_URL=${withoutTrailingSlash(apiUrl || LOCAL_API_URL)}\` and \`FI_TRACES_URL=${withoutTrailingSlash(collectorUrl || LOCAL_COLLECTOR_URL)}\`, then call \`register()\`.`,
+    text: `Send your first trace from this machine: \`pip install -U fi-instrumentation-otel\`, set \`FI_API_KEY\`, \`FI_SECRET_KEY\`, \`FI_BASE_URL=${apiUrl || "<this instance's API address>"}\` and \`FI_TRACES_URL=${collectorUrl || LOCAL_COLLECTOR_URL}\`, then call \`register()\`. Older traceAI reads only FI_BASE_URL: set it to the FI_TRACES_URL address.`,
     link: { href: TRACING_DOCS_URL, label: "Tracing guide" },
   },
 ];

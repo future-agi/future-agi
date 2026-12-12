@@ -216,13 +216,13 @@ func TestScheduledJobRejectsChangedAuthority(t *testing.T) {
 			case "rotated":
 				keys.SyncFromHashes([]auth.SyncedKey{{ID: k.ID, KeyHash: auth.HashKey("replacement"), Metadata: k.Metadata}})
 			case "model":
-				keys.Update(k.ID, nil, nil, []string{"other-model"}, nil, nil)
+				keys.Update(k.ID, nil, nil, []string{"other-model"}, nil, nil, "")
 			case "provider":
-				keys.Update(k.ID, nil, nil, nil, []string{"other-provider"}, nil)
+				keys.Update(k.ID, nil, nil, nil, []string{"other-provider"}, nil, "")
 			case "access group":
-				keys.Update(k.ID, nil, nil, nil, nil, map[string]string{"access_groups": "mini-only"})
+				keys.Update(k.ID, nil, nil, nil, nil, map[string]string{"access_groups": "mini-only"}, "")
 			case "org":
-				keys.Update(k.ID, nil, nil, nil, nil, map[string]string{"org_id": "beta"})
+				keys.Update(k.ID, nil, nil, nil, nil, map[string]string{"org_id": "beta"}, "")
 			case "org ACL":
 				org := *f.srv.TenantStore.Get("alpha")
 				org.IPACL = &tenant.IPACLConfig{Enabled: true, Deny: []string{scheduledAddress}}
