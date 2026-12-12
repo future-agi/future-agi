@@ -18,11 +18,7 @@ type ProviderLockResolver struct {
 
 // NewProviderLockResolver creates a resolver from config.
 func NewProviderLockResolver(cfg config.ProviderLockConfig) *ProviderLockResolver {
-	// Default to enabled if not explicitly set.
 	enabled := cfg.Enabled
-	if !cfg.Enabled && len(cfg.AllowedProviders) == 0 && len(cfg.DenyProviders) == 0 {
-		enabled = true // enabled by default
-	}
 
 	var allowed map[string]bool
 	if len(cfg.AllowedProviders) > 0 {

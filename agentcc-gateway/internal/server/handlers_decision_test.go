@@ -1025,7 +1025,11 @@ func signLicenceToken(t *testing.T, key *rsa.PrivateKey, services, scopeModels [
 // A provider lock filters the org's own providers. One naming any other
 // provider, from the header or from metadata, is refused before any call.
 func TestDecisionProviderLock(t *testing.T) {
-	g := newDecisionGateway(t, decisionGatewayOptions{})
+	g := newDecisionGateway(t, decisionGatewayOptions{
+		config: func(cfg *config.Config, _ string) {
+			cfg.Routing.ProviderLock.Enabled = true
+		},
+	})
 	for _, headers := range [][]string{
 		{"x-agentcc-provider-lock", "mirror-sink"},
 		{"x-agentcc-provider-lock", "anthropic"},

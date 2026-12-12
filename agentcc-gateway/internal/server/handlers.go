@@ -2665,6 +2665,9 @@ func isBlockedMetadataKey(key string) bool {
 		// for the calling key. Budgets charge rbac_team when the key names no
 		// team, so it must come from the plugin and never from the caller.
 		"rbac_",
+		// License auth, inspection dispatch, and edge-cache headers/opt-in are
+		// owned by the server and must not be injected by callers.
+		"license_", "inspection_", "edge_cache",
 	} {
 		if strings.HasPrefix(lower, prefix) {
 			return true
