@@ -87,6 +87,9 @@ _CAPPED_ASKS = ("rollback_unavailable", "validation_retry")
 _ROLLBACK_ASKS = 3
 # A pair read for a push is not read again for another this soon: the poller is.
 _PUSH_COOLDOWN = 60
+# Reads made in the background, by the poller or for a push: they leave GitHub's
+# shared anonymous limit a reserve for interactive reads.
+_BACKGROUND = ("poll", "webhook")
 # Agent settings a person may change, by connector; anything else is refused.
 # TODO: call_direction (read from the bundle contract, step 14), a different
 # assistant_id / agent_id (a different agent) and the LiveKit URL (a credential).
@@ -638,6 +641,10 @@ def _identified(
             watched.workspace_id,
             allow_public=watched.installation_id is None,
         ) as held:
+            if purpose in _BACKGROUND and not background_read_allowed(held):
+                # The rest of the shared anonymous limit is kept for interactive
+                # reads: a later look identifies it.
+                return False
             found = _repository_id(
                 github_repository(watched.repository, credential=held, purpose=purpose)
             )
@@ -1003,11 +1010,15 @@ def receive_push(
             cache.delete(
                 _head_key(watched.repository, watched.ref, watched.repository_id)
             )
-            heads[read] = read_head(
-                watched,
-                purpose="webhook",
-                credential=_held_credential(held, credentials, watched),
-            )
+            credential = _held_credential(held, credentials, watched)
+            if credential is None or background_read_allowed(credential):
+                heads[read] = read_head(
+                    watched, purpose="webhook", credential=credential
+                )
+            else:
+                # As for the poller: the reserve is kept for interactive reads, and
+                # the poller reads this pair first once it may.
+                heads[read] = HeadResult("rate_limited")
             if heads[read].status == "rate_limited":
                 _poll_first(*read)
     counts: Counter[str] = Counter()
