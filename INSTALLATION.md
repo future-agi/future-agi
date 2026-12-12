@@ -994,6 +994,31 @@ the real key never has to live in the file, but treat it as a secret anyway.
 The gateway runs as uid 65532 in Distributed, so a mounted config must be
 readable by that user (mode `0644`).
 
+### Gateway response cache
+
+Exact and semantic response caching is off by default on self-hosted installs
+(`cache.enabled: false`). To turn it on:
+
+1. Copy the example config if you have not already:
+   ```bash
+   cp agentcc-gateway/config.example.yaml agentcc-gateway/config.yaml
+   ```
+2. Uncomment the `cache:` block in `agentcc-gateway/config.yaml`, set
+   `enabled: true`, choose `backend` (`memory` for a single replica or `redis`
+   for multi-replica installs) and `default_ttl`, and optionally enable the
+   `semantic:` tier for near-duplicate prompt hits.
+3. Set `AGENTCC_CONFIG_PATH=agentcc-gateway/config.yaml` in `.env` (and ensure
+   the file is mode `0644` in Distributed).
+4. Restart the gateway container: `docker compose up -d` (or
+   `docker compose restart app` in Standalone; `docker compose restart agentcc-gateway`
+   in Distributed).
+
+Once gateway caching is enabled, individual organizations can control their
+own cache settings in **AI Gateway → Providers → Cache**. Identical
+non-streaming requests then return `X-Agentcc-Cache: hit_exact` with zero
+upstream cost. See the [Response cache section](agentcc-gateway/README.md) in
+the gateway README for all backend, TTL, and semantic similarity options.
+
 ### Gateway video job state
 
 Video generation is off by default. Before enabling it, configure the gateway's
