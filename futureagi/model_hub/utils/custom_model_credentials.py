@@ -24,6 +24,11 @@ from collections.abc import Mapping
 
 import structlog
 
+from model_hub.utils.azure_endpoints import (
+    is_valid_azure_api_base,
+    is_valid_saved_azure_base,
+)
+
 logger = structlog.get_logger(__name__)
 
 API_KEY_REQUIRED = "An API key is required for this model and cannot be blank."
@@ -432,7 +437,7 @@ def custom_model_credential_error(provider, config):
     if provider.startswith("azure"):
         api_key = config.get("api_key") or config.get("apiKey") or config.get("key")
         api_base = config.get("api_base") or config.get("apiBase")
-        if is_filled_secret(api_key) and is_filled_secret(api_base):
+        if is_filled_secret(api_key) and is_valid_saved_azure_base(api_base):
             return None
         return AZURE_CREDENTIALS_REQUIRED
 
@@ -455,7 +460,9 @@ def _payload_credential_error(payload, effective):
         return AWS_CREDENTIALS_REQUIRED
     if effective == "sagemaker":
         return None if has_aws_credentials(payload) else AWS_CREDENTIALS_REQUIRED
-    if effective.startswith("azure") and not payload.get("api_base"):
+    if effective.startswith("azure") and not is_valid_azure_api_base(
+        payload.get("api_base")
+    ):
         return AZURE_CREDENTIALS_REQUIRED
     return None if is_filled_secret(payload.get("api_key")) else API_KEY_REQUIRED
 
@@ -503,6 +510,12 @@ def check_litellm_payload_credentials(
                 raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
         elif payload.get("api_key") not in (None, ""):
             raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
+
+    if effective.startswith("azure"):
+        for field in _ENDPOINT_FIELDS:
+            endpoint = payload.get(field)
+            if endpoint not in (None, "") and not is_valid_azure_api_base(endpoint):
+                raise CustomModelCredentialError(AZURE_CREDENTIALS_REQUIRED)
 
     # A user-supplied endpoint never goes out without its own API key; AWS
     # providers sign with their own access keys, which count as that key.
