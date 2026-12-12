@@ -173,6 +173,8 @@ func (p *GuardrailPlugin) addKeyPolicyMetadata(rc *models.RequestContext, result
 func metadataActionRank(action string) int {
 	switch action {
 	case "blocked":
+		return 4
+	case "redacted":
 		return 3
 	case "warned":
 		return 2
@@ -248,26 +250,26 @@ func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgChe
 	}
 	if sequential {
 		for i, c := range checks {
-			outcomes[i] = p.runOrgCheck(ctx, c.g, owned, timeout, true)
+			outcomes[i] = p.runOrgCheckForRule(ctx, c, owned, timeout, true)
 		}
 		return outcomes
 	}
 	for i, c := range checks {
-		if mutatesInput(c.g) {
-			outcomes[i] = p.runOrgCheck(ctx, c.g, owned, timeout, true)
+		if willMutateInput(c.g, orgCheckAction(c)) {
+			outcomes[i] = p.runOrgCheckForRule(ctx, c, owned, timeout, true)
 		}
 	}
 	// Read-only checks run concurrently, each on its own copy of the
-	// remediated snapshot (runOrgCheck clones before running).
+	// remediated snapshot (runOrgCheckForRule clones before running).
 	var wg sync.WaitGroup
 	for i, c := range checks {
-		if mutatesInput(c.g) {
+		if willMutateInput(c.g, orgCheckAction(c)) {
 			continue
 		}
 		wg.Add(1)
 		go func(i int, c orgCheck) {
 			defer wg.Done()
-			outcomes[i] = p.runOrgCheck(ctx, c.g, owned, timeout, true)
+			outcomes[i] = p.runOrgCheckForRule(ctx, c, owned, timeout, true)
 		}(i, c)
 	}
 	wg.Wait()
@@ -312,7 +314,7 @@ func guardrailOutcome(rc *models.RequestContext, cr *CheckResult, action Action)
 		return message, "blocked"
 	}
 	if cr.InputRewritten {
-		if rc.Request != nil && !rc.GuardrailInspectionOnly {
+		if rc != nil && rc.Request != nil && !rc.GuardrailInspectionOnly {
 			return message, "redacted"
 		}
 		return message + passThroughNote, "logged"
@@ -328,24 +330,26 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 	if !shouldTrigger(cr, threshold) {
 		return
 	}
-	action := parseAction(c.check.Action)
+	configuredAction := parseAction(c.check.Action)
+	action := configuredAction
 	if cr.FailureAdmitted {
 		action = ActionLog
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
 	wouldAction := ""
 	if monitor {
-		wouldAction = actionString(parseAction(c.check.Action))
+		wouldAction = actionString(configuredAction)
 		action = ActionLog
+		remediates := willMutateInput(c.g, configuredAction)
 		switch {
 		case cr.Err != nil:
 			outcome = "logged"
 		case wouldAction == "block":
 			outcome = "would_block"
-		case mutatesInput(c.g) && cr.InputRewritten && (rc.Request == nil || rc.GuardrailInspectionOnly):
+		case remediates && cr.InputRewritten && (rc.Request == nil || rc.GuardrailInspectionOnly):
 			// Even enforced, the gateway forwards the client's own body here.
 			outcome = "logged"
-		case mutatesInput(c.g) && cr.InputRewritten:
+		case remediates && cr.InputRewritten:
 			outcome = "would_redact"
 		case wouldAction == "warn":
 			outcome = "would_warn"
@@ -354,7 +358,7 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 		}
 		// A monitor check runs on a snapshot, so no client body was changed.
 		message = cr.Message
-		if outcome == "logged" && mutatesInput(c.g) && cr.InputRewritten && (rc.Request == nil || rc.GuardrailInspectionOnly) {
+		if outcome == "logged" && remediates && cr.InputRewritten && (rc.Request == nil || rc.GuardrailInspectionOnly) {
 			message += passThroughNote
 		}
 	}

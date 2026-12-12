@@ -410,7 +410,7 @@ func orgCheckBlocks(c orgCheck, cr *CheckResult) bool {
 func (p *GuardrailPlugin) runOrgChecksSequential(ctx context.Context, checks []orgCheck, input *CheckInput, timeout time.Duration, failOpen bool) ([]*CheckResult, int) {
 	outcomes := make([]*CheckResult, len(checks))
 	for i, c := range checks {
-		outcomes[i] = p.runOrgCheck(ctx, c.g, input, timeout, failOpen)
+		outcomes[i] = p.runOrgCheckForRule(ctx, c, input, timeout, failOpen)
 		if orgCheckBlocks(c, outcomes[i]) {
 			return outcomes, i
 		}
@@ -442,8 +442,8 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 	ch := make(chan outcome, len(checks))
 	outcomes := make([]*CheckResult, len(checks))
 	for i, c := range checks {
-		if mutatesInput(c.g) {
-			outcomes[i] = p.runOrgCheck(runCtx, c.g, input, timeout, failOpen)
+		if willMutateInput(c.g, orgCheckAction(c)) {
+			outcomes[i] = p.runOrgCheckForRule(runCtx, c, input, timeout, failOpen)
 			if orgCheckBlocks(c, outcomes[i]) {
 				return outcomes, i
 			}
@@ -451,7 +451,7 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 	}
 	pending := 0
 	for i, c := range checks {
-		if mutatesInput(c.g) {
+		if willMutateInput(c.g, orgCheckAction(c)) {
 			continue
 		}
 		pending++
@@ -460,6 +460,7 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 			ch <- outcome{idx: i, cr: &CheckResult{Err: err, FailureAdmitted: failOpen, Message: "guardrail_unavailable: could not snapshot guardrail input"}}
 			continue
 		}
+		owned.Action = orgCheckAction(c)
 		go func(i int, c orgCheck, owned *CheckInput) {
 			ch <- outcome{idx: i, cr: p.runGuardrailSafe(runCtx, c.g, owned, timeout, failOpen)}
 		}(i, c, owned)
@@ -500,6 +501,15 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 	switch action {
 	case ActionWarn:
 		result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", c.name, cr.Message))
+	case ActionRedact:
+		slog.Info("guardrail triggered (redact mode)",
+			"guardrail", c.name,
+			"org_id", orgID,
+			"score", cr.Score,
+			"threshold", threshold,
+			"outcome", outcome,
+			"message", message,
+		)
 	case ActionLog:
 		slog.Info("guardrail triggered (log mode)",
 			"guardrail", c.name,
@@ -740,6 +750,17 @@ func (p *GuardrailPlugin) processResult(rc *models.RequestContext, result *Pipel
 		))
 	}
 
+	if rc.Request == nil || rc.GuardrailInspectionOnly {
+		for i := range result.Triggered {
+			if result.Triggered[i].Outcome == "redacted" {
+				result.Triggered[i].Outcome = "logged"
+				if !strings.Contains(result.Triggered[i].Message, passThroughNote) {
+					result.Triggered[i].Message += passThroughNote
+				}
+			}
+		}
+	}
+
 	p.applyMetadata(rc, result)
 	return pipeline.ResultContinue()
 }
@@ -748,15 +769,24 @@ func (p *GuardrailPlugin) applyMetadata(rc *models.RequestContext, result *Pipel
 	if len(result.Triggered) > 0 {
 		rc.Flags.GuardrailTriggered = true
 		names := make([]string, len(result.Triggered))
+		redacted := false
 		for i, tg := range result.Triggered {
 			names[i] = tg.Name
+			if tg.Outcome == "redacted" {
+				redacted = true
+			}
 		}
 		rc.Metadata["guardrail_name"] = strings.Join(names, ",")
 
 		if len(result.Warnings) > 0 {
-			rc.Metadata["guardrail_action"] = "warned"
 			rc.Metadata["guardrail_warnings"] = strings.Join(result.Warnings, "; ")
-		} else {
+		}
+		switch {
+		case redacted:
+			rc.Metadata["guardrail_action"] = "redacted"
+		case len(result.Warnings) > 0:
+			rc.Metadata["guardrail_action"] = "warned"
+		default:
 			rc.Metadata["guardrail_action"] = "logged"
 		}
 
@@ -789,6 +819,8 @@ func actionString(a Action) string {
 		return "warn"
 	case ActionLog:
 		return "log"
+	case ActionRedact:
+		return "redact"
 	default:
 		return "unknown"
 	}

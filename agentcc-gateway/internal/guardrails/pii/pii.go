@@ -125,44 +125,76 @@ func (g *PIIGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 // readers and publish only a completed check's private copy.
 func (g *PIIGuardrail) MutatesInput() bool { return g.remediation != RemediationBlock }
 
+var _ guardrails.InputRemediator = (*PIIGuardrail)(nil)
+
+func (g *PIIGuardrail) effectiveRemediation(input *guardrails.CheckInput) Remediation {
+	if g.remediation != RemediationBlock {
+		return g.remediation
+	}
+	if input != nil && input.Action == guardrails.ActionRedact {
+		return RemediationRedact
+	}
+	return RemediationBlock
+}
+
 // Check scans messages for PII and returns a result.
 func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
 	if input == nil {
 		return &guardrails.CheckResult{Pass: true}
 	}
 
+	rem := g.effectiveRemediation(input)
+
 	// Collect pointers to messages. Remediation (mask/redact/hash) mutates
 	// content in-place intentionally — the redacted content should flow to
 	// the provider. We only take pointers to the request/response slices
 	// which are owned by the current request context.
-	var msgPtrs []*models.Message
+	type msgTarget struct {
+		msg    *models.Message
+		mutate bool
+	}
+	var targets []msgTarget
 	if input.Request != nil {
 		for i := range input.Request.Messages {
-			msgPtrs = append(msgPtrs, &input.Request.Messages[i])
+			targets = append(targets, msgTarget{
+				msg:    &input.Request.Messages[i],
+				mutate: rem != RemediationBlock,
+			})
 		}
 	}
 	if input.Response != nil {
 		for i := range input.Response.Choices {
-			msgPtrs = append(msgPtrs, &input.Response.Choices[i].Message)
+			targets = append(targets, msgTarget{
+				msg:    &input.Response.Choices[i].Message,
+				mutate: g.remediation != RemediationBlock,
+			})
 		}
 	}
 
-	if len(msgPtrs) == 0 {
+	if len(targets) == 0 {
 		return &guardrails.CheckResult{Pass: true}
 	}
 
 	var allDetections []Detection
 
-	for _, msg := range msgPtrs {
-		text, ok := guardrails.ExtractContentText(msg.Content)
-		if !ok || text == "" {
+	for _, target := range targets {
+		select {
+		case <-ctx.Done():
+			return g.buildResult(allDetections, rem)
+		default:
+		}
+
+		if target.mutate {
+			detections := g.remediateMessageContent(target.msg, rem)
+			if len(detections) > 0 {
+				allDetections = append(allDetections, detections...)
+			}
 			continue
 		}
 
-		select {
-		case <-ctx.Done():
-			return g.buildResult(allDetections)
-		default:
+		text, ok := guardrails.ExtractContentText(target.msg.Content)
+		if !ok || text == "" {
+			continue
 		}
 
 		detections := g.detect(text)
@@ -171,15 +203,62 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 		}
 
 		allDetections = append(allDetections, detections...)
-
-		// Apply remediation (mutate message content in-place).
-		if g.remediation != RemediationBlock {
-			remediated := applyRemediation(text, detections, g.remediation)
-			msg.Content = marshalContentString(remediated)
-		}
 	}
 
-	return g.buildResult(allDetections)
+	return g.buildResult(allDetections, rem)
+}
+
+func (g *PIIGuardrail) remediateMessageContent(msg *models.Message, rem Remediation) []Detection {
+	if len(msg.Content) == 0 {
+		return nil
+	}
+
+	var s string
+	if err := json.Unmarshal(msg.Content, &s); err == nil {
+		if s == "" {
+			return nil
+		}
+		detections := g.detect(s)
+		if len(detections) == 0 {
+			return nil
+		}
+		msg.Content = marshalContentString(applyRemediation(s, detections, rem))
+		return detections
+	}
+
+	var parts []map[string]json.RawMessage
+	if err := json.Unmarshal(msg.Content, &parts); err == nil {
+		var all []Detection
+		mutated := false
+		for i, part := range parts {
+			var kind string
+			if json.Unmarshal(part["type"], &kind) != nil || kind != "text" {
+				continue
+			}
+			var partText string
+			if json.Unmarshal(part["text"], &partText) != nil || partText == "" {
+				continue
+			}
+			detections := g.detect(partText)
+			if len(detections) == 0 {
+				continue
+			}
+			all = append(all, detections...)
+			remediated := applyRemediation(partText, detections, rem)
+			if updatedText, err := json.Marshal(remediated); err == nil {
+				parts[i]["text"] = updatedText
+				mutated = true
+			}
+		}
+		if mutated {
+			if updated, err := json.Marshal(parts); err == nil {
+				msg.Content = updated
+			}
+		}
+		return all
+	}
+
+	return nil
 }
 
 func (g *PIIGuardrail) detect(text string) []Detection {
@@ -198,7 +277,7 @@ func (g *PIIGuardrail) detect(text string) []Detection {
 	return detections
 }
 
-func (g *PIIGuardrail) buildResult(detections []Detection) *guardrails.CheckResult {
+func (g *PIIGuardrail) buildResult(detections []Detection, rem Remediation) *guardrails.CheckResult {
 	if len(detections) == 0 {
 		return &guardrails.CheckResult{Pass: true, Score: 0}
 	}
@@ -209,8 +288,8 @@ func (g *PIIGuardrail) buildResult(detections []Detection) *guardrails.CheckResu
 	detailList := make([]interface{}, len(detections))
 	for i, d := range detections {
 		displayed := d.Value
-		if g.remediation != RemediationBlock {
-			displayed = remediate(d.Value, d.EntityType, g.remediation)
+		if rem != RemediationBlock {
+			displayed = remediate(d.Value, d.EntityType, rem)
 		}
 		detailList[i] = map[string]interface{}{
 			"type":  d.EntityType,
@@ -240,20 +319,58 @@ func marshalContentString(s string) json.RawMessage {
 }
 
 // applyRemediation replaces all detections in text with remediated values.
-// Processes matches in reverse order to preserve positions.
+// Merges overlapping spans so multi-detector matches never panic or leave partial leaks.
 func applyRemediation(text string, detections []Detection, rem Remediation) string {
-	// Sort by start position descending so replacements don't shift offsets.
-	sorted := make([]Detection, len(detections))
-	copy(sorted, detections)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Start > sorted[j].Start
-	})
-
-	for _, d := range sorted {
-		replacement := remediate(d.Value, d.EntityType, rem)
-		text = text[:d.Start] + replacement + text[d.End:]
+	type span struct {
+		start       int
+		end         int
+		entityType  string
+		replacement string
 	}
-	return text
+	spans := make([]span, 0, len(detections))
+	for _, d := range detections {
+		if d.Start < 0 || d.End <= d.Start || d.End > len(text) {
+			continue
+		}
+		spans = append(spans, span{
+			start:       d.Start,
+			end:         d.End,
+			entityType:  d.EntityType,
+			replacement: remediate(d.Value, d.EntityType, rem),
+		})
+	}
+	if len(spans) == 0 {
+		return text
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].start != spans[j].start {
+			return spans[i].start < spans[j].start
+		}
+		if spans[i].end != spans[j].end {
+			return spans[i].end > spans[j].end
+		}
+		return spans[i].entityType < spans[j].entityType
+	})
+	merged := make([]span, 0, len(spans))
+	for _, s := range spans {
+		if n := len(merged); n > 0 && s.start < merged[n-1].end {
+			if s.end > merged[n-1].end {
+				merged[n-1].end = s.end
+			}
+			continue
+		}
+		merged = append(merged, s)
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	pos := 0
+	for _, s := range merged {
+		b.WriteString(text[pos:s.start])
+		b.WriteString(s.replacement)
+		pos = s.end
+	}
+	b.WriteString(text[pos:])
+	return b.String()
 }
 
 func remediate(value, entityType string, rem Remediation) string {
