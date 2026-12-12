@@ -825,6 +825,284 @@ def test_oversized_amend_summarizes_receipts(execute_write_response, outcomes, e
 
 
 @pytest.mark.django_db
+def test_oversized_amend_preserves_multiple_refusal_reasons_and_uncoded_rows(
+    execute_write_response,
+):
+    rows = (
+        [
+            {
+                "scenario": f"unknown-{i}",
+                "outcome": "refused",
+                "code": "scenario_unknown",
+                "why": "Nothing in this suite answers to that scenario name.",
+                "field": None,
+                "problems": [],
+            }
+            for i in range(250)
+        ]
+        + [
+            {
+                "scenario": f"locked-{i}",
+                "outcome": "refused",
+                "code": "not_editable",
+                "why": "instruction is not editable: it is proved, not described",
+                "field": "instruction",
+                "problems": [],
+            }
+            for i in range(150)
+        ]
+        + [
+            {
+                "scenario": f"rework-{i}",
+                "outcome": "refused",
+                "code": "needs_rework",
+                "why": "dropping a scenario changes the suite, so it needs a re-proof",
+                "field": None,
+                "problems": [],
+            }
+            for i in range(75)
+        ]
+        + [
+            {
+                "scenario": f"missing-code-{i}",
+                "outcome": "refused",
+                "why": "refusal row emitted without a code key",
+                "field": "must_pass",
+                "problems": [],
+            }
+            for i in range(25)
+        ]
+        + [
+            {
+                "scenario": f"none-code-{i}",
+                "outcome": "refused",
+                "code": None,
+                "why": "refusal row emitted with null code",
+                "field": "must_pass",
+                "problems": [],
+            }
+            for i in range(15)
+        ]
+        + [
+            {
+                "scenario": f"blank-code-{i}",
+                "outcome": "refused",
+                "code": "   ",
+                "why": "refusal row emitted with blank code",
+                "field": "must_pass",
+                "problems": [],
+            }
+            for i in range(10)
+        ]
+        + [
+            {
+                "scenario": f"applied-{i}",
+                "outcome": "applied",
+                "code": "applied",
+                "why": "tests updated",
+                "field": "tests",
+                "problems": [],
+            }
+            for i in range(100)
+        ]
+    )
+    changes = [{"op": "drop", "scenario": row["scenario"]} for row in rows]
+    result = execute_write_response(
+        "amend_environment_scenarios",
+        {"id": "env", "changes": changes},
+        Response({"receipts": rows}),
+    )
+
+    assert result["_mcp"]["truncated"] is True
+    assert result["_mcp"]["http_status"] == 200
+    assert result["receipt_counts"] == {
+        "refused": {
+            "count": 525,
+            "codes": {
+                "scenario_unknown": 250,
+                "not_editable": 150,
+                "needs_rework": 75,
+                "unspecified": 50,
+            },
+        },
+        "applied": {
+            "count": 100,
+            "codes": {"applied": 100},
+        },
+    }
+    assert (
+        sum(result["receipt_counts"]["refused"]["codes"].values())
+        == result["receipt_counts"]["refused"]["count"]
+    )
+
+
+@pytest.mark.django_db
+def test_oversized_invalid_must_pass_amend_through_real_view_keeps_refusal_counts(
+    user, workspace, settings
+):
+    from simulate.tests.test_harness_scenario_amend import SUITE, _job
+
+    settings.HARNESS_PROVIDER = "hosted"
+    job = _job(user, workspace, SUITE)
+    changes = (
+        [
+            {
+                "op": "set_field",
+                "scenario": "one",
+                "field": "must_pass",
+                "value": "yes",
+            }
+            for _ in range(250)
+        ]
+        + [
+            {
+                "op": "set_field",
+                "scenario": "missing-scenario",
+                "field": "tests",
+                "value": "reworded",
+            }
+            for _ in range(200)
+        ]
+        + [
+            {
+                "op": "set_field",
+                "scenario": "one",
+                "field": "instruction",
+                "value": "reworded",
+            }
+            for _ in range(150)
+        ]
+    )
+    load_urlconf_outside_workspace()
+
+    result = executor.execute_sync(
+        registry.get("amend_environment_scenarios"),
+        {"id": str(job.id), "changes": changes, "rework": False},
+        MCPRequestContext(user, user.organization, workspace),
+    )
+
+    assert result["_mcp"]["truncated"] is True
+    assert result["_mcp"]["http_status"] == 200
+    assert result["receipt_counts"] == {
+        "refused": {
+            "count": 600,
+            "codes": {
+                "edit_invalid": 250,
+                "scenario_unknown": 200,
+                "not_editable": 150,
+            },
+        }
+    }
+    assert (
+        sum(result["receipt_counts"]["refused"]["codes"].values())
+        == result["receipt_counts"]["refused"]["count"]
+    )
+
+
+@pytest.mark.django_db
+def test_oversized_parked_build_cancel_reports_canceled_through_real_view(
+    user, workspace, settings
+):
+    from simulate.models import HostedHarnessJob, HostedHarnessStageOutput
+    from simulate.services.hosted_harness import create_hosted_job
+    from simulate.tests.test_harness_provider import _v1_payload
+
+    settings.HARNESS_PROVIDER = "hosted"
+    job, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(),
+        idempotency_key=f"oversized-parked-cancel-{uuid.uuid4()}",
+        workspace=workspace,
+        state=HostedHarnessJob.State.PARKED,
+    )
+    HostedHarnessStageOutput.no_workspace_objects.create(
+        job=job,
+        title="Authoring trace",
+        summary="Oversized stage output",
+        kind="trace",
+        data={"blob": "x" * 70000},
+    )
+    load_urlconf_outside_workspace()
+
+    result = executor.execute_sync(
+        registry.get("cancel_environment_build"),
+        {"id": str(job.id)},
+        MCPRequestContext(user, user.organization, workspace),
+    )
+
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.CANCELED
+    assert result["_mcp"]["truncated"] is True
+    assert result["_mcp"]["http_status"] == 200
+    assert "cancellation" in result["_mcp"]["message"].lower()
+    assert "may or may not" not in result["_mcp"]["message"]
+    assert result["status"] == {"state": "canceled", "cancel_status": "requested"}
+    assert result["job"] == {"job_id": str(job.id), "run_id": str(job.run_id)}
+    assert "stage_outputs" not in result
+    assert "receipts" not in result
+    assert "receipt_counts" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_build_cancel_preserves_confirmed_and_pending_status(
+    execute_write_response,
+):
+    confirmed = execute_write_response(
+        "cancel_environment_build",
+        {"id": "job-1"},
+        Response(
+            {
+                "job": {"job_id": "job-1", "run_id": "run-1"},
+                "status": {"state": "canceled", "cancel_status": "confirmed"},
+                "stage_outputs": [{"data": {"blob": "x" * 70000}}],
+                "receipts": [
+                    {
+                        "receipt_id": "r1",
+                        "scenario_key": "case-1",
+                        "status": "passed",
+                    }
+                ],
+            }
+        ),
+    )
+    assert confirmed["_mcp"]["truncated"] is True
+    assert confirmed["_mcp"]["http_status"] == 200
+    assert confirmed["_mcp"]["message"] == "Build cancellation completed."
+    assert confirmed["status"] == {"state": "canceled", "cancel_status": "confirmed"}
+    assert confirmed["job"] == {"job_id": "job-1", "run_id": "run-1"}
+    assert "receipts" not in confirmed
+    assert "receipt_counts" not in confirmed
+
+    pending = execute_write_response(
+        "cancel_environment_build",
+        {"id": "job-2"},
+        Response(
+            {
+                "job": {"job_id": "job-2", "run_id": "run-2"},
+                "status": {"state": "cleaning_up", "cancel_status": "requested"},
+                "stage_outputs": [{"data": {"blob": "x" * 70000}}],
+                "receipts": [],
+            }
+        ),
+    )
+    assert pending["_mcp"]["truncated"] is True
+    assert pending["_mcp"]["http_status"] == 200
+    assert "get_environment_build" in pending["_mcp"]["message"]
+    assert "may or may not" not in pending["_mcp"]["message"]
+    assert pending["status"] == {"state": "cleaning_up", "cancel_status": "requested"}
+    assert pending["job"] == {"job_id": "job-2", "run_id": "run-2"}
+
+    with pytest.raises(APIExecutionError, match="may or may not have applied") as error:
+        execute_write_response(
+            "cancel_environment_build",
+            {"id": "job-3"},
+            Response({"stage_outputs": [{"data": {"blob": "x" * 70000}}]}),
+        )
+    assert error.value.status_code == 413
+    assert "get_environment_build before retrying" in str(error.value)
+
+
+@pytest.mark.django_db
 def test_oversized_default_move_preserves_validation(execute_write_response):
     validation = {"state": "validating", "job_id": "job-1"}
     result = execute_write_response(
