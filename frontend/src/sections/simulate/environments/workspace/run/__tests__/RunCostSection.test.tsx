@@ -39,7 +39,10 @@ describe("RunCostSection", () => {
       "240",
     );
     expect(screen.getByTestId("run-cost-max-allowed")).toHaveTextContent(
-      "max 5,000",
+      "max 5,000 ($50.00)",
+    );
+    expect(screen.getByTestId("run-cost-usd-equivalent")).toHaveTextContent(
+      "= $50.00 ($0.01/credit)",
     );
     expect(screen.getByTestId("run-cost-covers")).toHaveTextContent(
       "Covers ~164 of 240 calls",

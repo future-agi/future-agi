@@ -653,7 +653,7 @@ const SetupOrganization = ({ getStarted = false }) => {
           {!isOSS && (
             <>
               <Typography variant="m2" fontWeight="fontWeightMedium">
-                Invite people to collaborate in FutureAGI
+                Invite people to collaborate in Future AGI
               </Typography>
 
               <Box

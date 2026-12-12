@@ -2,6 +2,8 @@
 
 import json
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -47,6 +49,71 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
                 self.assertIn(f"{var}: ${{{var}:-}}", standalone)
                 self.assertIn(f"{var}: ${{{var}:-}}", distributed)
 
+        standalone_start = (ROOT / "deploy/standalone/bin/start").read_text()
+        self.assertIn("AGENTCC_GATEWAY_PORT", entrypoint)
+        self.assertIn("AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}", standalone)
+        self.assertIn(
+            "AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}", distributed
+        )
+        self.assertIn(
+            'AGENTCC_GATEWAY_PORT="${AGENTCC_GATEWAY_PORT:-8090}"',
+            standalone_start,
+        )
+
+    def test_helm_gateway_qualification_env_vars_are_optional_and_fail_closed(self):
+        helm_bin = shutil.which("helm")
+        if not helm_bin:
+            self.skipTest("helm binary not installed")
+        chart = ROOT / "deploy/helm/futureagi"
+
+        default_render = subprocess.run(
+            [
+                helm_bin,
+                "template",
+                "test-rel",
+                str(chart),
+                "-f",
+                str(chart / "examples/bundled.yaml"),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        for var in (
+            "AGENTCC_HOSTED_MCP_QUALIFICATION",
+            "AGENTCC_HOSTED_TOOLS_QUALIFICATION",
+            "AGENTCC_DEPLOYMENT_ENVIRONMENT",
+        ):
+            self.assertNotIn(var, default_render)
+
+        mcp_digest = "a" * 64
+        tools_digest = "b" * 64
+        qualified_render = subprocess.run(
+            [
+                helm_bin,
+                "template",
+                "test-rel",
+                str(chart),
+                "-f",
+                str(chart / "examples/bundled.yaml"),
+                "--set",
+                f"agentccGateway.hostedMcpQualification={mcp_digest}",
+                "--set",
+                f"agentccGateway.hostedToolsQualification={tools_digest}",
+                "--set",
+                "agentccGateway.deploymentEnvironment=staging",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        self.assertIn("AGENTCC_HOSTED_MCP_QUALIFICATION", qualified_render)
+        self.assertIn(mcp_digest, qualified_render)
+        self.assertIn("AGENTCC_HOSTED_TOOLS_QUALIFICATION", qualified_render)
+        self.assertIn(tools_digest, qualified_render)
+        self.assertIn("AGENTCC_DEPLOYMENT_ENVIRONMENT", qualified_render)
+        self.assertIn("staging", qualified_render)
+
     def test_production_setup_writes_ch_redis_peerdb_secrets_and_app_url(self):
         setup_text = (ROOT / "deploy/setup.sh").read_text()
         example_text = (ROOT / "deploy/.env.production.example").read_text()
@@ -60,7 +127,7 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
             "PEERDB_UI_PASSWORD",
             "PEERDB_UI_NEXTAUTH_SECRET",
         )
-        match = re.search(r"^SECRET_NAMES=\(([^)]*)\)", setup_text, re.M)
+        match = re.search(r"^SECRET_NAMES=\(([^)]*)\)", setup_text, re.MULTILINE)
         self.assertIsNotNone(match)
         secret_names = set(match.group(1).split())
 

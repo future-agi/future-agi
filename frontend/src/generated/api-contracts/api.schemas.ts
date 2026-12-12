@@ -31104,6 +31104,8 @@ export type HarnessAdaptationDesignApiFailure = {
   [key: string]: unknown;
 } | null;
 
+export type HarnessAdaptationDesignApiRetry = { [key: string]: unknown } | null;
+
 export type HarnessAdaptationDesignApiRecovery = {
   [key: string]: unknown;
 } | null;
@@ -31231,6 +31233,7 @@ export interface HarnessAdaptationDesignApi {
   /** checking: the mapping is still being checked on every case; awaiting_approval: Approve and build may be pressed; building: approved; ready: the environment exists. */
   state: HarnessAdaptationDesignApiState;
   failure: HarnessAdaptationDesignApiFailure;
+  retry?: HarnessAdaptationDesignApiRetry;
   composition_id: string | null;
   recovery?: HarnessAdaptationDesignApiRecovery;
   /** Ready release to use for a fresh adaptation with a revised agent or pairing. */
@@ -39167,6 +39170,20 @@ export interface HarnessBlockedToolApi {
   scenarios: HarnessBlockedScenarioApi[];
 }
 
+export type HarnessRunPlanSelectionApiReasons = { [key: string]: string };
+
+/**
+ * For ready-release environments, runnable cases and the binding proof's held-back reasons.
+ */
+export interface HarnessRunPlanSelectionApi {
+  /** @minimum 0 */
+  requested: number;
+  /** @minimum 0 */
+  running: number;
+  held_back: HarnessRunHeldBackApi;
+  reasons: HarnessRunPlanSelectionApiReasons;
+}
+
 export interface HarnessRunCostEstimateApi {
   available: boolean;
   reason: "no_history" | "no_price" | "billing_off" | null;
@@ -39192,12 +39209,13 @@ export interface HarnessRunPlanApi {
   /** Why the run would be refused; null when it is runnable. */
   blocked_code: HarnessRunPlanApiBlockedCode;
   /**
-   * Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.
+   * Selected scenarios held back by the ready release's binding proof, or by blocked tools or readiness when the run would be refused.
    * @minimum 0
    */
   held_back: number;
-  /** The scenarios a run of the split would run, in suite order; absent without a split. */
+  /** The scenarios a split or ready-release run would run, in suite order. */
   scenario_keys?: string[];
+  selection?: HarnessRunPlanSelectionApi;
   /** Trials per scenario, as asked. */
   trials: number;
   /** The calls the run would make: selected scenarios × trials. */
@@ -42328,6 +42346,13 @@ export interface HarnessReleaseFitRequestApi {
   agent_version_id: string;
   retry_reading?: boolean;
   pairing?: HarnessReleaseFitRequestApiPairing;
+  /**
+   * An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, dashes or underscores.
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[A-Za-z0-9_-]{1,64}$
+   */
+  progress_id?: string;
 }
 
 export type HarnessSourceReviewCreateApiDocumentPurposes = {
@@ -64789,6 +64814,47 @@ export interface LangfuseProjectItemApi {
 
 export interface LangfuseProjectsResponseApi {
   data: LangfuseProjectItemApi[];
+}
+
+export type HarnessReleaseFitStepApiKey =
+  (typeof HarnessReleaseFitStepApiKey)[keyof typeof HarnessReleaseFitStepApiKey];
+
+export const HarnessReleaseFitStepApiKey = {
+  agent: "agent",
+  map: "map",
+  count: "count",
+} as const;
+
+export type HarnessReleaseFitStepApiState =
+  (typeof HarnessReleaseFitStepApiState)[keyof typeof HarnessReleaseFitStepApiState];
+
+export const HarnessReleaseFitStepApiState = {
+  pending: "pending",
+  running: "running",
+  done: "done",
+  skipped: "skipped",
+  failed: "failed",
+} as const;
+
+export interface HarnessReleaseFitStepApi {
+  key: HarnessReleaseFitStepApiKey;
+  /** @minLength 1 */
+  label: string;
+  state: HarnessReleaseFitStepApiState;
+  /**
+   * What the step found, or why it failed.
+   * @minLength 1
+   */
+  detail: string;
+}
+
+export interface HarnessReleaseFitProgressApi {
+  steps: HarnessReleaseFitStepApi[];
+  done: number;
+  total: number;
+  /** @minLength 1 */
+  current: string;
+  failed: boolean;
 }
 
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {

@@ -11,7 +11,10 @@ import {
   Typography,
 } from "@mui/material";
 import Section from "src/components/section";
-import { MAX_RUN_CREDITS } from "src/api/simulate-environments/runCost";
+import {
+  formatRunCreditsUsd,
+  MAX_RUN_CREDITS,
+} from "src/api/simulate-environments/runCost";
 import {
   useSimulationRunPolicy,
   useUpdateSimulationRunPolicy,
@@ -131,9 +134,23 @@ export default function SimulationRunLimitCard() {
               Max credits per run
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              The most one simulation run can use at list rates. Leave empty for
-              no workspace limit.
+              The most one simulation run can use at list rates (100 simulation
+              credits = $1.00; $0.01 per credit). Leave empty for no workspace
+              limit.
             </Typography>
+            {policy.can_edit && parsedValue != null && !validationError && (
+              <Typography
+                data-testid="run-policy-usd-equivalent"
+                sx={{
+                  typography: "s3",
+                  color: "text.tertiary",
+                  mt: 0.5,
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {`Limit equivalent: ${formatRunCreditsUsd(parsedValue)} ($0.01 per credit)`}
+              </Typography>
+            )}
           </Box>
 
           {policy.can_edit ? (
@@ -207,7 +224,7 @@ export default function SimulationRunLimitCard() {
                 }}
               >
                 {policy.max_run_credits != null
-                  ? `${policy.max_run_credits.toLocaleString("en-US")} credits`
+                  ? `${policy.max_run_credits.toLocaleString("en-US")} credits (${formatRunCreditsUsd(policy.max_run_credits)})`
                   : "No limit"}
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
