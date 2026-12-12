@@ -1060,12 +1060,9 @@ def fetch_session_graph_ch(
                     return inline
         if not can_schedule:
             # There is no background lane for a request without a workspace,
-            # and the statement is not run inline.
-            return degraded_graph_response(
-                metric_id,
-                BoundedGraphReadError("read_budget_exceeded", retryable=True),
-                provenance="read_cost_gate",
-            )
+            # and the statement is not run inline; retrying cannot change the
+            # missing workspace.
+            raise BoundedGraphReadError("workspace_required", retryable=False)
         return read_or_schedule_exact_snapshot(
             _SESSION_GRAPH_NAMESPACE,
             identity,
