@@ -84,7 +84,7 @@ def resolve_chat_assistant_model(
 
     Stored rows pinned to a retiring platform default (Gemini 3.7/3.8 Flash)
     or blank values follow ``chat_constants.FUTUREAGI_CHAT_MODEL`` at call
-    time. Explicit non-retiring models are preserved unchanged.
+    time. Keep a stored model if the configured replacement is also retiring.
     """
     fallback = (
         default_model
@@ -94,7 +94,9 @@ def resolve_chat_assistant_model(
     if not stored_model:
         return fallback
     cleaned = stored_model.strip()
-    if not cleaned or _is_retired_chat_model(cleaned):
+    if not cleaned:
+        return fallback
+    if _is_retired_chat_model(cleaned) and not _is_retired_chat_model(fallback):
         return fallback
     return cleaned
 
@@ -322,7 +324,9 @@ class FutureAGIChatService(ChatServiceBlueprint):
         ws_id = input.workspace_id or self.workspace_id
         stored_model = assistant.model
         resolved_model = resolve_chat_assistant_model(stored_model)
-        if _is_retired_chat_model(stored_model) and resolved_model != stored_model:
+        if _is_retired_chat_model(stored_model) and not _is_retired_chat_model(
+            resolved_model
+        ):
             logger.info(
                 "chat_assistant_retired_model_mapped",
                 assistant_id=str(assistant.id),

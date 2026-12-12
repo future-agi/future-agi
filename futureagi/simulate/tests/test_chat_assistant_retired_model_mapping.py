@@ -139,6 +139,28 @@ def _create_chat_call_fixture(
 
 @pytest.mark.unit
 class TestResolveChatAssistantModel:
+    def test_stored_model_follows_platform_rollout(self):
+        stored = "vertex_ai/gemini-3.8-flash"
+        configured = chat_constants.FUTUREAGI_CHAT_MODEL
+        retiring = {"gemini-3.7-flash", "gemini-3.8-flash"}
+        resolved = resolve_chat_assistant_model(stored)
+        if configured.strip().lower().rsplit("/", 1)[-1] in retiring:
+            assert resolved == stored
+        else:
+            assert resolved == configured
+            assert resolved.strip().lower().rsplit("/", 1)[-1] not in retiring
+
+    @pytest.mark.parametrize(
+        ("stored_model", "fallback"),
+        [
+            ("vertex_ai/gemini-3.8-flash", "vertex_ai/gemini-3.7-flash"),
+            ("gemini-3.7-flash", " Gemini/Gemini-3.8-Flash "),
+        ],
+    )
+    def test_retiring_default_preserves_stored_model(self, stored_model, fallback):
+        resolved = resolve_chat_assistant_model(stored_model, default_model=fallback)
+        assert resolved == stored_model
+
     @pytest.mark.parametrize(
         "stored_model",
         [
