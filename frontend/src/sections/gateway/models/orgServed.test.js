@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { ACCESS } from "./catalogRows";
 import { callTarget } from "./detail/modelFacts";
-import { orgModelPageId, orgServedRoutes, orgServedRow } from "./orgServed";
+import {
+  extractGatewayModelPricing,
+  orgModelPageId,
+  orgServedRoutes,
+  orgServedRow,
+} from "./orgServed";
 
 // The org's providers as GET /agentcc/gateways/<id>/providers/ lists them
 // (views/gateway.py providers: id = provider_name, models = models_list).
@@ -146,6 +151,46 @@ describe("the model page row for a model only the org's providers serve", () => 
   it("is null when no provider serves the id", () => {
     expect(orgServedRow("my-vllm/llama", PROVIDERS)).toBeNull();
     expect(orgServedRow("", PROVIDERS)).toBeNull();
+  });
+
+  it("preserves gateway-reported pricing and token limits on self-hosted rows", () => {
+    const perTokenRow = orgServedRow("my-vllm/qwen-chat", PROVIDERS, {
+      id: "my-vllm/qwen-chat",
+      pricing: { prompt: "0.000001", completion: "0.000005" },
+      context_length: 200000,
+      max_output_tokens: 16384,
+    });
+    expect(perTokenRow).toMatchObject({
+      input: 1,
+      output: 5,
+      context: 200000,
+      maxOutput: 16384,
+    });
+
+    const perMillionRow = orgServedRow("my-vllm/qwen-chat", PROVIDERS, {
+      id: "my-vllm/qwen-chat",
+      input_per_mtok: 2.5,
+      output_per_mtok: 10,
+      max_input_tokens: 128000,
+    });
+    expect(perMillionRow).toMatchObject({
+      input: 2.5,
+      output: 10,
+      context: 128000,
+      maxOutput: null,
+    });
+
+    expect(
+      extractGatewayModelPricing({
+        input_cost_per_token: -1,
+        output_cost_per_token: "not-a-number",
+      }),
+    ).toEqual({
+      input: null,
+      output: null,
+      context: null,
+      maxOutput: null,
+    });
   });
 });
 

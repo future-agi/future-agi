@@ -17,7 +17,7 @@ export const expressionColumnOffered = (served = true) =>
 
 export const EXPRESSION_COLUMN_OPTION = Object.freeze({
   label: "Expression",
-  icon: "mdi:function-variant",
+  icon: "solar:code-linear",
   value: EXPRESSION_COLUMN_TYPE,
   color: "text.primary",
   helpingText:

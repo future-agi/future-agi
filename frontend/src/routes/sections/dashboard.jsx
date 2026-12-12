@@ -28,9 +28,6 @@ import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 const DevKeysPage = lazyWithRetry(
   () => import("src/pages/dashboard/keys/dev-keys"),
 );
-const ManageTeamPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/ManageTeamPage"),
-);
 const Develop = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/Develop"),
 );
@@ -673,11 +670,7 @@ export const dashboardRoutes = (
     },
     {
       path: "manage-team",
-      element: (
-        <RoleProtection allowedRoles={["Owner"]}>
-          <ManageTeamPage />
-        </RoleProtection>
-      ),
+      element: <Navigate to="/dashboard/settings/user-management" replace />,
     },
 
     {
@@ -758,23 +751,6 @@ export const dashboardRoutes = (
       element: (
         <RoleProtection allowedRoles={["Owner"]}>
           <CheckoutPage />
-        </RoleProtection>
-      ),
-    },
-
-    {
-      path: "payment-success",
-      element: (
-        <RoleProtection allowedRoles={["Owner"]}>
-          <Success />
-        </RoleProtection>
-      ),
-    },
-    {
-      path: "payment-cancel",
-      element: (
-        <RoleProtection allowedRoles={["Owner"]}>
-          <Cancel />
         </RoleProtection>
       ),
     },
@@ -914,6 +890,22 @@ export const dashboardRoutes = (
           element: (
             <RoleProtection allowedRoles={billingAllowedRoles}>
               <PricingPage />
+            </RoleProtection>
+          ),
+        },
+        {
+          path: "payment-success",
+          element: (
+            <RoleProtection allowedRoles={["Owner"]}>
+              <Success />
+            </RoleProtection>
+          ),
+        },
+        {
+          path: "payment-cancel",
+          element: (
+            <RoleProtection allowedRoles={["Owner"]}>
+              <Cancel />
             </RoleProtection>
           ),
         },

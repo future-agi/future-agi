@@ -361,6 +361,7 @@ services:
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
       VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
       VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}
     depends_on:
       - backend
     restart: unless-stopped

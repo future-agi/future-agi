@@ -74,7 +74,7 @@ const EvalDetail = ({ ev, row, output, canEdit }) => {
             variant="outlined"
             color="inherit"
             startIcon={
-              <Iconify icon="mdi:message-reply-text-outline" width={16} />
+              <Iconify icon="solar:chat-line-linear" width={16} />
             }
             onClick={() =>
               setAddEvaluationFeeback({
@@ -94,7 +94,7 @@ const EvalDetail = ({ ev, row, output, canEdit }) => {
               size="small"
               variant="outlined"
               color="inherit"
-              startIcon={<Iconify icon="mdi:creation" width={16} />}
+              startIcon={<Iconify icon="solar:magic-stick-3-linear" width={16} />}
               onClick={() =>
                 setImprovePrompt({
                   id: output.column.id,
