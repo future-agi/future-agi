@@ -3,22 +3,31 @@ import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 
 const CustomStatusBar = ({ api }) => {
-  const [count, setCount] = useState(0);
-
-  const updateStatusBar = () => {
-    setCount(api.getDisplayedRowCount());
-  };
+  const [count, setCount] = useState(() => api?.getDisplayedRowCount?.() ?? 0);
 
   useEffect(() => {
-    api.addEventListener("modelUpdated", updateStatusBar);
+    if (!api) return undefined;
 
-    // Remove event listener when destroyed
+    const updateStatusBar = () => {
+      if (api?.isDestroyed?.()) return;
+      setCount(api.getDisplayedRowCount?.() ?? 0);
+    };
+
+    // Sync immediately on mount so rows loaded before statusBar mounted are counted
+    updateStatusBar();
+
+    api.addEventListener("modelUpdated", updateStatusBar);
+    api.addEventListener("rowDataUpdated", updateStatusBar);
+    api.addEventListener("storeUpdated", updateStatusBar);
+
     return () => {
-      if (!api.isDestroyed()) {
+      if (!api?.isDestroyed?.()) {
         api.removeEventListener("modelUpdated", updateStatusBar);
+        api.removeEventListener("rowDataUpdated", updateStatusBar);
+        api.removeEventListener("storeUpdated", updateStatusBar);
       }
     };
-  }, []);
+  }, [api]);
 
   const getComponent = () => {
     return <Box>Total Rows : {count}</Box>;

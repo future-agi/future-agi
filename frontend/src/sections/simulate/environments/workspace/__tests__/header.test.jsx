@@ -17,6 +17,8 @@ const versionsResponse = { current: undefined };
 // What a move of the default answers: "pending", { error } or { versions } (the
 // list the server returns, which the stubbed versions query then serves).
 const moveAnswer = { current: undefined };
+// The unsaved changes (drafts) query, stubbed the same way.
+const draftsResponse = { current: undefined };
 const moveCalls = [];
 const refreshCalls = [];
 vi.mock("src/api/simulate-environments/versions", async () => {
@@ -46,6 +48,7 @@ vi.mock("src/api/simulate-environments/versions", async () => {
         },
       };
     }),
+    useDrafts: vi.fn(() => ({ data: draftsResponse.current })),
     useRefreshWhenChecked: vi.fn((envId, versions) =>
       refreshCalls.push({ envId, versions }),
     ),
@@ -775,6 +778,14 @@ describe("VersionBar", () => {
     expect(screen.getByText("v3")).toBeInTheDocument();
     // The count is the default suite's, not the client store's.
     expect(screen.getByText("12 scenarios")).toBeInTheDocument();
+  });
+
+  it("says how many scenarios wait unsaved next to the saved count", () => {
+    versionsResponse.current = VERSIONS;
+    draftsResponse.current = { suite: { scenarioCount: 17 } };
+    render(<VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1] }} />);
+    expect(screen.getByText("12 scenarios · 5 unsaved")).toBeInTheDocument();
+    draftsResponse.current = undefined;
   });
 
   it("opens the history of each version it names", async () => {

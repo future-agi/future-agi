@@ -2,60 +2,27 @@ import { describe, expect, it } from "vitest";
 
 import { quickstartTracing } from "./quickstarts";
 
-const EXPECTED_TRACING_SNIPPET = [
-  'pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai',
-  'export FI_API_KEY="your-api-key"',
-  'export FI_SECRET_KEY="your-secret-key"',
-  'export OPENAI_API_KEY="your-openai-api-key"',
-  "",
-  "from fi_instrumentation import register",
-  "from fi_instrumentation.fi_types import ProjectType",
-  "from openai import OpenAI",
-  "from traceai_openai import OpenAIInstrumentor",
-  "",
-  "trace_provider = register(",
-  "    project_type=ProjectType.OBSERVE,",
-  '    project_name="my-project",',
-  ")",
-  "OpenAIInstrumentor().instrument(tracer_provider=trace_provider)",
-  "",
-  "client = OpenAI()",
-  "response = client.chat.completions.create(",
-  '    model="gpt-4o-mini",',
-  '    messages=[{"role": "user", "content": "Say hello in one short sentence."}],',
-  ")",
-  "print(response.choices[0].message.content)",
-].join("\n");
-
 describe("quickstartTracing", () => {
-  it("matches the full first-trace snippet text", () => {
+  it("produces runnable Python with a first span and shutdown", () => {
     const { title, snippets, waiting } = quickstartTracing("my-project");
     expect(title).toBe("Send your first trace");
     expect(waiting).toBe("Waiting for the first trace…");
     expect(snippets).toHaveLength(1);
     expect(snippets[0].label).toBe("Python");
-    expect(snippets[0].code).toBe(EXPECTED_TRACING_SNIPPET);
-  });
 
-  it("installs the instrumentor and client packages alongside the SDK", () => {
-    const [installLine] = quickstartTracing().snippets[0].code.split("\n");
-    expect(installLine).toContain("fi-instrumentation-otel");
-    expect(installLine).toContain("traceai-openai");
-    expect(installLine.split(" ")).toContain("openai");
-  });
+    const code = snippets[0].code;
+    expect(code).toContain("# pip install fi-instrumentation-otel");
+    expect(code).toContain('os.environ["FI_API_KEY"] = "your-api-key"');
+    expect(code).toContain('os.environ["FI_SECRET_KEY"] = "your-secret-key"');
+    expect(code).toContain('project_name="my-project",');
+    expect(code).toContain("tracer_provider.shutdown()");
 
-  it("instruments the registered provider and makes one model call after register", () => {
-    const code = quickstartTracing().snippets[0].code;
-    const registerAt = code.indexOf("trace_provider = register(");
-    const instrumentAt = code.indexOf(
-      "OpenAIInstrumentor().instrument(tracer_provider=trace_provider)",
-    );
-    const callAt = code.indexOf("client.chat.completions.create(");
+    const registerAt = code.indexOf("tracer_provider = register(");
+    const spanAt = code.indexOf('tracer.start_as_current_span("my-first-span")');
+    const shutdownAt = code.indexOf("tracer_provider.shutdown()");
     expect(registerAt).toBeGreaterThan(-1);
-    expect(instrumentAt).toBeGreaterThan(registerAt);
-    expect(callAt).toBeGreaterThan(instrumentAt);
-    expect(code.match(/chat\.completions\.create\(/g)).toHaveLength(1);
-    expect(code).toContain("OPENAI_API_KEY");
+    expect(spanAt).toBeGreaterThan(registerAt);
+    expect(shutdownAt).toBeGreaterThan(spanAt);
   });
 
   it("puts the given project name into register", () => {
@@ -64,14 +31,31 @@ describe("quickstartTracing", () => {
     expect(code).not.toContain('project_name="my-project"');
   });
 
-  it("emits FI_BASE_URL without FI_TRACES_URL when tracesUrl is empty", () => {
+  it("emits FI_BASE_URL and FI_TRACES_URL before SDK import when self-hosted sdkUrls are supplied", () => {
     const code = quickstartTracing("checkout-agent", {
-      apiUrl: "https://dev.api.futureagi.com",
+      apiUrl: "https://selfhost.example.test",
+      tracesUrl: "https://otlp.example.test",
+    }).snippets[0].code;
+    expect(code).toContain('fi-instrumentation-otel>=1.5.0');
+    expect(code).toContain(
+      'os.environ["FI_BASE_URL"] = "https://selfhost.example.test"',
+    );
+    expect(code).toContain(
+      'os.environ["FI_TRACES_URL"] = "https://otlp.example.test"',
+    );
+    const importAt = code.indexOf("from fi_instrumentation import");
+    expect(code.indexOf('os.environ["FI_BASE_URL"]')).toBeLessThan(importAt);
+    expect(code.indexOf('os.environ["FI_TRACES_URL"]')).toBeLessThan(importAt);
+  });
+
+  it("emits FI_BASE_URL without setting FI_TRACES_URL when tracesUrl is empty", () => {
+    const code = quickstartTracing("checkout-agent", {
+      apiUrl: "https://selfhost.example.test",
       tracesUrl: "",
     }).snippets[0].code;
     expect(code).toContain(
-      'export FI_BASE_URL="https://dev.api.futureagi.com"',
+      'os.environ["FI_BASE_URL"] = "https://selfhost.example.test"',
     );
-    expect(code).not.toContain("FI_TRACES_URL");
+    expect(code).not.toMatch(/^os\.environ\["FI_TRACES_URL"\]/m);
   });
 });

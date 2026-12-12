@@ -325,12 +325,14 @@ class TraceDetailHandlerV2(V2RewriteMixin, TraceDetailHandler):
         project_id: str | None = None,
         test_execution_id: UUID | None = None,
         call_execution_id: UUID | None = None,
+        cluster_id: str | None = None,
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
         self.project_id = project_id
         self.test_execution_id = test_execution_id
         self.call_execution_id = call_execution_id
+        self.cluster_id = cluster_id
 
     def fetch(self) -> TraceDetail:
         """Return the assembled trace-detail dict from ClickHouse."""
@@ -342,6 +344,7 @@ class TraceDetailHandlerV2(V2RewriteMixin, TraceDetailHandler):
             project_id=self.project_id,
             test_execution_id=self.test_execution_id,
             call_execution_id=self.call_execution_id,
+            cluster_id=self.cluster_id,
         )
 
 
@@ -354,6 +357,8 @@ def retrieve_trace_detail_ch(
     project_id: str | None = None,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
+    cluster_id: str | None = None,
+    restrict_to_cluster: bool = False,
     scope_project_ids: Sequence[str] | None = None,
 ) -> TraceDetail:
     """V2 trace detail from ClickHouse.
@@ -460,7 +465,7 @@ def retrieve_trace_detail_ch(
     project_id = detail_read.project_id
     span_evidence: tuple[SpanEvidence, ...] = ()
     evidence_strict = False
-    if detail_read.has_unserved_span_rows:
+    if getattr(detail_read, "has_unserved_span_rows", False):
         # A superseded or deleted row can still decide the recording verdict
         # the trace lists reach. Read its evidence, not its content, under
         # what is left of the detail's wall.
@@ -838,7 +843,7 @@ def retrieve_trace_detail_ch(
         request,
         span_map,
         trace_data,
-        resource_json_by_span=detail_read.resource_json_by_span,
+        resource_json_by_span=getattr(detail_read, "resource_json_by_span", None) or {},
         span_evidence=span_evidence,
         evidence_strict=evidence_strict,
         test_execution_id=test_execution_id,
@@ -904,4 +909,34 @@ def retrieve_trace_detail_ch(
     capture = compute_trace_capture_coverage(observation_spans_response)
     if capture is not None:
         result["capture_coverage"] = capture
+    if run_scope is None:
+        from django.db import DatabaseError
+
+        try:
+            from tracer.queries.trace_error_feed import (
+                annotate_trace_detail_with_error_feed,
+                is_error_feed_entitled,
+            )
+
+            entitlement_org = getattr(request, "organization", None)
+            entitlement_org_id = getattr(entitlement_org, "id", None)
+            if is_error_feed_entitled(organization_id=entitlement_org_id):
+                issues, active_cluster_id = annotate_trace_detail_with_error_feed(
+                    project_id=str(project_id),
+                    trace_id=str(trace_id),
+                    observation_spans=observation_spans_response,
+                    cluster_id=cluster_id or None,
+                    restrict_to_cluster=restrict_to_cluster,
+                )
+                if issues:
+                    result["issues"] = issues
+                    if active_cluster_id:
+                        result["active_cluster_id"] = active_cluster_id
+        except (DatabaseError, LookupError, ValueError, TypeError, RuntimeError) as exc:
+            logger.warning(
+                "trace_detail_error_feed_enrichment_failed",
+                trace_id=str(trace_id),
+                project_id=str(project_id),
+                error=str(exc),
+            )
     return result
