@@ -147,6 +147,25 @@ func RedactForCaller(message string) string {
 	return removeNamed(RedactCredentials(message), registeredSecrets())
 }
 
+// RemoveNamedSecrets replaces each of secrets in message, verbatim and as JSON
+// escapes it, and nothing else: no registered config secret and no credential
+// pattern. A provider adapter removes its own key this way, before the shared
+// patterns run, and leaves registered values for the server, which answers an
+// upstream error that quotes one with its own fixed message.
+func RemoveNamedSecrets(message string, secrets ...string) string {
+	list := make([]namedSecret, 0, len(secrets))
+	for _, secret := range secrets {
+		if secret = strings.TrimSpace(secret); len(secret) >= minSecretLen {
+			list = append(list, newNamedSecret(secret))
+		}
+	}
+	if len(list) == 0 {
+		return message
+	}
+	sortLongestFirst(list)
+	return removeNamed(message, list)
+}
+
 // removeNamed replaces each of secrets in message, verbatim and as JSON
 // escapes it. Secrets must already be trimmed and ordered longest first.
 func removeNamed(message string, secrets []namedSecret) string {
