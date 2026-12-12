@@ -9,6 +9,7 @@ import fnmatch
 import hashlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -16,7 +17,9 @@ import tempfile
 import zlib
 from collections.abc import Callable, Mapping
 from decimal import Decimal
+from functools import partial
 from typing import Any, NamedTuple
+from uuid import UUID
 
 import structlog
 from django.conf import settings
@@ -42,6 +45,7 @@ from simulate.pydantic_schemas.agent_fix import (
     FailureOwner,
 )
 from simulate.selectors.agent_fix import (
+    FINISHED_RUN_STATES,
     VARIATIONS_LABEL,
     answers_request,
     check_run_parallelism,
@@ -49,20 +53,24 @@ from simulate.selectors.agent_fix import (
     effective_usd_per_execution,
     fix_lineage,
     graded_check_runs,
+    is_baseline_label,
     is_graded_label,
     is_outside_attempt,
+    resume_segment,
     runs_lacking_verdicts,
 )
 from simulate.services.agent_fix_agents import agent_kind
-from simulate.services.agent_fix_runs import close_fix_run
+from simulate.services.agent_fix_runs import cancel_check_run_workflow, close_fix_run
 from simulate.services.agent_fix_tree_counts import over_tree_limits
 from simulate.services.harness_evals import runnable_eval_configs
 from simulate.services.harness_run_evals import queue_evals_for_finished_calls
 from simulate.services.harness_usage import require_harness_call_usage
 from simulate.services.hosted_harness import (
+    FIX_SIBLING_CANCEL_REASON,
     HostedHarnessError,
     create_selected_harness_run,
     fail_unscheduled,
+    request_cancellation,
     run_idempotency_key,
 )
 from simulate.services.hosted_harness_gateway import load_source_archive
@@ -552,6 +560,9 @@ def archive_files(body: bytes) -> dict[str, bytes]:
     return files
 
 
+_PACKED_LABEL_TRIALS = re.compile(r"-r\d+x(\d+)(?:-again)?$")
+
+
 def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHarnessJob:
     """Run some of the environment's scenarios on the base version or a candidate, the
     same way the failed run ran. The same label returns the same run, so an engine that
@@ -567,6 +578,16 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
             "check runs may use the base version or this fix's candidates",
             status_code=422,
         )
+    packed_match = _PACKED_LABEL_TRIALS.search(request.label)
+    if packed_match is not None:
+        label_trials = int(packed_match.group(1))
+        if label_trials < 2 or label_trials != request.trials:
+            raise HostedHarnessError(
+                "fix_label_trials_mismatch",
+                f"packed label {request.label!r} requires trials={label_trials} (>= 2), "
+                f"got trials={request.trials}",
+                status_code=422,
+            )
     environment = fix_run.environment
     kind = agent_kind(environment)
     is_variations = request.label == VARIATIONS_LABEL
@@ -669,6 +690,80 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
             run.fix_label = request.label
             transaction.on_commit(lambda: dispatch_run(run))
     return run
+
+
+def cancel_check_run(
+    fix_run: AgentFixRun,
+    run_id: UUID | str,
+    *,
+    reason: str = "",
+) -> HostedHarnessJob:
+    """Cancel an active non-baseline check run owned by ``fix_run``.
+
+    Idempotent when the check run is already terminal. Refuses baseline check runs
+    and check runs outside ``fix_run``'s own organization/workspace/environment.
+    """
+    raw_reason = (reason or "").strip() or "sibling_failed"
+    try:
+        run_uuid = run_id if isinstance(run_id, UUID) else UUID(str(run_id))
+    except ValueError as exc:
+        raise HostedHarnessError("not_found", "Not found", status_code=404) from exc
+    current_fix = AgentFixRun.no_workspace_objects.get(id=fix_run.id)
+    if current_fix.state != AgentFixRun.State.RUNNING:
+        raise HostedHarnessError(
+            "fix_run_not_running",
+            f"the fix is {current_fix.state}",
+            status_code=409,
+        )
+    with transaction.atomic():
+        # Lock only HostedHarnessJob (never AgentFixRun FOR UPDATE + HostedHarnessJob
+        # FOR UPDATE together) to avoid Postgres FK FOR KEY SHARE deadlocks against
+        # concurrent HostedHarnessJob updates (e.g. register_attempt / poll).
+        run_qs = HostedHarnessJob.no_workspace_objects.select_for_update(
+            of=("self",)
+        ).filter(
+            id=run_uuid,
+            fix_run_id=current_fix.id,
+            organization_id=current_fix.organization_id,
+            environment_id=current_fix.environment_id,
+            deleted=False,
+        )
+        if current_fix.workspace_id is None:
+            run_qs = run_qs.filter(workspace_id__isnull=True)
+        else:
+            run_qs = run_qs.filter(workspace_id=current_fix.workspace_id)
+        run = run_qs.first()
+        if run is None:
+            raise HostedHarnessError("not_found", "Not found", status_code=404)
+        if (
+            run.agent_version_id == current_fix.base_agent_version_id
+            or is_baseline_label(run.fix_label or "")
+        ):
+            raise HostedHarnessError(
+                "fix_baseline_cancel_refused",
+                "baseline check runs cannot be canceled by the engine",
+                status_code=409,
+            )
+        if run.state in FINISHED_RUN_STATES:
+            return run
+        updated = (
+            run
+            if run.state == HostedHarnessJob.State.CLEANING_UP
+            else request_cancellation(run, FIX_SIBLING_CANCEL_REASON)
+        )
+        transaction.on_commit(
+            partial(cancel_check_run_workflow, updated.id),
+            robust=True,
+        )
+    logger.info(
+        "agent_fix_check_run_cancel_requested",
+        fix_run=str(current_fix.id),
+        run=str(updated.id),
+        label=updated.fix_label,
+        state=updated.state,
+        reason=raw_reason,
+    )
+    return updated
 
 
 def _latch_parallelism(locked: AgentFixRun, parallelism: int) -> None:
@@ -1026,6 +1121,7 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
         locked.id,
         _ENDING_STATES[report.ending],
         failure=_ending_failure(locked, report),
+        expected_segment=resume_segment(locked),
     )
 
 

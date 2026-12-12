@@ -8,6 +8,7 @@ from contextlib import aclosing
 import httpx
 import structlog
 
+from ee.falcon_ai._compat import dispatch_worker, mark_paid_dispatch
 from ee.licensing.activation_client import (
     MAX_RETRY_AFTER_SECONDS,
     ManagedServiceError,
@@ -41,6 +42,36 @@ def _outlasts_retry(retry_after: float | None) -> bool:
     return retry_after is not None and retry_after > MAX_RETRY_AFTER_SECONDS
 
 
+def _seconds_retry_after(value: str | None) -> float | None:
+    """A Retry-After given as seconds, or None (chat ignores HTTP dates)."""
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        return None
+
+
+def _model_client_options():
+    from ee.falcon_ai._compat import async_client_options
+
+    # Preserve admission hooks and run ours after them, once HTTPX has
+    # successfully built the request (including JSON and headers).
+    options = async_client_options()
+    hooks = options.setdefault("event_hooks", {})
+    hooks.setdefault("request", []).append(_model_request_ready)
+    return options
+
+
+async def _model_request_ready(request):
+    mark_paid_dispatch()
+
+
+def _bedrock_request_ready(**kwargs):
+    # Botocore fires this after request serialization and credential signing.
+    mark_paid_dispatch()
+
+
 def _inline_refs(schema, _defs=None, _depth=0):
     """Flatten $defs/$ref so Vertex AI accepts the schema; OpenAI/Anthropic tolerate.
 
@@ -67,16 +98,6 @@ def _inline_refs(schema, _defs=None, _depth=0):
     return {
         k: _inline_refs(v, pool, _depth + 1) for k, v in schema.items() if k != "$defs"
     }
-
-
-def _seconds_retry_after(value: str | None) -> float | None:
-    """A Retry-After given as seconds, or None (chat ignores HTTP dates)."""
-    if not value:
-        return None
-    try:
-        return max(0.0, float(value))
-    except ValueError:
-        return None
 
 
 _COUNTED_USAGE = ("prompt_tokens", "completion_tokens")
@@ -269,6 +290,10 @@ class FalconLLMClient:
 
     async def _stream_bedrock(self, messages, tools=None):
         """Stream from AWS Bedrock using boto3, yielding OpenAI-compatible chunks."""
+        from ee.falcon_ai._compat import current_guard
+
+        if current_guard() is not None:
+            current_guard().abort("analysis_transport_not_allowed")
         import boto3
 
         system_content, api_messages = self._convert_messages_to_anthropic(messages)
@@ -304,6 +329,10 @@ class FalconLLMClient:
                 client = boto3.client(
                     "bedrock-runtime", region_name=self.bedrock_region
                 )
+                client.meta.events.register(
+                    "before-send.bedrock-runtime.InvokeModelWithResponseStream",
+                    _bedrock_request_ready,
+                )
                 response = client.invoke_model_with_response_stream(
                     modelId=self.model,
                     contentType="application/json",
@@ -319,7 +348,7 @@ class FalconLLMClient:
                 loop.call_soon_threadsafe(q.put_nowait, None)
 
         loop = asyncio.get_event_loop()
-        loop.run_in_executor(None, _invoke)
+        loop.run_in_executor(None, dispatch_worker(_invoke))
 
         # Convert Bedrock events to OpenAI-compatible format
         current_tool_use = None
@@ -557,7 +586,9 @@ class FalconLLMClient:
             "anthropic-version": "2023-06-01",
         }
 
-        async with httpx.AsyncClient(timeout=300.0) as client:
+        async with httpx.AsyncClient(
+            timeout=300.0, **_model_client_options()
+        ) as client:
             async with client.stream(
                 "POST",
                 f"{self.api_url}/v1/messages",
@@ -729,7 +760,9 @@ class FalconLLMClient:
             "x-agentcc-include-metadata": "true",
         }
 
-        async with httpx.AsyncClient(timeout=300.0) as client:
+        async with httpx.AsyncClient(
+            timeout=300.0, **_model_client_options()
+        ) as client:
             async with client.stream(
                 "POST",
                 f"{self.api_url}/v1/chat/completions",
@@ -808,7 +841,11 @@ class FalconLLMClient:
         Uses exponential backoff with 25% jitter to prevent thundering herd.
         Retries on status codes in RETRYABLE_STATUS_CODES and on connection/timeout errors.
         """
+        from ee.falcon_ai._compat import before_async_send
+
         for attempt in range(max_retries):
+            # The outer AgentLoop checkpoint does not cover retries/backoff.
+            await before_async_send()
             try:
                 yielded_any_chunk = False
                 async with aclosing(self.stream_completion(messages, tools)) as stream:
@@ -976,6 +1013,10 @@ class FalconLLMClient:
         model = model or self.model
 
         if self.provider == "bedrock":
+            from ee.falcon_ai._compat import current_guard
+
+            if current_guard() is not None:
+                current_guard().abort("analysis_transport_not_allowed")
             import boto3
             from channels.db import database_sync_to_async
 
@@ -990,6 +1031,9 @@ class FalconLLMClient:
             def _invoke():
                 client = boto3.client(
                     "bedrock-runtime", region_name=self.bedrock_region
+                )
+                client.meta.events.register(
+                    "before-send.bedrock-runtime.InvokeModel", _bedrock_request_ready
                 )
                 resp = client.invoke_model(
                     modelId=model,
@@ -1019,7 +1063,9 @@ class FalconLLMClient:
                 "x-api-key": self.api_key,
                 "anthropic-version": "2023-06-01",
             }
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(
+                timeout=timeout, **_model_client_options()
+            ) as client:
                 resp = await client.post(
                     f"{self.api_url}/v1/messages", json=payload, headers=headers
                 )
@@ -1043,7 +1089,9 @@ class FalconLLMClient:
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {self.api_key}",
             }
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(
+                timeout=timeout, **_model_client_options()
+            ) as client:
                 resp = await client.post(
                     f"{self.api_url}/v1/chat/completions", json=payload, headers=headers
                 )

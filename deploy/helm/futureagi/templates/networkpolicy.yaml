@@ -140,4 +140,36 @@ spec:
               - 127.0.0.0/8
 {{- end }}
 {{- end }}
+---
+# Model serving runs untrusted-input preprocessing: only this release's pods
+# may call it, and its egress is limited to DNS and public internet (never
+# cluster-internal networks or cloud metadata endpoints).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "futureagi.component" (dict "root" . "component" "serving-egress") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "futureagi.selectorLabels" (dict "root" . "component" "serving") | nindent 6 }}
+  policyTypes: ["Egress"]
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 127.0.0.0/8
 {{- end }}

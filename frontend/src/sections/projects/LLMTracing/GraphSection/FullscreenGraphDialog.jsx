@@ -3,7 +3,8 @@
 // (AgentGraph needs ReactFlowProvider, AgentPath doesn't).
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Dialog } from "@mui/material";
+import { Box } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 
 const FullscreenGraphDialog = ({ onNodeClick, renderGraph }) => {
   const [fsOpen, setFsOpen] = useState(false);
@@ -15,7 +16,7 @@ const FullscreenGraphDialog = ({ onNodeClick, renderGraph }) => {
         onToggleFullscreen: () => setFsOpen(true),
         onNodeClick,
       })}
-      <Dialog
+      <ClosableDialog
         fullScreen
         open={fsOpen}
         onClose={() => setFsOpen(false)}
@@ -31,7 +32,7 @@ const FullscreenGraphDialog = ({ onNodeClick, renderGraph }) => {
             },
           })}
         </Box>
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 };
