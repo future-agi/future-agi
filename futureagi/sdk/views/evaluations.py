@@ -421,12 +421,61 @@ class StandaloneEvalView_v2(APIView):
         response["Cache-Control"] = "private, no-store"
         return response
 
+    @staticmethod
+    def _resolve_poll_scope(request) -> tuple[Any, Workspace] | None:
+        """Resolve an authenticated, active, caller-accessible workspace for polling.
+
+        Reads the scope bound by authentication rather than the thread-local
+        workspace context or the legacy ``User.organization`` fallback.
+        """
+        organization = getattr(request, "organization", None)
+        workspace = getattr(request, "workspace", None)
+        organization_pk: Any = getattr(organization, "pk", None)
+        workspace_pk: Any = getattr(workspace, "pk", None)
+        user_pk: Any = getattr(getattr(request, "user", None), "pk", None)
+        if organization_pk is None or workspace_pk is None or user_pk is None:
+            return None
+        user = User.objects.filter(pk=user_pk, is_active=True).first()
+        resolved_workspace = (
+            Workspace.no_workspace_objects.select_related("organization")
+            .filter(
+                pk=workspace_pk,
+                organization_id=organization_pk,
+                is_active=True,
+            )
+            .first()
+        )
+        if (
+            user is None
+            or resolved_workspace is None
+            or not user.can_access_workspace(resolved_workspace)
+        ):
+            return None
+        return organization_pk, resolved_workspace
+
     def _poll(self, request):
         try:
-            rows = Evaluation.objects.filter(
+            scope = self._resolve_poll_scope(request)
+            if scope is None:
+                return self._gm.forbidden_response(
+                    "Workspace access is required to read evaluation results."
+                )
+            organization_pk, workspace = scope
+            workspace_scope = Q(workspace=workspace)
+            if workspace.is_default:
+                # Default workspaces also see other default-workspace rows and
+                # legacy org-level rows without a workspace.
+                workspace_scope |= Q(
+                    workspace__is_default=True,
+                    workspace__organization_id=organization_pk,
+                ) | Q(
+                    workspace__isnull=True,
+                    organization_id=organization_pk,
+                )
+            rows = Evaluation.no_workspace_objects.filter(
+                workspace_scope,
                 id=request.validated_query_data["eval_id"],
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization_id=organization_pk,
             )
             # Most polls find the run unfinished: read its status alone, then
             # load the result (no inputs or template config) only once settled.
