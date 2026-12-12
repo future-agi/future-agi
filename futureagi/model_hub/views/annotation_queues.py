@@ -1874,32 +1874,118 @@ def _serialize_eval_log(log):
 _ItemIdsByOwner = dict[tuple[uuid.UUID, uuid.UUID], dict[str, list[object]]]
 
 
-def _eval_metrics_for_queue_items(items):
+def _eval_metrics_for_queue_items(
+    items, *, ch_cache=None, organization=None, workspace=None
+):
     from collections import defaultdict
+
+    from accounts.models.workspace import Workspace
+    from model_hub.utils.annotation_queue_helpers import project_accessible_in_scope
 
     if not items:
         return {}
 
     metrics_by_item = {item.id: {} for item in items}
 
+    pinned_project_ids = {
+        item.project_id
+        for item in items
+        if item.project_id
+        and (
+            (
+                item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value
+                and item.observation_span_id
+            )
+            or (item.source_type == QueueItemSourceType.TRACE.value and item.trace_id)
+        )
+    }
+    live_projects: dict[object, object] = {}
+    workspaces_by_id: dict[object, object] = {}
+    if pinned_project_ids:
+        live_project_rows = Project.no_workspace_objects.filter(
+            id__in=pinned_project_ids, deleted=False
+        ).select_related("workspace")
+        live_projects = {project.id: project for project in live_project_rows}
+        if workspace is not None:
+            workspaces_by_id[workspace.pk] = workspace
+        missing_ws_ids = {
+            ws_id
+            for item in items
+            if item.project_id in pinned_project_ids
+            and (ws_id := getattr(item, "workspace_id", None)) is not None
+            and ws_id not in workspaces_by_id
+        }
+        if missing_ws_ids:
+            for ws in Workspace.no_workspace_objects.filter(
+                id__in=missing_ws_ids, deleted=False
+            ):
+                workspaces_by_id[ws.pk] = ws
+
+    def _pin_accessible(item):
+        project = live_projects.get(item.project_id)
+        if project is None:
+            return False
+        item_ws_id = getattr(item, "workspace_id", None)
+        item_ws = None
+        if item_ws_id is not None:
+            item_ws = workspaces_by_id.get(item_ws_id)
+            if item_ws is None:
+                return False
+        if not project_accessible_in_scope(
+            project, organization_id=item.organization_id, workspace=item_ws
+        ):
+            return False
+        if organization is not None or workspace is not None:
+            caller_org_id = (
+                organization.pk
+                if organization is not None
+                else getattr(workspace, "organization_id", None) or item.organization_id
+            )
+            if not project_accessible_in_scope(
+                project, organization_id=caller_org_id, workspace=workspace
+            ):
+                return False
+        return True
+
     # Span and trace items are grouped by owner (project, organization). A
     # result is attached only to an item of the owner that holds it, so each
     # owner is one query and a span or trace id shared across owners never
-    # crosses them. An item with no project has no owner evidence.
+    # crosses them. An item with no project or a revoked project pin has no
+    # owner evidence.
     span_item_ids_by_owner: _ItemIdsByOwner = defaultdict(lambda: defaultdict(list))
     trace_item_ids_by_owner: _ItemIdsByOwner = defaultdict(lambda: defaultdict(list))
+    expected_trace_by_item: dict[object, str] = {}
+    ch_verified_items: set[object] = set()
     for item in items:
         owner = (item.project_id, item.organization_id)
         if (
             item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value
             and item.observation_span_id
         ):
-            if item.project_id:
+            if item.project_id and _pin_accessible(item):
+                if ch_cache is not None:
+                    ch_span = ch_cache.span(item.observation_span_id)
+                    if ch_span is not None:
+                        span_pid = str(getattr(ch_span, "project_id", ""))
+                        if span_pid != str(item.project_id):
+                            continue
+                        ch_verified_items.add(item.id)
+                        ch_trace_id = getattr(ch_span, "trace_id", None)
+                        if ch_trace_id:
+                            expected_trace_by_item[item.id] = str(ch_trace_id)
                 span_item_ids_by_owner[owner][str(item.observation_span_id)].append(
                     item.id
                 )
         elif item.source_type == QueueItemSourceType.TRACE.value and item.trace_id:
-            if item.project_id:
+            if item.project_id and _pin_accessible(item):
+                if ch_cache is not None:
+                    ch_root = ch_cache.trace_root(item.trace_id)
+                    if ch_root is not None:
+                        root_pid = str(getattr(ch_root, "project_id", ""))
+                        if root_pid != str(item.project_id):
+                            continue
+                        ch_verified_items.add(item.id)
+                        expected_trace_by_item[item.id] = str(item.trace_id)
                 trace_item_ids_by_owner[owner][str(item.trace_id)].append(item.id)
         elif (
             item.source_type == QueueItemSourceType.CALL_EXECUTION.value
@@ -1938,13 +2024,35 @@ def _eval_metrics_for_queue_items(items):
             custom_eval_config__isnull=True,
             trace_id__in=owned_trace_ids.values("id"),
         )
-        eval_logs = (
+        eval_logs = list(
             EvalLogger.objects.using("default")
             .filter(owned_by, eval_filter, deleted=False)
             .select_related("custom_eval_config")
             .order_by("created_at")
         )
+        config_trace_uuids: set[uuid.UUID] = set()
         for log in eval_logs:
+            if log.custom_eval_config_id is not None and log.trace_id:
+                try:
+                    config_trace_uuids.add(uuid.UUID(str(log.trace_id)))
+                except (TypeError, ValueError, AttributeError):
+                    pass
+        trace_owners: dict[str, tuple[object, object]] = {}
+        if config_trace_uuids:
+            for tid, t_proj_id, t_org_id in (
+                Trace.no_workspace_objects.using("default")
+                .filter(id__in=config_trace_uuids)
+                .values_list("id", "project_id", "project__organization_id")
+            ):
+                trace_owners[str(tid)] = (t_proj_id, t_org_id)
+
+        for log in eval_logs:
+            log_trace_id = str(log.trace_id) if log.trace_id else ""
+            if log.custom_eval_config_id is not None and log_trace_id:
+                pg_owner = trace_owners.get(log_trace_id)
+                if pg_owner is not None and pg_owner != owner:
+                    continue
+
             matched_item_ids: list[object] = []
             if log.observation_span_id:
                 matched_item_ids.extend(
@@ -1954,6 +2062,23 @@ def _eval_metrics_for_queue_items(items):
                 matched_item_ids.extend(trace_item_ids.get(str(log.trace_id), []))
 
             for item_id in matched_item_ids:
+                if log.custom_eval_config_id is not None:
+                    expected_trace = expected_trace_by_item.get(item_id)
+                    if (
+                        expected_trace
+                        and log_trace_id
+                        and log_trace_id != expected_trace
+                    ):
+                        continue
+                    pg_confirmed = (
+                        bool(log_trace_id) and trace_owners.get(log_trace_id) == owner
+                    )
+                    if (
+                        ch_cache is not None
+                        and item_id not in ch_verified_items
+                        and not pg_confirmed
+                    ):
+                        continue
                 if log.id in seen_by_item[item_id]:
                     continue
                 seen_by_item[item_id].add(log.id)
@@ -3683,10 +3808,31 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         queue_label_ids = list(
             queue.queue_labels.filter(deleted=False).values_list("label_id", flat=True)
         )
+        from model_hub.utils.annotation_queue_helpers import SourceProjectScopeTooLarge
+
         scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
         item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
-        eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
-        ch_source_cache = CollectorSourceCache.for_items(items_list)
+        export_workspace = getattr(request, "workspace", None) or queue.workspace
+        try:
+            ch_source_cache = CollectorSourceCache.for_items(
+                items_list,
+                caller="export",
+                organization=request.organization,
+                workspace=export_workspace,
+                raise_on_scope_too_large=True,
+            )
+        except SourceProjectScopeTooLarge:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Export is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+        eval_metrics_by_item = _eval_metrics_for_queue_items(
+            items_list,
+            ch_cache=ch_source_cache,
+            organization=request.organization,
+            workspace=export_workspace,
+        )
         cell_cache = dataset_cells_by_row(items_list)
         # The evidence of the traces the items name is read once, not per item.
         recording_gate = SourceRecordingGate()
@@ -4007,8 +4153,24 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         )
         if status_filter:
             items_qs = items_qs.filter(status=status_filter)
+        from model_hub.utils.annotation_queue_helpers import SourceProjectScopeTooLarge
+
         items_list = list(items_qs.order_by("order", "created_at"))
-        ch_source_cache = CollectorSourceCache.for_items(items_list)
+        export_workspace = getattr(request, "workspace", None) or queue.workspace
+        try:
+            ch_source_cache = CollectorSourceCache.for_items(
+                items_list,
+                caller="export",
+                organization=request.organization,
+                workspace=export_workspace,
+                raise_on_scope_too_large=True,
+            )
+        except SourceProjectScopeTooLarge:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Export is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
         cell_cache = dataset_cells_by_row(items_list)
         # The dataset and its columns are written before the items are read, so
         # an item whose recording verdict is not reached is exported withheld
@@ -4121,7 +4283,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         )
         scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
         item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
-        eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
+        eval_metrics_by_item = _eval_metrics_for_queue_items(
+            items_list,
+            ch_cache=ch_source_cache,
+            organization=request.organization,
+            workspace=export_workspace,
+        )
         for i, item in enumerate(items_list):
             content = resolve_source_content(
                 item,
