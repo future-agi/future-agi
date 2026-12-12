@@ -299,7 +299,7 @@ describe("ChatTranscriptPane", () => {
             role: "tool",
             text: "lookup_order",
             at: -1.5,
-            toolCalls: [{ name: "lookup_order", arguments: { id: "A-1" } }],
+            toolCalls: [{ name: "lookup_order", arguments: { id: "A100" } }],
           },
           { role: "agent", text: "Shipped today", at: 65 },
         ]}
@@ -310,6 +310,7 @@ describe("ChatTranscriptPane", () => {
     expect(screen.getByText(/1:05 · Assistant/)).toBeInTheDocument();
     const toolRow = screen.getByTestId("tool-call-row");
     expect(toolRow).toHaveTextContent("0:00");
+    expect(toolRow).not.toHaveTextContent(/-\d+:-?\d+/);
     expect(toolRow).not.toHaveTextContent("-1");
   });
 });

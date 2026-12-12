@@ -1394,7 +1394,11 @@ def _apply_receipt_to_call(
             provider_call_ids=connected_provider_call_ids,
         )
         tool_trace, tool_calls = _select_and_read_hosted_tool_trace(
-            job, scenario_key, base_time, call_identity
+            job,
+            scenario_key,
+            base_time,
+            call_identity,
+            attempt_id=body.get("attempt_id"),
         )
         if tool_trace is not None and tool_calls is not None:
             if all(artifact.id != tool_trace.id for artifact in artifacts):
@@ -2524,46 +2528,143 @@ def parse_hosted_tool_trace_rows(
             response.release_conn()
 
 
+MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS = 16
+
+
+def manifest_tool_trace_artifact(
+    job: HostedHarnessJob,
+    scenario_key: str,
+    *,
+    attempt_id: object = None,
+) -> tuple[HostedHarnessArtifact | None, bool]:
+    """Resolve a scenario's tool_trace from the latest upload manifest in scope."""
+    if not isinstance(job, HostedHarnessJob):
+        return None, False
+    queryset = HostedHarnessManifest.no_workspace_objects.filter(attempt__job=job)
+    if attempt_id is not None:
+        try:
+            parsed_attempt_id = UUID(str(attempt_id))
+        except ValueError:
+            return None, False
+        queryset = queryset.filter(attempt_id=parsed_attempt_id)
+    latest_body = (
+        queryset.order_by("-attempt__attempt_number", "-created_at", "-id")
+        .values_list("body", flat=True)
+        .first()
+    )
+    if latest_body is None:
+        return None, False
+    if not isinstance(latest_body, dict):
+        return None, True
+    matched_digest: str | None = None
+    for entry in latest_body.get("entries") or []:
+        if (
+            isinstance(entry, dict)
+            and entry.get("kind") == "tool_trace"
+            and entry.get("scenario_key") == scenario_key
+        ):
+            digest = str(entry.get("artifact_id") or "").removeprefix("sha256:").strip()
+            if digest:
+                matched_digest = digest
+    if not matched_digest:
+        return None, True
+    artifact = HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job, sha256=matched_digest, kind="tool_trace"
+    ).first()
+    return artifact, True
+
+
+def dedup_sibling_tool_trace_artifacts(
+    job: HostedHarnessJob,
+    *,
+    attempt_id: object = None,
+) -> list[HostedHarnessArtifact]:
+    """Return a bounded window of non-empty job tool_trace artifacts for pre-manifest dedup lookup."""
+    if not isinstance(job, HostedHarnessJob):
+        return []
+    queryset = HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job,
+        kind="tool_trace",
+        size__gt=0,
+    )
+    if attempt_id is not None:
+        try:
+            parsed_attempt_id = UUID(str(attempt_id))
+        except ValueError:
+            parsed_attempt_id = None
+        if parsed_attempt_id is not None:
+            attempt_row = (
+                HostedHarnessAttempt.no_workspace_objects.filter(
+                    id=parsed_attempt_id, job=job
+                )
+                .values("attempt_number", "created_at")
+                .first()
+            )
+            if attempt_row is not None and attempt_row["attempt_number"] > 1:
+                queryset = queryset.filter(created_at__gte=attempt_row["created_at"])
+    return list(
+        queryset.order_by("-created_at", "-id")[:MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS]
+    )
+
+
 def _select_and_read_hosted_tool_trace(
     job: HostedHarnessJob,
     scenario_key: str,
     base_time: float | None,
     call_identity: CallToolTraceIdentity,
+    *,
+    attempt_id: object = None,
 ) -> tuple[HostedHarnessArtifact | None, list[dict[str, Any]] | None]:
-    scenario_artifacts = list(
+    manifest_present = False
+    if attempt_id is not None:
+        manifest_artifact, manifest_present = manifest_tool_trace_artifact(
+            job, scenario_key, attempt_id=attempt_id
+        )
+        if manifest_artifact is not None:
+            return manifest_artifact, _read_hosted_tool_trace(
+                manifest_artifact,
+                base_time,
+                call_identity=call_identity,
+                require_identified=False,
+            )
+
+    latest_artifact = (
         HostedHarnessArtifact.no_workspace_objects.filter(
             job=job,
             scenario_key=scenario_key,
             kind="tool_trace",
-        ).order_by("-created_at", "-id")
-    )
-    checked_ids: set[Any] = set()
-    latest_candidate: tuple[HostedHarnessArtifact, list[dict[str, Any]]] | None = None
-    for index, artifact in enumerate(scenario_artifacts):
-        checked_ids.add(artifact.id)
-        rows = parse_hosted_tool_trace_rows(artifact)
-        filtered = filter_tool_calls_for_call(
-            rows, call_identity, require_identified=False
         )
-        if filtered.matched > 0:
-            calls = [
-                _rebased(value, base_time, field="tool trace artifact")
-                for value in filtered.kept
-            ]
-            return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
-        if index == 0:
-            latest_candidate = (artifact, filtered.kept)
+        .order_by("created_at", "id")
+        .last()
+    )
+    if latest_artifact is not None:
+        # The scenario's newest trace is authoritative; never fall back to older attempts or scan siblings.
+        return latest_artifact, _read_hosted_tool_trace(
+            latest_artifact,
+            base_time,
+            call_identity=call_identity,
+            require_identified=False,
+        )
 
-    # Scan sibling artifacts in the same job only for rows explicitly carrying this call's identifier.
-    other_artifacts = (
-        HostedHarnessArtifact.no_workspace_objects.filter(
-            job=job,
-            kind="tool_trace",
+    if not isinstance(job, HostedHarnessJob):
+        return None, None
+
+    if not manifest_present and attempt_id is None:
+        manifest_artifact, manifest_present = manifest_tool_trace_artifact(
+            job, scenario_key
         )
-        .exclude(id__in=checked_ids)
-        .order_by("-created_at", "-id")
-    )
-    for artifact in other_artifacts:
+        if manifest_artifact is not None:
+            return manifest_artifact, _read_hosted_tool_trace(
+                manifest_artifact,
+                base_time,
+                call_identity=call_identity,
+                require_identified=False,
+            )
+
+    if manifest_present:
+        return None, None
+
+    for artifact in dedup_sibling_tool_trace_artifacts(job, attempt_id=attempt_id):
         try:
             rows = parse_hosted_tool_trace_rows(artifact)
         except (HostedHarnessError, S3Error):
@@ -2578,12 +2679,6 @@ def _select_and_read_hosted_tool_trace(
             ]
             return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
 
-    if latest_candidate is not None:
-        artifact, kept = latest_candidate
-        calls = [
-            _rebased(value, base_time, field="tool trace artifact") for value in kept
-        ]
-        return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
     return None, None
 
 

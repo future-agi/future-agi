@@ -36,6 +36,8 @@ from simulate.services.hosted_harness_ingestion import (
     _load_artifact_json,
     _rebased,
     _timing_number,
+    dedup_sibling_tool_trace_artifacts,
+    manifest_tool_trace_artifact,
     parse_hosted_tool_trace_rows,
 )
 from simulate.services.hosted_harness_validation import storable_jsonb_strings
@@ -218,11 +220,7 @@ def _existing_tool_calls(call: CallExecution) -> list[dict[str, Any]] | None:
     return stored if isinstance(stored, list) else None
 
 
-def _scenario_tool_trace_artifacts(
-    job: HostedHarnessJob, scenario_key: str, metadata: dict[str, Any]
-) -> list[HostedHarnessArtifact]:
-    artifacts: list[HostedHarnessArtifact] = []
-    seen_ids: set[Any] = set()
+def _recorded_tool_trace_sha256(metadata: dict[str, Any]) -> str | None:
     stored_artifacts = metadata.get("hosted_harness_artifacts")
     trace_entry = (
         stored_artifacts.get("tool_trace")
@@ -230,21 +228,10 @@ def _scenario_tool_trace_artifacts(
         else None
     )
     if isinstance(trace_entry, dict) and isinstance(trace_entry.get("sha256"), str):
-        recorded_sha = trace_entry["sha256"].removeprefix("sha256:")
-        recorded = HostedHarnessArtifact.no_workspace_objects.filter(
-            job=job, sha256=recorded_sha, kind="tool_trace"
-        ).first()
-        if recorded is not None:
-            artifacts.append(recorded)
-            seen_ids.add(recorded.id)
-
-    for artifact in HostedHarnessArtifact.no_workspace_objects.filter(
-        job=job, scenario_key=scenario_key, kind="tool_trace"
-    ).order_by("-created_at", "-id"):
-        if artifact.id not in seen_ids:
-            artifacts.append(artifact)
-            seen_ids.add(artifact.id)
-    return artifacts
+        recorded_sha = trace_entry["sha256"].removeprefix("sha256:").strip()
+        if recorded_sha:
+            return recorded_sha
+    return None
 
 
 def _rebuild_call_tool_calls(
@@ -253,26 +240,67 @@ def _rebuild_call_tool_calls(
     scenario_key: str,
     receipt_body: dict[str, Any],
     *,
+    attempt_id: Any = None,
     apply: bool,
 ) -> BackfillOutcome:
     metadata = (
         dict(call.call_metadata or {}) if isinstance(call.call_metadata, dict) else {}
     )
     existing = _existing_tool_calls(call)
-
-    scenario_artifacts = _scenario_tool_trace_artifacts(job, scenario_key, metadata)
-    job_has_any_trace = (
-        bool(scenario_artifacts)
-        or HostedHarnessArtifact.no_workspace_objects.filter(
-            job=job, kind="tool_trace"
-        ).exists()
-    )
-    if not job_has_any_trace:
-        return (
-            BackfillOutcome.UNFIXABLE
-            if existing is not None
-            else BackfillOutcome.SKIPPED
+    stored_receipt = metadata.get("hosted_harness_receipt")
+    resolved_attempt_id = (
+        attempt_id
+        or receipt_body.get("attempt_id")
+        or (
+            stored_receipt.get("attempt_id")
+            if isinstance(stored_receipt, dict)
+            else None
         )
+    )
+
+    recorded_sha = _recorded_tool_trace_sha256(metadata)
+    authoritative_artifact: HostedHarnessArtifact | None = None
+    manifest_present = False
+    if recorded_sha is not None:
+        authoritative_artifact = HostedHarnessArtifact.no_workspace_objects.filter(
+            job=job, sha256=recorded_sha, kind="tool_trace"
+        ).first()
+        if authoritative_artifact is None:
+            return BackfillOutcome.UNFIXABLE
+    else:
+        if resolved_attempt_id is not None:
+            authoritative_artifact, manifest_present = manifest_tool_trace_artifact(
+                job, scenario_key, attempt_id=resolved_attempt_id
+            )
+        if authoritative_artifact is None:
+            authoritative_artifact = (
+                HostedHarnessArtifact.no_workspace_objects.filter(
+                    job=job, scenario_key=scenario_key, kind="tool_trace"
+                )
+                .order_by("created_at", "id")
+                .last()
+            )
+        if (
+            authoritative_artifact is None
+            and not manifest_present
+            and resolved_attempt_id is None
+        ):
+            authoritative_artifact, manifest_present = manifest_tool_trace_artifact(
+                job, scenario_key
+            )
+
+    sibling_artifacts: list[HostedHarnessArtifact] = []
+    if authoritative_artifact is None:
+        if not manifest_present:
+            sibling_artifacts = dedup_sibling_tool_trace_artifacts(
+                job, attempt_id=resolved_attempt_id
+            )
+        if not sibling_artifacts:
+            return (
+                BackfillOutcome.UNFIXABLE
+                if existing is not None
+                else BackfillOutcome.SKIPPED
+            )
 
     transcript_base_time, transcript_binding, transcript_trace_ids = (
         _read_transcript_context(job, call, metadata, receipt_body)
@@ -291,13 +319,9 @@ def _rebuild_call_tool_calls(
     )
 
     matched_rows: list[dict[str, Any]] | None = None
-    saw_exact_empty_match = False
-    checked_ids: set[Any] = set()
-
-    for artifact in scenario_artifacts:
-        checked_ids.add(artifact.id)
+    if authoritative_artifact is not None:
         try:
-            raw_rows = parse_hosted_tool_trace_rows(artifact)
+            raw_rows = parse_hosted_tool_trace_rows(authoritative_artifact)
         except (S3Error, HostedHarnessError):
             return BackfillOutcome.UNFIXABLE
         filtered = filter_tool_calls_for_call(
@@ -305,21 +329,9 @@ def _rebuild_call_tool_calls(
         )
         if not filtered.is_exact:
             return BackfillOutcome.UNFIXABLE
-        if filtered.matched > 0:
-            matched_rows = filtered.kept
-            break
-        if filtered.other_call > 0:
-            saw_exact_empty_match = True
-
-    if matched_rows is None:
-        other_artifacts = (
-            HostedHarnessArtifact.no_workspace_objects.filter(
-                job=job, kind="tool_trace"
-            )
-            .exclude(id__in=checked_ids)
-            .order_by("-created_at", "-id")
-        )
-        for artifact in other_artifacts:
+        matched_rows = filtered.kept
+    else:
+        for artifact in sibling_artifacts:
             try:
                 raw_rows = parse_hosted_tool_trace_rows(artifact)
             except (S3Error, HostedHarnessError):
@@ -330,13 +342,7 @@ def _rebuild_call_tool_calls(
             if filtered.is_exact and filtered.matched > 0:
                 matched_rows = filtered.kept
                 break
-
-    if matched_rows is None:
-        if saw_exact_empty_match:
-            matched_rows = []
-        elif scenario_artifacts:
-            return BackfillOutcome.UNFIXABLE if existing else BackfillOutcome.UNCHANGED
-        else:
+        if matched_rows is None:
             return (
                 BackfillOutcome.UNFIXABLE
                 if existing is not None
@@ -361,7 +367,7 @@ def _rebuild_call_tool_calls(
     except HostedHarnessError:
         return BackfillOutcome.UNFIXABLE
 
-    if existing == rebuilt:
+    if existing == rebuilt or (existing is None and not rebuilt):
         return BackfillOutcome.UNCHANGED
 
     if not apply:
@@ -403,8 +409,8 @@ def _rebuild_call_tool_calls(
 
 def _iter_targets(
     job_ids: list[str], call_ids: list[str]
-) -> list[tuple[HostedHarnessJob, CallExecution, str, dict[str, Any]]]:
-    targets: list[tuple[HostedHarnessJob, CallExecution, str, dict[str, Any]]] = []
+) -> list[tuple[HostedHarnessJob, CallExecution, str, dict[str, Any], Any]]:
+    targets: list[tuple[HostedHarnessJob, CallExecution, str, dict[str, Any], Any]] = []
     seen_call_ids: set[Any] = set()
 
     executions = (
@@ -420,22 +426,26 @@ def _iter_targets(
         executions = executions.filter(call_execution_id__in=call_ids)
 
     execution_receipts = {
-        receipt.execution_id: receipt.body
+        receipt.execution_id: (
+            receipt.body if isinstance(receipt.body, dict) else {},
+            receipt.attempt_id,
+        )
         for receipt in HostedHarnessReceipt.no_workspace_objects.filter(
             execution_id__in=executions.values_list("id", flat=True)
         )
-        if isinstance(receipt.body, dict)
     }
     for execution in executions:
         if execution.call_execution_id in seen_call_ids:
             continue
         seen_call_ids.add(execution.call_execution_id)
+        receipt_body, attempt_id = execution_receipts.get(execution.id, ({}, None))
         targets.append(
             (
                 execution.job,
                 execution.call_execution,
                 execution.execution_key,
-                execution_receipts.get(execution.id) or {},
+                receipt_body,
+                attempt_id,
             )
         )
 
@@ -452,12 +462,14 @@ def _iter_targets(
         scenarios = scenarios.filter(call_execution_id__in=call_ids)
 
     scenario_receipts = {
-        receipt.scenario_id: receipt.body
+        receipt.scenario_id: (
+            receipt.body if isinstance(receipt.body, dict) else {},
+            receipt.attempt_id,
+        )
         for receipt in HostedHarnessReceipt.no_workspace_objects.filter(
             scenario_id__in=scenarios.values_list("id", flat=True),
             execution__isnull=True,
         )
-        if isinstance(receipt.body, dict)
     }
     for scenario in scenarios:
         if (
@@ -466,12 +478,14 @@ def _iter_targets(
         ):
             continue
         seen_call_ids.add(scenario.call_execution_id)
+        receipt_body, attempt_id = scenario_receipts.get(scenario.id, ({}, None))
         targets.append(
             (
                 scenario.job,
                 scenario.call_execution,
                 scenario.scenario_key,
-                scenario_receipts.get(scenario.id) or {},
+                receipt_body,
+                attempt_id,
             )
         )
     return targets
@@ -516,9 +530,14 @@ class Command(BaseCommand):
         counts = BackfillCounts()
         targets = _iter_targets(options["job"], options["call"])
 
-        for job, call, scenario_key, receipt_body in targets:
+        for job, call, scenario_key, receipt_body, attempt_id in targets:
             outcome = _rebuild_call_tool_calls(
-                job, call, scenario_key, receipt_body, apply=apply_changes
+                job,
+                call,
+                scenario_key,
+                receipt_body,
+                attempt_id=attempt_id,
+                apply=apply_changes,
             )
             if outcome is BackfillOutcome.SKIPPED:
                 counts.skipped += 1

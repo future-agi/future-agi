@@ -24,6 +24,7 @@ from simulate.models import (
     HostedHarnessEvent,
     HostedHarnessExecution,
     HostedHarnessJob,
+    HostedHarnessManifest,
     HostedHarnessReceipt,
     HostedHarnessScenario,
     RunTest,
@@ -1083,3 +1084,477 @@ def test_backfill_call_tool_calls_never_reads_artifacts_from_another_job(
     assert "unfixable=1" in out.getvalue()
     call_a.refresh_from_db()
     assert call_a.provider_call_data["livekit"]["tool_calls"] == [{"name": "existing"}]
+
+
+@pytest.mark.parametrize("newer_mode", ["empty", "foreign_only"])
+def test_rerun_newer_empty_or_foreign_tool_trace_never_falls_back_to_older_attempt(
+    auth_client, organization, workspace, storage, newer_mode
+):
+    _, test_execution, job, _, scenario = _make_chat_run(organization, workspace)
+    call_rerun, alloc_rerun = _allocate_chat_call(
+        job=job,
+        test_execution=test_execution,
+        scenario=scenario,
+        scenario_key="rerun-chat",
+    )
+    call_other, _ = _allocate_chat_call(
+        job=job,
+        test_execution=test_execution,
+        scenario=scenario,
+        scenario_key="other-chat",
+    )
+
+    start_epoch = 1700003000.0
+    older_trace = _put_artifact(
+        storage,
+        job,
+        scenario_key="rerun-chat",
+        kind="tool_trace",
+        payload_bytes=_jsonl_bytes(
+            [
+                {
+                    "name": "old_attempt",
+                    "at": start_epoch + 1.0,
+                    "call_execution_id": str(call_rerun.id),
+                }
+            ]
+        ),
+        content_type="application/x-ndjson",
+    )
+    HostedHarnessArtifact.no_workspace_objects.filter(id=older_trace.id).update(
+        created_at=timezone.now() - timedelta(minutes=5)
+    )
+    call_rerun.provider_call_data = {
+        "livekit": {
+            "tool_calls": [
+                {
+                    "name": "old_attempt",
+                    "at": start_epoch + 1.0,
+                    "call_execution_id": str(call_rerun.id),
+                }
+            ]
+        }
+    }
+    call_rerun.save(update_fields=["provider_call_data"])
+
+    newer_bytes = (
+        b""
+        if newer_mode == "empty"
+        else _jsonl_bytes(
+            [
+                {
+                    "name": "foreign_tool",
+                    "at": start_epoch + 2.0,
+                    "call_execution_id": str(call_other.id),
+                }
+            ]
+        )
+    )
+    newer_trace = _put_artifact(
+        storage,
+        job,
+        scenario_key="rerun-chat",
+        kind="tool_trace",
+        payload_bytes=newer_bytes,
+        content_type="application/x-ndjson",
+    )
+    rerun_transcript = _put_artifact(
+        storage,
+        job,
+        scenario_key="rerun-chat",
+        kind="transcript",
+        payload_bytes=json.dumps(
+            _transcript_payload(
+                customer_text="What are your hours?",
+                agent_text="Open daily from 9 to 5.",
+                customer_at=start_epoch,
+                agent_at=start_epoch + 5.0,
+                agent_attempted=0,
+            )
+        ).encode("utf-8"),
+    )
+
+    with patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"):
+        ingestion._apply_receipt_to_call(
+            alloc_rerun,
+            _receipt_body(
+                started_at="2023-11-14T23:03:20Z",
+                ended_at="2023-11-14T23:03:30Z",
+                transcript_sha256=rerun_transcript.sha256,
+            ),
+        )
+
+    call_rerun.refresh_from_db()
+    assert call_rerun.provider_call_data["livekit"]["tool_calls"] == []
+    assert (
+        call_rerun.call_metadata["hosted_harness_artifacts"]["tool_trace"]["sha256"]
+        == newer_trace.sha256
+    )
+
+    detail = auth_client.get(CALL_DETAIL_URL.format(call_rerun.id)).json()
+    assert detail["function_calls"] == []
+    assert detail["tool_call_count"] == 0
+    assert detail["trial_state"]["state_changes"][0]["attempted"] == 0
+
+
+def test_untagged_tool_trace_receipt_reads_only_its_own_trace(
+    organization, workspace, storage, monkeypatch
+):
+    scenario_total = 25
+    _, test_execution, job, _, scenario = _make_chat_run(
+        organization, workspace, scenario_count=scenario_total
+    )
+    call_target, alloc_target = _allocate_chat_call(
+        job=job,
+        test_execution=test_execution,
+        scenario=scenario,
+        scenario_key="untagged-0",
+    )
+    start_epoch = 1700004000.0
+    transcript = _put_artifact(
+        storage,
+        job,
+        scenario_key="untagged-0",
+        kind="transcript",
+        payload_bytes=json.dumps(
+            _transcript_payload(
+                customer_text="Hello",
+                agent_text="Hi there",
+                customer_at=start_epoch,
+                agent_at=start_epoch + 4.0,
+                agent_attempted=1,
+            )
+        ).encode("utf-8"),
+    )
+    own_trace: HostedHarnessArtifact | None = None
+    for index in range(scenario_total):
+        artifact = _put_artifact(
+            storage,
+            job,
+            scenario_key=f"untagged-{index}",
+            kind="tool_trace",
+            payload_bytes=_jsonl_bytes(
+                [{"name": f"untagged_tool_{index}", "at": start_epoch + 1.0 + index}]
+            ),
+            content_type="application/x-ndjson",
+        )
+        if index == 0:
+            own_trace = artifact
+    assert own_trace is not None
+
+    requested_keys: list[str] = []
+    original_get_object = storage.get_object
+
+    def _recording_get_object(bucket, object_name):
+        requested_keys.append(object_name)
+        return original_get_object(bucket, object_name)
+
+    monkeypatch.setattr(storage, "get_object", _recording_get_object)
+
+    with patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"):
+        ingestion._apply_receipt_to_call(
+            alloc_target,
+            _receipt_body(
+                started_at="2023-11-14T23:20:00Z",
+                ended_at="2023-11-14T23:20:10Z",
+                transcript_sha256=transcript.sha256,
+            ),
+        )
+
+    tool_trace_reads = [key for key in requested_keys if "/tool_trace-" in key]
+    assert tool_trace_reads == [own_trace.object_key]
+    call_target.refresh_from_db()
+    assert [
+        item["name"] for item in call_target.provider_call_data["livekit"]["tool_calls"]
+    ] == ["untagged_tool_0"]
+
+
+def test_deduped_tool_trace_uses_upload_manifest_in_single_read_and_bounds_sibling_scan(
+    organization, workspace, storage, monkeypatch
+):
+    extra_traces = ingestion.MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS + 9
+    _, test_execution, job, attempt, scenario = _make_chat_run(
+        organization, workspace, scenario_count=extra_traces + 2
+    )
+    call_alpha, _ = _allocate_chat_call(
+        job=job,
+        test_execution=test_execution,
+        scenario=scenario,
+        scenario_key="manifest-alpha",
+    )
+    call_beta, alloc_beta = _allocate_chat_call(
+        job=job,
+        test_execution=test_execution,
+        scenario=scenario,
+        scenario_key="manifest-beta",
+    )
+    start_epoch = 1700005000.0
+    shared_trace = _put_artifact(
+        storage,
+        job,
+        scenario_key="manifest-alpha",
+        kind="tool_trace",
+        payload_bytes=_jsonl_bytes(
+            [
+                {
+                    "name": "alpha_manifest_tool",
+                    "at": start_epoch + 1.0,
+                    "call_execution_id": str(call_alpha.id),
+                },
+                {
+                    "name": "beta_manifest_tool",
+                    "at": start_epoch + 2.0,
+                    "call_execution_id": str(call_beta.id),
+                },
+            ]
+        ),
+        content_type="application/x-ndjson",
+    )
+    HostedHarnessArtifact.no_workspace_objects.filter(id=shared_trace.id).update(
+        created_at=timezone.now() - timedelta(minutes=10)
+    )
+    for index in range(extra_traces):
+        _put_artifact(
+            storage,
+            job,
+            scenario_key=f"noise-{index}",
+            kind="tool_trace",
+            payload_bytes=_jsonl_bytes(
+                [{"name": f"noise_tool_{index}", "at": start_epoch + 10.0 + index}]
+            ),
+            content_type="application/x-ndjson",
+        )
+    HostedHarnessManifest.no_workspace_objects.create(
+        attempt=attempt,
+        digest="sha256:" + "a" * 64,
+        complete=True,
+        body={
+            "entries": [
+                {
+                    "artifact_id": f"sha256:{shared_trace.sha256}",
+                    "kind": "tool_trace",
+                    "size": shared_trace.size,
+                    "scenario_key": "manifest-beta",
+                }
+            ]
+        },
+    )
+    beta_transcript = _put_artifact(
+        storage,
+        job,
+        scenario_key="manifest-beta",
+        kind="transcript",
+        payload_bytes=json.dumps(
+            _transcript_payload(
+                customer_text="Check beta",
+                agent_text="Done beta",
+                customer_at=start_epoch,
+                agent_at=start_epoch + 6.0,
+                agent_attempted=1,
+            )
+        ).encode("utf-8"),
+    )
+
+    requested_keys: list[str] = []
+    original_get_object = storage.get_object
+
+    def _recording_get_object(bucket, object_name):
+        requested_keys.append(object_name)
+        return original_get_object(bucket, object_name)
+
+    monkeypatch.setattr(storage, "get_object", _recording_get_object)
+
+    receipt_with_attempt = _receipt_body(
+        started_at="2023-11-14T23:36:40Z",
+        ended_at="2023-11-14T23:36:50Z",
+        transcript_sha256=beta_transcript.sha256,
+    )
+    receipt_with_attempt["attempt_id"] = str(attempt.id)
+    with patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"):
+        ingestion._apply_receipt_to_call(alloc_beta, receipt_with_attempt)
+
+    manifest_trace_reads = [key for key in requested_keys if "/tool_trace-" in key]
+    assert manifest_trace_reads == [shared_trace.object_key]
+    call_beta.refresh_from_db()
+    assert [
+        item["name"] for item in call_beta.provider_call_data["livekit"]["tool_calls"]
+    ] == ["beta_manifest_tool"]
+
+    _, exec_bounded, job_bounded, _, scenario_bounded = _make_chat_run(
+        organization, workspace, scenario_count=extra_traces + 1
+    )
+    call_missing, alloc_missing = _allocate_chat_call(
+        job=job_bounded,
+        test_execution=exec_bounded,
+        scenario=scenario_bounded,
+        scenario_key="missing-own-trace",
+    )
+    for index in range(extra_traces):
+        _put_artifact(
+            storage,
+            job_bounded,
+            scenario_key=f"sibling-{index}",
+            kind="tool_trace",
+            payload_bytes=_jsonl_bytes(
+                [{"name": f"sibling_tool_{index}", "at": start_epoch + 10.0 + index}]
+            ),
+            content_type="application/x-ndjson",
+        )
+    missing_transcript = _put_artifact(
+        storage,
+        job_bounded,
+        scenario_key="missing-own-trace",
+        kind="transcript",
+        payload_bytes=json.dumps(
+            _transcript_payload(
+                customer_text="No trace",
+                agent_text="Ok",
+                customer_at=start_epoch,
+                agent_at=start_epoch + 5.0,
+                agent_attempted=0,
+            )
+        ).encode("utf-8"),
+    )
+    requested_keys.clear()
+    with patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"):
+        ingestion._apply_receipt_to_call(
+            alloc_missing,
+            _receipt_body(
+                started_at="2023-11-14T23:36:40Z",
+                ended_at="2023-11-14T23:36:50Z",
+                transcript_sha256=missing_transcript.sha256,
+            ),
+        )
+    bounded_trace_reads = [key for key in requested_keys if "/tool_trace-" in key]
+    assert len(bounded_trace_reads) == ingestion.MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS
+    call_missing.refresh_from_db()
+    assert (call_missing.provider_call_data or {}).get("livekit", {}).get(
+        "tool_calls"
+    ) is None
+
+
+def test_backfill_call_tool_calls_respects_empty_recorded_trace_on_rerun(
+    organization, workspace, storage
+):
+    _, test_execution, job, attempt, scenario = _make_chat_run(
+        organization, workspace, scenario_count=2
+    )
+    base_dt = datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
+    base_epoch = base_dt.timestamp()
+
+    call_recorded, alloc_recorded = _allocate_chat_call(
+        job=job,
+        test_execution=test_execution,
+        scenario=scenario,
+        scenario_key="bf-rerun-recorded",
+        started_at=base_dt,
+    )
+    call_newest, alloc_newest = _allocate_chat_call(
+        job=job,
+        test_execution=test_execution,
+        scenario=scenario,
+        scenario_key="bf-rerun-newest",
+        started_at=base_dt,
+    )
+
+    older_recorded = _put_artifact(
+        storage,
+        job,
+        scenario_key="bf-rerun-recorded",
+        kind="tool_trace",
+        payload_bytes=_jsonl_bytes(
+            [
+                {
+                    "name": "old_attempt",
+                    "at": base_epoch + 2.0,
+                    "call_execution_id": str(call_recorded.id),
+                }
+            ]
+        ),
+        content_type="application/x-ndjson",
+    )
+    older_newest = _put_artifact(
+        storage,
+        job,
+        scenario_key="bf-rerun-newest",
+        kind="tool_trace",
+        payload_bytes=_jsonl_bytes(
+            [
+                {
+                    "name": "old_attempt_newest",
+                    "at": base_epoch + 2.0,
+                    "call_execution_id": str(call_newest.id),
+                }
+            ]
+        ),
+        content_type="application/x-ndjson",
+    )
+    HostedHarnessArtifact.no_workspace_objects.filter(
+        id__in=[older_recorded.id, older_newest.id]
+    ).update(created_at=timezone.now() - timedelta(minutes=5))
+
+    newer_recorded_empty = _put_artifact(
+        storage,
+        job,
+        scenario_key="bf-rerun-recorded",
+        kind="tool_trace",
+        payload_bytes=b"",
+        content_type="application/x-ndjson",
+    )
+    _put_artifact(
+        storage,
+        job,
+        scenario_key="bf-rerun-newest",
+        kind="tool_trace",
+        payload_bytes=b"\n",
+        content_type="application/x-ndjson",
+    )
+
+    call_recorded.status = CallExecution.CallStatus.COMPLETED
+    call_recorded.provider_call_data = {"livekit": {"tool_calls": []}}
+    call_recorded.call_metadata = {
+        "hosted_harness_artifacts": {
+            "tool_trace": {"sha256": newer_recorded_empty.sha256}
+        }
+    }
+    call_recorded.save(update_fields=["status", "provider_call_data", "call_metadata"])
+
+    call_newest.status = CallExecution.CallStatus.COMPLETED
+    call_newest.provider_call_data = {"livekit": {"tool_calls": []}}
+    call_newest.call_metadata = {}
+    call_newest.save(update_fields=["status", "provider_call_data", "call_metadata"])
+
+    for alloc in (alloc_recorded, alloc_newest):
+        HostedHarnessReceipt.no_workspace_objects.create(
+            job=job,
+            attempt=attempt,
+            scenario=alloc.source_scenario,
+            execution=alloc,
+            attempt_number=1,
+            digest="sha256:" + uuid.uuid4().hex + uuid.uuid4().hex,
+            status="passed",
+            body={"status": "passed", "call": {}},
+        )
+
+    dry_stdout = io.StringIO()
+    call_command("backfill_call_tool_calls", "--job", str(job.id), stdout=dry_stdout)
+    dry_output = dry_stdout.getvalue()
+    assert "DRY RUN:" in dry_output
+    assert "would_change=0" in dry_output
+    assert "unchanged=2" in dry_output
+    assert "unfixable=0" in dry_output
+
+    apply_stdout = io.StringIO()
+    call_command(
+        "backfill_call_tool_calls", "--job", str(job.id), "--apply", stdout=apply_stdout
+    )
+    apply_output = apply_stdout.getvalue()
+    assert "APPLIED:" in apply_output
+    assert "updated=0" in apply_output
+    assert "unchanged=2" in apply_output
+    assert "unfixable=0" in apply_output
+
+    call_recorded.refresh_from_db()
+    call_newest.refresh_from_db()
+    assert call_recorded.provider_call_data["livekit"]["tool_calls"] == []
+    assert call_newest.provider_call_data["livekit"]["tool_calls"] == []
