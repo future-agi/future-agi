@@ -1095,8 +1095,8 @@ def _drop_moved_endpoint_keys(
 ) -> None:
     """A chat endpoint's key is kept only for the endpoint it was saved for. A
     version whose ``config.url`` reaches another endpoint (scheme, host and port)
-    than its parent's starts without the parent's; a key given for the version
-    itself is added afterwards."""
+    than its parent's, or names none where the parent named one, starts without
+    the parent's; a key given for the version itself is added afterwards."""
     from simulate.services.agent_definition import (
         ENDPOINT_KEY_ENV_NAMES,
         config_endpoint,
@@ -1104,7 +1104,8 @@ def _drop_moved_endpoint_keys(
     )
 
     endpoint = config_endpoint(payload)
-    if not endpoint or same_endpoint(endpoint, config_endpoint(parent_payload)):
+    parent_endpoint = config_endpoint(parent_payload)
+    if not (endpoint or parent_endpoint) or same_endpoint(endpoint, parent_endpoint):
         return
     for name in ENDPOINT_KEY_ENV_NAMES:
         secret_set.env.pop(name, None)

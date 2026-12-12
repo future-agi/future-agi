@@ -1,12 +1,12 @@
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 
 from simulate.models import AgentDefinition, AgentVersion
@@ -23,8 +23,8 @@ ENDPOINT_KEY_NEEDS_REENTRY = (
 STORED_KEY_NEEDS_HTTPS = "This endpoint must use https to receive a stored key."
 ENDPOINT_URL_UNREADABLE = "The endpoint URL can't be read. Enter it again."
 CREDENTIALS_UNREADABLE = (
-    "The agent's stored credentials can't be read right now, so its endpoint and "
-    "keys were left unchanged. Try again later."
+    "This agent's stored credentials can't be read, so its endpoint can't be "
+    "changed. Support can reset them."
 )
 # The connectors that reach an agent through an HTTP chat endpoint.
 ENDPOINT_CONNECTORS = frozenset({"http", "chat_endpoint"})
@@ -235,17 +235,20 @@ def _agent_credential_rows(agent: AgentDefinition) -> QuerySet[ProviderCredentia
     )
 
 
-def serves_endpoint_key(agent: AgentDefinition, runtime: Any) -> bool:
+def serves_endpoint_key(providers: Iterable[Any], runtime: Any) -> bool:
     """Whether a reader may send this version's credential set to an endpoint URL
-    under the endpoint key names (``ENDPOINT_KEY_ENV_NAMES``).
+    under the endpoint key names (``ENDPOINT_KEY_ENV_NAMES``), with the agent's
+    provider being any of ``providers``.
 
-    True for every version of an OpenAI-compatible chat endpoint agent (provider
-    "others"), whose sets an adaptation reads (``connected_agent_connection``),
-    and for a version that reaches its agent through an HTTP chat endpoint
-    (connector http or chat_endpoint), which a harness build's resolver serves.
-    Any other version (a code agent's, say) may hold API_KEY for its own use.
+    A save passes the provider before it and the one after it, so a set either
+    state serves counts. True for every version of an OpenAI-compatible chat
+    endpoint agent (provider "others"), whose sets an adaptation reads
+    (``connected_agent_connection``), and for a version that reaches its agent
+    through an HTTP chat endpoint (connector http or chat_endpoint), which a
+    harness build's resolver serves. Any other version (a code agent's, say) may
+    hold API_KEY for its own use.
     """
-    if str(agent.provider or "").strip().lower() == "others":
+    if any(str(one or "").strip().lower() == "others" for one in providers):
         return True
     payload = getattr(runtime, "agent_payload", None)
     payload = payload if isinstance(payload, Mapping) else {}
@@ -254,20 +257,27 @@ def serves_endpoint_key(agent: AgentDefinition, runtime: Any) -> bool:
 
 
 def _credential_sets_with_endpoint_keys(
-    agent: AgentDefinition, *, lock: bool = False, unreadable: bool = False
+    agent: AgentDefinition,
+    *,
+    providers: Iterable[Any],
+    lock: bool = False,
+    unreadable: bool = False,
 ) -> Iterator[tuple[Any, Any, list[str]]]:
     """Each harness credential set of the agent's versions that holds an endpoint
-    key a reader may send (``serves_endpoint_key``), with its decoded set and the
-    names it holds the key under.
+    key a reader may send under any of ``providers`` (``serves_endpoint_key``),
+    with its decoded set and the names it holds the key under.
 
     A set that can't be decoded is passed over and stays as it is, unread. With
     ``unreadable`` it is yielded too, with no set and every endpoint key name,
-    since it may hold a key once it can be read again.
+    since it may hold a key once it can be read again; but not a set of a deleted
+    or discarded version (or a deleted set), which no reader reads, so it never
+    blocks a save. A readable set is yielded whatever its version's state.
     """
     from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.harness_agent_versions import credential_set
     from simulate.services.hosted_harness import HostedHarnessError
 
+    discarded = HarnessAgentVersionRuntime.PreflightStatus.DISCARDED
     runtimes = (
         HarnessAgentVersionRuntime._base_manager.using("default")
         .filter(
@@ -276,17 +286,24 @@ def _credential_sets_with_endpoint_keys(
         )
         .exclude(credential_blob__isnull=True)
         .exclude(credential_blob="")
+        .annotate(version_deleted=F("agent_version__deleted"))
         .order_by("pk")
     )
+    providers = tuple(providers)
     if lock:
         runtimes = runtimes.select_for_update(of=("self",))
     for runtime in runtimes:
-        if not serves_endpoint_key(agent, runtime):
+        if not serves_endpoint_key(providers, runtime):
             continue
         try:
             secret_set = credential_set(runtime)
         except HostedHarnessError:
-            if unreadable:
+            gone = (
+                runtime.deleted
+                or bool(getattr(runtime, "version_deleted", False))
+                or runtime.preflight_status == discarded
+            )
+            if unreadable and not gone:
                 yield runtime, None, list(ENDPOINT_KEY_ENV_NAMES)
             continue
         held = [name for name in ENDPOINT_KEY_ENV_NAMES if name in secret_set.env]
@@ -294,24 +311,31 @@ def _credential_sets_with_endpoint_keys(
             yield runtime, secret_set, held
 
 
-def _refuse_unreadable_credential_sets(agent: AgentDefinition) -> None:
+def _refuse_unreadable_credential_sets(
+    agent: AgentDefinition, providers: Iterable[Any]
+) -> None:
     """Refuse to move the agent's endpoint, or clear its keys, while a credential
-    set a reader may send can't be decoded: it can't be cleared, and its key would
-    reach the new endpoint once it can be read again. Nothing is written."""
-    found = _credential_sets_with_endpoint_keys(agent, unreadable=True)
+    set a reader may send under any of ``providers`` can't be decoded: it can't be
+    cleared, and its key would reach the new endpoint once it can be read again.
+    Nothing is written."""
+    found = _credential_sets_with_endpoint_keys(
+        agent, providers=providers, unreadable=True
+    )
     if any(secret_set is None for _, secret_set, _ in found):
         raise CredentialsNeedReentry(CREDENTIALS_UNREADABLE, "credentials_unreadable")
 
 
-def _endpoint_key_stored(agent: AgentDefinition) -> bool:
+def _endpoint_key_stored(agent: AgentDefinition, providers: Iterable[Any]) -> bool:
     """Whether the agent holds a key: on itself, on any of its credential rows, or
-    in any of its versions' harness credential sets a reader may send. A set that
-    can't be read counts as holding one."""
+    in any of its versions' harness credential sets a reader may send under any of
+    ``providers``. A set that can't be read counts as holding one."""
     if str(agent.api_key or "").strip():
         return True
     if _agent_credential_rows(agent).exclude(api_key="").exists():
         return True
-    found = _credential_sets_with_endpoint_keys(agent, unreadable=True)
+    found = _credential_sets_with_endpoint_keys(
+        agent, providers=providers, unreadable=True
+    )
     return next(found, None) is not None
 
 
@@ -338,7 +362,7 @@ def _sends_no_key(incoming: Mapping[str, Any]) -> bool:
 
 
 def refuse_moved_endpoint_key(
-    agent: AgentDefinition, incoming: Mapping[str, Any]
+    agent: AgentDefinition, incoming: Mapping[str, Any], *, provider_after: Any
 ) -> bool:
     """A stored key goes only to the endpoint it was saved with.
 
@@ -354,34 +378,41 @@ def refuse_moved_endpoint_key(
     Returns whether the save moves the endpoint, so that once it is written the
     keys stored for the old endpoint are cleared (``clear_moved_endpoint_keys``).
     An empty key leaves none. While a credential set that could hold a key can't
-    be read, no move is accepted, key typed or not.
+    be read, no move is accepted, key typed or not. A set counts if it is served
+    under the provider before the save or ``provider_after``.
     """
     if "websocket_url" not in incoming:
         return False
     new_url = str(incoming.get("websocket_url") or "").strip()
     if not new_url or same_endpoint(new_url, agent.websocket_url):
         return False
-    _refuse_unreadable_credential_sets(agent)
+    providers = (agent.provider, provider_after)
+    _refuse_unreadable_credential_sets(agent, providers)
     if (
         not fresh_endpoint_key(incoming)
         and not _sends_no_key(incoming)
-        and _endpoint_key_stored(agent)
+        and _endpoint_key_stored(agent, providers)
     ):
         raise CredentialsNeedReentry(ENDPOINT_KEY_NEEDS_REENTRY)
     return True
 
 
 def clear_moved_endpoint_keys(
-    agent: AgentDefinition, *, keep_row_id: Any = None, keep_definition_key: bool
+    agent: AgentDefinition,
+    *,
+    providers: Iterable[Any],
+    keep_row_id: Any = None,
+    keep_definition_key: bool,
 ) -> None:
-    """After the endpoint URL moved, or the agent left a voice provider, clear
-    every key stored for the old destination.
+    """After the endpoint URL moved or the provider changed, clear every key stored
+    for the old destination.
 
     Clears the key on every credential row of the agent (see
     ``_agent_credential_rows``) except ``keep_row_id``, the row that took the key
     typed in this save; the definition's own key unless ``keep_definition_key``
     (this save set it to the typed key); and the endpoint key entries of every
-    harness credential set a reader may send (``serves_endpoint_key``). Every
+    harness credential set a reader may send under any of ``providers``, the
+    provider before the save and the one after (``serves_endpoint_key``). Every
     other entry and file of a set is kept as it is. While such a set can't be
     decoded, nothing is cleared and ``CredentialsNeedReentry`` is raised, so the
     caller's transaction rolls the save back; the set itself is never touched.
@@ -389,7 +420,11 @@ def clear_moved_endpoint_keys(
     """
     from simulate.services.harness_agent_versions import _encode
 
-    sets = list(_credential_sets_with_endpoint_keys(agent, lock=True, unreadable=True))
+    sets = list(
+        _credential_sets_with_endpoint_keys(
+            agent, providers=providers, lock=True, unreadable=True
+        )
+    )
     if any(secret_set is None for _, secret_set, _ in sets):
         raise CredentialsNeedReentry(CREDENTIALS_UNREADABLE, "credentials_unreadable")
     rows = _agent_credential_rows(agent).exclude(api_key="")

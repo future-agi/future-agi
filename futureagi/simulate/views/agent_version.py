@@ -31,10 +31,7 @@ from simulate.serializers.response.run_test_evals import (
     EvalSummaryResponseSerializer,
 )
 from simulate.serializers.test_execution import CallExecutionSerializer
-from simulate.services.agent_definition import (
-    CredentialsNeedReentry,
-    fresh_endpoint_key,
-)
+from simulate.services.agent_definition import CredentialsNeedReentry
 from simulate.services.agent_overview import version_list_context
 from simulate.services.harness_agent_versions import connected_agent
 from simulate.services.hosted_harness import HostedHarnessError
@@ -42,9 +39,11 @@ from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
     clear_superseded_keys,
+    keys_typed_in,
     lock_request_agent,
     merge_definition_identity,
     plan_write,
+    provider_change_clears,
     writer_source,
 )
 from simulate.utils.eval_summary import (
@@ -199,7 +198,8 @@ class CreateAgentVersionView(APIView):
                     validated, request.data, source.provider or agent.provider or ""
                 )
                 plan = plan_write(source, data, copying=True)
-                typed_key = fresh_endpoint_key(validated)
+                typed_keys = keys_typed_in(validated)
+                provider_before = agent.provider
                 merge_definition_identity(agent, validated, plan)
 
                 # Update agent definition fields directly from validated data
@@ -266,9 +266,18 @@ class CreateAgentVersionView(APIView):
 
                 copy_version_skills(getattr(source, "version", None), version)
                 plan.apply(version)
-                if plan.leaving_voice:
-                    # No version keeps the voice provider's key, drafts included.
-                    clear_superseded_keys(agent, plan, validated, typed_key)
+                if plan.leaving_voice or provider_change_clears(
+                    provider_before, agent.provider
+                ):
+                    # No version keeps a key saved for another provider, drafts
+                    # included; only a key typed here stays.
+                    clear_superseded_keys(
+                        agent,
+                        plan,
+                        validated,
+                        typed_keys,
+                        providers=(provider_before, agent.provider),
+                    )
                 version.activate(
                     organization_id=agent.organization_id, workspace=workspace
                 )

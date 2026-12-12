@@ -718,6 +718,26 @@ def merge_definition_identity(agent, values, plan):
             values["assistant_id"] = plan.assistant
 
 
+def provider_change_clears(before, after) -> bool:
+    """Whether a provider change makes the agent's stored keys reach another
+    reader: the logical provider changes and either side is not a voice provider.
+
+    A key saved for one provider never goes to another. A change between voice
+    providers keeps the binding rules above (a pinned run keeps its version's
+    key); any change to or from a non-voice provider, whatever its label, clears
+    every stored key but one typed in the same save."""
+    old, new = logical(before), logical(after)
+    return old != new and not (old in STORAGE and new in STORAGE)
+
+
+def keys_typed_in(values):
+    """The keys typed in this save: the API key, or a LiveKit API key."""
+    typed = {fresh_endpoint_key(values)}
+    typed.add(fresh_endpoint_key({"api_key": values.get("livekit_api_key")}))
+    typed.discard("")
+    return typed
+
+
 @contextmanager
 def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     """Validate before the definition save; publish from its edited fields afterward."""
@@ -729,10 +749,13 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     # that is not a voice provider after this save sends its key to the endpoint
     # URL: a voice provider's key goes to its provider's API, or to a LiveKit
     # row's own server URL, so its endpoint URL can change freely.
+    provider_before = agent.provider
     provider_after = values["provider"] if "provider" in values else agent.provider
     endpoint_keyed = logical(provider_after) not in STORAGE
-    moved = endpoint_keyed and refuse_moved_endpoint_key(agent, values)
-    typed_key = fresh_endpoint_key(values)
+    moved = endpoint_keyed and refuse_moved_endpoint_key(
+        agent, values, provider_after=provider_after
+    )
+    typed_keys = keys_typed_in(values)
     identity = source.provenance(repair=True)
     fallback = identity[0] if isinstance(identity, tuple) else source.provider
     if not source.version:
@@ -752,24 +775,35 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
         )
     if version is not None:
         plan.apply(version)
-    if moved or plan.leaving_voice:
-        clear_superseded_keys(agent, plan, values, typed_key)
+    # Read after the save: the provider the agent now has, against the one before.
+    changed = provider_change_clears(provider_before, agent.provider)
+    if moved or plan.leaving_voice or changed:
+        clear_superseded_keys(
+            agent,
+            plan,
+            values,
+            typed_keys,
+            providers=(provider_before, agent.provider),
+        )
 
 
-def clear_superseded_keys(agent, plan, values, typed_key):
-    """Once a save that moves the endpoint or leaves a voice provider is written,
-    clear every key the agent stores, in the same transaction, on every version
-    (drafts included), its legacy row and the definition. Only ``typed_key``, the
-    key typed in this save, stays, on the row and the definition that took it.
-    The run reads the newest version, which an edit of the active one may not be.
+def clear_superseded_keys(agent, plan, values, typed_keys, *, providers):
+    """Once a save that moves the endpoint, changes the provider to or from a
+    non-voice one, or leaves a voice provider is written, clear every key the
+    agent stores, in the same transaction, on every version (drafts included),
+    its legacy row and the definition. Only a key typed in this save
+    (``typed_keys``) stays, on the row and the definition that took it. The run
+    reads the newest version, which an edit of the active one may not be.
+    ``providers`` are the provider before the save and the one after.
     """
-    took_typed = bool(typed_key) and plan.row_values.get("api_key") == typed_key
-    kept_row = plan.written_row if took_typed else None
+    written_key = plan.row_values.get("api_key")
+    kept_row = plan.written_row if written_key and written_key in typed_keys else None
     definition_key = str(values.get("api_key") or "").strip()
     clear_moved_endpoint_keys(
         agent,
+        providers=providers,
         keep_row_id=kept_row.pk if kept_row is not None else None,
-        keep_definition_key=bool(typed_key) and definition_key == typed_key,
+        keep_definition_key=bool(definition_key) and definition_key in typed_keys,
     )
 
 
