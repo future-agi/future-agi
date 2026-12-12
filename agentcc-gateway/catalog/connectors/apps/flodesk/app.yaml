@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "flodesk"
+version: "1.0.0"
+name: "Flodesk"
+description: "Design-forward email marketing platform for creators managing subscribers, segments, and forms."
+vendor:
+  name: "Flodesk"
+  domains:
+    - "flodesk.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "email-marketing"
+  - "creator-marketing"
+  - "newsletters"
+tags:
+  - "email"
+  - "segments"
+  - "creators"
+  - "newsletters"
+docsUrl: "https://developers.flodesk.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.flodesk.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

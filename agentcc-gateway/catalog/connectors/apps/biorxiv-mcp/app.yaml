@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "biorxiv-mcp"
+version: "1.0.0"
+name: "bioRxiv & medRxiv MCP"
+description: "Search daily biology and clinical medicine preprints, DOIs, and revisions via bioRxiv MCP."
+vendor:
+  name: "Cold Spring Harbor Lab"
+  domains:
+    - "biorxiv.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "biomedical"
+  - "preprints"
+  - "mcp"
+tags:
+  - "biorxiv"
+  - "medrxiv"
+  - "life-sciences"
+  - "mcp"
+docsUrl: "https://api.biorxiv.org/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.biorxiv.org/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

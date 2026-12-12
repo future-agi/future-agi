@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "homebase-hr"
+version: "1.0.0"
+name: "Homebase"
+description: "Small-business hourly shift scheduling, time clocks, wages, and team payroll."
+vendor:
+  name: "Homebase"
+  domains:
+    - "joinhomebase.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "shift-scheduling"
+  - "time-clock"
+  - "smb-payroll"
+tags:
+  - "homebase"
+  - "shifts"
+  - "timecards"
+  - "hourly"
+docsUrl: "https://developers.joinhomebase.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.joinhomebase.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

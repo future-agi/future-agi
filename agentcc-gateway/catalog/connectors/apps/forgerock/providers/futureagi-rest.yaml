@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "forgerock"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/forgerock/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "ForgeRock Identity Cloud API key"
+      help: "API credential from your ForgeRock Identity Cloud developer settings."
+      helpUrl: "https://backstage.forgerock.com/docs/idcloud/latest/index.html"
+  verify:
+    tool: "list_fr_managed_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://backstage.forgerock.com/docs/idcloud/latest/index.html"
+    format: "openapi-3"
+    sha256: "f7d4e88944c0e5da97685a2538c039ab2410ce1e8ae0acdb17b51c59bd3abc2b"
+    licence: "Vendor API specification at forgerock.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://backstage.forgerock.com/docs/idcloud/latest/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

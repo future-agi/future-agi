@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "polygon-io"
+version: "1.0.0"
+name: "Polygon.io"
+description: "Low-latency institutional market data API for US stocks, options, indices, forex, and crypto."
+vendor:
+  name: "Polygon.io"
+  domains:
+    - "polygon.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "market-data"
+  - "capital-markets"
+  - "quant"
+tags:
+  - "polygon-io"
+  - "stocks"
+  - "options"
+  - "forex"
+  - "ticks"
+docsUrl: "https://polygon.io/docs/stocks/getting-started"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://polygon.io/docs/stocks/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

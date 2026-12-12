@@ -406,6 +406,27 @@ class TestScenariosListView:
         data = response.json()
         assert data["count"] >= 1
 
+    @pytest.mark.django_db
+    def test_list_filters_agent_types_before_pagination(
+        self, auth_client, scenario, scenario_text_chat, scenario_prompt
+    ):
+        text, prompt = scenario_text_chat, scenario_prompt
+        older = min((text, prompt), key=lambda item: item.created_at)
+        for params, expected, count in [
+            ({}, [scenario, text, prompt], 3),
+            ({"agent_type": "voice"}, [scenario], 1),
+            ({"agent_type": "text"}, [text, prompt], 2),
+            ({"agent_type": "text", "limit": 1, "page": 2}, [older], 2),
+            ({"agent_type": "text", "search": "chat"}, [text], 1),
+        ]:
+            response = auth_client.get("/simulate/scenarios/", params)
+            assert response.status_code == status.HTTP_200_OK, response.content
+            body = response.json()
+            assert body["count"] == count
+            assert {row["id"] for row in body["results"]} == {
+                str(item.id) for item in expected
+            }
+
     def test_list_scenarios_agent_type_inbound_voice(self, auth_client, scenario):
         """Test that inbound voice agent scenario returns agent_type 'inbound'."""
         response = auth_client.get("/simulate/scenarios/")

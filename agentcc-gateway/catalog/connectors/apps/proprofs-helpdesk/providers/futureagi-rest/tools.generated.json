@@ -1,0 +1,715 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.proprofsdesk.com/help/api-documentation/",
+    "sha256": "dad902be0d3146830daadeb9350eb965a7c0d7306c492e7942d315a16b61e325"
+  },
+  "tools": [
+    {
+      "name": "list_pp_tickets",
+      "title": "List ProProfs Help Desk pp tickets",
+      "description": "Retrieve a paginated list of pp tickets from ProProfs Help Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_ticket",
+      "title": "Get ProProfs Help Desk pp ticket",
+      "description": "Fetch full details for one ProProfs Help Desk pp ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk pp ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_ticket",
+      "title": "Create ProProfs Help Desk pp ticket",
+      "description": "Create a new pp ticket record in ProProfs Help Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "inbox_id": {
+            "type": "integer",
+            "description": "Inbox ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "subject",
+          "customer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pp_ticket",
+      "title": "Update ProProfs Help Desk pp ticket",
+      "description": "Update fields on an existing ProProfs Help Desk pp ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk pp ticket identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "inbox_id": {
+            "type": "integer",
+            "description": "Inbox ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pp_ticket",
+      "title": "Delete ProProfs Help Desk pp ticket",
+      "description": "Permanently delete a pp ticket from ProProfs Help Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk pp ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_child_tickets",
+      "title": "List ProProfs Help Desk child tickets",
+      "description": "Retrieve a paginated list of child tickets from ProProfs Help Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tickets/{ticket_id}/children"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk ticket id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum child tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_child_ticket",
+      "title": "Get ProProfs Help Desk child ticket",
+      "description": "Fetch full details for one ProProfs Help Desk child ticket by child_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tickets/{ticket_id}/children/{child_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk ticket id parameter"
+          },
+          "child_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk child ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "ticket_id",
+          "child_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_child_ticket",
+      "title": "Create ProProfs Help Desk child ticket",
+      "description": "Create a new child ticket record in ProProfs Help Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tickets/{ticket_id}/children"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk ticket id parameter"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Sub-ticket task title"
+          },
+          "assignee_id": {
+            "type": "integer",
+            "description": "Department owner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "ticket_id",
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_child_ticket",
+      "title": "Delete ProProfs Help Desk child ticket",
+      "description": "Permanently delete a child ticket from ProProfs Help Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tickets/{ticket_id}/children/{child_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk ticket id parameter"
+          },
+          "child_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk child ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "ticket_id",
+          "child_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_inboxes",
+      "title": "List ProProfs Help Desk pp inboxes",
+      "description": "Retrieve a paginated list of pp inboxes from ProProfs Help Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp inboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_inbox",
+      "title": "Get ProProfs Help Desk pp inbox",
+      "description": "Fetch full details for one ProProfs Help Desk pp inbox by inbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inboxes/{inbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk pp inbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_inbox",
+      "title": "Create ProProfs Help Desk pp inbox",
+      "description": "Create a new pp inbox record in ProProfs Help Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/inboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Support inbox name"
+          },
+          "support_email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "name",
+          "support_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pp_inbox",
+      "title": "Update ProProfs Help Desk pp inbox",
+      "description": "Update fields on an existing ProProfs Help Desk pp inbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/inboxes/{inbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk pp inbox identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Support inbox name"
+          },
+          "support_email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_canned_replies",
+      "title": "List ProProfs Help Desk pp canned replies",
+      "description": "Retrieve a paginated list of pp canned replies from ProProfs Help Desk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/canned-responses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp canned replies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_canned_reply",
+      "title": "Get ProProfs Help Desk pp canned reply",
+      "description": "Fetch full details for one ProProfs Help Desk pp canned reply by canned_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/canned-responses/{canned_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canned_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk pp canned reply identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "canned_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_canned_reply",
+      "title": "Create ProProfs Help Desk pp canned reply",
+      "description": "Create a new pp canned reply record in ProProfs Help Desk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/canned-responses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Canned response title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Response template"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "title",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pp_canned_reply",
+      "title": "Update ProProfs Help Desk pp canned reply",
+      "description": "Update fields on an existing ProProfs Help Desk pp canned reply.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/canned-responses/{canned_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canned_id": {
+            "type": "string",
+            "description": "ProProfs Help Desk pp canned reply identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Canned response title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Response template"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "canned_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rate_proprofs_ticket_csat",
+      "title": "Record ProProfs CSAT rating",
+      "description": "Submit a customer satisfaction rating and comment for a closed ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tickets/{ticket_id}/rating"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "integer",
+            "description": "Ticket ID"
+          },
+          "rating": {
+            "type": "integer",
+            "description": "1-5 CSAT score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "ticket_id",
+          "rating"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_proprofs_agent_report",
+      "title": "Get ProProfs agent performance",
+      "description": "Fetch ticket resolution counts and average response times by agent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.proprofsdesk.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

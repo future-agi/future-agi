@@ -1,0 +1,749 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://backstage.forgerock.com/docs/idcloud/latest/index.html",
+    "sha256": "f7d4e88944c0e5da97685a2538c039ab2410ce1e8ae0acdb17b51c59bd3abc2b"
+  },
+  "tools": [
+    {
+      "name": "list_fr_managed_users",
+      "title": "List ForgeRock Identity Cloud fr managed users",
+      "description": "Retrieve a paginated list of fr managed users from ForgeRock Identity Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openidm/managed/alpha_user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_status": {
+            "type": "string",
+            "description": "Filter active/inactive"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fr managed users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fr_managed_user",
+      "title": "Get ForgeRock Identity Cloud fr managed user",
+      "description": "Fetch full details for one ForgeRock Identity Cloud fr managed user by fr_managed_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openidm/managed/alpha_user/{fr_managed_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_status": {
+            "type": "string",
+            "description": "Filter active/inactive"
+          },
+          "fr_managed_user_id": {
+            "type": "string",
+            "description": "ForgeRock Identity Cloud fr managed user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "fr_managed_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fr_managed_users",
+      "title": "Search ForgeRock Identity Cloud fr managed users",
+      "description": "Search and filter ForgeRock Identity Cloud fr managed users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openidm/managed/alpha_user/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_status": {
+            "type": "string",
+            "description": "Filter active/inactive"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fr managed users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fr_managed_user",
+      "title": "Create ForgeRock Identity Cloud fr managed user",
+      "description": "Create a new fr managed user record in ForgeRock Identity Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openidm/managed/alpha_user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_status": {
+            "type": "string",
+            "description": "Filter active/inactive"
+          },
+          "user_name": {
+            "type": "string",
+            "description": "Alpha realm username"
+          },
+          "mail": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "user_name",
+          "mail"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fr_managed_user",
+      "title": "Update ForgeRock Identity Cloud fr managed user",
+      "description": "Update fields on an existing ForgeRock Identity Cloud fr managed user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/openidm/managed/alpha_user/{fr_managed_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_status": {
+            "type": "string",
+            "description": "Filter active/inactive"
+          },
+          "fr_managed_user_id": {
+            "type": "string",
+            "description": "ForgeRock Identity Cloud fr managed user identifier"
+          },
+          "user_name": {
+            "type": "string",
+            "description": "Alpha realm username"
+          },
+          "mail": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "fr_managed_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fr_auth_trees",
+      "title": "List ForgeRock Identity Cloud fr auth trees",
+      "description": "Retrieve a paginated list of fr auth trees from ForgeRock Identity Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openidm/am/trees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Target AM realm"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fr auth trees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fr_auth_tree",
+      "title": "Get ForgeRock Identity Cloud fr auth tree",
+      "description": "Fetch full details for one ForgeRock Identity Cloud fr auth tree by fr_auth_tree_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openidm/am/trees/{fr_auth_tree_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Target AM realm"
+          },
+          "fr_auth_tree_id": {
+            "type": "string",
+            "description": "ForgeRock Identity Cloud fr auth tree identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "fr_auth_tree_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fr_auth_tree",
+      "title": "Create ForgeRock Identity Cloud fr auth tree",
+      "description": "Create a new fr auth tree record in ForgeRock Identity Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openidm/am/trees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Target AM realm"
+          },
+          "tree_name": {
+            "type": "string",
+            "description": "Journey tree ID"
+          },
+          "entry_node": {
+            "type": "string",
+            "description": "Starting node UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "tree_name",
+          "entry_node"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fr_auth_tree",
+      "title": "Delete ForgeRock Identity Cloud fr auth tree",
+      "description": "Permanently delete a fr auth tree from ForgeRock Identity Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/openidm/am/trees/{fr_auth_tree_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Target AM realm"
+          },
+          "fr_auth_tree_id": {
+            "type": "string",
+            "description": "ForgeRock Identity Cloud fr auth tree identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "fr_auth_tree_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fr_managed_roles",
+      "title": "List ForgeRock Identity Cloud fr managed roles",
+      "description": "Retrieve a paginated list of fr managed roles from ForgeRock Identity Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openidm/managed/alpha_role"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Filter by realm"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fr managed roles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fr_managed_role",
+      "title": "Get ForgeRock Identity Cloud fr managed role",
+      "description": "Fetch full details for one ForgeRock Identity Cloud fr managed role by fr_managed_role_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openidm/managed/alpha_role/{fr_managed_role_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Filter by realm"
+          },
+          "fr_managed_role_id": {
+            "type": "string",
+            "description": "ForgeRock Identity Cloud fr managed role identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "fr_managed_role_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fr_managed_role",
+      "title": "Create ForgeRock Identity Cloud fr managed role",
+      "description": "Create a new fr managed role record in ForgeRock Identity Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openidm/managed/alpha_role"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Filter by realm"
+          },
+          "name": {
+            "type": "string",
+            "description": "Managed role name"
+          },
+          "condition": {
+            "type": "string",
+            "description": "Dynamic assignment filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fr_managed_role",
+      "title": "Delete ForgeRock Identity Cloud fr managed role",
+      "description": "Permanently delete a fr managed role from ForgeRock Identity Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/openidm/managed/alpha_role/{fr_managed_role_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Filter by realm"
+          },
+          "fr_managed_role_id": {
+            "type": "string",
+            "description": "ForgeRock Identity Cloud fr managed role identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "fr_managed_role_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fr_oauth_clients",
+      "title": "List ForgeRock Identity Cloud fr oauth clients",
+      "description": "Retrieve a paginated list of fr oauth clients from ForgeRock Identity Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openidm/am/oauth2/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Target AM realm"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fr oauth clients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fr_oauth_client",
+      "title": "Get ForgeRock Identity Cloud fr oauth client",
+      "description": "Fetch full details for one ForgeRock Identity Cloud fr oauth client by fr_oauth_client_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openidm/am/oauth2/clients/{fr_oauth_client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Target AM realm"
+          },
+          "fr_oauth_client_id": {
+            "type": "string",
+            "description": "ForgeRock Identity Cloud fr oauth client identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "fr_oauth_client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fr_oauth_client",
+      "title": "Create ForgeRock Identity Cloud fr oauth client",
+      "description": "Create a new fr oauth client record in ForgeRock Identity Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openidm/am/oauth2/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Target AM realm"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "OAuth2 client ID"
+          },
+          "redirection_uris": {
+            "type": "array",
+            "description": "Allowed callback URIs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "client_id",
+          "redirection_uris"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fr_oauth_client",
+      "title": "Update ForgeRock Identity Cloud fr oauth client",
+      "description": "Update fields on an existing ForgeRock Identity Cloud fr oauth client.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/openidm/am/oauth2/clients/{fr_oauth_client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "realm": {
+            "type": "string",
+            "description": "Target AM realm"
+          },
+          "fr_oauth_client_id": {
+            "type": "string",
+            "description": "ForgeRock Identity Cloud fr oauth client identifier"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "OAuth2 client ID"
+          },
+          "redirection_uris": {
+            "type": "array",
+            "description": "Allowed callback URIs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "fr_oauth_client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_fr_recon",
+      "title": "Trigger ForgeRock Reconciliation",
+      "description": "Run a mapping reconciliation job between identity sources.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openidm/recon"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mapping": {
+            "type": "string",
+            "description": "IDM mapping name"
+          },
+          "wait_for_completion": {
+            "type": "boolean",
+            "description": "Wait synchronously"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "mapping"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "inspect_fr_sessions",
+      "title": "Inspect ForgeRock Active Sessions",
+      "description": "Query active SSO sessions for a realm identity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/openidm/am/sessions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Target username"
+          },
+          "realm": {
+            "type": "string",
+            "description": "AM realm name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openam.forgerock.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

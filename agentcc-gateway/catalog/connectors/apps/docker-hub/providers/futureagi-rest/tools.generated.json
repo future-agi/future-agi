@@ -1,0 +1,750 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.docker.com/reference/api/hub/latest/",
+    "sha256": "f2acf451898ebd9a64261c3b24c5d3a6dbeaa9e5452aae8638f88330a036ac35"
+  },
+  "tools": [
+    {
+      "name": "list_dhub_repos",
+      "title": "List Docker Hub dhub repos",
+      "description": "Retrieve a paginated list of dhub repos from Docker Hub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/namespaces/{namespace}/repositories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Docker Hub org or user"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dhub repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dhub_repo",
+      "title": "Get Docker Hub dhub repo",
+      "description": "Fetch full details for one Docker Hub dhub repo by repo_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/namespaces/{namespace}/repositories/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Docker Hub org or user"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "Docker Hub dhub repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dhub_repo",
+      "title": "Create Docker Hub dhub repo",
+      "description": "Create a new dhub repo record in Docker Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/namespaces/{namespace}/repositories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Docker Hub org or user"
+          },
+          "name": {
+            "type": "string",
+            "description": "Container repo name"
+          },
+          "is_private": {
+            "type": "boolean",
+            "description": "Private repository flag"
+          },
+          "description": {
+            "type": "string",
+            "description": "Short description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dhub_repo",
+      "title": "Update Docker Hub dhub repo",
+      "description": "Update fields on an existing Docker Hub dhub repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/namespaces/{namespace}/repositories/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Docker Hub org or user"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "Docker Hub dhub repo identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Container repo name"
+          },
+          "is_private": {
+            "type": "boolean",
+            "description": "Private repository flag"
+          },
+          "description": {
+            "type": "string",
+            "description": "Short description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dhub_repo",
+      "title": "Delete Docker Hub dhub repo",
+      "description": "Permanently delete a dhub repo from Docker Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/namespaces/{namespace}/repositories/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Docker Hub org or user"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "Docker Hub dhub repo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dhub_tags",
+      "title": "List Docker Hub dhub tags",
+      "description": "Retrieve a paginated list of dhub tags from Docker Hub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/namespaces/{namespace}/repositories/{repo}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dhub tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dhub_tag",
+      "title": "Get Docker Hub dhub tag",
+      "description": "Fetch full details for one Docker Hub dhub tag by tag_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/namespaces/{namespace}/repositories/{repo}/tags/{tag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "Docker Hub dhub tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "repo",
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dhub_tag",
+      "title": "Delete Docker Hub dhub tag",
+      "description": "Permanently delete a dhub tag from Docker Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/namespaces/{namespace}/repositories/{repo}/tags/{tag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "Docker Hub dhub tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "repo",
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dhub_access_tokens",
+      "title": "List Docker Hub dhub access tokens",
+      "description": "Retrieve a paginated list of dhub access tokens from Docker Hub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/access-tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dhub access tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dhub_access_token",
+      "title": "Get Docker Hub dhub access token",
+      "description": "Fetch full details for one Docker Hub dhub access token by token_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/access-tokens/{token_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token_uuid": {
+            "type": "string",
+            "description": "Docker Hub dhub access token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "token_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dhub_access_token",
+      "title": "Create Docker Hub dhub access token",
+      "description": "Create a new dhub access token record in Docker Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/access-tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token_label": {
+            "type": "string",
+            "description": "Personal access token label"
+          },
+          "scopes": {
+            "type": "array",
+            "description": "repo:read or repo:write",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "token_label",
+          "scopes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dhub_access_token",
+      "title": "Delete Docker Hub dhub access token",
+      "description": "Permanently delete a dhub access token from Docker Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/access-tokens/{token_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token_uuid": {
+            "type": "string",
+            "description": "Docker Hub dhub access token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "token_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dhub_webhooks",
+      "title": "List Docker Hub dhub webhooks",
+      "description": "Retrieve a paginated list of dhub webhooks from Docker Hub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/namespaces/{namespace}/repositories/{repo}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dhub webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dhub_webhook",
+      "title": "Get Docker Hub dhub webhook",
+      "description": "Fetch full details for one Docker Hub dhub webhook by webhook_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/namespaces/{namespace}/repositories/{repo}/webhooks/{webhook_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "webhook_slug": {
+            "type": "string",
+            "description": "Docker Hub dhub webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "repo",
+          "webhook_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dhub_webhook",
+      "title": "Create Docker Hub dhub webhook",
+      "description": "Create a new dhub webhook record in Docker Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/namespaces/{namespace}/repositories/{repo}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Webhook name"
+          },
+          "webhooks": {
+            "type": "array",
+            "description": "Target webhook URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "repo",
+          "name",
+          "webhooks"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dhub_webhook",
+      "title": "Delete Docker Hub dhub webhook",
+      "description": "Permanently delete a dhub webhook from Docker Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/namespaces/{namespace}/repositories/{repo}/webhooks/{webhook_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "webhook_slug": {
+            "type": "string",
+            "description": "Docker Hub dhub webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "repo",
+          "webhook_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dhub_tag_images",
+      "title": "Inspect Docker Hub multi-arch digests",
+      "description": "Retrieve OS/architecture digests and compressed layer sizes for a tag.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/namespaces/{namespace}/repositories/{repo}/tags/{tag_name}/images"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "Image tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "namespace",
+          "repo",
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dhub_audit_logs",
+      "title": "Fetch Docker Hub org audit logs",
+      "description": "Query image push, pull, and permission audit events for an organization.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/auditlogs/{account}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Organization namespace"
+          },
+          "from": {
+            "type": "string",
+            "description": "ISO start time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hub.docker.com",
+        "required": [
+          "account"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,12 +1,19 @@
 import time
-import traceback as tb_module
 from datetime import UTC, datetime, timedelta
 
 import structlog
 from django.db import DatabaseError
 from django.db.models import F, Q
 
+from integrations.models.integration_connection import EXPORT_PLATFORMS
+from integrations.services.export_failures import (
+    UNSUPPORTED_SINCE,
+    UNSUPPORTED_VERSION,
+    describe_export_failure,
+    exception_fields,
+)
 from tfc.temporal.drop_in.decorator import temporal_activity
+from tracer.utils import langfuse_upsert as _langfuse_upsert_mod
 from tracer.utils.langfuse_upsert import (
     LangfuseIdCollisionError,
     langfuse_pii_redaction_enabled,
@@ -15,11 +22,25 @@ from tracer.utils.langfuse_upsert import (
 )
 from tracer.utils.pii_scrubber import PIIScrubError
 
+
+class _FallbackSpanIdCheckUnavailable(Exception):
+    """ClickHouse could not be asked which span ids another project holds."""
+
+
+SpanIdCheckUnavailable: type[Exception] = getattr(
+    _langfuse_upsert_mod, "SpanIdCheckUnavailable", _FallbackSpanIdCheckUnavailable
+)
+
 logger = structlog.get_logger(__name__)
 
-# Platforms that export data FROM Agentcc (push-based).
-# Contrast with pull-based platforms that import data INTO Agentcc.
-EXPORT_PLATFORMS = {"datadog", "posthog", "mixpanel", "cloud_storage", "message_queue"}
+# Datadog's log intake accepts a log dated up to 18 hours in the past and
+# drops older ones while answering 2xx
+# (https://docs.datadoghq.com/api/latest/logs/#send-logs), so an export never
+# sends one older than that and never counts it as exported.
+DATADOG_LOG_MAX_AGE = timedelta(hours=18)
+# The window a Datadog sync sends from, measured back from the sync's own
+# time: the intake's 18 hours less a minute for the request to reach it.
+DATADOG_LOG_WINDOW = DATADOG_LOG_MAX_AGE - timedelta(minutes=1)
 
 # A SYNCING or BACKFILLING row that has not been saved for this long is offered
 # to Temporal again by the poller. If its workflow is still queued or running
@@ -42,647 +63,28 @@ _REDACTION_MAX_RUNS = 3
 _REDACTION_HELD_RUNS_KEY = "redaction_held_runs"
 
 
-@temporal_activity(time_limit=120, queue="tasks_s")
-def poll_active_integrations():
-    """Find integration connections due for sync and dispatch sync activities."""
-    from integrations.models import (
-        ConnectionStatus,
-        IntegrationConnection,
-        IntegrationPlatform,
-    )
-    from tfc.temporal.drop_in.runner import is_workflow_already_started
+def _trace_to_store(full_trace: dict, redact: bool, project_pk: object = None) -> dict:
+    """The fetched trace as it is stored: its redacted copy when *redact* is on.
 
-    now = datetime.now(UTC)
-    action_only = [IntegrationPlatform.SLACK, IntegrationPlatform.GITHUB]
-
-    connections = (
-        IntegrationConnection.no_workspace_objects.filter(
-            status=ConnectionStatus.ACTIVE,
-            deleted=False,
-        )
-        .exclude(platform__in=action_only)
-        .filter(
-            Q(last_synced_at__isnull=True)
-            | Q(last_synced_at__lte=now - timedelta(seconds=60))
-        )
-    )
-
-    due_ids = []
-    for conn in connections:
-        # Check if enough time has passed since last sync
-        if conn.last_synced_at:
-            elapsed = (now - conn.last_synced_at).total_seconds()
-            if elapsed < conn.sync_interval_seconds:
-                continue
-        due_ids.append(str(conn.id))
-
-    stale_claim_ids = [
-        str(pk)
-        for pk in IntegrationConnection.no_workspace_objects.filter(
-            status__in=[ConnectionStatus.SYNCING, ConnectionStatus.BACKFILLING],
-            deleted=False,
-            updated_at__lte=now - timedelta(seconds=STALE_SYNC_CLAIM_SECONDS),
-        )
-        .exclude(platform__in=action_only)
-        .values_list("id", flat=True)
-    ]
-
-    dispatched = 0
-    for connection_id in due_ids + stale_claim_ids:
-        try:
-            dispatch_connection_sync(connection_id)
-            dispatched += 1
-        except Exception as e:
-            if is_workflow_already_started(e):
-                # A manual or previous scheduled sync is still queued or running.
-                continue
-            logger.warning(
-                "Failed to dispatch sync for connection",
-                connection_id=connection_id,
-                error=str(e),
-            )
-
-    logger.info(
-        "poll_active_integrations_complete",
-        dispatched=dispatched,
-        stale_claims=len(stale_claim_ids),
-    )
+    Always delegates to ``redact_langfuse_traces(..., redact=redact)`` so
+    reserved-token and ambiguous-id checks still run when redaction is off.
+    Raises ``PIIScrubError``, which never carries a value, when the engines are
+    unavailable or a value cannot be scrubbed; the caller then stores nothing of
+    the trace.
+    """
+    return redact_langfuse_traces([full_trace], project_pk, redact=redact)[0]
 
 
-@temporal_activity(time_limit=3600, queue="tasks_l", max_retries=2, retry_delay=60)
-def sync_integration_connection(connection_id: str):
-    """Sync traces from an external platform for a single connection."""
-    # Ensure service/transformer modules are loaded
-    import integrations.services.langfuse_service  # noqa: F401
-    import integrations.transformers.langfuse_transformer  # noqa: F401
-    from integrations.models import (
-        ConnectionStatus,
-        IntegrationConnection,
-        IntegrationPlatform,
-        SyncLog,
-        SyncStatus,
-    )
-    from integrations.services.base import get_integration_service
-    from integrations.services.credentials import CredentialManager
-    from integrations.transformers.base import get_transformer
-
-    try:
-        # Read on primary: Sync Now writes its SYNCING claim there just before
-        # starting this workflow, and a lagging replica could still show the
-        # ERROR row, which the check below would skip while the claim stays.
-        connection = IntegrationConnection.no_workspace_objects.using("default").get(
-            id=connection_id,
-            deleted=False,
-        )
-    except IntegrationConnection.DoesNotExist:
-        logger.warning("Connection not found or deleted", connection_id=connection_id)
-        return
-
-    # SYNCING is accepted because sync_now claims the row before dispatching
-    # and Temporal retries re-enter here. It cannot be a second concurrent
-    # run: every dispatch shares one workflow id per connection (see
-    # dispatch_connection_sync).
-    if connection.status not in (
-        ConnectionStatus.ACTIVE,
-        ConnectionStatus.SYNCING,
-        ConnectionStatus.BACKFILLING,
-    ):
-        logger.info(
-            "Connection not in syncable state",
-            connection_id=connection_id,
-            status=connection.status,
-        )
-        return
-
-    # Slack is an action-only destination. It has no project to import into and
-    # must remain active for alert delivery instead of entering the sync path.
-    if connection.platform == IntegrationPlatform.SLACK:
-        return
-
-    # Route push-based export platforms to their own handler.
-    if connection.platform in EXPORT_PLATFORMS:
-        _sync_export_integration(connection)
-        return
-
-    if not connection.project_id:
-        logger.warning(
-            "Connection project deleted, pausing",
-            connection_id=connection_id,
-        )
-        connection.status = ConnectionStatus.PAUSED
-        connection.status_message = "Target project was deleted. Please reconfigure."
-        connection.save(update_fields=["status", "status_message", "updated_at"])
-        return
-
-    # Set status to syncing
-    connection.status = ConnectionStatus.SYNCING
-    connection.save(update_fields=["status", "updated_at"])
-
-    now = datetime.now(UTC)
-    # For backfill: use backfill_from date if set, otherwise sync from epoch
-    # For incremental: use last_synced_at with overlap buffer
-    if not connection.last_synced_at:
-        sync_from = connection.backfill_from or datetime(2020, 1, 1, tzinfo=UTC)
-    else:
-        # Overlap buffer: re-scan the last 5 minutes to catch traces that
-        # were in-flight during the previous sync (some sources index async,
-        # so traces may not appear in the list API immediately).
-        # Upsert (update_or_create) makes this idempotent.
-        sync_from = connection.last_synced_at - timedelta(minutes=5)
-    sync_to = now
-
-    # Create sync log (SyncLog extends BaseModel but has no org/workspace fields)
-    sync_log = SyncLog.objects.create(
-        connection=connection,
-        started_at=now,
-        sync_from=sync_from,
-        sync_to=sync_to,
-    )
-
-    total_traces_fetched = 0
-    total_traces_created = 0
-    total_traces_updated = 0
-    # Traces of which nothing was written: every span id is held by another
-    # project.  Counted as neither created nor updated.
-    total_traces_skipped = 0
-    total_spans = 0
-    total_scores = 0
-    failed_trace_ids: list = []  # Track rate-limited traces for retry
-    # Traces not stored because a value in them could not be redacted. Redaction
-    # masks the values it knows to be unscannable; any other error raises, and a
-    # later attempt may or may not hit it again. A run with such a trace keeps
-    # the sync time and the backfill flag so the next run pulls the window again,
-    # until _REDACTION_MAX_RUNS runs in a row have tried (see _hold_for_redaction).
-    redaction_failed = 0
-    id_refusals = 0
-    # The same for traces the backfill pass fetched again. Such a trace stays
-    # without spans, so the next backfill pass fetches it again whatever the
-    # window: it neither holds the window nor decides the status.
-    backfill_redaction_failed = 0
-
-    try:
-        # Decrypt credentials
-        credentials = CredentialManager.decrypt(bytes(connection.encrypted_credentials))
-        ca_cert = connection.ca_certificate or None
-
-        # Get service and transformer
-        service = get_integration_service(connection.platform)
-        transformer = get_transformer(connection.platform)
-
-        # Read once per run. With redaction on, every trace is stored only as its
-        # redacted copy; a settings lookup that fails turns redaction on.
-        redact_pii = langfuse_pii_redaction_enabled(connection.project)
-        # Scope end user id tokens to this project when signing is configured.
-        project_pk = connection.project_id
-        if redact_pii:
-            try:
-                # With no traces this only checks that the engines are ready.
-                redact_langfuse_traces([], project_pk)
-            except PIIScrubError as e:
-                # Nothing is fetched or stored. The connection stays active and
-                # keeps its last sync time, so the next run pulls this window.
-                logger.warning(
-                    "langfuse_sync_pii_engines_unavailable",
-                    connection_id=connection_id,
-                    error_type=type(e).__name__,
-                )
-                connection.status = ConnectionStatus.ACTIVE
-                connection.status_message = (
-                    "PII redaction is on, but its engines are unavailable; "
-                    "nothing was synced. The next sync retries this time range."
-                )
-                connection.save(
-                    update_fields=["status", "status_message", "updated_at"]
-                )
-                sync_log.status = SyncStatus.FAILED
-                sync_log.error_message = str(e)[:1000]
-                sync_log.completed_at = datetime.now(UTC)
-                sync_log.save()
-                return
-
-        def trace_to_store(full_trace: dict) -> dict:
-            (prepared,) = redact_langfuse_traces(
-                [full_trace], project_pk, redact=redact_pii
-            )
-            return prepared
-
-        heartbeat = _SyncHeartbeat(connection_id)
-        page = 1
-        has_more = True
-
-        while has_more:
-            # Check if project was deleted mid-sync (FK is SET_NULL on delete)
-            still_linked = IntegrationConnection.no_workspace_objects.filter(
-                id=connection_id, project__isnull=False, deleted=False
-            ).exists()
-            if not still_linked:
-                logger.warning(
-                    "project_deleted_during_sync",
-                    connection_id=connection_id,
-                    traces_synced_before_abort=total_traces_fetched,
-                )
-                connection.refresh_from_db()
-                connection.status = ConnectionStatus.PAUSED
-                connection.status_message = (
-                    "Target project was deleted during sync. Please reconfigure."
-                )
-                connection.save(
-                    update_fields=["status", "status_message", "updated_at"]
-                )
-                sync_log.status = (
-                    SyncStatus.PARTIAL
-                    if total_traces_fetched > 0
-                    else SyncStatus.FAILED
-                )
-                sync_log.completed_at = datetime.now(UTC)
-                sync_log.traces_fetched = total_traces_fetched
-                sync_log.traces_created = total_traces_created
-                sync_log.traces_updated = total_traces_updated
-                sync_log.spans_synced = total_spans
-                sync_log.scores_synced = total_scores
-                sync_log.error_message = "Project deleted during sync"
-                sync_log.save()
-                return
-
-            # Fetch page of traces (with 429 retry)
-            result = _retry_on_429(
-                service.fetch_traces,
-                host_url=connection.host_url,
-                credentials=credentials,
-                from_timestamp=sync_from.isoformat(),
-                to_timestamp=sync_to.isoformat(),
-                page=page,
-                limit=100,
-                ca_certificate=ca_cert,
-                label=f"fetch_traces_page_{page}",
-            )
-
-            traces = result.get("traces", [])
-            has_more = result.get("has_more", False)
-            page = result.get("next_page", page + 1)
-
-            for trace_summary in traces:
-                try:
-                    # Fetch full trace detail with retry on rate limit
-                    full_trace = _retry_on_429(
-                        service.fetch_trace_detail,
-                        host_url=connection.host_url,
-                        credentials=credentials,
-                        trace_id=trace_summary["id"],
-                        ca_certificate=ca_cert,
-                        label=f"trace_detail_{trace_summary['id'][:8]}",
-                    )
-                    full_trace = trace_to_store(full_trace)
-
-                    # Transform and upsert
-                    created, spans_count, scores_count = upsert_langfuse_trace(
-                        assembled_trace=full_trace,
-                        transformer=transformer,
-                        project_id=str(connection.project_id),
-                        org=connection.organization,
-                        workspace=connection.workspace,
-                        org_id=connection.organization_id,
-                        source_origin=connection.host_url,
-                        source_project_id=full_trace.get("projectId"),
-                    )
-
-                    total_traces_fetched += 1
-                    if created is None:
-                        total_traces_skipped += 1
-                    elif created:
-                        total_traces_created += 1
-                    else:
-                        total_traces_updated += 1
-                    total_spans += spans_count
-                    total_scores += scores_count
-
-                except LangfuseIdCollisionError:
-                    id_refusals += 1
-                except PIIScrubError as e:
-                    # Not stored and not queued for the rate-limit retry below.
-                    redaction_failed += 1
-                    _log_redaction_failure(
-                        connection_id, trace_summary.get("id"), e, stage="sync"
-                    )
-                except Exception as e:
-                    failed_trace_ids.append(trace_summary["id"])
-                    logger.warning(
-                        "Failed to sync individual trace",
-                        connection_id=connection_id,
-                        trace_id=trace_summary.get("id"),
-                        error=str(e),
-                    )
-
-                # Rate limit courtesy: 500ms between trace detail fetches
-                time.sleep(0.5)
-                heartbeat.beat_if_due()
-
-            heartbeat.beat()
-
-            # Rate limit courtesy: 1s between pages
-            if has_more:
-                time.sleep(1)
-
-        # Retry failed traces with longer backoff (rate limits should have reset)
-        if failed_trace_ids:
-            logger.info(
-                "retrying_failed_traces",
-                connection_id=connection_id,
-                count=len(failed_trace_ids),
-            )
-            time.sleep(5)  # Wait for rate limit window to reset
-            for trace_id in failed_trace_ids:
-                try:
-                    full_trace = _retry_on_429(
-                        service.fetch_trace_detail,
-                        host_url=connection.host_url,
-                        credentials=credentials,
-                        trace_id=trace_id,
-                        ca_certificate=ca_cert,
-                        label=f"retry_{trace_id[:8]}",
-                        max_retries=5,
-                    )
-                    full_trace = trace_to_store(full_trace)
-                    created, spans_count, scores_count = upsert_langfuse_trace(
-                        assembled_trace=full_trace,
-                        transformer=transformer,
-                        project_id=str(connection.project_id),
-                        org=connection.organization,
-                        workspace=connection.workspace,
-                        org_id=connection.organization_id,
-                        source_origin=connection.host_url,
-                        source_project_id=full_trace.get("projectId"),
-                    )
-                    total_traces_fetched += 1
-                    if created is None:
-                        total_traces_skipped += 1
-                    elif created:
-                        total_traces_created += 1
-                    else:
-                        total_traces_updated += 1
-                    total_spans += spans_count
-                    total_scores += scores_count
-                except LangfuseIdCollisionError:
-                    id_refusals += 1
-                except PIIScrubError as e:
-                    redaction_failed += 1
-                    _log_redaction_failure(connection_id, trace_id, e, stage="retry")
-                except Exception as e:
-                    logger.warning(
-                        "retry_also_failed",
-                        trace_id=trace_id,
-                        error=str(e),
-                    )
-                time.sleep(1)  # 1s between retries
-                heartbeat.beat_if_due()
-
-        # Backfill incomplete traces (detail fetched before observations were ready)
-        from tracer.models.observation_span import ObservationSpan as ObsSpan
-        from tracer.models.trace import Trace
-
-        _project_id = str(connection.project_id)
-        traces_with_spans = (
-            ObsSpan.no_workspace_objects.filter(trace__project_id=_project_id)
-            .values_list("trace_id", flat=True)
-            .distinct()
-        )
-        # Read the repairs above on primary; the unevaluated span subquery
-        # inherits this connection as part of the same SQL statement.
-        incomplete_traces = list(
-            Trace.no_workspace_objects.using("default")
-            .filter(project_id=_project_id, external_id__isnull=False)
-            .exclude(external_id="")
-            .exclude(id__in=traces_with_spans)
-        )
-        if incomplete_traces:
-            logger.info(
-                "backfilling_incomplete_traces",
-                connection_id=connection_id,
-                count=len(incomplete_traces),
-            )
-            # Wait for Langfuse to finish processing observations
-            time.sleep(5)
-            for inc_trace in incomplete_traces:
-                try:
-                    full_trace = _retry_on_429(
-                        service.fetch_trace_detail,
-                        host_url=connection.host_url,
-                        credentials=credentials,
-                        trace_id=inc_trace.external_id,
-                        ca_certificate=ca_cert,
-                        label=f"backfill_{inc_trace.external_id[:8]}",
-                        max_retries=5,
-                    )
-                    if full_trace.get("observations"):
-                        full_trace = trace_to_store(full_trace)
-                        _, spans_count, scores_count = upsert_langfuse_trace(
-                            assembled_trace=full_trace,
-                            transformer=transformer,
-                            project_id=str(connection.project_id),
-                            org=connection.organization,
-                            workspace=connection.workspace,
-                            org_id=connection.organization_id,
-                            source_origin=connection.host_url,
-                            source_project_id=full_trace.get("projectId"),
-                        )
-                        total_spans += spans_count
-                        total_scores += scores_count
-                    else:
-                        logger.info(
-                            "backfill_still_empty",
-                            trace_id=inc_trace.external_id,
-                        )
-                    time.sleep(1)
-                except LangfuseIdCollisionError:
-                    id_refusals += 1
-                except PIIScrubError as e:
-                    backfill_redaction_failed += 1
-                    _log_redaction_failure(
-                        connection_id, inc_trace.external_id, e, stage="backfill"
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "Failed to backfill incomplete trace",
-                        trace_id=inc_trace.external_id,
-                        error=str(e),
-                    )
-                heartbeat.beat_if_due()
-
-        # A new trace that failed redaction keeps the sync time and the backfill
-        # flag, so the next run pulls this window again; upserts are idempotent.
-        # The _REDACTION_MAX_RUNS-th such run in a row moves the window on and
-        # those traces are skipped. A backfilled one stays without spans, so the
-        # next backfill pass fetches it again whatever the window.
-        hold_window = _hold_for_redaction(connection, redaction_failed)
-        # Traces that could not be redacted were not stored. Say so on the
-        # connection until a run stores them.
-        redaction_message = _redaction_failure_message(
-            redaction_failed,
-            backfill_redaction_failed,
-            id_refusals,
-            skipped=not hold_window,
-        )
-
-        # Success: update connection state
-        update_fields = ["status", "status_message", "sync_cursor", "updated_at"]
-        connection.status = ConnectionStatus.ACTIVE
-        connection.status_message = redaction_message
-        if not hold_window:
-            connection.last_synced_at = sync_to
-            update_fields.append("last_synced_at")
-            # Mark backfill complete if this was a backfill run
-            if not connection.backfill_completed:
-                connection.backfill_completed = True
-                update_fields.append("backfill_completed")
-        connection.save(update_fields=update_fields)
-
-        # Atomically update counters
-        IntegrationConnection.no_workspace_objects.filter(id=connection_id).update(
-            total_traces_synced=F("total_traces_synced")
-            + total_traces_created
-            + total_traces_updated,
-            total_spans_synced=F("total_spans_synced") + total_spans,
-            total_scores_synced=F("total_scores_synced") + total_scores,
-        )
-
-        # Finalize sync log
-        sync_log.status = (
-            SyncStatus.SUCCESS if total_traces_fetched > 0 else SyncStatus.NO_NEW_DATA
-        )
-        if redaction_failed or id_refusals:
-            # A new trace that could not be redacted was not stored: the run is
-            # not complete, and with nothing stored it failed.
-            sync_log.status = (
-                SyncStatus.PARTIAL if total_traces_fetched > 0 else SyncStatus.FAILED
-            )
-        if redaction_message:
-            sync_log.error_message = redaction_message
-        sync_log.completed_at = datetime.now(UTC)
-        sync_log.traces_fetched = total_traces_fetched
-        sync_log.traces_created = total_traces_created
-        sync_log.traces_updated = total_traces_updated
-        sync_log.spans_synced = total_spans
-        sync_log.scores_synced = total_scores
-        sync_log.save()
-
-        logger.info(
-            "sync_complete",
-            connection_id=connection_id,
-            traces=total_traces_fetched,
-            traces_skipped=total_traces_skipped,
-            spans=total_spans,
-            scores=total_scores,
-            id_refusals=id_refusals,
-            redaction_failed=redaction_failed,
-            backfill_redaction_failed=backfill_redaction_failed,
-        )
-
-    except Exception as e:
-        logger.warning(
-            "sync_failed",
-            connection_id=connection_id,
-            error=str(e),
-            traces_ingested_before_failure=total_traces_fetched,
-            id_refusals=id_refusals,
-            redaction_failed=redaction_failed,
-            backfill_redaction_failed=backfill_redaction_failed,
-            exc_info=True,
-        )
-
-        error_msg = str(e)
-
-        # Determine error type — prefer HTTP status code when available
-        import requests as requests_lib
-
-        http_status = None
-        if isinstance(e, requests_lib.exceptions.HTTPError) and e.response is not None:
-            http_status = e.response.status_code
-
-        if http_status == 401 or (
-            http_status is None and ("401" in error_msg or "Unauthorized" in error_msg)
-        ):
-            connection.status = ConnectionStatus.ERROR
-            connection.status_message = (
-                "Authentication failed. Your API keys may have been rotated or revoked."
-            )
-            sync_log.status = SyncStatus.FAILED
-        elif http_status == 429 or (http_status is None and "429" in error_msg):
-            # Restore to active for rate limits — next cycle will retry
-            connection.status = ConnectionStatus.ACTIVE
-            connection.status_message = ""
-            sync_log.status = SyncStatus.RATE_LIMITED
-        elif http_status == 404 or (http_status is None and "404" in error_msg):
-            connection.status = ConnectionStatus.ERROR
-            connection.status_message = (
-                "Langfuse project not found. It may have been deleted."
-            )
-            sync_log.status = SyncStatus.FAILED
-        else:
-            connection.status = ConnectionStatus.ERROR
-            connection.status_message = f"Sync failed: {error_msg[:500]}"
-            sync_log.status = SyncStatus.FAILED
-
-        # With no trace stored the window stays where it was, and so does the
-        # count of runs held for redaction.
-        redaction_skipped = False
-        # Credit traces that were already ingested before the failure.
-        # Data was upserted per-trace, so the DB has them even if sync didn't complete.
-        if total_traces_fetched > 0:
-            connection.status = ConnectionStatus.ACTIVE
-            connection.status_message = (
-                f"Partial sync: {total_traces_fetched} traces ingested before error. "
-                f"{error_msg[:200]}"
-            )
-            # As on success, a new trace that failed redaction keeps the window
-            # for a bounded number of runs.
-            if not _hold_for_redaction(connection, redaction_failed):
-                connection.last_synced_at = datetime.now(UTC)
-                redaction_skipped = True
-            sync_log.status = SyncStatus.PARTIAL
-            IntegrationConnection.no_workspace_objects.filter(id=connection_id).update(
-                total_traces_synced=F("total_traces_synced")
-                + total_traces_created
-                + total_traces_updated,
-                total_spans_synced=F("total_spans_synced") + total_spans,
-                total_scores_synced=F("total_scores_synced") + total_scores,
-            )
-
-        # Keep the notice of traces that failed redaction ahead of the error.
-        redaction_message = _redaction_failure_message(
-            redaction_failed,
-            backfill_redaction_failed,
-            id_refusals,
-            skipped=redaction_skipped,
-        )
-        if redaction_message:
-            connection.status_message = " ".join(
-                filter(None, [redaction_message, connection.status_message])
-            )
-
-        connection.save(
-            update_fields=[
-                "status",
-                "status_message",
-                "last_synced_at",
-                "sync_cursor",
-                "updated_at",
-            ]
-        )
-
-        error_text = " ".join(filter(None, [redaction_message, error_msg]))
-        sync_log.error_message = error_text[:1000]
-        sync_log.error_details = {
-            "error": error_msg,
-            "type": type(e).__name__,
-            "traceback": tb_module.format_exc(),
-        }
-        sync_log.completed_at = datetime.now(UTC)
-        sync_log.traces_fetched = total_traces_fetched
-        sync_log.traces_created = total_traces_created
-        sync_log.traces_updated = total_traces_updated
-        sync_log.spans_synced = total_spans
-        sync_log.scores_synced = total_scores
-        sync_log.save()
+def _unpack_upsert_result(upserted, *, is_backfill: bool = False):
+    """Normalize 3-tuple (dev) and 6-tuple (release) upsert_langfuse_trace results."""
+    if len(upserted) == 3:
+        created, spans_count, scores_count = upserted
+        new_spans = spans_count if (created or is_backfill) else 0
+        new_scores = scores_count if (created or is_backfill) else 0
+        return created, spans_count, scores_count, new_spans, new_scores, 0
+    created, spans_count, scores_count, new_spans, new_scores, refused = upserted
+    refused_count = getattr(refused, "count", refused or 0)
+    return created, spans_count, scores_count, new_spans, new_scores, refused_count
 
 
 def _hold_for_redaction(connection, redaction_failed: int) -> bool:
@@ -709,7 +111,7 @@ def _hold_for_redaction(connection, redaction_failed: int) -> bool:
 def _redaction_failure_message(
     redaction_failed: int,
     backfill_redaction_failed: int,
-    id_refusals: int,
+    id_refusals: int = 0,
     *,
     skipped: bool,
 ) -> str:
@@ -787,8 +189,775 @@ class _SyncHeartbeat:
             self.beat()
 
 
-def _sync_export_integration(connection):
-    """Export Agentcc request logs to a push-based integration (Datadog, PostHog, etc.)."""
+def _release_error_notified_at(conn, notified_at):
+    """Give back a stamp whose email was not sent, so a later pass retries.
+
+    Left alone if another pass has stamped the connection since.
+    """
+    from integrations.models import IntegrationConnection
+
+    try:
+        IntegrationConnection.no_workspace_objects.filter(
+            id=conn.id, last_error_notified_at=notified_at
+        ).update(last_error_notified_at=conn.last_error_notified_at)
+    except DatabaseError:
+        logger.warning(
+            "Failed to release error notification stamp",
+            connection_id=str(conn.id),
+            exc_info=True,
+        )
+
+
+@temporal_activity(time_limit=120, queue="tasks_s")
+def poll_active_integrations():
+    """Dispatch a sync for every connection that is due: an active one once
+    its sync interval has passed, one in Error once its retry delay has passed
+    (integrations/services/sync_retry.py)."""
+    from integrations.models import (
+        ACTION_ONLY_PLATFORMS,
+        ConnectionStatus,
+        IntegrationConnection,
+    )
+    from integrations.services.sync_retry import retry_due
+
+    now = datetime.now(UTC)
+
+    # Slack and Linear receive alerts and issues; they have nothing to sync.
+    scheduled = IntegrationConnection.no_workspace_objects.filter(
+        deleted=False
+    ).exclude(platform__in=sorted(ACTION_ONLY_PLATFORMS))
+    connections = scheduled.filter(status=ConnectionStatus.ACTIVE).filter(
+        Q(last_synced_at__isnull=True)
+        | Q(last_synced_at__lte=now - timedelta(seconds=60))
+    )
+
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+
+    def dispatch(conn, **kwargs):
+        try:
+            dispatch_connection_sync(str(conn.id), **kwargs)
+            return 1
+        except WorkflowAlreadyStartedError:
+            return 0
+        except Exception as e:  # noqa: BLE001 - scheduler dispatch boundary logs and continues remaining connections
+            logger.warning(
+                "Failed to dispatch sync for connection",
+                connection_id=str(conn.id),
+                **exception_fields(e),
+            )
+            return 0
+
+    dispatched = 0
+    for conn in connections:
+        # Check if enough time has passed since last sync
+        if conn.last_synced_at:
+            elapsed = (now - conn.last_synced_at).total_seconds()
+            if elapsed < conn.sync_interval_seconds:
+                continue
+        dispatched += dispatch(conn)
+
+    stale_cutoff = now - timedelta(seconds=STALE_SYNC_CLAIM_SECONDS)
+    stale_claims = scheduled.filter(
+        status__in=(ConnectionStatus.SYNCING, ConnectionStatus.BACKFILLING),
+        updated_at__lte=stale_cutoff,
+    )
+    redispatched = 0
+    for conn in stale_claims:
+        redispatched += dispatch(conn)
+
+    retried = 0
+    for conn in scheduled.filter(status=ConnectionStatus.ERROR):
+        if retry_due(conn, now):
+            retried += dispatch(conn, retry=True)
+
+    logger.info(
+        "poll_active_integrations_complete",
+        dispatched=dispatched,
+        redispatched=redispatched,
+        retried=retried,
+    )
+
+
+@temporal_activity(time_limit=3600, queue="tasks_l", max_retries=2, retry_delay=60)
+def sync_integration_connection(connection_id: str, retry: bool = False):
+    """Sync one connection. With `retry`, a connection in Error is synced
+    too: the scheduler's retry and Sync now's Retry; a sync that succeeds makes
+    it active again."""
+    # Ensure service/transformer modules are loaded
+    import integrations.services.langfuse_service  # noqa: F401
+    import integrations.transformers.langfuse_transformer  # noqa: F401
+    from integrations.models import (
+        ACTION_ONLY_PLATFORMS,
+        ConnectionStatus,
+        IntegrationConnection,
+        SyncLog,
+        SyncStatus,
+    )
+    from integrations.services.base import get_integration_service
+    from integrations.services.credentials import CredentialManager
+    from integrations.transformers.base import get_transformer
+
+    try:
+        # Read on primary: Sync Now writes its SYNCING claim there just before
+        # starting this workflow, and a lagging replica could still show the
+        # ERROR row, which the check below would skip while the claim stays.
+        connection = IntegrationConnection.no_workspace_objects.using("default").get(
+            id=connection_id,
+            deleted=False,
+        )
+    except IntegrationConnection.DoesNotExist:
+        logger.warning("Connection not found or deleted", connection_id=connection_id)
+        return
+
+    syncable = {
+        ConnectionStatus.ACTIVE,
+        ConnectionStatus.SYNCING,
+        ConnectionStatus.BACKFILLING,
+    }
+    if retry:
+        syncable.add(ConnectionStatus.ERROR)
+    if connection.status not in syncable:
+        logger.info(
+            "Connection not in syncable state",
+            connection_id=connection_id,
+            status=connection.status,
+        )
+        return
+
+    # Slack and Linear are action-only destinations. They have no project to
+    # import into and stay active for alert and issue delivery instead of
+    # entering the sync path.
+    if connection.platform in ACTION_ONLY_PLATFORMS:
+        return
+
+    # Route push-based export platforms to their own handler.
+    if connection.platform in EXPORT_PLATFORMS:
+        _sync_export_integration(connection, retry=retry)
+        return
+
+    if not connection.project_id:
+        logger.warning(
+            "Connection project deleted, pausing",
+            connection_id=connection_id,
+        )
+        connection.status = ConnectionStatus.PAUSED
+        connection.status_message = "Target project was deleted. Please reconfigure."
+        connection.save(update_fields=["status", "status_message", "updated_at"])
+        return
+
+    # Set status to syncing
+    connection.status = ConnectionStatus.SYNCING
+    connection.save(update_fields=["status", "updated_at"])
+
+    now = datetime.now(UTC)
+    # For backfill: use backfill_from date if set, otherwise sync from epoch
+    # For incremental: use last_synced_at with overlap buffer
+    if not connection.last_synced_at:
+        sync_from = connection.backfill_from or datetime(2020, 1, 1, tzinfo=UTC)
+    else:
+        # Overlap buffer: re-scan the last 5 minutes to catch traces that
+        # were in-flight during the previous sync (some sources index async,
+        # so traces may not appear in the list API immediately).
+        # Upsert (update_or_create) makes this idempotent.
+        sync_from = connection.last_synced_at - timedelta(minutes=5)
+    sync_to = now
+
+    # Create sync log (SyncLog extends BaseModel but has no org/workspace fields)
+    sync_log = SyncLog.objects.create(
+        connection=connection,
+        started_at=now,
+        sync_from=sync_from,
+        sync_to=sync_to,
+    )
+
+    total_traces_fetched = 0
+    total_traces_created = 0
+    total_traces_updated = 0
+    # Traces of which nothing was written: every span id is held by another
+    # project.  Counted as neither created nor updated.
+    total_traces_skipped = 0
+    total_spans = 0
+    total_scores = 0
+    # Spans and scores stored for the first time. The connection's totals add
+    # only these and the traces created: a row re-read in the overlap window
+    # was counted when it was first imported.
+    total_spans_created = 0
+    total_scores_created = 0
+    # Rows the upsert did not store because their ids are already stored in
+    # another project; the sync log records how many.
+    total_refused = 0
+    failed_trace_ids: list = []  # Track rate-limited traces for retry
+    # Traces not stored because a value in them could not be redacted. Redaction
+    # masks the values it knows to be unscannable; any other error raises, and a
+    # later attempt may or may not hit it again. A run with such a trace keeps
+    # the sync time and the backfill flag so the next run pulls the window again,
+    # until _REDACTION_MAX_RUNS runs in a row have tried (see _hold_for_redaction).
+    redaction_failed = 0
+    # The same for traces the backfill pass fetched again. Such a trace stays
+    # without spans, so the next backfill pass fetches it again whatever the
+    # window: it neither holds the window nor decides the status.
+    backfill_redaction_failed = 0
+    # Traces refused because an observation id is reserved, ambiguous, or would
+    # change without an ID_TOKEN_SECRET key.
+    id_refusals = 0
+
+    try:
+        # Decrypt credentials
+        credentials = CredentialManager.decrypt(bytes(connection.encrypted_credentials))
+        ca_cert = connection.ca_certificate or None
+
+        # Get service and transformer
+        service = get_integration_service(connection.platform)
+        transformer = get_transformer(connection.platform)
+
+        # Read once per run. With redaction on, every trace is stored only as its
+        # redacted copy; a settings lookup that fails turns redaction on.
+        redact_pii = langfuse_pii_redaction_enabled(connection.project)
+        if redact_pii:
+            try:
+                # With no traces this only checks that the engines are ready.
+                redact_langfuse_traces([], connection.project_id)
+            except PIIScrubError as e:
+                # Nothing is fetched or stored. The connection stays active and
+                # keeps its last sync time, so the next run pulls this window.
+                logger.warning(
+                    "langfuse_sync_pii_engines_unavailable",
+                    connection_id=connection_id,
+                    error_type=type(e).__name__,
+                )
+                connection.status = ConnectionStatus.ACTIVE
+                connection.status_message = (
+                    "PII redaction is on, but its engines are unavailable; "
+                    "nothing was synced. The next sync retries this time range."
+                )
+                connection.save(
+                    update_fields=["status", "status_message", "updated_at"]
+                )
+                sync_log.status = SyncStatus.FAILED
+                sync_log.error_message = str(e)[:1000]
+                sync_log.completed_at = datetime.now(UTC)
+                sync_log.save()
+                return
+
+        heartbeat = _SyncHeartbeat(connection_id)
+        page = 1
+        has_more = True
+
+        while has_more:
+            # Check if project was deleted mid-sync (FK is SET_NULL on delete)
+            still_linked = IntegrationConnection.no_workspace_objects.filter(
+                id=connection_id, project__isnull=False, deleted=False
+            ).exists()
+            if not still_linked:
+                logger.warning(
+                    "project_deleted_during_sync",
+                    connection_id=connection_id,
+                    traces_synced_before_abort=total_traces_fetched,
+                )
+                connection.refresh_from_db()
+                connection.status = ConnectionStatus.PAUSED
+                connection.status_message = (
+                    "Target project was deleted during sync. Please reconfigure."
+                )
+                connection.save(
+                    update_fields=["status", "status_message", "updated_at"]
+                )
+                sync_log.status = (
+                    SyncStatus.PARTIAL
+                    if total_traces_fetched > 0
+                    else SyncStatus.FAILED
+                )
+                sync_log.completed_at = datetime.now(UTC)
+                sync_log.traces_fetched = total_traces_fetched
+                sync_log.traces_created = total_traces_created
+                sync_log.traces_updated = total_traces_updated
+                sync_log.spans_synced = total_spans
+                sync_log.scores_synced = total_scores
+                sync_log.error_message = "Project deleted during sync"
+                _note_refused_rows(sync_log, total_refused)
+                sync_log.save()
+                return
+
+            # Fetch page of traces (with 429 retry)
+            result = _retry_on_429(
+                service.fetch_traces,
+                host_url=connection.host_url,
+                credentials=credentials,
+                from_timestamp=sync_from.isoformat(),
+                to_timestamp=sync_to.isoformat(),
+                page=page,
+                limit=100,
+                ca_certificate=ca_cert,
+                label=f"fetch_traces_page_{page}",
+            )
+
+            traces = result.get("traces", [])
+            has_more = result.get("has_more", False)
+            page = result.get("next_page", page + 1)
+
+            for trace_summary in traces:
+                try:
+                    # Fetch full trace detail with retry on rate limit
+                    full_trace = _retry_on_429(
+                        service.fetch_trace_detail,
+                        host_url=connection.host_url,
+                        credentials=credentials,
+                        trace_id=trace_summary["id"],
+                        ca_certificate=ca_cert,
+                        label=f"trace_detail_{trace_summary['id'][:8]}",
+                    )
+                    full_trace = _trace_to_store(
+                        full_trace, redact_pii, connection.project_id
+                    )
+
+                    # Transform and upsert
+                    from tracer.models.observation_span import ObservationSpan
+
+                    _had_spans_before = ObservationSpan.no_workspace_objects.using(
+                        "default"
+                    ).filter(
+                        project=connection.project,
+                        trace__external_id=trace_summary["id"],
+                    ).exists()
+                    upserted = upsert_langfuse_trace(
+                        assembled_trace=full_trace,
+                        transformer=transformer,
+                        project_id=str(connection.project_id),
+                        org=connection.organization,
+                        workspace=connection.workspace,
+                        org_id=connection.organization_id,
+                        source_origin=connection.host_url,
+                        source_project_id=full_trace.get("projectId"),
+                    )
+                    (
+                        created,
+                        spans_count,
+                        scores_count,
+                        new_spans,
+                        new_scores,
+                        refused_count,
+                    ) = _unpack_upsert_result(
+                        upserted, is_backfill=not _had_spans_before
+                    )
+
+                    total_traces_fetched += 1
+                    if created is None:
+                        total_traces_skipped += 1
+                    elif created:
+                        total_traces_created += 1
+                    else:
+                        total_traces_updated += 1
+                    total_spans += spans_count
+                    total_scores += scores_count
+                    total_spans_created += new_spans
+                    total_scores_created += new_scores
+                    total_refused += refused_count
+
+                except LangfuseIdCollisionError:
+                    id_refusals += 1
+                except PIIScrubError as e:
+                    # Not stored and not queued for the rate-limit retry below.
+                    redaction_failed += 1
+                    _log_redaction_failure(
+                        connection_id, trace_summary.get("id"), e, stage="sync"
+                    )
+                except SpanIdCheckUnavailable:
+                    # Nothing of this trace was stored. Stop the sync: it is
+                    # not a success and keeps its window (see the handler
+                    # below), and each later trace would wait on the same read.
+                    raise
+                except Exception as e:  # noqa: BLE001 - per-trace sync boundary records failure and continues batch
+                    failed_trace_ids.append(trace_summary["id"])
+                    logger.warning(
+                        "Failed to sync individual trace",
+                        connection_id=connection_id,
+                        trace_id=trace_summary.get("id"),
+                        **exception_fields(e),
+                    )
+
+                # Rate limit courtesy: 500ms between trace detail fetches
+                time.sleep(0.5)
+                heartbeat.beat_if_due()
+
+            heartbeat.beat()
+
+            # Rate limit courtesy: 1s between pages
+            if has_more:
+                time.sleep(1)
+
+        # Retry failed traces with longer backoff (rate limits should have reset)
+        if failed_trace_ids:
+            logger.info(
+                "retrying_failed_traces",
+                connection_id=connection_id,
+                count=len(failed_trace_ids),
+            )
+            time.sleep(5)  # Wait for rate limit window to reset
+            for trace_id in failed_trace_ids:
+                try:
+                    full_trace = _retry_on_429(
+                        service.fetch_trace_detail,
+                        host_url=connection.host_url,
+                        credentials=credentials,
+                        trace_id=trace_id,
+                        ca_certificate=ca_cert,
+                        label=f"retry_{trace_id[:8]}",
+                        max_retries=5,
+                    )
+                    full_trace = _trace_to_store(
+                        full_trace, redact_pii, connection.project_id
+                    )
+                    upserted = upsert_langfuse_trace(
+                        assembled_trace=full_trace,
+                        transformer=transformer,
+                        project_id=str(connection.project_id),
+                        org=connection.organization,
+                        workspace=connection.workspace,
+                        org_id=connection.organization_id,
+                        source_origin=connection.host_url,
+                        source_project_id=full_trace.get("projectId"),
+                    )
+                    (
+                        created,
+                        spans_count,
+                        scores_count,
+                        new_spans,
+                        new_scores,
+                        refused_count,
+                    ) = _unpack_upsert_result(upserted)
+                    total_traces_fetched += 1
+                    if created is None:
+                        total_traces_skipped += 1
+                    elif created:
+                        total_traces_created += 1
+                    else:
+                        total_traces_updated += 1
+                    total_spans += spans_count
+                    total_scores += scores_count
+                    total_spans_created += new_spans
+                    total_scores_created += new_scores
+                    total_refused += refused_count
+                except LangfuseIdCollisionError:
+                    id_refusals += 1
+                except PIIScrubError as e:
+                    redaction_failed += 1
+                    _log_redaction_failure(connection_id, trace_id, e, stage="retry")
+                except SpanIdCheckUnavailable:
+                    # Stops the sync, as above.
+                    raise
+                except Exception as e:
+                    logger.warning(
+                        "retry_also_failed",
+                        trace_id=trace_id,
+                        **exception_fields(e),
+                    )
+                time.sleep(1)  # 1s between retries
+                heartbeat.beat_if_due()
+
+        # Backfill incomplete traces (detail fetched before observations were ready)
+        from tracer.models.observation_span import ObservationSpan as ObsSpan
+        from tracer.models.trace import Trace
+
+        _project_id = str(connection.project_id)
+        traces_with_spans = (
+            ObsSpan.no_workspace_objects.filter(trace__project_id=_project_id)
+            .values_list("trace_id", flat=True)
+            .distinct()
+        )
+        # Read the repairs above on primary; the unevaluated span subquery
+        # inherits this connection as part of the same SQL statement.
+        incomplete_traces = list(
+            Trace.no_workspace_objects.using("default")
+            .filter(project_id=_project_id, external_id__isnull=False)
+            .exclude(external_id="")
+            .exclude(id__in=traces_with_spans)
+        )
+        if incomplete_traces:
+            logger.info(
+                "backfilling_incomplete_traces",
+                connection_id=connection_id,
+                count=len(incomplete_traces),
+            )
+            # Wait for Langfuse to finish processing observations
+            time.sleep(5)
+            for inc_trace in incomplete_traces:
+                try:
+                    full_trace = _retry_on_429(
+                        service.fetch_trace_detail,
+                        host_url=connection.host_url,
+                        credentials=credentials,
+                        trace_id=inc_trace.external_id,
+                        ca_certificate=ca_cert,
+                        label=f"backfill_{inc_trace.external_id[:8]}",
+                        max_retries=5,
+                    )
+                    if full_trace.get("observations"):
+                        full_trace = _trace_to_store(
+                            full_trace, redact_pii, connection.project_id
+                        )
+                        upserted = upsert_langfuse_trace(
+                            assembled_trace=full_trace,
+                            transformer=transformer,
+                            project_id=str(connection.project_id),
+                            org=connection.organization,
+                            workspace=connection.workspace,
+                            org_id=connection.organization_id,
+                            source_origin=connection.host_url,
+                            source_project_id=full_trace.get("projectId"),
+                        )
+                        (
+                            _,
+                            spans_count,
+                            scores_count,
+                            new_spans,
+                            new_scores,
+                            refused_count,
+                        ) = _unpack_upsert_result(upserted, is_backfill=True)
+                        total_spans += spans_count
+                        total_scores += scores_count
+                        total_spans_created += new_spans
+                        total_scores_created += new_scores
+                        total_refused += refused_count
+                    else:
+                        logger.info(
+                            "backfill_still_empty",
+                            trace_id=inc_trace.external_id,
+                        )
+                    time.sleep(1)
+                except LangfuseIdCollisionError:
+                    id_refusals += 1
+                except PIIScrubError as e:
+                    backfill_redaction_failed += 1
+                    _log_redaction_failure(
+                        connection_id, inc_trace.external_id, e, stage="backfill"
+                    )
+                except SpanIdCheckUnavailable:
+                    # Stops the sync, as above.
+                    raise
+                except Exception as e:
+                    logger.warning(
+                        "Failed to backfill incomplete trace",
+                        trace_id=inc_trace.external_id,
+                        **exception_fields(e),
+                    )
+                heartbeat.beat_if_due()
+
+        # A new trace that failed redaction keeps the sync time and the backfill
+        # flag, so the next run pulls this window again; upserts are idempotent.
+        # The _REDACTION_MAX_RUNS-th such run in a row moves the window on and
+        # those traces are skipped. A backfilled one stays without spans, so the
+        # next backfill pass fetches it again whatever the window.
+        hold_window = _hold_for_redaction(connection, redaction_failed)
+        redaction_message = _redaction_failure_message(
+            redaction_failed,
+            backfill_redaction_failed,
+            id_refusals,
+            skipped=not hold_window,
+        )
+
+        # Success: update connection state
+        update_fields = ["status", "status_message", "sync_cursor", "updated_at"]
+        connection.status = ConnectionStatus.ACTIVE
+        connection.status_message = redaction_message
+        if not hold_window:
+            connection.last_synced_at = sync_to
+            update_fields.append("last_synced_at")
+            # Mark backfill complete if this was a backfill run
+            if not connection.backfill_completed:
+                connection.backfill_completed = True
+                update_fields.append("backfill_completed")
+        # A sync that succeeds ends an unsupported-version stop.
+        if UNSUPPORTED_SINCE in (connection.sync_cursor or {}):
+            connection.sync_cursor = {
+                key: value
+                for key, value in connection.sync_cursor.items()
+                if key != UNSUPPORTED_SINCE
+            }
+        connection.save(update_fields=update_fields)
+
+        # Atomically update counters. They count each row once, when it was
+        # first stored: a trace re-read in the overlap adds nothing.
+        IntegrationConnection.no_workspace_objects.filter(id=connection_id).update(
+            total_traces_synced=F("total_traces_synced") + total_traces_created,
+            total_spans_synced=F("total_spans_synced") + total_spans_created,
+            total_scores_synced=F("total_scores_synced") + total_scores_created,
+        )
+
+        # Finalize sync log
+        sync_log.status = (
+            SyncStatus.SUCCESS if total_traces_fetched > 0 else SyncStatus.NO_NEW_DATA
+        )
+        if redaction_failed or id_refusals:
+            sync_log.status = (
+                SyncStatus.PARTIAL if total_traces_fetched > 0 else SyncStatus.FAILED
+            )
+        sync_log.completed_at = datetime.now(UTC)
+        sync_log.traces_fetched = total_traces_fetched
+        sync_log.traces_created = total_traces_created
+        sync_log.traces_updated = total_traces_updated
+        sync_log.spans_synced = total_spans
+        sync_log.scores_synced = total_scores
+        _note_refused_rows(sync_log, total_refused)
+        log_messages = [m for m in [redaction_message] if m]
+        if total_refused:
+            # Sync History shows the log's message: say there how many rows
+            # this sync did not store.
+            log_messages.append(_refused_rows_sentence(total_refused))
+        if log_messages:
+            sync_log.error_message = " ".join(log_messages)
+        sync_log.save()
+
+        logger.info(
+            "sync_complete",
+            connection_id=connection_id,
+            traces=total_traces_fetched,
+            traces_skipped=total_traces_skipped,
+            spans=total_spans,
+            scores=total_scores,
+            refused_rows=total_refused,
+            id_refusals=id_refusals,
+            redaction_failed=redaction_failed,
+            backfill_redaction_failed=backfill_redaction_failed,
+        )
+
+    except Exception as e:
+        failure = describe_export_failure(connection, e)
+        logger.warning(
+            "sync_failed",
+            connection_id=connection_id,
+            traces_ingested_before_failure=total_traces_fetched,
+            **exception_fields(e),
+        )
+        connection.status = (
+            ConnectionStatus.ACTIVE if failure.rate_limited else ConnectionStatus.ERROR
+        )
+        connection.status_message = "" if failure.rate_limited else failure.message
+        sync_log.status = (
+            SyncStatus.RATE_LIMITED if failure.rate_limited else SyncStatus.FAILED
+        )
+
+        # With no trace stored the window stays where it was, and so does the
+        # count of runs held for redaction.
+        redaction_skipped = False
+        # Credit traces that were already ingested before the failure.
+        # Data was upserted per-trace, so the DB has them even if sync didn't complete.
+        if total_traces_fetched > 0:
+            connection.status = ConnectionStatus.ACTIVE
+            connection.status_message = (
+                f"Partial sync: {total_traces_fetched} traces ingested before error. "
+                f"{failure.message}"
+            )
+            # A trace whose span ids could not be checked was not stored: keep
+            # the last sync time, so the next sync reads that trace again.
+            if not isinstance(e, SpanIdCheckUnavailable):
+                if not _hold_for_redaction(connection, redaction_failed):
+                    connection.last_synced_at = datetime.now(UTC)
+                    redaction_skipped = True
+            sync_log.status = SyncStatus.PARTIAL
+            IntegrationConnection.no_workspace_objects.filter(id=connection_id).update(
+                total_traces_synced=F("total_traces_synced") + total_traces_created,
+                total_spans_synced=F("total_spans_synced") + total_spans_created,
+                total_scores_synced=F("total_scores_synced") + total_scores_created,
+            )
+
+        redaction_message = _redaction_failure_message(
+            redaction_failed,
+            backfill_redaction_failed,
+            id_refusals,
+            skipped=redaction_skipped,
+        )
+        if redaction_message:
+            connection.status_message = " ".join(
+                filter(None, [redaction_message, connection.status_message])
+            )
+
+        update_fields = [
+            "status",
+            "status_message",
+            "last_synced_at",
+            "sync_cursor",
+            "updated_at",
+        ]
+        # The connection's page and row say since when its Langfuse stopped
+        # serving the list API: keep the first such failure until a sync
+        # succeeds.
+        stopped_since = (connection.sync_cursor or {}).get(UNSUPPORTED_SINCE)
+        if failure.kind == UNSUPPORTED_VERSION and not stopped_since:
+            connection.sync_cursor = {
+                **(connection.sync_cursor or {}),
+                UNSUPPORTED_SINCE: sync_log.started_at.isoformat(),
+            }
+        connection.save(update_fields=update_fields)
+
+        sync_log.error_message = " ".join(
+            filter(None, [redaction_message, failure.message])
+        )[:1000]
+        sync_log.error_details = failure.details(e)
+        _note_refused_rows(sync_log, total_refused)
+        sync_log.completed_at = datetime.now(UTC)
+        sync_log.traces_fetched = total_traces_fetched
+        sync_log.traces_created = total_traces_created
+        sync_log.traces_updated = total_traces_updated
+        sync_log.spans_synced = total_spans
+        sync_log.scores_synced = total_scores
+        sync_log.save()
+
+
+def _note_refused_rows(sync_log, refused_rows):
+    """Record on the sync log how many rows the sync did not store because
+    their ids are already stored in another project."""
+    if refused_rows:
+        sync_log.error_details = {
+            **(sync_log.error_details or {}),
+            "refused_rows": refused_rows,
+        }
+
+
+def _refused_rows_sentence(refused_rows):
+    """The fixed sentence a sync log shows for rows it did not store. It
+    names no id, project or organization; the public projection lets exactly
+    this sentence through (diagnostic_projection.REFUSED_NOTE)."""
+    if refused_rows == 1:
+        return "1 row was not imported: its id is already used in another project."
+    return (
+        f"{refused_rows} rows were not imported: their ids are already used in "
+        "another project."
+    )
+
+
+def _sync_export_integration(connection, *, retry=False):
+    """Own a fresh connection row through delivery and cursor acknowledgement."""
+    from django.db import transaction
+
+    from integrations.models import ConnectionStatus, IntegrationConnection
+
+    # Dispatch is deliberately cheap; ownership is taken here, before reading
+    # the cursor. A competing dispatch yields without sending or logging a
+    # second success. The transaction releases ownership even on worker loss.
+    with transaction.atomic():
+        connection = (
+            IntegrationConnection.no_workspace_objects.select_for_update(
+                skip_locked=True
+            )
+            .filter(pk=connection.pk, deleted=False)
+            .first()
+        )
+        if connection is None or connection.platform not in EXPORT_PLATFORMS:
+            return
+        syncable = {
+            ConnectionStatus.ACTIVE,
+            ConnectionStatus.SYNCING,
+            ConnectionStatus.BACKFILLING,
+        }
+        if retry:
+            syncable.add(ConnectionStatus.ERROR)
+        if connection.status not in syncable:
+            return
+        _sync_locked_export_integration(connection)
+
+
+def _sync_locked_export_integration(connection):
+    """Export with the connection row locked until its acknowledgement commits."""
     from integrations.models import (
         ConnectionStatus,
         SyncLog,
@@ -807,14 +976,28 @@ def _sync_export_integration(connection):
 
     now = datetime.now(UTC)
 
-    # Determine time window for log export.
-    if not connection.last_synced_at:
-        # First sync: export logs from the last 24 hours (or backfill_from).
-        sync_from = connection.backfill_from or (now - timedelta(hours=24))
+    # last_synced_at schedules attempts; delivery follows the ingestion cursor.
+    # Bootstrap legacy connections from their last success, then never move an
+    # empty window's lower bound forward: a running request may arrive later.
+    cursor = connection.sync_cursor.get("request_logs", {})
+    if cursor:
+        sync_from = datetime.fromisoformat(cursor.get("created_at") or cursor["from"])
+    elif connection.last_synced_at:
+        sync_from = connection.last_synced_at
     else:
-        # Incremental: overlap by 1 minute for safety (target deduplicates).
-        sync_from = connection.last_synced_at - timedelta(minutes=1)
+        recent = (
+            DATADOG_LOG_WINDOW
+            if connection.platform == "datadog"
+            else timedelta(hours=24)
+        )
+        sync_from = connection.backfill_from or (now - recent)
     sync_to = now
+    if not cursor:
+        connection.sync_cursor = {
+            **connection.sync_cursor,
+            "request_logs": {"from": sync_from.isoformat()},
+        }
+        connection.save(update_fields=["sync_cursor", "updated_at"])
 
     sync_log = SyncLog.objects.create(
         connection=connection,
@@ -848,21 +1031,50 @@ def _sync_export_integration(connection):
 
         logs_sent = exported.get("logs_sent", 0)
         metrics_sent = exported.get("metrics_sent", 0)
+        # Request logs in the window the destination does not accept (Datadog's
+        # older than 18 hours): not sent, not counted, and said in the sync log.
+        logs_skipped = exported.get("logs_skipped", 0)
+        skipped_note = exported.get("skipped_note", "")
 
-        # Success: update connection state.
-        update_fields = ["status", "last_synced_at", "status_message", "updated_at"]
+        # Acknowledge only the rows covered by this successful export, not
+        # the wall clock. Failed exports retain their cursor for retry. The
+        # connection lock spans the fresh cursor read through this save, so
+        # an older concurrent exporter cannot overwrite a newer position.
+        update_fields = [
+            "status",
+            "last_synced_at",
+            "status_message",
+            "total_traces_synced",
+            "updated_at",
+        ]
         connection.status = ConnectionStatus.ACTIVE
         connection.last_synced_at = sync_to
         connection.status_message = ""
+        connection.total_traces_synced = F("total_traces_synced") + logs_sent
+        watermark = exported.get("watermark")
+        if watermark:
+            connection.sync_cursor = {
+                **connection.sync_cursor,
+                "request_logs": {
+                    **connection.sync_cursor["request_logs"],
+                    **watermark,
+                },
+            }
+            update_fields.append("sync_cursor")
         if not connection.backfill_completed:
             connection.backfill_completed = True
             update_fields.append("backfill_completed")
         connection.save(update_fields=update_fields)
+        connection.refresh_from_db(fields=["total_traces_synced"])
 
         # Use traces_fetched to store total items exported.
-        sync_log.status = (
-            SyncStatus.SUCCESS if logs_sent > 0 else SyncStatus.NO_NEW_DATA
-        )
+        if logs_skipped:
+            sync_log.status = SyncStatus.PARTIAL
+            sync_log.error_message = skipped_note
+        else:
+            sync_log.status = (
+                SyncStatus.SUCCESS if logs_sent > 0 else SyncStatus.NO_NEW_DATA
+            )
         sync_log.completed_at = datetime.now(UTC)
         sync_log.traces_fetched = logs_sent
         sync_log.traces_created = logs_sent
@@ -878,75 +1090,68 @@ def _sync_export_integration(connection):
         )
 
     except Exception as e:
+        from integrations.services.export_failures import (
+            describe_export_failure,
+            raised_at,
+        )
+
+        failure = describe_export_failure(connection, e)
+        details = failure.details(e)
+        # The exception's text and traceback name the address the export
+        # called, which can carry credentials (userinfo or a token in its
+        # query), so the log line holds what error_details holds and where
+        # the exception was raised, never the exception itself.
         logger.warning(
             "export_failed",
             connection_id=connection_id,
             platform=connection.platform,
-            error=str(e),
-            exc_info=True,
+            kind=details["kind"],
+            error_type=details["type"],
+            http_status=details["http_status"],
+            vendor_code=details["vendor_code"],
+            raised_at=raised_at(e),
         )
 
-        import requests as requests_lib
-
-        error_msg = str(e)
-        http_status = None
-        if isinstance(e, requests_lib.exceptions.HTTPError) and e.response is not None:
-            http_status = e.response.status_code
-
-        if http_status in (401, 403) or (
-            http_status is None and ("401" in error_msg or "403" in error_msg)
-        ):
-            connection.status = ConnectionStatus.ERROR
-            connection.status_message = "Authentication failed. Check your API key."
-            sync_log.status = SyncStatus.FAILED
-        elif http_status == 429 or (http_status is None and "429" in error_msg):
+        if failure.rate_limited:
+            # The connection stays active; the next sync sends this window.
             connection.status = ConnectionStatus.ACTIVE
             connection.status_message = ""
             sync_log.status = SyncStatus.RATE_LIMITED
         else:
             connection.status = ConnectionStatus.ERROR
-            connection.status_message = f"Export failed: {error_msg[:500]}"
+            connection.status_message = failure.message
             sync_log.status = SyncStatus.FAILED
 
         connection.save(update_fields=["status", "status_message", "updated_at"])
-        sync_log.error_message = error_msg[:1000]
-        sync_log.error_details = {
-            "error": error_msg,
-            "type": type(e).__name__,
-            "traceback": tb_module.format_exc(),
-        }
+        # The page and Sync History show the sentence. error_details keeps the
+        # failure's kind, type and HTTP status or vendor code, never the
+        # exception's text, which names the address called.
+        sync_log.error_message = failure.message
+        sync_log.error_details = details
         sync_log.completed_at = datetime.now(UTC)
         sync_log.save()
 
 
 def _export_datadog(connection, credentials, service, sync_from, sync_to):
-    """Export AgentccRequestLog entries to Datadog as logs + metrics."""
-    from django.db.models import Avg, Count, Sum
+    """Export AgentccRequestLog entries to Datadog as logs + metrics.
 
-    from agentcc.models import AgentccRequestLog
+    Only request logs inside Datadog's intake window (the last 18 hours) are
+    sent, counted and summed into the series; older ones in the sync window
+    are reported as not sent."""
+    from django.db.models import Avg, Count, Sum
 
     BATCH_SIZE = 500
 
-    # Query request logs for this org/workspace in the sync window.
-    qs = (
-        AgentccRequestLog.objects.filter(
-            organization=connection.organization,
-            deleted=False,
-        )
-        .filter(
-            Q(started_at__gte=sync_from, started_at__lt=sync_to)
-            | Q(
-                started_at__isnull=True,
-                created_at__gte=sync_from,
-                created_at__lt=sync_to,
-            )
-        )
-        .order_by("started_at", "created_at")
+    # Select new ingestions first; event time only determines whether Datadog
+    # will retain the log. A late-completed request can still be within its
+    # intake window even though it started before the last export.
+    candidates, watermark = _get_export_queryset(connection, sync_from, sync_to)
+    window_start = sync_to - DATADOG_LOG_WINDOW
+    accepted_age = Q(started_at__gte=window_start) | Q(
+        started_at__isnull=True, created_at__gte=window_start
     )
-
-    # If workspace is set on the connection, scope to that workspace.
-    if connection.workspace_id:
-        qs = qs.filter(workspace=connection.workspace)
+    skipped = candidates.exclude(accepted_age).count()
+    qs = candidates.filter(accepted_age)
 
     total_logs_sent = 0
     offset = 0
@@ -1017,7 +1222,11 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
             dd_logs.append(dd_log)
 
         result = service.export_logs(credentials, dd_logs)
-        total_logs_sent += result.get("sent", 0)
+        if result.get("sent", 0) != len(dd_logs):
+            raise RuntimeError(
+                "Destination did not acknowledge the complete log batch."
+            )
+        total_logs_sent += len(dd_logs)
         offset += BATCH_SIZE
         _heartbeat_sync_claim(connection.id)
 
@@ -1027,18 +1236,10 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
             total_sent=total_logs_sent,
         )
 
-    # Export aggregated metrics for the window.
+    # The series covers exactly the eligible ingestions sent above, including
+    # late completions and the created_at fallback for a missing event date.
     metrics_sent = 0
-    agg = AgentccRequestLog.objects.filter(
-        organization=connection.organization,
-        deleted=False,
-        started_at__gte=sync_from,
-        started_at__lt=sync_to,
-    )
-    if connection.workspace_id:
-        agg = agg.filter(workspace=connection.workspace)
-
-    agg = agg.aggregate(
+    agg = qs.aggregate(
         total_requests=Count("id"),
         total_errors=Count("id", filter=Q(is_error=True)),
         avg_latency=Avg("latency_ms"),
@@ -1110,110 +1311,169 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         result = service.export_metrics(credentials, series)
         metrics_sent = result.get("sent", 0)
 
-    return {"logs_sent": total_logs_sent, "metrics_sent": metrics_sent}
+    exported = {
+        "logs_sent": total_logs_sent,
+        "metrics_sent": metrics_sent,
+        # Expired rows are explicitly reported below, not silently retried
+        # forever. Nothing is acknowledged if a destination call failed.
+        "watermark": watermark,
+    }
+    if skipped:
+        exported["logs_skipped"] = skipped
+        many = skipped != 1
+        exported["skipped_note"] = (
+            f"{skipped} request log{'s' if many else ''} from before Datadog's "
+            f"18-hour window {'were' if many else 'was'} not sent: Datadog "
+            "accepts logs from the last 18 hours."
+        )
+    return exported
+
+
+def _request_log_watermark(log):
+    if log is None:
+        return None
+    return {"created_at": log.created_at.isoformat(), "id": str(log.id)}
+
+
+def _after_request_log_watermark(watermark):
+    return Q(created_at__gt=watermark["created_at"]) | Q(
+        created_at=watermark["created_at"], id__gt=watermark["id"]
+    )
+
+
+def _bound_export_queryset(qs):
+    # READ COMMITTED can expose another ingestion between this query and the
+    # batch/metric queries. Never deliver past the position we will save.
+    watermark = _request_log_watermark(qs.last())
+    if watermark is None:
+        return qs.none(), None
+    return qs.filter(~_after_request_log_watermark(watermark)), watermark
 
 
 def _get_export_queryset(connection, sync_from, sync_to):
-    """Build the shared AgentccRequestLog queryset for export platforms."""
+    """Bound new ingestions before applying the first export's event-time limit."""
     from agentcc.models import AgentccRequestLog
 
-    qs = (
-        AgentccRequestLog.objects.filter(
-            organization=connection.organization,
-            deleted=False,
-        )
-        .filter(
-            Q(started_at__gte=sync_from, started_at__lt=sync_to)
-            | Q(
-                started_at__isnull=True,
-                created_at__gte=sync_from,
-                created_at__lt=sync_to,
-            )
-        )
-        .order_by("started_at", "created_at")
+    cursor = connection.sync_cursor.get("request_logs", {})
+    qs = AgentccRequestLog.no_workspace_objects.filter(
+        organization=connection.organization,
+        deleted=False,
+        created_at__lt=sync_to,
+    ).order_by("created_at", "id")
+    if cursor.get("created_at"):
+        qs = qs.filter(_after_request_log_watermark(cursor))
+    else:
+        qs = qs.filter(created_at__gte=cursor.get("from", sync_from))
+    qs, watermark = _bound_export_queryset(
+        _scope_to_connection_workspace(qs, connection)
     )
-    if connection.workspace_id:
-        qs = qs.filter(workspace=connection.workspace)
-    return qs
+    if not cursor.get("created_at") and not connection.last_synced_at:
+        # Pre-existing rows outside the chosen start are intentionally excluded,
+        # not deferred to the next sync. Include them in this acknowledgement
+        # even when no rows are eligible to send; never capture a second bound.
+        qs = qs.filter(Q(started_at__gte=sync_from) | Q(started_at__isnull=True))
+    return qs, watermark
 
 
-def _batch_export(qs, transform_fn, send_fn, batch_size=500, on_batch=None):
-    """Generic batched export loop. Returns total items sent.
+def _scope_to_connection_workspace(qs, connection):
+    """The request logs Request Logs shows in the connection's workspace.
 
-    ``on_batch``, when given, is called after each batch is sent.
+    The querysets start from no_workspace_objects, so this scope, the
+    connection's, is the only one: never the workspace of whatever context the
+    sync happens to run in.
+
+    Gateway request logs belong to the organization and carry no workspace, so,
+    as on the Request Logs page (tfc.utils.base_viewset.request_workspace_q), a
+    connection in the default workspace exports the logs with no workspace, the
+    default workspace's and its own; one in another workspace exports that
+    workspace's own logs.
     """
+    workspace = connection.workspace if connection.workspace_id else None
+    if workspace is None:
+        return qs
+    if workspace.is_default:
+        return qs.filter(
+            Q(workspace=workspace)
+            | Q(
+                workspace__is_default=True,
+                workspace__organization_id=connection.organization_id,
+            )
+            | Q(workspace__isnull=True)
+        )
+    return qs.filter(workspace=workspace)
+
+
+def _batch_export(qs, transform_fn, send_fn, batch_size=500, *, watermark):
+    """Deliver through the captured bound, including intentional exclusions."""
     total_sent = 0
-    offset = 0
 
     while True:
-        batch = list(qs[offset : offset + batch_size])
+        batch = list(qs[:batch_size])
         if not batch:
             break
 
         payload = [transform_fn(log) for log in batch]
         result = send_fn(payload)
-        total_sent += result.get("sent", 0)
-        offset += batch_size
-        if on_batch is not None:
-            on_batch()
+        if result.get("sent", 0) != len(payload):
+            raise RuntimeError(
+                "Destination did not acknowledge the complete log batch."
+            )
+        total_sent += len(payload)
+        qs = qs.filter(_after_request_log_watermark(_request_log_watermark(batch[-1])))
 
-    return total_sent
+    return {"logs_sent": total_sent, "metrics_sent": 0, "watermark": watermark}
 
 
 def _export_posthog(connection, credentials, service, sync_from, sync_to):
     """Export AgentccRequestLog entries to PostHog as events."""
     from integrations.schemas import ExportEvent
 
-    qs = _get_export_queryset(connection, sync_from, sync_to)
-    total = _batch_export(
+    qs, watermark = _get_export_queryset(connection, sync_from, sync_to)
+    return _batch_export(
         qs,
         lambda log: ExportEvent.from_request_log(log).model_dump(),
         lambda events: service.export_events(connection.host_url, credentials, events),
-        on_batch=lambda: _heartbeat_sync_claim(connection.id),
+        watermark=watermark,
     )
-    return {"logs_sent": total, "metrics_sent": 0}
 
 
 def _export_mixpanel(connection, credentials, service, sync_from, sync_to):
     """Export AgentccRequestLog entries to Mixpanel as events."""
     from integrations.schemas import ExportEvent
 
-    qs = _get_export_queryset(connection, sync_from, sync_to)
-    total = _batch_export(
+    qs, watermark = _get_export_queryset(connection, sync_from, sync_to)
+    return _batch_export(
         qs,
         lambda log: ExportEvent.from_request_log(log).model_dump(),
         lambda events: service.export_events(credentials, events),
-        on_batch=lambda: _heartbeat_sync_claim(connection.id),
+        watermark=watermark,
     )
-    return {"logs_sent": total, "metrics_sent": 0}
 
 
 def _export_cloud_storage(connection, credentials, service, sync_from, sync_to):
     """Export AgentccRequestLog entries to cloud object storage as gzip JSONL."""
     from integrations.schemas import ExportLogRecord
 
-    qs = _get_export_queryset(connection, sync_from, sync_to)
-    total = _batch_export(
+    qs, watermark = _get_export_queryset(connection, sync_from, sync_to)
+    return _batch_export(
         qs,
         lambda log: ExportLogRecord.from_request_log(log).model_dump(),
         lambda logs: service.export_logs(credentials, logs),
-        on_batch=lambda: _heartbeat_sync_claim(connection.id),
+        watermark=watermark,
     )
-    return {"logs_sent": total, "metrics_sent": 0}
 
 
 def _export_message_queue(connection, credentials, service, sync_from, sync_to):
     """Export AgentccRequestLog entries to a message queue (SQS / Pub/Sub)."""
     from integrations.schemas import ExportLogRecord
 
-    qs = _get_export_queryset(connection, sync_from, sync_to)
-    total = _batch_export(
+    qs, watermark = _get_export_queryset(connection, sync_from, sync_to)
+    return _batch_export(
         qs,
         lambda log: ExportLogRecord.from_request_log(log).model_dump(),
         lambda logs: service.publish_logs(credentials, logs),
-        on_batch=lambda: _heartbeat_sync_claim(connection.id),
+        watermark=watermark,
     )
-    return {"logs_sent": total, "metrics_sent": 0}
 
 
 _RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
@@ -1247,8 +1507,12 @@ def _retry_on_429(fn, *args, max_retries=3, label="api_call", **kwargs):
 
 @temporal_activity(time_limit=120, queue="tasks_s")
 def check_integration_error_alerts():
-    """Send email alerts for connections that have been in error state > 1 hour."""
+    """Send email alerts for connections that have been in error state > 1 hour.
+
+    The hour counts from the first failed sync in the connection's current run
+    of failures, so the scheduler's retries never postpone the alert."""
     from integrations.models import ConnectionStatus, IntegrationConnection
+    from integrations.services.sync_retry import in_error_since
 
     one_hour_ago = datetime.now(UTC) - timedelta(hours=1)
     twenty_four_hours_ago = datetime.now(UTC) - timedelta(hours=24)
@@ -1256,27 +1520,20 @@ def check_integration_error_alerts():
     connections_in_error = IntegrationConnection.no_workspace_objects.filter(
         status=ConnectionStatus.ERROR,
         deleted=False,
-        updated_at__lte=one_hour_ago,
     ).filter(
         Q(last_error_notified_at__isnull=True)
         | Q(last_error_notified_at__lte=twenty_four_hours_ago)
     )
 
     for conn in connections_in_error:
+        if in_error_since(conn) > one_hour_ago:
+            continue
         recipients = _reachable_admin_emails(conn)
         if not recipients:
-            # Nobody to tell: no owner or admin, or every one of them has
-            # unsubscribed from integration error emails. Leave the
-            # connection out of this run instead of claiming a send that
-            # goes nowhere; a later run alerts whoever opts back in.
             logger.info(
                 "integration_error_alert_no_recipients", connection_id=str(conn.id)
             )
             continue
-        # Stamp the connection before sending. A pass that outlives its time
-        # limit keeps working through the list it read while the next pass
-        # lists the connections it has not reached yet; only the pass whose
-        # update stamps the connection sends its email.
         notified_at = datetime.now(UTC)
         claimed = False
         try:
@@ -1297,36 +1554,30 @@ def check_integration_error_alerts():
             logger.warning(
                 "Failed to send error notification",
                 connection_id=str(conn.id),
-                error=str(e),
+                **exception_fields(e),
             )
             if claimed:
                 _release_error_notified_at(conn, notified_at)
 
 
-def _release_error_notified_at(conn, notified_at):
-    """Give back a stamp whose email was not sent, so a later pass retries.
-
-    Left alone if another pass has stamped the connection since.
-    """
-    from integrations.models import IntegrationConnection
-
-    try:
-        IntegrationConnection.no_workspace_objects.filter(
-            id=conn.id, last_error_notified_at=notified_at
-        ).update(last_error_notified_at=conn.last_error_notified_at)
-    except DatabaseError:
-        logger.warning(
-            "Failed to release error notification stamp",
-            connection_id=str(conn.id),
-            exc_info=True,
-        )
-
-
 def _admin_emails(connection) -> list[str]:
-    """The org's active owners and admins, who get integration error alerts."""
+    """Active owners and admins of the connection's org."""
+    from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
+    from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
+    memberships = OrganizationMembership.no_workspace_objects.filter(
+        organization=connection.organization,
+        is_active=True,
+        deleted=False,
+        user__is_active=True,
+    ).select_related("user")
+    emails = sorted(
+        {m.user.email for m in memberships if m.level_or_legacy >= Level.ADMIN}
+    )
+    if emails:
+        return emails
     return list(
         User.objects.filter(
             organization=connection.organization,
@@ -1347,8 +1598,8 @@ def _reachable_admin_emails(connection) -> list[str]:
 
 
 def _send_error_notification(connection, recipient_emails=None):
-    """Send email notification for a connection in error state, to the admin
-    addresses already resolved by the caller, else to every admin."""
+    """Send email notification for a connection in error state."""
+    from integrations.services.diagnostic_projection import public_status_message
     from tfc.utils.email import email_helper
     from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS
 
@@ -1365,14 +1616,14 @@ def _send_error_notification(connection, recipient_emails=None):
         {
             "connection_name": connection.display_name,
             "platform": connection.get_platform_display(),
-            "error_message": connection.status_message or "Unknown error",
+            "error_message": public_status_message(connection) or "Unknown error",
         },
         recipient_emails,
         notification_category=INTEGRATION_ERRORS,
     )
 
 
-def dispatch_connection_sync(connection_id: str):
+def dispatch_connection_sync(connection_id: str, *, retry: bool = False):
     """Start the sync workflow for a connection, at most one at a time.
 
     Manual sync, the scheduled poller and the initial backfill all use the
@@ -1383,6 +1634,13 @@ def dispatch_connection_sync(connection_id: str):
     """
     from temporalio.common import WorkflowIDConflictPolicy
 
+    if retry:
+        return sync_integration_connection.apply_async(
+            args=(connection_id,),
+            kwargs={"retry": True},
+            task_id=f"integration-sync-{connection_id}",
+            id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+        )
     return sync_integration_connection.apply_async(
         args=(connection_id,),
         task_id=f"integration-sync-{connection_id}",

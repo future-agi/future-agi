@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "opusclip-mcp"
+version: "1.0.0"
+name: "OpusClip MCP"
+description: "Slice long-form podcasts and webinars into virality-scored vertical shorts via OpusClip MCP."
+vendor:
+  name: "OpusClip"
+  domains:
+    - "opus.pro"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "video-editing"
+  - "repurposing"
+  - "mcp"
+tags:
+  - "opusclip"
+  - "shorts"
+  - "virality"
+  - "mcp"
+docsUrl: "https://help.opus.pro/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.opus.pro/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

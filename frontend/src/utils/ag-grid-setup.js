@@ -20,6 +20,7 @@ import {
   provideGlobalGridOptions,
 } from "ag-grid-community";
 import AgGridLoadingOverlay from "src/components/ag-grid/AgGridLoadingOverlay";
+import { AG_GRID_LICENSE_KEY } from "src/config-global";
 
 ModuleRegistry.registerModules([
   AllCommunityModule,
@@ -45,4 +46,6 @@ provideGlobalGridOptions(
   "deep",
 );
 
-LicenseManager.setLicenseKey(import.meta.env.VITE_AG_GRID_LICENSE_KEY);
+if (AG_GRID_LICENSE_KEY) {
+  LicenseManager.setLicenseKey(AG_GRID_LICENSE_KEY);
+}

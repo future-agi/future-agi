@@ -8,8 +8,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // AWS Event Stream decoder for Bedrock streaming responses.
@@ -25,11 +26,14 @@ type eventStreamMessage struct {
 type bedrockStreamState struct {
 	messageID                 string
 	model                     string
-	usage                     bedrockUsage
-	hasOutput                 bool
+	inputTokens               *int
 	created                   int64
 	toolCallIndex             int
 	blockIndexToToolCallIndex map[int]int
+	// cacheReadTokens and cacheWriteTokens are message_start's cache reads
+	// and writes, which inputTokens does not count.
+	cacheReadTokens  int
+	cacheWriteTokens int
 }
 
 func newBedrockStreamState(model string) *bedrockStreamState {
@@ -172,14 +176,18 @@ func parseHeaders(data []byte) map[string]string {
 
 // Bedrock stream chunk envelope (for Claude on Bedrock).
 type bedrockStreamChunk struct {
-	Bytes []byte `json:"bytes"`
+	Type  string          `json:"type"`
+	Bytes json.RawMessage `json:"bytes,omitempty"`
 }
 
 // parseStreamPayload parses a Bedrock event stream payload into a StreamChunk.
 func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*models.StreamChunk, bool, error) {
 	messageType := msg.Headers[":message-type"]
 	if messageType == "exception" {
-		errMsg := string(msg.Payload)
+		errMsg := privacy.RedactCredentials(string(msg.Payload), common.ProviderRedacted)
+		if len(errMsg) > 500 {
+			errMsg = errMsg[:500] + "..."
+		}
 		return nil, false, fmt.Errorf("bedrock exception: %s", errMsg)
 	}
 
@@ -189,18 +197,22 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 
 	data := msg.Payload
 	if msg.Headers[":event-type"] == "chunk" {
-		var chunk bedrockStreamChunk
-		if err := json.Unmarshal(data, &chunk); err != nil || len(chunk.Bytes) == 0 {
-			return nil, false, fmt.Errorf("invalid Bedrock chunk envelope")
+		var env struct {
+			Bytes []byte `json:"bytes"`
 		}
-		data = chunk.Bytes
+		if err := json.Unmarshal(data, &env); err == nil && len(env.Bytes) > 0 {
+			data = env.Bytes
+		}
 	}
+
+	// The payload for Bedrock Claude streaming is the Anthropic event JSON.
+	// Parse it as a stream event.
 	var event struct {
-		Type    string                    `json:"type"`
-		Message json.RawMessage           `json:"message,omitempty"`
-		Delta   json.RawMessage           `json:"delta,omitempty"`
-		Index   int                       `json:"index,omitempty"`
-		Usage   *anthropicfmt.UsageUpdate `json:"usage,omitempty"`
+		Type    string          `json:"type"`
+		Message json.RawMessage `json:"message,omitempty"`
+		Delta   json.RawMessage `json:"delta,omitempty"`
+		Index   int             `json:"index,omitempty"`
+		Usage   *bedrockUsage   `json:"usage,omitempty"`
 	}
 
 	if err := json.Unmarshal(data, &event); err != nil {
@@ -210,9 +222,9 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 	switch event.Type {
 	case "message_start":
 		var msgStart struct {
-			ID    string                   `json:"id"`
-			Model string                   `json:"model"`
-			Usage anthropicfmt.UsageUpdate `json:"usage"`
+			ID    string        `json:"id"`
+			Model string        `json:"model"`
+			Usage *bedrockUsage `json:"usage"`
 		}
 		if event.Message != nil {
 			json.Unmarshal(event.Message, &msgStart)
@@ -221,19 +233,24 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		if msgStart.Model != "" {
 			s.model = msgStart.Model
 		}
-		msgStart.Usage.Apply(&s.usage)
-		var provisional *models.Usage
-		if msgStart.Usage.HasInput() {
-			provisional = s.usage.Canonical()
+		var startUsage *models.Usage
+		if msgStart.Usage != nil {
+			s.inputTokens = msgStart.Usage.InputTokens
+			s.cacheReadTokens = msgStart.Usage.CacheReadInputTokens
+			s.cacheWriteTokens = msgStart.Usage.CacheCreationInputTokens
+			inputOnly := *msgStart.Usage
+			inputOnly.OutputTokens = nil // message_start is not the final output count.
+			startUsage = inputOnly.toUsage()
+			startUsage.MarkOutputPending() // output_tokens arrive with message_delta.
 		}
 
 		role := "assistant"
 		return &models.StreamChunk{
-			ID:               s.messageID,
-			Object:           "chat.completion.chunk",
-			Model:            s.model,
-			Created:          s.created,
-			ProvisionalUsage: provisional,
+			ID:      s.messageID,
+			Usage:   startUsage,
+			Object:  "chat.completion.chunk",
+			Model:   s.model,
+			Created: s.created,
 			Choices: []models.StreamChoice{
 				{Index: 0, Delta: models.Delta{Role: role}},
 			},
@@ -326,30 +343,34 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		return nil, false, nil
 
 	case "message_delta":
+		if event.Delta == nil {
+			return nil, false, nil
+		}
+		var delta struct {
+			StopReason string `json:"stop_reason"`
+		}
+		json.Unmarshal(event.Delta, &delta)
+		finishReason := mapStopReason(delta.StopReason)
+
 		chunk := &models.StreamChunk{
 			ID:      s.messageID,
 			Object:  "chat.completion.chunk",
 			Model:   s.model,
 			Created: s.created,
-			Choices: []models.StreamChoice{},
+			Choices: []models.StreamChoice{
+				{Index: 0, FinishReason: &finishReason},
+			},
 		}
-		var delta struct {
-			StopReason string `json:"stop_reason"`
-		}
-		if json.Unmarshal(event.Delta, &delta) == nil && delta.StopReason != "" {
-			reason := mapStopReason(delta.StopReason)
-			chunk.Choices = append(chunk.Choices, models.StreamChoice{Index: 0, FinishReason: &reason})
-		} else if event.Usage == nil {
-			return nil, false, nil
-		}
+		// message_delta carries the output count, and may repeat the input
+		// counts. Every count is cumulative, so the larger one wins.
 		if event.Usage != nil {
-			event.Usage.Apply(&s.usage)
-			s.hasOutput = s.hasOutput || event.Usage.OutputTokens != nil
-			if s.hasOutput {
-				chunk.Usage = s.usage.Canonical()
-			} else if event.Usage.HasInput() {
-				chunk.ProvisionalUsage = s.usage.Canonical()
+			u := bedrockUsage{
+				InputTokens:              models.MaxTokenCount(s.inputTokens, event.Usage.InputTokens),
+				CacheReadInputTokens:     max(s.cacheReadTokens, event.Usage.CacheReadInputTokens),
+				CacheCreationInputTokens: max(s.cacheWriteTokens, event.Usage.CacheCreationInputTokens),
+				OutputTokens:             event.Usage.OutputTokens,
 			}
+			chunk.Usage = u.toUsage()
 		}
 		return chunk, false, nil
 

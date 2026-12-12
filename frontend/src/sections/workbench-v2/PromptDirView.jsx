@@ -107,14 +107,15 @@ export default function PromptDirView() {
         sx={{
           display: "flex",
           flexDirection: "row",
-          height: "100vh",
+          height: "100%",
+          minHeight: 0,
           overflowY: "clip",
         }}
       >
         <Box
           sx={{
             width: `${sidebarWidth}px`,
-            height: "100vh",
+            height: "100%",
             padding: theme.spacing(1.5),
             overflowY: "auto",
             minWidth: "200px",
@@ -156,7 +157,8 @@ export default function PromptDirView() {
         <Box
           sx={{
             flex: 1,
-            height: "100vh",
+            height: "100%",
+            minHeight: 0,
             overflow: "hidden",
           }}
         >

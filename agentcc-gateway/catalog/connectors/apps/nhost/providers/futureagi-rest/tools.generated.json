@@ -1,0 +1,754 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.nhost.io/reference/overview",
+    "sha256": "4fa4a44d6f3b20e67587d4bc7153e179a1523dab78aa148b0a7c08db8240c594"
+  },
+  "tools": [
+    {
+      "name": "list_nhost_projects",
+      "title": "List Nhost nhost projects",
+      "description": "Retrieve a paginated list of nhost projects from Nhost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nhost projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nhost_project",
+      "title": "Get Nhost nhost project",
+      "description": "Fetch full details for one Nhost nhost project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Nhost nhost project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nhost_project",
+      "title": "Create Nhost nhost project",
+      "description": "Create a new nhost project record in Nhost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "regionId": {
+            "type": "string",
+            "description": "Region UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "name",
+          "workspaceId",
+          "regionId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nhost_project",
+      "title": "Update Nhost nhost project",
+      "description": "Update fields on an existing Nhost nhost project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Nhost nhost project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "regionId": {
+            "type": "string",
+            "description": "Region UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nhost_project",
+      "title": "Delete Nhost nhost project",
+      "description": "Permanently delete a nhost project from Nhost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Nhost nhost project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nhost_run_services",
+      "title": "List Nhost nhost run services",
+      "description": "Retrieve a paginated list of nhost run services from Nhost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/run/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nhost run services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nhost_run_service",
+      "title": "Get Nhost nhost run service",
+      "description": "Fetch full details for one Nhost nhost run service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/run/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Nhost nhost run service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nhost_run_service",
+      "title": "Create Nhost nhost run service",
+      "description": "Create a new nhost run service record in Nhost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/run/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Container service name"
+          },
+          "image": {
+            "type": "string",
+            "description": "Container image URI"
+          },
+          "replicas": {
+            "type": "integer",
+            "description": "Replica count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id",
+          "name",
+          "image"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nhost_run_service",
+      "title": "Update Nhost nhost run service",
+      "description": "Update fields on an existing Nhost nhost run service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/run/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Nhost nhost run service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Container service name"
+          },
+          "image": {
+            "type": "string",
+            "description": "Container image URI"
+          },
+          "replicas": {
+            "type": "integer",
+            "description": "Replica count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nhost_run_service",
+      "title": "Delete Nhost nhost run service",
+      "description": "Permanently delete a nhost run service from Nhost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/run/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Nhost nhost run service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nhost_secrets",
+      "title": "List Nhost nhost secrets",
+      "description": "Retrieve a paginated list of nhost secrets from Nhost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nhost secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nhost_secret",
+      "title": "Create Nhost nhost secret",
+      "description": "Create a new nhost secret record in Nhost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret key name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Secret value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id",
+          "name",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nhost_secret",
+      "title": "Update Nhost nhost secret",
+      "description": "Update fields on an existing Nhost nhost secret.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Nhost nhost secret identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret key name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Secret value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nhost_secret",
+      "title": "Delete Nhost nhost secret",
+      "description": "Permanently delete a nhost secret from Nhost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Nhost nhost secret identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nhost_backups",
+      "title": "List Nhost nhost backups",
+      "description": "Retrieve a paginated list of nhost backups from Nhost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nhost backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nhost_backup",
+      "title": "Get Nhost nhost backup",
+      "description": "Fetch full details for one Nhost nhost backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "Nhost nhost backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_nhost_project",
+      "title": "Pause Nhost backend project",
+      "description": "Hibernate PostgreSQL and Hasura compute for an Nhost project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restore_nhost_backup",
+      "title": "Restore Nhost Postgres backup",
+      "description": "Restore an Nhost PostgreSQL instance from a point-in-time backup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/backups/{backup_id}/restore"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "Backup UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reload_nhost_metadata",
+      "title": "Reload Hasura GraphQL metadata",
+      "description": "Refresh Hasura schema metadata on an Nhost backend project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/hasura/reload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nhost.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

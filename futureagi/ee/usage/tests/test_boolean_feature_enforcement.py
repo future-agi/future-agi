@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+
 from ee.usage.schemas.events import CheckResult
 from tfc.ee_gating import FeatureUnavailable
 
@@ -97,28 +98,29 @@ class TestBooleanFeatureEnforcement:
         from simulate.views.run_test import CreateRunTestView
 
         view = CreateRunTestView()
-        view.gm = MagicMock()
-        view.gm.forbidden_response.return_value = MagicMock(status_code=403)
-        view.gm.bad_request.return_value = MagicMock(status_code=400)
-
+        agent_id = "11111111-1111-4111-8111-111111111111"
         request = MagicMock()
-        request.user.organization.id = "org-1"
-        request.organization = request.user.organization
-        request.data = {"agent_definition_id": "test-agent"}
+        request.organization.id = "org-1"
+        request.data = {"agent_definition_id": agent_id}
 
-        voice_agent = MagicMock(agent_type=AgentDefinition.AgentTypeChoices.VOICE)
-
-        with (
-            patch("simulate.views.run_test.CreateRunTestSerializer") as mock_ser,
-            patch("simulate.views.run_test.AgentDefinition.objects") as mock_agent_qs,
-        ):
-            mock_ser.return_value.is_valid.return_value = True
-            mock_ser.return_value.validated_data = {"agent_definition_id": "test-agent"}
-            mock_agent_qs.get.return_value = voice_agent
+        voice_agent = MagicMock(
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            active_version=None,
+            latest_version=None,
+        )
+        with patch(
+            "simulate.views.run_test.AgentDefinition.objects.get",
+            return_value=voice_agent,
+        ) as mock_get:
             response = view.post(request)
 
-        assert response.status_code == 403
+        mock_get.assert_called_once_with(id=agent_id, organization=request.organization)
         mock_check.assert_called_once_with("org-1", "has_voice_sim")
+        assert response.status_code == 403
+        assert response.data["code"] == "permission_denied"
+        assert response.data["detail"] == mock_check.return_value.reason
+        assert response.data["feature"] == "voice_sim"
+        assert response.data["upgrade_required"] is True
 
     @patch("ee.usage.services.entitlements.Entitlements.check_feature")
     def test_synthetic_data_blocked_when_not_allowed(self, mock_check):
@@ -168,7 +170,7 @@ class TestBooleanFeatureEnforcement:
     @patch("tfc.ee_gating.check_ee_feature")
     def test_custom_roles_blocked_when_not_allowed(self, mock_check):
         mock_check.side_effect = FeatureUnavailable(
-            "custom_roles", detail="Custom roles requires Scale plan"
+            "custom_roles", detail="Custom Roles isn't included in your plan."
         )
 
         from accounts.views.rbac_views import MemberRoleUpdateAPIView
@@ -176,7 +178,7 @@ class TestBooleanFeatureEnforcement:
         view = MemberRoleUpdateAPIView()
 
         request = MagicMock()
-        request.data = {"user_id": "u-1", "org_level_role": "admin"}
+        request.data = {"user_id": "u-1", "org_level": 10}
 
         mock_org = MagicMock()
         mock_org.id = "org-1"
@@ -188,14 +190,14 @@ class TestBooleanFeatureEnforcement:
                 mock_ser.return_value.is_valid.return_value = True
                 mock_ser.return_value.validated_data = {
                     "user_id": "u-1",
-                    "org_level_role": "admin",
+                    "org_level": 10,
                 }
 
                 gm = MagicMock()
                 gm.forbidden_response.return_value = MagicMock(status_code=403)
 
                 with patch("accounts.views.rbac_views.GeneralMethods", return_value=gm):
-                    with pytest.raises(FeatureUnavailable, match="Custom roles"):
+                    with pytest.raises(FeatureUnavailable, match="Custom Roles"):
                         view.post(request)
 
         # Lock down that the view gated the *right* feature for the right org
@@ -204,6 +206,121 @@ class TestBooleanFeatureEnforcement:
         feature_arg = mock_check.call_args.args[0]
         assert getattr(feature_arg, "value", feature_arg) == "custom_roles"
         assert mock_check.call_args.kwargs["org_id"] == "org-1"
+
+    @patch("tfc.ee_gating.check_ee_feature")
+    def test_builtin_org_roles_allowed_without_security_pack(self, mock_check):
+        """Built-in org and workspace role changes must succeed (200) without
+        the Security Pack (custom_roles gate must not fire for built-in levels).
+        """
+        mock_check.side_effect = FeatureUnavailable(
+            "custom_roles", detail="Custom Roles isn't included in your plan."
+        )
+
+        from accounts.views.rbac_views import MemberRoleUpdateAPIView
+        from tfc.constants.levels import Level
+
+        view = MemberRoleUpdateAPIView()
+        mock_org = MagicMock()
+        mock_org.id = "org-1"
+
+        for level in (Level.OWNER, Level.ADMIN, Level.MEMBER, Level.VIEWER):
+            request = MagicMock()
+            request.data = {"user_id": "u-1", "org_level": level}
+            request.validated_data = {"user_id": "u-1", "org_level": level}
+            request.user = MagicMock()
+
+            with (
+                patch("accounts.views.rbac_views.resolve_org", return_value=mock_org),
+                patch(
+                    "accounts.views.rbac_views.MemberRoleUpdateSerializer"
+                ) as mock_ser,
+                patch(
+                    "accounts.views.rbac_views.member_role_service.update_member_role",
+                    return_value={"org_level": {"old": Level.MEMBER, "new": level}},
+                ),
+                patch("accounts.views.rbac_views.log_audit"),
+            ):
+                mock_ser.return_value.is_valid.return_value = True
+                mock_ser.return_value.validated_data = {
+                    "user_id": "u-1",
+                    "org_level": level,
+                }
+                response = view.post(request)
+
+            assert response.status_code == 200
+            assert response.data["status"] is True
+
+        mock_check.assert_not_called()
+
+    @patch("tfc.ee_gating.check_ee_feature")
+    def test_builtin_workspace_roles_allowed_without_security_pack(self, mock_check):
+        """Built-in workspace role updates must succeed (200) without the
+        Security Pack while non-built-in levels still enforce custom_roles (402).
+        """
+        mock_check.side_effect = FeatureUnavailable(
+            "custom_roles", detail="Custom Roles isn't included in your plan."
+        )
+
+        from accounts.views.rbac_views import WorkspaceMemberRoleUpdateAPIView
+        from tfc.constants.levels import Level
+
+        view = WorkspaceMemberRoleUpdateAPIView()
+        mock_org = MagicMock()
+        mock_org.id = "org-1"
+        mock_ws = MagicMock()
+        mock_ws.id = "ws-1"
+        actor_org_mem = MagicMock(level_or_legacy=Level.OWNER)
+        target_ws_mem = MagicMock(
+            level_or_legacy=Level.WORKSPACE_MEMBER,
+            effective_level=Level.WORKSPACE_MEMBER,
+        )
+
+        for ws_level in (
+            Level.WORKSPACE_ADMIN,
+            Level.WORKSPACE_MEMBER,
+            Level.WORKSPACE_VIEWER,
+        ):
+            request = MagicMock()
+            request.data = {"user_id": "u-1", "ws_level": ws_level}
+            request.validated_data = {"user_id": "u-1", "ws_level": ws_level}
+            request.user = MagicMock()
+
+            with (
+                patch("accounts.views.rbac_views.resolve_org", return_value=mock_org),
+                patch(
+                    "accounts.views.rbac_views.Workspace.objects.get",
+                    return_value=mock_ws,
+                ),
+                patch(
+                    "accounts.views.rbac_views.get_org_membership",
+                    return_value=actor_org_mem,
+                ),
+                patch(
+                    "accounts.views.rbac_views.OrganizationMembership.objects.filter"
+                ) as mock_org_filter,
+                patch(
+                    "accounts.views.rbac_views.WorkspaceMembership.no_workspace_objects.get",
+                    return_value=target_ws_mem,
+                ),
+                patch("accounts.views.rbac_views.log_audit"),
+            ):
+                mock_org_filter.return_value.first.return_value = MagicMock(
+                    level_or_legacy=Level.MEMBER
+                )
+                response = view.post(request, workspace_id="ws-1")
+
+            assert response.status_code == 200
+            assert response.data["status"] is True
+
+        mock_check.assert_not_called()
+
+    def test_custom_roles_upgrade_cta_points_to_security_pack(self):
+        from ee.usage.services.entitlements import _find_upgrade_cta
+
+        cta = _find_upgrade_cta("org-1", "has_custom_roles")
+        assert cta is not None
+        assert cta.text == "Add Security Pack"
+        assert cta.plan == "business"
 
     def test_review_workflow_is_oss_baseline_on_queue_create(self):
         """review_workflow is an OSS-baseline feature: queue creation with

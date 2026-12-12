@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "woodpecker"
+version: "1.0.0"
+name: "Woodpecker"
+description: "B2B cold email outreach platform with inbox warmup, follow-up campaigns, and bounce guard."
+vendor:
+  name: "Woodpecker.co"
+  domains:
+    - "woodpecker.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-engagement"
+  - "cold-email"
+  - "outbound"
+tags:
+  - "cold-email"
+  - "outbound"
+  - "deliverability"
+  - "b2b"
+docsUrl: "https://woodpecker.co/help/api-v2-overview/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://woodpecker.co/help/api-v2-overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "short-io"
+version: "1.0.0"
+name: "Short.io"
+description: "Branded short link and campaign URL management API with UTM templates and geo-routing."
+vendor:
+  name: "Short.io"
+  domains:
+    - "short.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "link-management"
+  - "branded-links"
+  - "campaign-tracking"
+tags:
+  - "short-links"
+  - "utm"
+  - "geo-targeting"
+  - "domains"
+docsUrl: "https://developers.short.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.short.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

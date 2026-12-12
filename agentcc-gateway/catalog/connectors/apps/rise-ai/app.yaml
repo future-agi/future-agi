@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rise-ai"
+version: "1.0.0"
+name: "Rise.ai"
+description: "Ecommerce gift card, store credit, and branded loyalty wallet platform for DTC merchants."
+vendor:
+  name: "Rise.ai"
+  domains:
+    - "rise.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "gift-cards"
+  - "store-credit"
+  - "ecommerce-loyalty"
+tags:
+  - "gift-cards"
+  - "store-credit"
+  - "wallets"
+  - "dtc"
+docsUrl: "https://docs.rise.ai/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rise.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

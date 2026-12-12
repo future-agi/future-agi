@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "churnzero"
+version: "1.0.0"
+name: "ChurnZero"
+description: "Real-time customer success platform tracking churn scores, usage health, and renewal playbooks."
+vendor:
+  name: "ChurnZero"
+  domains:
+    - "churnzero.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "customer-success"
+  - "retention"
+  - "crm"
+tags:
+  - "churn-scores"
+  - "playbooks"
+  - "renewals"
+  - "cs"
+docsUrl: "https://docs.churnzero.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.churnzero.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

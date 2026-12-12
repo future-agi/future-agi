@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hyperwallet"
+version: "1.0.0"
+name: "PayPal Hyperwallet"
+description: "Global payout platform enabling marketplaces to disburse funds to bank accounts, cards, and PayPal."
+vendor:
+  name: "PayPal"
+  domains:
+    - "hyperwallet.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "payouts"
+  - "payments"
+  - "marketplaces"
+tags:
+  - "hyperwallet"
+  - "paypal"
+  - "disbursements"
+  - "prepaid"
+docsUrl: "https://docs.hyperwallet.com/content/api/v4/overview"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.hyperwallet.com/content/api/v4/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

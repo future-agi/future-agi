@@ -1,0 +1,780 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.bill.com/reference/api-reference-overview",
+    "sha256": "064c4cfe102345e0d7c47aeaf2de75a8259afd7482c99fdf0a0f2cbd28904e50"
+  },
+  "tools": [
+    {
+      "name": "list_billcom_bills",
+      "title": "List BILL AP & AR billcom bills",
+      "description": "Retrieve a paginated list of billcom bills from BILL AP & AR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connect/v3/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "UNPAID/SCHEDULED/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum billcom bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_billcom_bill",
+      "title": "Get BILL AP & AR billcom bill",
+      "description": "Fetch full details for one BILL AP & AR billcom bill by billcom_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connect/v3/bills/{billcom_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "UNPAID/SCHEDULED/PAID"
+          },
+          "billcom_bill_id": {
+            "type": "string",
+            "description": "BILL AP & AR billcom bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "billcom_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_billcom_bill",
+      "title": "Create BILL AP & AR billcom bill",
+      "description": "Create a new billcom bill record in BILL AP & AR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/connect/v3/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "UNPAID/SCHEDULED/PAID"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "BILL vendor ID"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Vendor invoice code"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due YYYY-MM-DD"
+          },
+          "bill_line_items": {
+            "type": "array",
+            "description": "GL expense lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "vendor_id",
+          "invoice_number",
+          "due_date",
+          "bill_line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_billcom_bill",
+      "title": "Delete BILL AP & AR billcom bill",
+      "description": "Permanently delete a billcom bill from BILL AP & AR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/connect/v3/bills/{billcom_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "UNPAID/SCHEDULED/PAID"
+          },
+          "billcom_bill_id": {
+            "type": "string",
+            "description": "BILL AP & AR billcom bill identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "billcom_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_billcom_vendors",
+      "title": "List BILL AP & AR billcom vendors",
+      "description": "Retrieve a paginated list of billcom vendors from BILL AP & AR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connect/v3/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived vendors"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum billcom vendors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_billcom_vendor",
+      "title": "Get BILL AP & AR billcom vendor",
+      "description": "Fetch full details for one BILL AP & AR billcom vendor by billcom_vendor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connect/v3/vendors/{billcom_vendor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived vendors"
+          },
+          "billcom_vendor_id": {
+            "type": "string",
+            "description": "BILL AP & AR billcom vendor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "billcom_vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_billcom_vendors",
+      "title": "Search BILL AP & AR billcom vendors",
+      "description": "Search and filter BILL AP & AR billcom vendors by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connect/v3/vendors/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived vendors"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for billcom vendors"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_billcom_vendor",
+      "title": "Create BILL AP & AR billcom vendor",
+      "description": "Create a new billcom vendor record in BILL AP & AR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/connect/v3/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived vendors"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vendor legal name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Remittance email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_billcom_vendor",
+      "title": "Update BILL AP & AR billcom vendor",
+      "description": "Update fields on an existing BILL AP & AR billcom vendor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/connect/v3/vendors/{billcom_vendor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived vendors"
+          },
+          "billcom_vendor_id": {
+            "type": "string",
+            "description": "BILL AP & AR billcom vendor identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vendor legal name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Remittance email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "billcom_vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_billcom_payments",
+      "title": "List BILL AP & AR billcom payments",
+      "description": "Retrieve a paginated list of billcom payments from BILL AP & AR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connect/v3/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SCHEDULED/SENT/VOID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum billcom payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_billcom_payment",
+      "title": "Get BILL AP & AR billcom payment",
+      "description": "Fetch full details for one BILL AP & AR billcom payment by billcom_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connect/v3/payments/{billcom_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SCHEDULED/SENT/VOID"
+          },
+          "billcom_payment_id": {
+            "type": "string",
+            "description": "BILL AP & AR billcom payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "billcom_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_billcom_payment",
+      "title": "Create BILL AP & AR billcom payment",
+      "description": "Create a new billcom payment record in BILL AP & AR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/connect/v3/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SCHEDULED/SENT/VOID"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Vendor ID"
+          },
+          "process_date": {
+            "type": "string",
+            "description": "Payment process date"
+          },
+          "bill_payments": {
+            "type": "array",
+            "description": "Paid bill breakdown",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "vendor_id",
+          "process_date",
+          "bill_payments"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_billcom_payment",
+      "title": "Update BILL AP & AR billcom payment",
+      "description": "Update fields on an existing BILL AP & AR billcom payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/connect/v3/payments/{billcom_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SCHEDULED/SENT/VOID"
+          },
+          "billcom_payment_id": {
+            "type": "string",
+            "description": "BILL AP & AR billcom payment identifier"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Vendor ID"
+          },
+          "process_date": {
+            "type": "string",
+            "description": "Payment process date"
+          },
+          "bill_payments": {
+            "type": "array",
+            "description": "Paid bill breakdown",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "billcom_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_billcom_ar_invoices",
+      "title": "List BILL AP & AR billcom ar invoices",
+      "description": "Retrieve a paginated list of billcom ar invoices from BILL AP & AR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connect/v3/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PARTIAL_PAYMENT/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum billcom ar invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_billcom_ar_invoice",
+      "title": "Get BILL AP & AR billcom ar invoice",
+      "description": "Fetch full details for one BILL AP & AR billcom ar invoice by billcom_ar_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connect/v3/invoices/{billcom_ar_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PARTIAL_PAYMENT/PAID"
+          },
+          "billcom_ar_invoice_id": {
+            "type": "string",
+            "description": "BILL AP & AR billcom ar invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "billcom_ar_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_billcom_ar_invoice",
+      "title": "Create BILL AP & AR billcom ar invoice",
+      "description": "Create a new billcom ar invoice record in BILL AP & AR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/connect/v3/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PARTIAL_PAYMENT/PAID"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due date"
+          },
+          "invoice_line_items": {
+            "type": "array",
+            "description": "AR line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "customer_id",
+          "due_date",
+          "invoice_line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_billcom_ar_invoice",
+      "title": "Delete BILL AP & AR billcom ar invoice",
+      "description": "Permanently delete a billcom ar invoice from BILL AP & AR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/connect/v3/invoices/{billcom_ar_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/PARTIAL_PAYMENT/PAID"
+          },
+          "billcom_ar_invoice_id": {
+            "type": "string",
+            "description": "BILL AP & AR billcom ar invoice identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "billcom_ar_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_billcom_bill",
+      "title": "Approve BILL Payable",
+      "description": "Approve a routed vendor bill in BILL AP workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/connect/v3/bill-approvals/{bill_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bill_id": {
+            "type": "string",
+            "description": "BILL payable ID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Approval comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_billcom_payment",
+      "title": "Void BILL Vendor Payment",
+      "description": "Void a scheduled or unprocessed vendor check or ACH payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/connect/v3/payments/{payment_id}/void"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "description": "BILL payment ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Void reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.prod.bill.com",
+        "required": [
+          "payment_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -118,6 +118,9 @@ func (w *inspectionWriter) GuardrailError(err *models.APIError) *models.APIError
 }
 
 func safeInspectionError(err *models.APIError) *models.APIError {
+	if rejection := err.InspectedUpstreamRejection(); rejection != nil {
+		return rejection
+	}
 	status := err.Status
 	if status < 400 || status > 599 {
 		status = http.StatusInternalServerError

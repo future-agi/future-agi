@@ -2030,6 +2030,7 @@ class TestRecordingUpload:
         from django.core.files.uploadedfile import SimpleUploadedFile
         from django.core.handlers.asgi import ASGIHandler
         from django.test import AsyncRequestFactory
+        from opentelemetry.trace import INVALID_SPAN_CONTEXT
 
         from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit
         from tfc.telemetry.middleware import OTelContextMiddleware
@@ -2073,6 +2074,10 @@ class TestRecordingUpload:
         ):
             span = current_span.return_value
             span.is_recording.return_value = True
+            # The tracing SDK, when active in the worker, reads the current
+            # span's context as the parent of every new span (the database
+            # query spans included), so the stand-in reports no parent.
+            span.get_span_context.return_value = INVALID_SPAN_CONTEXT
             get_client.return_value.put_object.side_effect = put_object
             app = RecordingBodyLimit(ASGIHandler())
             asyncio.run(app(request.scope, events.get, send))
@@ -6751,6 +6756,61 @@ class TestHostedRunnerActivityHelpers:
         asyncio.run(hr._acquire_did_slot("job-456", 42030))
 
         assert calls[0][-1] == str(42030 + HOSTED_RUNNER_PARENT_SLACK_SECONDS)
+
+    def test_lease_helper_environment_is_allow_listed(self, monkeypatch):
+        import asyncio
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        envs = []
+
+        class LeaseProc:
+            returncode = 0
+
+            async def communicate(self):
+                return b'{\n  "slot": "01"\n}\n', b""
+
+        async def fake_exec(*args, **kwargs):
+            envs.append(kwargs.get("env"))
+            return LeaseProc()
+
+        monkeypatch.setenv("ALK_SIM_SLOT_LEASE_SCRIPT", "/infra/lease_sim_slot.py")
+        monkeypatch.setenv("ALK_RUNNER_PYTHON", "/venv/bin/python")
+        monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-current")
+        monkeypatch.setenv("AGENTCC_ADMIN_TOKEN_PREVIOUS", "admin-previous")
+        monkeypatch.setenv("LIVEKIT_API_KEY", "lk-key")
+        monkeypatch.setenv("SIM_SLOT_LEASE_STORE", "/infra/leases")
+        monkeypatch.setattr(hr.asyncio, "create_subprocess_exec", fake_exec)
+
+        asyncio.run(hr._acquire_did_slot("job-123", 1200))
+        asyncio.run(hr._release_did_slot({"slot_id": "07", "run_id": "job-123"}))
+
+        assert len(envs) == 2
+        for env in envs:
+            assert isinstance(env, dict)
+            assert "AGENTCC_ADMIN_TOKEN" not in env
+            assert "AGENTCC_ADMIN_TOKEN_PREVIOUS" not in env
+            assert "ALK_SIM_SLOT_LEASE_SCRIPT" not in env
+            assert env["LIVEKIT_API_KEY"] == "lk-key"
+            assert env["SIM_SLOT_LEASE_STORE"] == "/infra/leases"
+
+    def test_lease_helper_allowlist_pins_the_helper_specific_names(self):
+        from simulate.temporal.activities import hosted_runner as hr
+
+        # The names beyond interpreter and runtime basics are the ones the
+        # lease helper (lease_sim_slot.py, in the livekit-infra repo, run via
+        # ALK_SIM_SLOT_LEASE_SCRIPT) reads from its environment. That repo is
+        # not in this tree, so the list is pinned here: a new read in the
+        # helper needs an entry in both places, and this assert fails until
+        # the two agree.
+        helper_names = {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
+        helper_names.add("SIM_SLOT_LEASE_STORE")
+        extra = {
+            name
+            for name in hr._DID_LEASE_ENV_ALLOW_EXACT
+            if name not in hr._CHILD_ENV_ALLOW_EXACT
+        }
+        assert extra == helper_names
 
     def test_release_did_slot_argv_carries_run_id_when_present(self, monkeypatch):
         import asyncio

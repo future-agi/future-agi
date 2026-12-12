@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.ifs.com/techdocs/24r1/045_administration_aurena/240_integration/010_restful_apis/",
+    "sha256": "2ae9714241e00da17e2fd1be953d5d6c4a4312b40a938f14960e661042f2f46f"
+  },
+  "tools": [
+    {
+      "name": "list_ifs_vouchers",
+      "title": "List IFS Cloud ERP ifs vouchers",
+      "description": "Retrieve a paginated list of ifs vouchers from IFS Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/main/ifsapplications/projection/v1/VoucherHandling.svc/VoucherSet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accounting_year": {
+            "type": "integer",
+            "description": "Accounting year"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ifs vouchers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ifs_voucher",
+      "title": "Get IFS Cloud ERP ifs voucher",
+      "description": "Fetch full details for one IFS Cloud ERP ifs voucher by ifs_voucher_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/main/ifsapplications/projection/v1/VoucherHandling.svc/VoucherSet/{ifs_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accounting_year": {
+            "type": "integer",
+            "description": "Accounting year"
+          },
+          "ifs_voucher_id": {
+            "type": "string",
+            "description": "IFS Cloud ERP ifs voucher identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "ifs_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ifs_voucher",
+      "title": "Create IFS Cloud ERP ifs voucher",
+      "description": "Create a new ifs voucher record in IFS Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/main/ifsapplications/projection/v1/VoucherHandling.svc/VoucherSet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accounting_year": {
+            "type": "integer",
+            "description": "Accounting year"
+          },
+          "company": {
+            "type": "string",
+            "description": "IFS company code"
+          },
+          "voucher_type": {
+            "type": "string",
+            "description": "Voucher series code"
+          },
+          "voucher_date": {
+            "type": "string",
+            "description": "ISO posting date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "company",
+          "voucher_type",
+          "voucher_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ifs_voucher",
+      "title": "Update IFS Cloud ERP ifs voucher",
+      "description": "Update fields on an existing IFS Cloud ERP ifs voucher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/main/ifsapplications/projection/v1/VoucherHandling.svc/VoucherSet/{ifs_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accounting_year": {
+            "type": "integer",
+            "description": "Accounting year"
+          },
+          "ifs_voucher_id": {
+            "type": "string",
+            "description": "IFS Cloud ERP ifs voucher identifier"
+          },
+          "company": {
+            "type": "string",
+            "description": "IFS company code"
+          },
+          "voucher_type": {
+            "type": "string",
+            "description": "Voucher series code"
+          },
+          "voucher_date": {
+            "type": "string",
+            "description": "ISO posting date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "ifs_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ifs_supplier_invs",
+      "title": "List IFS Cloud ERP ifs supplier invs",
+      "description": "Retrieve a paginated list of ifs supplier invs from IFS Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/main/ifsapplications/projection/v1/ManualSupplierInvoiceHandling.svc/ManSuppInvoiceSet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objstate": {
+            "type": "string",
+            "description": "Preliminary/Posted/PaidPosted"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ifs supplier invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ifs_supplier_inv",
+      "title": "Get IFS Cloud ERP ifs supplier inv",
+      "description": "Fetch full details for one IFS Cloud ERP ifs supplier inv by ifs_supplier_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/main/ifsapplications/projection/v1/ManualSupplierInvoiceHandling.svc/ManSuppInvoiceSet/{ifs_supplier_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objstate": {
+            "type": "string",
+            "description": "Preliminary/Posted/PaidPosted"
+          },
+          "ifs_supplier_inv_id": {
+            "type": "string",
+            "description": "IFS Cloud ERP ifs supplier inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "ifs_supplier_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ifs_supplier_inv",
+      "title": "Create IFS Cloud ERP ifs supplier inv",
+      "description": "Create a new ifs supplier inv record in IFS Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/main/ifsapplications/projection/v1/ManualSupplierInvoiceHandling.svc/ManSuppInvoiceSet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objstate": {
+            "type": "string",
+            "description": "Preliminary/Posted/PaidPosted"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company code"
+          },
+          "identity": {
+            "type": "string",
+            "description": "Supplier identity ID"
+          },
+          "invoice_no": {
+            "type": "string",
+            "description": "Invoice number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "company",
+          "identity",
+          "invoice_no"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ifs_supplier_inv",
+      "title": "Delete IFS Cloud ERP ifs supplier inv",
+      "description": "Permanently delete a ifs supplier inv from IFS Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/main/ifsapplications/projection/v1/ManualSupplierInvoiceHandling.svc/ManSuppInvoiceSet/{ifs_supplier_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objstate": {
+            "type": "string",
+            "description": "Preliminary/Posted/PaidPosted"
+          },
+          "ifs_supplier_inv_id": {
+            "type": "string",
+            "description": "IFS Cloud ERP ifs supplier inv identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "ifs_supplier_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ifs_purch_reqs",
+      "title": "List IFS Cloud ERP ifs purch reqs",
+      "description": "Retrieve a paginated list of ifs purch reqs from IFS Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/main/ifsapplications/projection/v1/PurchaseRequisitionHandling.svc/PurchaseRequisitionSet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objstate": {
+            "type": "string",
+            "description": "Planned/Released/Authorized"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ifs purch reqs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ifs_purch_req",
+      "title": "Get IFS Cloud ERP ifs purch req",
+      "description": "Fetch full details for one IFS Cloud ERP ifs purch req by ifs_purch_req_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/main/ifsapplications/projection/v1/PurchaseRequisitionHandling.svc/PurchaseRequisitionSet/{ifs_purch_req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objstate": {
+            "type": "string",
+            "description": "Planned/Released/Authorized"
+          },
+          "ifs_purch_req_id": {
+            "type": "string",
+            "description": "IFS Cloud ERP ifs purch req identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "ifs_purch_req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ifs_purch_req",
+      "title": "Create IFS Cloud ERP ifs purch req",
+      "description": "Create a new ifs purch req record in IFS Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/main/ifsapplications/projection/v1/PurchaseRequisitionHandling.svc/PurchaseRequisitionSet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objstate": {
+            "type": "string",
+            "description": "Planned/Released/Authorized"
+          },
+          "contract": {
+            "type": "string",
+            "description": "IFS site code"
+          },
+          "requisitioner_code": {
+            "type": "string",
+            "description": "Requisitioner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "contract",
+          "requisitioner_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ifs_purch_req",
+      "title": "Delete IFS Cloud ERP ifs purch req",
+      "description": "Permanently delete a ifs purch req from IFS Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/main/ifsapplications/projection/v1/PurchaseRequisitionHandling.svc/PurchaseRequisitionSet/{ifs_purch_req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objstate": {
+            "type": "string",
+            "description": "Planned/Released/Authorized"
+          },
+          "ifs_purch_req_id": {
+            "type": "string",
+            "description": "IFS Cloud ERP ifs purch req identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "ifs_purch_req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ifs_projects",
+      "title": "List IFS Cloud ERP ifs projects",
+      "description": "Retrieve a paginated list of ifs projects from IFS Cloud ERP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/main/ifsapplications/projection/v1/ProjectDefinitionHandling.svc/ProjectSet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objstate": {
+            "type": "string",
+            "description": "Initialized/Approved/Started"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ifs projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ifs_project",
+      "title": "Get IFS Cloud ERP ifs project",
+      "description": "Fetch full details for one IFS Cloud ERP ifs project by ifs_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/main/ifsapplications/projection/v1/ProjectDefinitionHandling.svc/ProjectSet/{ifs_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objstate": {
+            "type": "string",
+            "description": "Initialized/Approved/Started"
+          },
+          "ifs_project_id": {
+            "type": "string",
+            "description": "IFS Cloud ERP ifs project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "ifs_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ifs_projects",
+      "title": "Search IFS Cloud ERP ifs projects",
+      "description": "Search and filter IFS Cloud ERP ifs projects by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/main/ifsapplications/projection/v1/ProjectDefinitionHandling.svc/ProjectSet/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objstate": {
+            "type": "string",
+            "description": "Initialized/Approved/Started"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ifs projects"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "authorize_ifs_req",
+      "title": "Authorize IFS Purchase Requisition",
+      "description": "Approve an IFS Cloud purchase requisition for PO conversion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/main/ifsapplications/projection/v1/PurchaseRequisitionHandling.svc/Authorize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requisition_no": {
+            "type": "string",
+            "description": "Requisition number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "requisition_no"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ifs_gl_balance",
+      "title": "Fetch IFS General Ledger Balance",
+      "description": "Query company GL period balances from IFS Accounting Rules.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/main/ifsapplications/projection/v1/GLBalanceAnalysis.svc/AccountingBalanceSet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "IFS company code"
+          },
+          "accounting_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ifs.cloud",
+        "required": [
+          "company",
+          "accounting_year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

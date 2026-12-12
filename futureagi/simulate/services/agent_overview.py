@@ -35,10 +35,12 @@ from simulate.models import (
 from simulate.selectors.agent_environments import (
     LISTED,
     OWNER,
+    deduplicate_environment_rows,
     environment_jobs,
     in_scope,
     listed_environment_jobs,
     owned_by,
+    pending_adaptation_parent,
 )
 from simulate.selectors.runs import user_executions
 from simulate.services.harness_environment import (
@@ -76,7 +78,11 @@ def _environment_jobs(
 ) -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
     # The environments the list shows the viewer in ``workspace``, each with the agent it
     # tests: an agent counts exactly the rows its Environments tab lists.
-    return listed_environment_jobs().filter(in_scope(workspace)).annotate(_owner=OWNER)
+    return (
+        deduplicate_environment_rows(listed_environment_jobs())
+        .filter(in_scope(workspace))
+        .annotate(_owner=OWNER)
+    )
 
 
 def _environments(
@@ -92,7 +98,9 @@ def _in_environment_exists(workspace: Any) -> Q:
     the ``run_test.agent_definition_id`` and ``agent_version.agent_definition_id`` indexes
     instead of sequentially scanning ``simulate_hosted_harness_job`` for every outer agent row.
     """
-    listed_ws = listed_environment_jobs().filter(in_scope(workspace))
+    listed_ws = deduplicate_environment_rows(listed_environment_jobs()).filter(
+        in_scope(workspace)
+    )
     return Exists(
         listed_ws.filter(
             run_test__deleted=False, run_test__agent_definition_id=OuterRef("pk")
@@ -311,6 +319,46 @@ def filter_agent_queryset(
     return queryset
 
 
+def public_benchmark_placeholder_ids(
+    organization: Any,
+    *,
+    workspace: Any,
+) -> list[UUID]:
+    """Return AgentDefinition IDs of synthetic runner stubs created when locking a public benchmark.
+
+    Evaluated in a single narrow query so the paginated AgentDefinition query stays free of
+    ``simulate_hosted_harness_job`` subplans and keeps constant query count across page sizes.
+    """
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        organization=organization,
+        payload__source__kind="public_benchmark",
+        run_test__agent_definition__isnull=False,
+    ).filter(
+        Q(run_test__agent_definition__provider__isnull=True)
+        | Q(run_test__agent_definition__provider="")
+    )
+    if workspace is not None:
+        jobs = jobs.filter(workspace=workspace)
+    candidate_ids = list(
+        jobs.values_list("run_test__agent_definition_id", flat=True).distinct()
+    )
+    if not candidate_ids:
+        return []
+    real_runtime_ids = set(
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id__in=candidate_ids,
+            agent_version__deleted=False,
+            source_kind__in=[
+                HarnessAgentVersionRuntime.SourceKind.GITHUB,
+                HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+                HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+                HarnessAgentVersionRuntime.SourceKind.PHONE,
+            ],
+        ).values_list("agent_definition_id", flat=True)
+    )
+    return [agent_id for agent_id in candidate_ids if agent_id not in real_runtime_ids]
+
+
 def _owned_environment_rows(
     agent_ids: list[UUID],
 ) -> tuple[
@@ -347,7 +395,7 @@ def _owned_environment_rows(
         .filter(branch)
         .annotate(
             _is_listed=Case(
-                When(LISTED, then=Value(True)),
+                When(LISTED & ~pending_adaptation_parent(), then=Value(True)),
                 default=Value(False),
                 output_field=BooleanField(),
             ),
@@ -521,7 +569,8 @@ def hydrate_agent_rows(
 
 
 def agent_runtime_flags(agent: AgentDefinition) -> tuple[bool, bool, bool]:
-    """Read ``(environment_owned, connected_agent, found_check_required)`` in one narrow query."""
+    """Read ``(environment_owned, connected_agent, found_check_required)``."""
+    from simulate.services.agent_connect import has_bound_environment
     from simulate.services.harness_agent_versions import CONNECTED_OWNER
 
     code_sources = (
@@ -548,6 +597,8 @@ def agent_runtime_flags(agent: AgentDefinition) -> tuple[bool, bool, bool]:
             and source_kind in code_sources
         ):
             found_req = True
+    if found_req and has_bound_environment(agent.id):
+        found_req = False
     return managed, connected, found_req
 
 
@@ -688,9 +739,15 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
     """What the versions list needs beside each row: its side row, how many
     environments have it as their default, and its attached library skills."""
     if not versions:
-        return {"runtimes": {}, "environments_count": {}, "library_skills": {}}
+        return {
+            "runtimes": {},
+            "environments_count": {},
+            "library_skills": {},
+            "reading_environments": {},
+        }
     from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.agent_skills import resolve_version_skills
+    from simulate.services.harness_design_review import reading_environments
     from simulate.services.hosted_harness import current_agent_versions
 
     ids = [version.id for version in versions]
@@ -743,6 +800,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
         "runtimes": runtimes,
         "environments_count": {row["_version"]: row["total"] for row in counts},
         "library_skills": resolve_version_skills(versions),
+        "reading_environments": reading_environments(versions),
     }
 
 

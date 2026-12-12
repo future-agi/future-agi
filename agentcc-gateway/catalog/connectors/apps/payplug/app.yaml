@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "payplug"
+version: "1.0.0"
+name: "Payplug"
+description: "European payment solution specialized in Cartes Bancaires, one-click checkout, and smart 3DS2."
+vendor:
+  name: "Payplug"
+  domains:
+    - "payplug.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "europe"
+  - "checkout"
+tags:
+  - "payplug"
+  - "cartes-bancaires"
+  - "france"
+  - "sepa"
+docsUrl: "https://docs.payplug.com/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.payplug.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -244,6 +244,15 @@ CAUSE_WORDS = {
         "noninteractive chat entrypoint. Expose an HTTP endpoint, callable, or noninteractive "
         "CLI command, then push a new agent version."
     ),
+    FailureCause.VOICE_TRANSPORT_UNSUPPORTED: (
+        "This agent's voice transport isn't one we can connect to yet. "
+        "Changing the repo won't fix this today."
+    ),
+    FailureCause.TOOL_NOT_BOUND: (
+        "We couldn't connect your agent's tools to the test world. "
+        "Your agent started and answered, so this isn't a start-up problem. "
+        "Change the unbindable tools to a shape the world can bind, then build again."
+    ),
     # No guest text reaches the reader, so the next step is the reader's own.
     UNKNOWN_FAILURE_CAUSE: (
         "We couldn't run this agent version in its environment. "
@@ -289,11 +298,24 @@ _VALIDATION_LOCATION = re.compile(r"ValidationError: ([\w.*-]+): ([a-z_]+)\b")
 
 
 def person_failure_message(
-    failure: Mapping[str, Any], *, connectors: Collection[str] = ()
+    failure: Mapping[str, Any],
+    *,
+    connectors: Collection[str] = (),
+    audience: str = "customer",
 ) -> str:
-    """A failure's message on a person's own run: the same words, and, when the failure has a
-    cause, what the stored message adds to its label after them. A person may read what their
-    agent printed, and it names which crash it was; a coding agent never reads a person's run."""
+    """A failure's message on a person's own run.
+
+    When ``HARNESS_FAILURE_ATTRIBUTION_ENABLED`` is on for a non-staff viewer (L9),
+    returns only the platform-owned ``public_failure.message`` — never a raw fallback
+    and never a raw guest suffix.
+    """
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_sentence_for_failure,
+    )
+
+    if attribution_enabled() and audience != "staff":
+        return public_sentence_for_failure(failure)
     if failure.get("code") in ("reading_job_invalid", "job_validation_failed"):
         match = _VALIDATION_LOCATION.search(str(failure.get("message") or ""))
         if match:
@@ -329,11 +351,14 @@ def coding_agent_run(read: Mapping[str, Any]) -> dict[str, Any]:
     job = read.get("job") or {}
     metadata = job.get("metadata") or {}
     shown = {name: read[name] for name in _RUN_FIELDS if name in read}
-    failure = (shown.get("status") or {}).get("failure")
-    if isinstance(failure, Mapping):
-        shown["status"] = {
-            **shown["status"],
-            "failure": {
+    status = shown.get("status")
+    if isinstance(status, Mapping):
+        trimmed_status = dict(status)
+        if "failure_summary" in trimmed_status:
+            trimmed_status["failure_summary"] = None
+        failure = trimmed_status.get("failure")
+        if isinstance(failure, Mapping):
+            trimmed_status["failure"] = {
                 **{
                     name: failure[name]
                     for name in _RUN_FAILURE_FIELDS
@@ -345,8 +370,8 @@ def coding_agent_run(read: Mapping[str, Any]) -> dict[str, Any]:
                     else {}
                 ),
                 "message": coding_agent_failure_message(failure),
-            },
-        }
+            }
+        shown["status"] = trimmed_status
     return {
         **shown,
         "job": {

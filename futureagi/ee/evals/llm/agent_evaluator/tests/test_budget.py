@@ -7,7 +7,6 @@ Pure-function module → no fixtures, no I/O, no DB. Runs in seconds.
 from ee.evals.llm.agent_evaluator.context import budget
 from ee.falcon_ai.context_manager import ContextManager
 
-
 # ── CHARS_PER_TOKEN single-source-of-truth ───────────────────────────────
 
 

@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "azure-functions"
+version: "1.0.0"
+name: "Azure Functions"
+description: "Manage Azure Functions apps, deployment slots, host keys, and scaling plans."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "azure.microsoft.com"
+    - "azure.com"
+    - "microsoft.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "serverless"
+  - "faas"
+  - "azure"
+tags:
+  - "azure"
+  - "functions"
+  - "serverless"
+  - "slots"
+docsUrl: "https://learn.microsoft.com/en-us/rest/api/appservice/web-apps"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/rest/api/appservice/web-apps"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

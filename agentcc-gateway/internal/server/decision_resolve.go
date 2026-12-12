@@ -130,6 +130,9 @@ func (h *Handlers) orgDecisionProviderEnabled(id string, cfg *tenant.ProviderCon
 // When none does but one holds the model's vendor key, the refusal says to add
 // the model to it, not to add a key the org already has.
 func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Header, req *models.DecisionRequest, orgID string, orgCfg *tenant.OrgConfig) (*decisionTarget, error) {
+	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
+		return nil, err
+	}
 	if orgID == "" || orgCfg == nil || h.orgProviderCache == nil {
 		return nil, errDecisionNotConfigured(req.Model)
 	}

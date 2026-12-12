@@ -1,0 +1,386 @@
+# Mailjet's v3 and v3.1 operations over the fixed host https://api.mailjet.com.
+# Deprecated operations (newsletter, the older statistics endpoints) and every DELETE are left out.
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/openapi-mailjet.yaml.gz
+server: https://api.mailjet.com
+tools:
+  - name: send_email
+    title: Send an email
+    description: >-
+      Send one email with the Send API v3.1: Messages holds exactly one message. The message needs From (Email, optional Name), To (a list of Email, optional Name), a Subject and a TextPart or HTMLPart; Cc, Bcc and ReplyTo are optional. Templates, attachments, custom headers and tracking options are not available. Set SandboxMode=true to validate without sending. Example: Messages=[{From:{Email:'no-reply@example.com'},To:[{Email:'a@example.com'}],Subject:'Hi',TextPart:'Hello'}]. The sender address must be a validated sender or domain.
+    operation: { operationId: postSendV31 }
+    body:
+      description: The Send API v3.1 request, with one message.
+      fields:
+        - SandboxMode
+        - Messages.From.Email
+        - Messages.From.Name
+        - Messages.To.Email
+        - Messages.To.Name
+        - Messages.Cc.Email
+        - Messages.Cc.Name
+        - Messages.Bcc.Email
+        - Messages.Bcc.Name
+        - Messages.ReplyTo.Email
+        - Messages.ReplyTo.Name
+        - Messages.Subject
+        - Messages.TextPart
+        - Messages.HTMLPart
+      required: [Messages]
+      maxItems: { Messages: 1 }
+    annotations:
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
+    posture: ask
+    response: { maxBytes: 25000 }
+  - name: list_contacts
+    title: List contacts
+    description: >-
+      List contacts of the account. Filter with ContactsList (list id), Campaign (campaign id) or IsExcludedFromCampaigns.
+    operation: { operationId: get_v3_contact }
+    params:
+      exclude: [LastActivityAt]
+      describe:
+        Campaign: "Campaign id to filter by."
+        ContactsList: "Contact list id to filter by."
+        IsExcludedFromCampaigns: "true to return only contacts excluded from campaigns, false for the others."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_contact
+    title: Get a contact
+    description: >-
+      Get one contact by its numeric contact_ID.
+    operation: { operationId: get_v3_contact_id }
+    params:
+      describe:
+        contact_ID: "Numeric contact id."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: create_contact
+    title: Create a contact
+    description: >-
+      Create a contact from an email address. Optional Name and IsExcludedFromCampaigns. Fails when the address already exists; use manage_contact_in_list to add it to a list.
+    operation: { operationId: post_v3_contact }
+    body:
+      description: The contact to create.
+      fields: [Email, Name, IsExcludedFromCampaigns]
+      required: [Email]
+    annotations:
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+    posture: ask
+    response: { maxBytes: 25000 }
+  - name: update_contact
+    title: Update a contact
+    description: >-
+      Update a contact by contact_ID. Only the fields sent change; the fields are Name and IsExcludedFromCampaigns.
+    operation: { operationId: put_v3_contact_id }
+    params:
+      describe:
+        contact_ID: "Numeric contact id."
+    body:
+      description: The contact fields to change.
+      fields: [Name, IsExcludedFromCampaigns]
+    annotations:
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+    posture: ask
+    response: { maxBytes: 25000 }
+  - name: get_contact_lists_of_contact
+    title: List the lists a contact is on
+    description: >-
+      List the contact lists a contact belongs to, with its subscription status on each.
+    operation: { operationId: get_v3_contact_id_getcontactslists }
+    params:
+      describe:
+        contact_ID: "Numeric contact id."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_contact_lists
+    title: List contact lists
+    description: >-
+      List the account's contact lists. Filter with Name or Address.
+    operation: { operationId: get_v3_contactslist }
+    params:
+      exclude: [ExcludeID, IsDeleted]
+      describe:
+        Address: "Exact list address to filter by."
+        Name: "Exact list name to filter by."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_contact_list
+    title: Get a contact list
+    description: >-
+      Get one contact list by list_ID, including its subscriber count.
+    operation: { operationId: get_v3_contactslist_id }
+    params:
+      describe:
+        list_ID: "Contact list id."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: create_contact_list
+    title: Create a contact list
+    description: >-
+      Create an empty contact list with a Name (a string unique in the account).
+    operation: { operationId: post_v3_contactslist }
+    body:
+      description: The list to create.
+      fields: [Name]
+      required: [Name]
+    annotations:
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+    posture: ask
+    response: { maxBytes: 25000 }
+  - name: manage_contact_in_list
+    title: Add or change a contact on a list
+    description: >-
+      Add a contact to a list, or change its status on it, by email. Action is one of addforce (subscribe), addnoforce (add unless unsubscribed), remove or unsub. Optional Name. The contact is created if unknown.
+    operation: { operationId: post_v3_contactslist_id_managecontact }
+    params:
+      describe:
+        list_ID: "Contact list id."
+    body:
+      description: The contact and the action.
+      fields: [Email, Action, Name]
+      required: [Email, Action]
+    annotations:
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+    posture: ask
+    response: { maxBytes: 25000 }
+  - name: list_campaigns
+    title: List campaigns
+    description: >-
+      List sent campaigns. Filter with FromTS and ToTS (ISO 8601 timestamps), FromType, IsDeleted or CustomCampaign.
+    operation: { operationId: get_v3_campaign }
+    params:
+      exclude:
+        [
+          From,
+          FromDomain,
+          FromID,
+          FromType,
+          IsDeleted,
+          IsNewsletterTool,
+          IsStarred,
+          Period,
+          WorkflowID,
+        ]
+      describe:
+        CampaignID: "Campaign id to filter by."
+        ContactsListID: "Contact list id to filter by."
+        CustomCampaign: "Custom campaign name to filter by."
+        FromTS: "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+        ToTS: "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_campaign
+    title: Get a campaign
+    description: >-
+      Get one sent campaign by campaign_ID.
+    operation: { operationId: get_v3_campaign_id }
+    params:
+      describe:
+        campaign_ID: "Campaign id."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_campaign_drafts
+    title: List campaign drafts
+    description: >-
+      List campaign drafts. Filter with Status (-3 to 4), Subject, ContactsList or IsDeleted.
+    operation: { operationId: get_v3_campaigndraft }
+    params:
+      exclude:
+        [
+          AXTesting,
+          Campaign,
+          DeliveredAt,
+          EditMode,
+          IsArchived,
+          IsCampaign,
+          IsDeleted,
+          IsHandled,
+          IsStarred,
+          Modified,
+          NewsLetterTemplate,
+          Segmentation,
+          Template,
+        ]
+      describe:
+        ContactsList: "Contact list id to filter by."
+        Status: "Status to filter by; for senders Active, Inactive, Deleted or Pending, for drafts an integer code."
+        Subject: "Subject text to filter by."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_campaign_overview
+    title: Campaign overview
+    description: >-
+      List campaigns with their statistics, drafts and scheduled ones included. Filter with Sent, Drafts, Programmed, Archived, Starred, or Subject.
+    operation: { operationId: get_v3_campaignoverview }
+    params:
+      exclude: [All, ID, IDType]
+      describe:
+        Archived: "true to include archived campaigns."
+        Drafts: "true to include drafts."
+        Programmed: "true to include scheduled campaigns."
+        Sent: "true to include sent campaigns."
+        Starred: "true to include starred campaigns."
+        Subject: "Subject text to filter by."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_senders
+    title: List senders
+    description: >-
+      List sender addresses and domains with their validation status. Filter with Email, Domain or Status.
+    operation: { operationId: get_v3_sender }
+    params:
+      exclude: [DnsID, IsDomainSender, LocalPart, ShowDeleted]
+      describe:
+        Domain: "Sender domain to filter by."
+        Email: "Exact sender email address to filter by."
+        Status: "Status to filter by; for senders Active, Inactive, Deleted or Pending, for drafts an integer code."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_sender
+    title: Get a sender
+    description: >-
+      Get one sender by sender_ID.
+    operation: { operationId: get_v3_sender_id }
+    params:
+      describe:
+        sender_ID: "Numeric sender id."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_stat_counters
+    title: Get statistics counters
+    description: >-
+      Get time-series counters of delivered, opened, clicked, bounced, spam and blocked messages. CounterSource is APIKey, Campaign or List; CounterResolution is Lifetime, Day, Hour or Week; CounterTiming is Message or Event. Use SourceID for one source, and FromTS and ToTS (ISO 8601) for a range.
+    operation: { operationId: get_v3_statcounters }
+    params:
+      describe:
+        CounterSource: "What the counters are for: APIKey, Campaign or List."
+        CounterResolution: "Granularity: Lifetime, Day, Hour or Week."
+        CounterTiming: "Count by Message (send time) or Event (event time)."
+        FromTS: "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+        SourceID: "Id of the API key, campaign or list named by CounterSource."
+        ToTS: "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_click_statistics
+    title: List click statistics
+    description: >-
+      List click statistics per message. Filter with CampaignID, ContactsList, MessageID, FromTS and ToTS (ISO 8601).
+    operation: { operationId: get_v3_clickstatistics }
+    params:
+      exclude:
+        [
+          CustomCampaign,
+          EventFromTs,
+          EventToTs,
+          From,
+          FromDomain,
+          FromID,
+          FromType,
+          IsDeleted,
+          IsNewsletterTool,
+          MessageStatus,
+          Period,
+        ]
+      describe:
+        CampaignID: "Campaign id to filter by."
+        ContactsList: "Contact list id to filter by."
+        FromTS: "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+        MessageID: "Message id to filter by."
+        ToTS: "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_bounce_statistics
+    title: List bounce statistics
+    description: >-
+      List bounced messages with the bounce reason. Filter with CampaignID, ContactsList, FromTS and ToTS (ISO 8601).
+    operation: { operationId: get_v3_bouncestatistics }
+    params:
+      exclude: [EventFromTs, EventToTs, Period]
+      describe:
+        CampaignID: "Campaign id to filter by."
+        ContactsList: "Contact list id to filter by."
+        FromTS: "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+        ToTS: "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_message_information
+    title: List message delivery information
+    description: >-
+      List sent messages with their status and counts of opens, clicks and bounces. Filter with CampaignID, ContactsList, FromTS and ToTS (ISO 8601), MessageStatus.
+    operation: { operationId: get_v3_messageinformation }
+    params:
+      exclude:
+        [
+          CustomCampaign,
+          From,
+          FromDomain,
+          FromID,
+          FromType,
+          IsDeleted,
+          IsNewsletterTool,
+          IsStarred,
+          Period,
+        ]
+      describe:
+        CampaignID: "Campaign id to filter by."
+        ContactsList: "Contact list id to filter by."
+        FromTS: "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+        MessageStatus: "Message status to filter by, such as sent, opened, clicked, bounced or blocked."
+        ToTS: "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_top_links_clicked
+    title: List top clicked links
+    description: >-
+      List the most clicked links with click counts. Filter with CampaignID, ContactsList, FromTS and ToTS (ISO 8601).
+    operation: { operationId: get_v3_toplinkclicked }
+    params:
+      exclude:
+        [
+          ActualClicks,
+          Contact,
+          CustomCampaign,
+          From,
+          FromDomain,
+          FromID,
+          FromType,
+          IsDeleted,
+          IsNewsletterTool,
+          IsStarred,
+          Message,
+          Period,
+        ]
+      describe:
+        CampaignID: "Campaign id to filter by."
+        ContactsList: "Contact list id to filter by."
+        FromTS: "Only items from this time on, as an ISO 8601 timestamp such as 2026-11-01T00:00:00Z."
+        ToTS: "Only items before this time, as an ISO 8601 timestamp such as 2026-11-08T00:00:00Z."
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_my_profile
+    title: Get the account profile
+    description: >-
+      Get the profile of the account the API key belongs to: company, address and contact details. Use it to check the credentials work.
+    operation: { operationId: get_v3_myprofile }
+    params:
+      exclude: [User]
+    annotations: { readOnlyHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }

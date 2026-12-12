@@ -432,12 +432,15 @@ async def prepare_call(input: PrepareCallInput) -> PrepareCallOutput:
             and connection_type is None
             and client_provider not in outbound_sip_providers
         ):
-            error_msg = (
-                f"Outbound simulation is not supported for customer provider "
+            # The call shows this sentence as its reason: a re-run cannot fix it.
+            reason = (
+                f"Outbound simulation is not supported for provider "
                 f"'{client_provider}' over a phone/SIP connection."
             )
-            activity.logger.error(error_msg)
-            return PrepareCallOutput(is_outbound=is_outbound, error=error_msg)
+            activity.logger.error(reason)
+            return PrepareCallOutput(
+                is_outbound=is_outbound, error=reason, reason=reason
+            )
 
         # A customer provider with no web-bridge connector (e.g. Bland, which is
         # phone/SIP-only) must never be routed onto the web bridge: run_bridge
@@ -451,12 +454,18 @@ async def prepare_call(input: PrepareCallInput) -> PrepareCallOutput:
             )
 
             if connection_type not in get_connector_registry():
-                error_msg = (
-                    f"Customer provider '{client_provider}' has no web connector; "
-                    f"it requires a phone number for simulation."
+                reason = (
+                    f"The provider '{client_provider}' has no web connector. "
+                    f"Add a phone number to simulate it."
                 )
-                activity.logger.error(error_msg)
-                return PrepareCallOutput(is_outbound=is_outbound, error=error_msg)
+                activity.logger.error(reason)
+                return PrepareCallOutput(
+                    is_outbound=is_outbound, error=reason, reason=reason
+                )
+
+        from ee.voice.temporal.activities.customer_credentials import (
+            strip_customer_secrets,
+        )
 
         activity.logger.info(
             f"Prepared call {input.call_id}: is_outbound={is_outbound}, "
@@ -464,19 +473,21 @@ async def prepare_call(input: PrepareCallInput) -> PrepareCallOutput:
             f"connection_type={connection_type}"
         )
 
+        # Keep customer provider secrets out of Temporal workflow history;
+        # consuming activities resolve them by call_id when empty.
         return PrepareCallOutput(
             is_outbound=is_outbound,
             to_number=to_number,
             system_prompt=system_prompt,
             voice_settings=voice_settings,
-            metadata=call_metadata,
+            metadata=strip_customer_secrets(call_metadata),
             provider=system_provider,
             provider_config={},
             max_duration_minutes=voice_settings.get("max_call_duration_in_minutes", 30),
             situation_text=None,
             call_data=call_data_dict,
             client_uses_own_provider=client_uses_own_provider,
-            client_api_key=client_api_key,
+            client_api_key=None,
             client_assistant_id=client_assistant_id,
             client_phone_number=client_phone_number,  # User's phone to call FROM in outbound
             client_provider=client_provider,

@@ -1008,6 +1008,9 @@ describe("useRunDetail", () => {
     expect(result.current.identity.status).toBe("passed");
     expect(result.current.identity.ordinal).toBe(2);
     expect(result.current.identity.name).toBe("Refund Copilot");
+    expect(result.current.identity.completedAt).toBe(
+      "2026-01-14T09:22:00.000Z",
+    );
     expect(result.current.identity.scenarioIds).toEqual([
       "scenario-a",
       "scenario-b",
@@ -2409,6 +2412,41 @@ describe("useCallTraces", () => {
 
     expect(axios.get).not.toHaveBeenCalled();
   });
+
+  it("keeps the client's default retry on initial load, but suppresses retries for pollRefetch", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: 1, retryDelay: 0 } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    axios.get
+      .mockRejectedValueOnce({ statusCode: 503, result: "transient" })
+      .mockResolvedValueOnce({
+        data: {
+          project_id: "hidden-project",
+          traces: [{ trace_id: "trace-1", name: null }],
+        },
+      })
+      .mockRejectedValueOnce({ statusCode: 503, result: "poll failed" });
+
+    const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+      wrapper: Wrapper,
+    });
+
+    await waitFor(() =>
+      expect(result.current.traces.map((t) => t.traceId)).toEqual(["trace-1"]),
+    );
+    expect(axios.get).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await result.current.pollRefetch();
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(axios.get).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("actor turns in a call", () => {
@@ -2888,5 +2926,18 @@ describe("CUA audit safety nets in runDetail", () => {
       chat_messages: [],
     });
     expect(mapped.durationS).toBe(69);
+  });
+
+  it("maps ttfw_ms, media_connected_offset_ms, and provider_end_reason in mapCallDetail", () => {
+    const mapped = mapCallDetail({
+      id: "call-retell",
+      ttfw_ms: 1500,
+      media_connected_offset_ms: 12_000,
+      provider_end_reason: "inactivity",
+      transcript: [],
+    });
+    expect(mapped.stats.ttfwMs).toBe(1500);
+    expect(mapped.mediaConnectedOffsetMs).toBe(12_000);
+    expect(mapped.providerEndReason).toBe("inactivity");
   });
 });

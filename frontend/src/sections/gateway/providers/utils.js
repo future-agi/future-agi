@@ -22,6 +22,22 @@ export function apiFormatLabel(apiFormat) {
     : apiFormat;
 }
 
+const API_FORMAT_DISPLAY_NAMES = {
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  cohere: "Cohere",
+  google: "Google",
+  gemini: "Gemini",
+  azure: "Azure",
+  bedrock: "Bedrock",
+};
+
+// The name a person reads for an API format ("Google", not "google"). Unknown
+// formats fall back to apiFormatLabel so nothing is hidden.
+export function apiFormatDisplayName(apiFormat) {
+  return API_FORMAT_DISPLAY_NAMES[apiFormat] ?? apiFormatLabel(apiFormat);
+}
+
 export function getApiPathPrefix(config) {
   return config?.api_path_prefix ?? DEFAULT_API_PATH_PREFIX;
 }

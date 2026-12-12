@@ -1,0 +1,604 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.rollbar.com/reference/getting-started",
+    "sha256": "903e94027399255f78a0290d539eb88f8864fdca97f53fcffa2f415e36318257"
+  },
+  "tools": [
+    {
+      "name": "list_rollbar_items",
+      "title": "List Rollbar rollbar items",
+      "description": "Retrieve a paginated list of rollbar items from Rollbar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rollbar items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rollbar_item",
+      "title": "Get Rollbar rollbar item",
+      "description": "Fetch full details for one Rollbar rollbar item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Rollbar rollbar item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rollbar_item",
+      "title": "Update Rollbar rollbar item",
+      "description": "Update fields on an existing Rollbar rollbar item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Rollbar rollbar item identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "active, resolved, or muted"
+          },
+          "level": {
+            "type": "string",
+            "description": "critical, error, or warning"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rollbar_deploys",
+      "title": "List Rollbar rollbar deploys",
+      "description": "Retrieve a paginated list of rollbar deploys from Rollbar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/deploys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rollbar deploys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rollbar_deploy",
+      "title": "Get Rollbar rollbar deploy",
+      "description": "Fetch full details for one Rollbar rollbar deploy by deploy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/deploys/{deploy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deploy_id": {
+            "type": "string",
+            "description": "Rollbar rollbar deploy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "deploy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rollbar_deploy",
+      "title": "Create Rollbar rollbar deploy",
+      "description": "Create a new rollbar deploy record in Rollbar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/deploys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Git SHA deployed"
+          },
+          "status": {
+            "type": "string",
+            "description": "started or succeeded"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "environment",
+          "revision"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rollbar_deploy",
+      "title": "Update Rollbar rollbar deploy",
+      "description": "Update fields on an existing Rollbar rollbar deploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1/deploys/{deploy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deploy_id": {
+            "type": "string",
+            "description": "Rollbar rollbar deploy identifier"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Git SHA deployed"
+          },
+          "status": {
+            "type": "string",
+            "description": "started or succeeded"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "deploy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rollbar_projects",
+      "title": "List Rollbar rollbar projects",
+      "description": "Retrieve a paginated list of rollbar projects from Rollbar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rollbar projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rollbar_project",
+      "title": "Get Rollbar rollbar project",
+      "description": "Fetch full details for one Rollbar rollbar project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Rollbar rollbar project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rollbar_project",
+      "title": "Create Rollbar rollbar project",
+      "description": "Create a new rollbar project record in Rollbar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Rollbar project name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rollbar_project",
+      "title": "Delete Rollbar rollbar project",
+      "description": "Permanently delete a rollbar project from Rollbar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Rollbar rollbar project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rollbar_rql_jobs",
+      "title": "List Rollbar rollbar rql jobs",
+      "description": "Retrieve a paginated list of rollbar rql jobs from Rollbar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rql/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rollbar rql jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rollbar_rql_job",
+      "title": "Get Rollbar rollbar rql job",
+      "description": "Fetch full details for one Rollbar rollbar rql job by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rql/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Rollbar rollbar rql job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rollbar_rql_job",
+      "title": "Create Rollbar rollbar rql job",
+      "description": "Create a new rollbar rql job record in Rollbar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/rql/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query_string": {
+            "type": "string",
+            "description": "Rollbar Query Language SQL"
+          },
+          "force_refresh": {
+            "type": "boolean",
+            "description": "Bypass result cache"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "query_string"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_rollbar_occurrence",
+      "title": "Get Rollbar occurrence traceback",
+      "description": "Fetch the full stack trace and request locals for a Rollbar occurrence.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/instance/{occurrence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "occurrence_id": {
+            "type": "string",
+            "description": "Occurrence ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "occurrence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upload_rollbar_sourcemap",
+      "title": "Register Rollbar source map",
+      "description": "Attach a minified JavaScript source map URL to a release version.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/sourcemap"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Code version SHA"
+          },
+          "minified_url": {
+            "type": "string",
+            "description": "Hosted bundle URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "version",
+          "minified_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rollbar_occurrence",
+      "title": "Delete Rollbar occurrence payload",
+      "description": "Permanently scrub a sensitive exception occurrence from Rollbar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/instance/{occurrence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "occurrence_id": {
+            "type": "string",
+            "description": "Occurrence ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rollbar.com",
+        "required": [
+          "occurrence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

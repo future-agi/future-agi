@@ -41,7 +41,10 @@ func (h *Handlers) admitProvider(ctx context.Context, registry *routing.CircuitB
 // configurations opting in acquire a lease or contribute direct breaker results.
 func (h *Handlers) admitDirectProvider(ctx context.Context, registry *routing.CircuitBreakerRegistry, rc *models.RequestContext, id string, p providers.Provider) (*routing.ProbeLease, error) {
 	if !registry.GatesDirectCalls() {
-		registry = nil
+		if !providerAllowedByLock(rc, id) {
+			return nil, routing.ProvidersUnavailableError("provider does not match the accepted provider lock")
+		}
+		return nil, nil
 	}
 	return h.admitProvider(ctx, registry, rc, id, p)
 }
@@ -55,16 +58,6 @@ func (h *Handlers) callProvider(ctx context.Context, registry *routing.CircuitBr
 	err = call()
 	lease.Complete(ctx, err)
 	return err
-}
-
-func (h *Handlers) modelFallbackChain(rc *models.RequestContext) []string {
-	if len(rc.OrgModelFallbacks) > 0 {
-		return rc.OrgModelFallbacks[rc.Model]
-	}
-	if mf := h.modelFallbacks.Load(); mf != nil {
-		return mf.GetChain(rc.Model)
-	}
-	return nil
 }
 
 // isGatewayToolRequestError reports a 400 the gateway raised itself, before any
@@ -120,7 +113,7 @@ func (h *Handlers) fallbackCandidates(rc *models.RequestContext) []string {
 	if rc.FallbackModel == "" {
 		return nil
 	}
-	chain := h.modelFallbackChain(rc)
+	chain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
 	at := slices.Index(chain, rc.FallbackModel)
 	if at < 0 {
 		return nil
@@ -178,7 +171,7 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	originalOverride := rc.Flags.UpstreamOverride
 	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	originalFallback := rc.FallbackModel
-	for _, model := range h.modelFallbackChain(rc) {
+	for _, model := range h.effectiveFallbackPlan(rc, rc.FallbackRoute()) {
 		if !h.fallbackModelAllowed(ctx, rc, model) {
 			continue
 		}

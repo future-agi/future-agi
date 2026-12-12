@@ -26,6 +26,10 @@ import { customModelValidation } from "./validation";
 import { trackEvent, Events } from "src/utils/Mixpanel";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import ConfigureCustomModel from "./ConfigureCustomModel";
+import CustomModelPatternFields, {
+  validMatchPattern,
+  validMatchPriority,
+} from "src/components/custom-model-dropdown/CustomModelPatternFields";
 import APIKeyForm from "src/components/custom-model-dropdown/APIKeyForm";
 import { ShowComponent } from "src/components/show";
 import {
@@ -61,6 +65,85 @@ const commonAttribute = {
   size: "small",
 };
 
+// Provider fields that hold a secret (the Access Key ID and URLs stay readable).
+const SECRET_FIELD_NAMES = new Set(["key", "apiKey", "awsSecretAccessKey"]);
+
+// A secret is hidden while typing, with the show/hide button the settings
+// integrations use, and the browser never fills a saved password into it.
+const SecretKeyField = ({ label, ...props }) => {
+  const [shown, setShown] = useState(false);
+  return (
+    <APIKeyForm
+      {...props}
+      label={label}
+      type={shown ? "text" : "password"}
+      autoComplete="new-password"
+      InputProps={{
+        endAdornment: (
+          <IconButton
+            onClick={() => setShown((value) => !value)}
+            edge="end"
+            aria-label={shown ? `Hide ${label}` : `Show ${label}`}
+          >
+            <Iconify
+              icon={shown ? "solar:eye-bold" : "solar:eye-closed-bold"}
+            />
+          </IconButton>
+        ),
+      }}
+    />
+  );
+};
+
+SecretKeyField.propTypes = {
+  label: PropTypes.string,
+};
+
+const credentialFieldFor = (fieldName) =>
+  SECRET_FIELD_NAMES.has(fieldName) ? SecretKeyField : APIKeyForm;
+
+// Credentials pasted as JSON (a Vertex service-account key, private_key
+// included) go in a code editor, which has no password mode, so its text is
+// blurred until the same show/hide button reveals it. The editor stays mounted:
+// pasting and typing still work and the value is unchanged.
+const SecretJsonField = ({ label, placeholder, ...props }) => {
+  const [shown, setShown] = useState(false);
+  return (
+    <Box
+      data-secret={shown ? "shown" : "hidden"}
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 1,
+        '&[data-secret="hidden"] .monaco-editor': { filter: "blur(6px)" },
+      }}
+    >
+      <Stack direction="row" alignItems="center" justifyContent="space-between">
+        <Typography
+          variant="s1"
+          fontWeight="fontWeightRegular"
+          color="text.primary"
+        >
+          {placeholder}
+        </Typography>
+        <IconButton
+          onClick={() => setShown((value) => !value)}
+          size="small"
+          aria-label={shown ? `Hide ${label}` : `Show ${label}`}
+        >
+          <Iconify icon={shown ? "solar:eye-bold" : "solar:eye-closed-bold"} />
+        </IconButton>
+      </Stack>
+      <APIKeyForm {...props} isJsonKey showJsonField />
+    </Box>
+  );
+};
+
+SecretJsonField.propTypes = {
+  label: PropTypes.string,
+  placeholder: PropTypes.string,
+};
+
 const AddCustomModalForm = ({
   onClose,
   handleClose,
@@ -77,6 +160,20 @@ const AddCustomModalForm = ({
   isValid,
 }) => {
   const [radioValue, setRadioValue] = useState(RADIO_VALUES.CUSTOM_PROVIDER);
+  const matchPattern = useWatch({ control, name: "matchPattern" }) ?? "";
+  const matchPriority = useWatch({ control, name: "matchPriority" }) ?? 0;
+  const setMatchPattern = (value) =>
+    setValue("matchPattern", value, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  const setMatchPriority = (value) =>
+    setValue("matchPriority", value, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  const matchingValid =
+    validMatchPattern(matchPattern) && validMatchPriority(matchPriority);
   const clearedFieldsRef = useRef({});
   const theme = useTheme();
   const queryClient = useQueryClient();
@@ -133,14 +230,18 @@ const AddCustomModalForm = ({
   });
 
   const onSubmit = (data) => {
+    if (!matchingValid) return;
     let configJson = {};
 
     if (data.modelProvider === MODEL_PROVIDERS.CUSTOM) {
       configJson.headers = {};
       data?.customConfiguration?.forEach((element) => {
-        configJson.headers[element.key] = element.value;
+        if (element?.key?.trim() && element?.value?.trim()) {
+          configJson.headers[element.key.trim()] = element.value.trim();
+        }
       });
-      configJson.api_base = data.apiBase;
+      configJson.api_base =
+        data.apiBase || configJson.headers.api_base || "";
       configJson.custom_provider = true;
       delete data.apiBase;
     }
@@ -226,9 +327,13 @@ const AddCustomModalForm = ({
       model_provider: data.modelProvider,
       input_token_cost: data.inputTokenCost,
       output_token_cost: data.outputTokenCost,
+      match_pattern: matchPattern,
+      match_priority: Number(matchPriority),
       config_json: configJson,
     };
 
+    // config_json carries the provider key, so analytics never gets it: the
+    // event names the provider and whether the model was added or edited.
     trackEvent(Events.customModelAdded, {
       model_provider: data.modelProvider,
       operation: edit ? "edit" : "create",
@@ -443,6 +548,13 @@ const AddCustomModalForm = ({
           </RadioGroup>
         </Stack>
         <Box sx={dynamicFieldsWrapperStyles}>
+          <CustomModelPatternFields
+            pattern={matchPattern}
+            priority={matchPriority}
+            onPatternChange={setMatchPattern}
+            onPriorityChange={setMatchPriority}
+            disabled={loading}
+          />
           <ShowComponent
             condition={radioValue === RADIO_VALUES.CUSTOM_PROVIDER}
           >
@@ -592,20 +704,25 @@ const AddCustomModalForm = ({
                     </ShowComponent>
                     <ShowComponent condition={currentTab !== TABS.JSON}>
                       <>
-                        {awsCredentialFields.map((field) => (
-                          <APIKeyForm
-                            key={field.fieldName}
-                            control={control}
-                            fieldName={field.fieldName}
-                            label={field.label}
-                            placeholder={field.placeholder}
-                            onChange={field.onChange}
-                            onFocusInput={field.onFocus}
-                            showJsonField={true}
-                            isJsonKey={false}
-                            {...commonAttribute}
-                          />
-                        ))}
+                        {awsCredentialFields.map((field) => {
+                          const CredentialField = credentialFieldFor(
+                            field.fieldName,
+                          );
+                          return (
+                            <CredentialField
+                              key={field.fieldName}
+                              control={control}
+                              fieldName={field.fieldName}
+                              label={field.label}
+                              placeholder={field.placeholder}
+                              onChange={field.onChange}
+                              onFocusInput={field.onFocus}
+                              showJsonField={true}
+                              isJsonKey={false}
+                              {...commonAttribute}
+                            />
+                          );
+                        })}
                       </>
                     </ShowComponent>
                   </ShowComponent>
@@ -613,20 +730,25 @@ const AddCustomModalForm = ({
                     condition={modelProvider === MODEL_PROVIDERS.VERTEX_AI}
                   >
                     <>
-                      {vertexKeyFields.map((field) => (
-                        <APIKeyForm
-                          key={field.fieldName}
-                          control={control}
-                          fieldName={field.fieldName}
-                          label={field.label}
-                          placeholder={field.placeholder}
-                          isJsonKey={field.isJsonKey}
-                          onFocusInput={field.onFocus}
-                          showJsonField={true}
-                          readOnly={false}
-                          {...commonAttribute}
-                        />
-                      ))}
+                      {vertexKeyFields.map((field) => {
+                        const CredentialField = field.isJsonKey
+                          ? SecretJsonField
+                          : APIKeyForm;
+                        return (
+                          <CredentialField
+                            key={field.fieldName}
+                            control={control}
+                            fieldName={field.fieldName}
+                            label={field.label}
+                            placeholder={field.placeholder}
+                            isJsonKey={field.isJsonKey}
+                            onFocusInput={field.onFocus}
+                            showJsonField={true}
+                            readOnly={false}
+                            {...commonAttribute}
+                          />
+                        );
+                      })}
                     </>
                   </ShowComponent>
                   <ShowComponent
@@ -656,18 +778,23 @@ const AddCustomModalForm = ({
                           required
                           placeholder="Choose endpoint type"
                         />
-                        {azureKeyFields.map((field) => (
-                          <APIKeyForm
-                            key={field.fieldName}
-                            control={control}
-                            fieldName={field.fieldName}
-                            label={field.label}
-                            placeholder={field.placeholder}
-                            onChange={field.onChange}
-                            onFocusInput={field.onFocus}
-                            {...commonAttribute}
-                          />
-                        ))}
+                        {azureKeyFields.map((field) => {
+                          const CredentialField = credentialFieldFor(
+                            field.fieldName,
+                          );
+                          return (
+                            <CredentialField
+                              key={field.fieldName}
+                              control={control}
+                              fieldName={field.fieldName}
+                              label={field.label}
+                              placeholder={field.placeholder}
+                              onChange={field.onChange}
+                              onFocusInput={field.onFocus}
+                              {...commonAttribute}
+                            />
+                          );
+                        })}
                       </>
                     </ShowComponent>
                   </ShowComponent>
@@ -690,18 +817,23 @@ const AddCustomModalForm = ({
                     </ShowComponent>
                     <ShowComponent condition={currentTab !== TABS.JSON}>
                       <>
-                        {openAiKeyFields.map((field) => (
-                          <APIKeyForm
-                            key={field.fieldName}
-                            control={control}
-                            fieldName={field.fieldName}
-                            label={field.label}
-                            placeholder={field.placeholder}
-                            onFocusInput={field.onFocus}
-                            onChange={field.onChange}
-                            {...commonAttribute}
-                          />
-                        ))}
+                        {openAiKeyFields.map((field) => {
+                          const CredentialField = credentialFieldFor(
+                            field.fieldName,
+                          );
+                          return (
+                            <CredentialField
+                              key={field.fieldName}
+                              control={control}
+                              fieldName={field.fieldName}
+                              label={field.label}
+                              placeholder={field.placeholder}
+                              onFocusInput={field.onFocus}
+                              onChange={field.onChange}
+                              {...commonAttribute}
+                            />
+                          );
+                        })}
                       </>
                     </ShowComponent>
                   </ShowComponent>
@@ -756,7 +888,7 @@ const AddCustomModalForm = ({
             size="small"
             loading={loading}
             aria-label={edit ? "Update custom model" : "Add custom model"}
-            disabled={!isValid}
+            disabled={!isValid || !matchingValid}
           >
             {edit ? "Update" : "Add"} Custom model
           </LoadingButton>

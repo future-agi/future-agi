@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.easyship.com/reference",
+    "sha256": "b851d359196313e4997e7313674ec810db84a46d9297a030417e0d50972c8081"
+  },
+  "tools": [
+    {
+      "name": "list_es_shipments",
+      "title": "List Easyship es shipments",
+      "description": "Retrieve a paginated list of es shipments from Easyship.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-09/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum es shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_es_shipment",
+      "title": "Get Easyship es shipment",
+      "description": "Fetch full details for one Easyship es shipment by easyship_shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-09/shipments/{easyship_shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "easyship_shipment_id": {
+            "type": "string",
+            "description": "Easyship es shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "easyship_shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_es_shipment",
+      "title": "Create Easyship es shipment",
+      "description": "Create a new es shipment record in Easyship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-09/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_address": {
+            "type": "object",
+            "description": "Sender warehouse address"
+          },
+          "destination_address": {
+            "type": "object",
+            "description": "Recipient address"
+          },
+          "parcels": {
+            "type": "array",
+            "description": "Box dimensions and SKU items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "origin_address",
+          "destination_address",
+          "parcels"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_es_shipment",
+      "title": "Update Easyship es shipment",
+      "description": "Update fields on an existing Easyship es shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2024-09/shipments/{easyship_shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "easyship_shipment_id": {
+            "type": "string",
+            "description": "Easyship es shipment identifier"
+          },
+          "origin_address": {
+            "type": "object",
+            "description": "Sender warehouse address"
+          },
+          "destination_address": {
+            "type": "object",
+            "description": "Recipient address"
+          },
+          "parcels": {
+            "type": "array",
+            "description": "Box dimensions and SKU items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "easyship_shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_es_shipment",
+      "title": "Delete Easyship es shipment",
+      "description": "Permanently delete a es shipment from Easyship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2024-09/shipments/{easyship_shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "easyship_shipment_id": {
+            "type": "string",
+            "description": "Easyship es shipment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "easyship_shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_es_pickups",
+      "title": "List Easyship es pickups",
+      "description": "Retrieve a paginated list of es pickups from Easyship.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-09/pickups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum es pickups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_es_pickup",
+      "title": "Get Easyship es pickup",
+      "description": "Fetch full details for one Easyship es pickup by pickup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-09/pickups/{pickup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pickup_id": {
+            "type": "string",
+            "description": "Easyship es pickup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "pickup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_es_pickup",
+      "title": "Create Easyship es pickup",
+      "description": "Create a new es pickup record in Easyship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-09/pickups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courier_id": {
+            "type": "string",
+            "description": "Easyship courier UUID"
+          },
+          "selected_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD pickup date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "courier_id",
+          "selected_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_es_pickup",
+      "title": "Delete Easyship es pickup",
+      "description": "Permanently delete a es pickup from Easyship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2024-09/pickups/{pickup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pickup_id": {
+            "type": "string",
+            "description": "Easyship es pickup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "pickup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_parcel_boxes",
+      "title": "List Easyship parcel boxes",
+      "description": "Retrieve a paginated list of parcel boxes from Easyship.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-09/boxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum parcel boxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_parcel_box",
+      "title": "Get Easyship parcel box",
+      "description": "Fetch full details for one Easyship parcel box by box_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-09/boxes/{box_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "box_id": {
+            "type": "string",
+            "description": "Easyship parcel box identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "box_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_parcel_box",
+      "title": "Create Easyship parcel box",
+      "description": "Create a new parcel box record in Easyship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-09/boxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Standard mailer or carton name"
+          },
+          "outer_dimensions": {
+            "type": "object",
+            "description": "Length, width, height cm"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "name",
+          "outer_dimensions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_parcel_box",
+      "title": "Update Easyship parcel box",
+      "description": "Update fields on an existing Easyship parcel box.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2024-09/boxes/{box_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "box_id": {
+            "type": "string",
+            "description": "Easyship parcel box identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Standard mailer or carton name"
+          },
+          "outer_dimensions": {
+            "type": "object",
+            "description": "Length, width, height cm"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "box_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_parcel_box",
+      "title": "Delete Easyship parcel box",
+      "description": "Permanently delete a parcel box from Easyship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2024-09/boxes/{box_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "box_id": {
+            "type": "string",
+            "description": "Easyship parcel box identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "box_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_es_batches",
+      "title": "List Easyship es batches",
+      "description": "Retrieve a paginated list of es batches from Easyship.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-09/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum es batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_es_batch",
+      "title": "Get Easyship es batch",
+      "description": "Fetch full details for one Easyship es batch by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-09/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Easyship es batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_es_batch",
+      "title": "Create Easyship es batch",
+      "description": "Create a new es batch record in Easyship.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-09/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_ids": {
+            "type": "array",
+            "description": "Easyship shipment IDs for bulk labels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "shipment_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quote_easyship_rates",
+      "title": "Compare Easyship global rates",
+      "description": "Fetch cheapest, fastest, and DDP duty-included courier quotes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-09/rates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_address": {
+            "type": "object",
+            "description": "Origin address"
+          },
+          "destination_address": {
+            "type": "object",
+            "description": "Destination address"
+          },
+          "parcels": {
+            "type": "array",
+            "description": "Parcel specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "origin_address",
+          "destination_address",
+          "parcels"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "buy_easyship_label",
+      "title": "Purchase Easyship shipping label",
+      "description": "Buy postage and generate ZPL/PDF commercial invoice and label.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-09/shipments/{easyship_shipment_id}/buy_label"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "easyship_shipment_id": {
+            "type": "string",
+            "description": "Easyship shipment ID"
+          },
+          "courier_id": {
+            "type": "string",
+            "description": "Selected courier UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.easyship.com",
+        "required": [
+          "easyship_shipment_id",
+          "courier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

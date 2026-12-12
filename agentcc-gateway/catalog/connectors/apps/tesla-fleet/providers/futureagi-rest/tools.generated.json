@@ -1,0 +1,583 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.tesla.com/docs/fleet-api",
+    "sha256": "f16728d65c49894e3350af34679aab3517a5d8c39f276e6f03db33f298f332ea"
+  },
+  "tools": [
+    {
+      "name": "list_tesla_vehicles",
+      "title": "List Tesla Fleet tesla vehicles",
+      "description": "Retrieve a paginated list of tesla vehicles from Tesla Fleet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tesla vehicles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tesla_vehicle",
+      "title": "Get Tesla Fleet tesla vehicle",
+      "description": "Fetch full details for one Tesla Fleet tesla vehicle by vin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/vehicles/{vin}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vin": {
+            "type": "string",
+            "description": "Tesla Fleet tesla vehicle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "vin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tesla_vehicles",
+      "title": "Search Tesla Fleet tesla vehicles",
+      "description": "Search and filter Tesla Fleet tesla vehicles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/vehicles/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for tesla vehicles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_energy_sites",
+      "title": "List Tesla Fleet energy sites",
+      "description": "Retrieve a paginated list of energy sites from Tesla Fleet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/energy_sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum energy sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_energy_site",
+      "title": "Get Tesla Fleet energy site",
+      "description": "Fetch full details for one Tesla Fleet energy site by site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/energy_sites/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Tesla Fleet energy site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_energy_site",
+      "title": "Update Tesla Fleet energy site",
+      "description": "Update fields on an existing Tesla Fleet energy site.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1/energy_sites/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Tesla Fleet energy site identifier"
+          },
+          "backup_reserve_percent": {
+            "type": "integer",
+            "description": "Powerwall backup reserve %"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_charging_invoices",
+      "title": "List Tesla Fleet charging invoices",
+      "description": "Retrieve a paginated list of charging invoices from Tesla Fleet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/dx/charging/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum charging invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_charging_invoice",
+      "title": "Get Tesla Fleet charging invoice",
+      "description": "Fetch full details for one Tesla Fleet charging invoice by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/dx/charging/history/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Tesla Fleet charging invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_charging_invoices",
+      "title": "Search Tesla Fleet charging invoices",
+      "description": "Search and filter Tesla Fleet charging invoices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/dx/charging/history/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for charging invoices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fleet_telemetry_cfgs",
+      "title": "List Tesla Fleet fleet telemetry cfgs",
+      "description": "Retrieve a paginated list of fleet telemetry cfgs from Tesla Fleet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/vehicles/fleet_telemetry_config"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fleet telemetry cfgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fleet_telemetry_cfg",
+      "title": "Get Tesla Fleet fleet telemetry cfg",
+      "description": "Fetch full details for one Tesla Fleet fleet telemetry cfg by vin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/vehicles/fleet_telemetry_config/{vin}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vin": {
+            "type": "string",
+            "description": "Tesla Fleet fleet telemetry cfg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "vin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fleet_telemetry_cfg",
+      "title": "Create Tesla Fleet fleet telemetry cfg",
+      "description": "Create a new fleet telemetry cfg record in Tesla Fleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/vehicles/fleet_telemetry_config"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vins": {
+            "type": "array",
+            "description": "List of vehicle VINs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fields": {
+            "type": "object",
+            "description": "Streamed telemetry signal specs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "vins",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fleet_telemetry_cfg",
+      "title": "Delete Tesla Fleet fleet telemetry cfg",
+      "description": "Permanently delete a fleet telemetry cfg from Tesla Fleet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/vehicles/fleet_telemetry_config/{vin}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vin": {
+            "type": "string",
+            "description": "Tesla Fleet fleet telemetry cfg identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "vin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "wake_tesla_vehicle",
+      "title": "Wake Tesla vehicle from sleep",
+      "description": "Send cellular wake command so an idle Tesla can receive telemetry or commands.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/vehicles/{vin}/wake_up"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vin": {
+            "type": "string",
+            "description": "17-character Tesla VIN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "vin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_tesla_charge_limit",
+      "title": "Set Tesla battery charge limit",
+      "description": "Adjust maximum battery charging target percentage on a fleet vehicle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/vehicles/{vin}/command/set_charge_limit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vin": {
+            "type": "string",
+            "description": "17-character Tesla VIN"
+          },
+          "percent": {
+            "type": "integer",
+            "description": "Target percentage 50-100"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "vin",
+          "percent"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_powerwall_live",
+      "title": "Fetch Powerwall live power flow",
+      "description": "Read real-time solar generation, grid import, and battery kW flow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/energy_sites/{site_id}/live_status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Tesla energy site ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_hvac_precondition",
+      "title": "Start Tesla cabin climate",
+      "description": "Activate remote HVAC cabin preconditioning on a parked fleet vehicle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/vehicles/{vin}/command/auto_conditioning_start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vin": {
+            "type": "string",
+            "description": "17-character Tesla VIN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "required": [
+          "vin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

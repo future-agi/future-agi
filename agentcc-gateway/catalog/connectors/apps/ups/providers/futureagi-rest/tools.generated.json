@@ -1,0 +1,639 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.ups.com/api/reference",
+    "sha256": "15349564c6f72db34883b805af16d843ee8bcbeb0dfcec3b2386fc439e563d90"
+  },
+  "tools": [
+    {
+      "name": "list_ups_shipments",
+      "title": "List UPS ups shipments",
+      "description": "Retrieve a paginated list of ups shipments from UPS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/shipments/v2403/ship"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ups shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ups_shipment",
+      "title": "Get UPS ups shipment",
+      "description": "Fetch full details for one UPS ups shipment by shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/shipments/v2403/ship/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "UPS ups shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ups_shipment",
+      "title": "Create UPS ups shipment",
+      "description": "Create a new ups shipment record in UPS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/shipments/v2403/ship"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_code": {
+            "type": "string",
+            "description": "03 Ground, 02 2nd Day Air, or 01 Next Day"
+          },
+          "ship_to": {
+            "type": "object",
+            "description": "Consignee address object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "service_code",
+          "ship_to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ups_shipment",
+      "title": "Delete UPS ups shipment",
+      "description": "Permanently delete a ups shipment from UPS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/shipments/v2403/ship/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "UPS ups shipment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ups_pickups",
+      "title": "List UPS ups pickups",
+      "description": "Retrieve a paginated list of ups pickups from UPS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/pickupcreation/v2403/pickup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ups pickups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ups_pickup",
+      "title": "Get UPS ups pickup",
+      "description": "Fetch full details for one UPS ups pickup by prn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/pickupcreation/v2403/pickup/{prn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prn": {
+            "type": "string",
+            "description": "UPS ups pickup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "prn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ups_pickup",
+      "title": "Create UPS ups pickup",
+      "description": "Create a new ups pickup record in UPS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/pickupcreation/v2403/pickup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pickup_date": {
+            "type": "string",
+            "description": "YYYYMMDD pickup date"
+          },
+          "total_weight_lb": {
+            "type": "number",
+            "description": "Combined parcel weight lb"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "pickup_date",
+          "total_weight_lb"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ups_pickup",
+      "title": "Delete UPS ups pickup",
+      "description": "Permanently delete a ups pickup from UPS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/pickupcreation/v2403/pickup/{prn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prn": {
+            "type": "string",
+            "description": "UPS ups pickup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "prn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_paperless_docs",
+      "title": "List UPS paperless docs",
+      "description": "Retrieve a paginated list of paperless docs from UPS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/paperlessdocuments/v1/upload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paperless docs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paperless_doc",
+      "title": "Get UPS paperless doc",
+      "description": "Fetch full details for one UPS paperless doc by doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/paperlessdocuments/v1/upload/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "UPS paperless doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paperless_doc",
+      "title": "Create UPS paperless doc",
+      "description": "Create a new paperless doc record in UPS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/paperlessdocuments/v1/upload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_format": {
+            "type": "string",
+            "description": "pdf or png"
+          },
+          "document_type": {
+            "type": "string",
+            "description": "002 Commercial Invoice"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "file_format",
+          "document_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_paperless_doc",
+      "title": "Delete UPS paperless doc",
+      "description": "Permanently delete a paperless doc from UPS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/paperlessdocuments/v1/upload/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "UPS paperless doc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_access_points",
+      "title": "List UPS access points",
+      "description": "Retrieve a paginated list of access points from UPS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/locations/v1/search/availabilities/1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum access points per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_access_point",
+      "title": "Get UPS access point",
+      "description": "Fetch full details for one UPS access point by access_point_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/locations/v1/search/availabilities/1/{access_point_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_point_id": {
+            "type": "string",
+            "description": "UPS access point identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "access_point_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_access_points",
+      "title": "Search UPS access points",
+      "description": "Search and filter UPS access points by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/locations/v1/search/availabilities/1/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for access points"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rate_ups_parcel",
+      "title": "Quote UPS shipping services",
+      "description": "Calculate negotiated UPS Ground and Air shipping rates and surcharges.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rating/v2403/Shop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_zip": {
+            "type": "string",
+            "description": "Shipper postal code"
+          },
+          "dest_zip": {
+            "type": "string",
+            "description": "Recipient postal code"
+          },
+          "weight_lb": {
+            "type": "number",
+            "description": "Parcel weight lb"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "origin_zip",
+          "dest_zip",
+          "weight_lb"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_ups_number",
+      "title": "Track UPS 1Z tracking number",
+      "description": "Retrieve latest package checkpoint scans and delivery window for a 1Z ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/track/v1/details/{inquiry_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inquiry_number": {
+            "type": "string",
+            "description": "UPS 1Z tracking number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "inquiry_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_ups_transit",
+      "title": "Estimate UPS time in transit",
+      "description": "Calculate business days in transit between origin and destination ZIPs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/shipments/v1/transittimes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_country": {
+            "type": "string",
+            "description": "ISO origin country"
+          },
+          "origin_zip": {
+            "type": "string",
+            "description": "Origin ZIP"
+          },
+          "dest_country": {
+            "type": "string",
+            "description": "ISO dest country"
+          },
+          "dest_zip": {
+            "type": "string",
+            "description": "Destination ZIP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://onlinetools.ups.com",
+        "required": [
+          "origin_country",
+          "origin_zip",
+          "dest_country",
+          "dest_zip"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

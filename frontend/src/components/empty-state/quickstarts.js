@@ -118,10 +118,10 @@ from openai import OpenAI
 
 client = OpenAI(
     base_url="https://gateway.futureagi.com/v1",
-    api_key=os.environ["AGENTCC_API_KEY"],
+    api_key=os.environ["AGENTCC_API_KEY"],  # sk-agentcc-...
 )
 response = client.chat.completions.create(
-    model="gpt-4o-mini",
+    model="openai/gpt-4o-mini",
     messages=[{"role": "user", "content": "What is the capital of France?"}],
 )`,
     },

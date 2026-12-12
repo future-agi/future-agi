@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.ortto.com/developer/latest/",
+    "sha256": "712e21e943621357e6cb284afb06e953d6848bc2b1d0caa3a09fb7e480174b5c"
+  },
+  "tools": [
+    {
+      "name": "list_ortto_people",
+      "title": "List Ortto ortto people",
+      "description": "Retrieve a paginated list of ortto people from Ortto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/person"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ortto people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ortto_person",
+      "title": "Get Ortto ortto person",
+      "description": "Fetch full details for one Ortto ortto person by person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/person/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Ortto ortto person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ortto_person",
+      "title": "Create Ortto ortto person",
+      "description": "Create a new ortto person record in Ortto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/person"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "type": "object",
+            "description": "Contact fields including str::email"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Contact tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ortto_person",
+      "title": "Update Ortto ortto person",
+      "description": "Update fields on an existing Ortto ortto person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/person/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Ortto ortto person identifier"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Contact fields including str::email"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Contact tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ortto_person",
+      "title": "Delete Ortto ortto person",
+      "description": "Permanently delete a ortto person from Ortto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/person/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Ortto ortto person identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ortto_audiences",
+      "title": "List Ortto ortto audiences",
+      "description": "Retrieve a paginated list of ortto audiences from Ortto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ortto audiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ortto_audience",
+      "title": "Get Ortto ortto audience",
+      "description": "Fetch full details for one Ortto ortto audience by audience_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/audiences/{audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audience_id": {
+            "type": "string",
+            "description": "Ortto ortto audience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ortto_audience",
+      "title": "Create Ortto ortto audience",
+      "description": "Create a new ortto audience record in Ortto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Marketing audience title"
+          },
+          "filter": {
+            "type": "object",
+            "description": "Audience filter criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ortto_audience",
+      "title": "Update Ortto ortto audience",
+      "description": "Update fields on an existing Ortto ortto audience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/audiences/{audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audience_id": {
+            "type": "string",
+            "description": "Ortto ortto audience identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Marketing audience title"
+          },
+          "filter": {
+            "type": "object",
+            "description": "Audience filter criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ortto_orgs",
+      "title": "List Ortto ortto orgs",
+      "description": "Retrieve a paginated list of ortto orgs from Ortto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ortto orgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ortto_org",
+      "title": "Get Ortto ortto org",
+      "description": "Fetch full details for one Ortto ortto org by org_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/organizations/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Ortto ortto org identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ortto_org",
+      "title": "Create Ortto ortto org",
+      "description": "Create a new ortto org record in Ortto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/organizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Account organization name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Organization domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ortto_org",
+      "title": "Update Ortto ortto org",
+      "description": "Update fields on an existing Ortto ortto org.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/organizations/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Ortto ortto org identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Account organization name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Organization domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_activities",
+      "title": "List Ortto custom activities",
+      "description": "Retrieve a paginated list of custom activities from Ortto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom activities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_activity",
+      "title": "Get Ortto custom activity",
+      "description": "Fetch full details for one Ortto custom activity by activity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/activities/{activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "description": "Ortto custom activity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_activity",
+      "title": "Create Ortto custom activity",
+      "description": "Create a new custom activity record in Ortto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "description": "Custom activity schema ID"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Event payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "activity_id",
+          "attributes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_activity",
+      "title": "Delete Ortto custom activity",
+      "description": "Permanently delete a custom activity from Ortto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/activities/{activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "description": "Ortto custom activity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "merge_ortto_people",
+      "title": "Merge Ortto customer records",
+      "description": "Upsert and deduplicate batch contact records using Ortto merge strategy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/person/merge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "people": {
+            "type": "array",
+            "description": "Contact records array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "merge_by": {
+            "type": "array",
+            "description": "Deduplication keys",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "people",
+          "merge_by"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ortto_audience_count",
+      "title": "Get Ortto audience member count",
+      "description": "Evaluate live subscriber count for an Ortto marketing audience.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/person/get/count"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audience_id": {
+            "type": "string",
+            "description": "Audience ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ap3api.com",
+        "required": [
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

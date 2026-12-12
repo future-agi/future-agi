@@ -78,6 +78,7 @@ def apply_receipt(call, *, stop_reason=None, provider_reason=None, no_call=False
         ("simulator_end_call", "customer-ended-call"),
         ("customer-ended-call", "customer-ended-call"),
         ("target_disconnected", "customer-ended-call"),
+        ("provider_media_lost", "user_hangup"),
         (None, "customer-ended-call"),
     ],
 )
@@ -89,6 +90,7 @@ def test_provider_end_reason_cannot_replace_harness_stop_reason(
     )
 
     assert projected_call.ended_reason == (stop_reason or "")
+    assert projected_call.call_metadata["provider_end_reason"] == provider_reason
     assert projected_call.call_metadata["hosted_harness_receipt"] == body
     assert (
         projected_call.call_metadata["hosted_harness_receipt"]["call"][
@@ -108,9 +110,14 @@ def test_replacement_receipt_clears_prior_provider_and_harness_end_reason(
         stop_reason="simulator_end_call",
         provider_reason="customer-ended-call",
     )
+    projected_call.call_metadata["ttfw_ms"] = 1500
+    projected_call.call_metadata["media_connected_offset_ms"] = 12000
     body = apply_receipt(projected_call, no_call=no_call)
 
     assert projected_call.ended_reason == ""
+    assert "provider_end_reason" not in projected_call.call_metadata
+    assert "ttfw_ms" not in projected_call.call_metadata
+    assert "media_connected_offset_ms" not in projected_call.call_metadata
     assert projected_call.call_metadata["hosted_harness_receipt"] == body
     receipt_call = projected_call.call_metadata["hosted_harness_receipt"]["call"]
     assert receipt_call is None or "target_metrics" not in receipt_call

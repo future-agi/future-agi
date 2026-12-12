@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cresta"
+version: "1.0.0"
+name: "Cresta"
+description: "Real-time generative AI platform powering live contact center agent guidance and automated QA."
+vendor:
+  name: "Cresta"
+  domains:
+    - "cresta.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "contact-center-ai"
+  - "agent-assist"
+  - "cx"
+tags:
+  - "real-time-assist"
+  - "qa"
+  - "voice-ai"
+  - "cx"
+docsUrl: "https://docs.cresta.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cresta.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

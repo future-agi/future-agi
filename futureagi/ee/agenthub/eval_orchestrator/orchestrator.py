@@ -869,7 +869,19 @@ class EvalOrchestrator:
         requested_uuid = _parse_kb_id(kb_id)
         if connected_uuid is None or requested_uuid != connected_uuid:
             return {"error": "Knowledge base not found.", "chunks": []}
-        kb_id = str(connected_uuid)
+        # The connected knowledge base must also belong to this evaluation's
+        # organization (and workspace, when one is set) before it is read.
+        from tfc.utils.storage import resolve_owned_kb_id
+
+        workspace = self.eval_config.workspace
+        owned_uuid = resolve_owned_kb_id(
+            connected_uuid,
+            organization_id=self._org_id,
+            workspace_id=getattr(workspace, "id", None) if workspace else None,
+        )
+        if owned_uuid is None:
+            return {"error": "Knowledge base not found.", "chunks": []}
+        kb_id = str(owned_uuid)
 
         try:
             chunks = KBIndexer().search(kb_id=kb_id, query=query, top_k=top_k)
@@ -1108,16 +1120,25 @@ class EvalOrchestrator:
             }
 
         try:
+            from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
             from ee.falcon_ai.models import MCPConnector
-            from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+            from ee.falcon_ai.tool_scope import (
+                accessible_connectors,
+                connector_for_execution,
+                current_tool_context,
+            )
 
             org_id = self._resolve_organization_id()
-            # Find the connector that has this tool
-            connectors = MCPConnector.objects.filter(
-                organization_id=org_id,
-                is_active=True,
-                is_verified=True,
-            )
+            tool_ctx = current_tool_context()
+            if tool_ctx.user is not None:
+                connectors = accessible_connectors(tool_ctx)
+            else:
+                # Find the connector that has this tool
+                connectors = MCPConnector.objects.filter(
+                    organization_id=org_id,
+                    is_active=True,
+                    is_verified=True,
+                )
             connector = None
             for c in connectors:
                 discovered = c.discovered_tools or []
@@ -1134,8 +1155,29 @@ class EvalOrchestrator:
             if not connector:
                 return {"error": f"No connector found with tool '{tool_name}'"}
 
+            before_send = None
+            if tool_ctx.user is not None:
+                connector = connector_for_execution(connector.pk, tool_name, tool_ctx)
+                if connector is None:
+                    return {
+                        "error": f"MCP tool '{tool_name}' is no longer available in this workspace."
+                    }
+
+                def _check_before_send():
+                    if connector_for_execution(connector.pk, tool_name, tool_ctx) is None:
+                        raise AttemptRefused(
+                            f"Tool '{tool_name}' is no longer available in this workspace."
+                        )
+
+                before_send = _check_before_send
+
             proxy = MCPConnectorProxy()
-            result = proxy.execute_tool_sync(connector, tool_name, params)
+            try:
+                result = proxy.execute_tool_sync(
+                    connector, tool_name, params, before_send=before_send
+                )
+            except AttemptRefused as refused:
+                return {"error": str(refused)}
 
             if "mcp" not in self._resources_used:
                 self._resources_used.append("mcp")

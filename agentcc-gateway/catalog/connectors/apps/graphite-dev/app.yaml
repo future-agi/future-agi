@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "graphite-dev"
+version: "1.0.0"
+name: "Graphite"
+description: "Orchestrate Graphite stacked PR queues, repository merge rules, reviewer insights, and AI reviews."
+vendor:
+  name: "Graphite"
+  domains:
+    - "graphite.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "code-review"
+  - "merge-queue"
+  - "devtools"
+tags:
+  - "graphite"
+  - "stacked-prs"
+  - "merge-queue"
+  - "diamond"
+docsUrl: "https://graphite.dev/docs/graphite-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://graphite.dev/docs/graphite-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

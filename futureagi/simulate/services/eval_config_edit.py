@@ -8,9 +8,13 @@ answer to a refusal.
 
 from django.db.models import Q
 
-from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.eval_groups import EvalGroup
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+from model_hub.utils.eval_knowledge_base import (
+    resolve_eval_knowledge_base,
+    validate_eval_config_knowledge_bases,
+)
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from simulate.models import SimulateEvalConfig
 
@@ -114,11 +118,21 @@ def update_eval_config(
             new_template.config if new_template else eval_config.eval_template.config
         )
         try:
-            eval_config.config = normalize_eval_runtime_config(
+            normalized_config = normalize_eval_runtime_config(
                 template_config, new_config
             )
         except ValueError as e:
             raise EvalConfigEditRefused(str(e)) from e
+        try:
+            validate_eval_config_knowledge_bases(
+                new_config, organization=organization, workspace=workspace
+            )
+            validate_eval_config_knowledge_bases(
+                normalized_config, organization=organization, workspace=workspace
+            )
+        except KnowledgeBaseUnavailable as missing:
+            raise EvalConfigEditRefused("Knowledge base not found") from missing
+        eval_config.config = normalized_config
     elif new_template:
         # Template changed without new config: re-normalize existing config
         # against the new template's schema so it stays valid after the switch.
@@ -163,10 +177,10 @@ def update_eval_config(
         kb_id = validated.get("kb_id")
         if kb_id:
             try:
-                eval_config.kb_id = KnowledgeBaseFile.objects.get(
-                    id=kb_id, organization=organization
+                eval_config.kb_id = resolve_eval_knowledge_base(
+                    kb_id, organization=organization, workspace=workspace
                 )
-            except KnowledgeBaseFile.DoesNotExist as missing:
+            except KnowledgeBaseUnavailable as missing:
                 raise EvalConfigEditRefused("Knowledge base not found") from missing
         else:
             eval_config.kb_id = None

@@ -1,0 +1,110 @@
+# A read-only overlay of Adyen's Capital API: every tool is a GET. The spec's
+# apiKey scheme (X-API-Key) is the credential, never a tool input.
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/capital-v1.openapi.json.gz
+server: https://balanceplatform-api-live.adyen.com/capital/v1
+tools:
+  - name: list_dynamic_offers
+    title: List dynamic offers
+    description: >-
+      List the dynamic Capital offers available to an account holder, optionally for one financing type. Example accountHolderId: AH00000000000000000000001.
+    operation: { operationId: get-dynamicOffers }
+    params:
+      describe:
+        accountHolderId: "The account holder's unique identifier."
+    annotations:
+      { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 50000 }
+
+  - name: get_grant_account
+    title: Read a grant account
+    description: >-
+      Read the grant account information for a grant account id.
+    operation: { operationId: get-grantAccounts-id }
+    params:
+      describe:
+        id: "The grant account's unique identifier."
+    annotations:
+      { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 50000 }
+
+  - name: list_grant_offers
+    title: List grant offers
+    description: >-
+      List the static Capital grant offers available to an account holder.
+    operation: { operationId: get-grantOffers }
+    params:
+      describe:
+        accountHolderId: "The account holder's unique identifier."
+    annotations:
+      { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 50000 }
+
+  - name: get_grant_offer
+    title: Read a grant offer
+    description: >-
+      Read the details of one static grant offer by id.
+    operation: { operationId: get-grantOffers-id }
+    params:
+      describe:
+        id: "The static offer's unique identifier."
+    annotations:
+      { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 50000 }
+
+  - name: list_grants
+    title: List grants
+    description: >-
+      List the grants received by an account holder (the counterparty account holder).
+    operation: { operationId: get-grants }
+    params:
+      describe:
+        counterpartyAccountHolderId: "The account holder that received the grants."
+    annotations:
+      { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 50000 }
+
+  - name: get_grant
+    title: Read a grant
+    description: >-
+      Read the details of one grant, with its status and amounts.
+    operation: { operationId: get-grants-grantId }
+    params:
+      describe:
+        grantId: "The grant's unique identifier."
+    annotations:
+      { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 50000 }
+
+  - name: list_grant_disbursements
+    title: List grant disbursements
+    description: >-
+      List the disbursements of one grant.
+    operation: { operationId: get-grants-grantId-disbursements }
+    params:
+      describe:
+        grantId: "The grant's unique identifier."
+    annotations:
+      { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 50000 }
+
+  - name: get_grant_disbursement
+    title: Read a grant disbursement
+    description: >-
+      Read one disbursement of a grant, with its status and repayment details.
+    operation: { operationId: get-grants-grantId-disbursements-disbursementId }
+    params:
+      describe:
+        grantId: "The grant's unique identifier."
+        disbursementId: "The disbursement's unique identifier."
+    annotations:
+      { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 50000 }

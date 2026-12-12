@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "forecast-app"
+version: "1.0.0"
+name: "Forecast"
+description: "AI-assisted project planning, resource allocation, and financial PSA operations."
+vendor:
+  name: "Forecast"
+  domains:
+    - "forecast.app"
+    - "forecast.it"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "project-management"
+  - "resource-management"
+  - "psa"
+tags:
+  - "forecast"
+  - "psa"
+  - "sprints"
+  - "retainers"
+docsUrl: "https://api-docs.forecast.it"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.forecast.it"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,637 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.descriptapi.com/",
+    "sha256": "909d2d0faae8769bce38a5bdeed7a5f730b22044896a2f669cb75b93015e1937"
+  },
+  "tools": [
+    {
+      "name": "list_edit_compositions",
+      "title": "List Descript edit compositions",
+      "description": "Retrieve a paginated list of edit compositions from Descript.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/compositions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum edit compositions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_edit_composition",
+      "title": "Get Descript edit composition",
+      "description": "Fetch full details for one Descript edit composition by composition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/compositions/{composition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "composition_id": {
+            "type": "string",
+            "description": "Descript edit composition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "composition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_edit_composition",
+      "title": "Create Descript edit composition",
+      "description": "Create a new edit composition record in Descript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/compositions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Descript composition title"
+          },
+          "drive_id": {
+            "type": "string",
+            "description": "Target Descript drive ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "title",
+          "drive_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_edit_composition",
+      "title": "Update Descript edit composition",
+      "description": "Update fields on an existing Descript edit composition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/compositions/{composition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "composition_id": {
+            "type": "string",
+            "description": "Descript edit composition identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Descript composition title"
+          },
+          "drive_id": {
+            "type": "string",
+            "description": "Target Descript drive ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "composition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_edit_composition",
+      "title": "Delete Descript edit composition",
+      "description": "Permanently delete a edit composition from Descript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/compositions/{composition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "composition_id": {
+            "type": "string",
+            "description": "Descript edit composition identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "composition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_media_imports",
+      "title": "List Descript media imports",
+      "description": "Retrieve a paginated list of media imports from Descript.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/import_urls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum media imports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_media_import",
+      "title": "Get Descript media import",
+      "description": "Fetch full details for one Descript media import by import_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/import_urls/{import_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "import_id": {
+            "type": "string",
+            "description": "Descript media import identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "import_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_media_import",
+      "title": "Create Descript media import",
+      "description": "Create a new media import record in Descript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/import_urls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "partner_drive_id": {
+            "type": "string",
+            "description": "Descript drive identifier"
+          },
+          "source_files": {
+            "type": "array",
+            "description": "List of HTTPS media source objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "partner_drive_id",
+          "source_files"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_overdub_voices",
+      "title": "List Descript overdub voices",
+      "description": "Retrieve a paginated list of overdub voices from Descript.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/voices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum overdub voices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_overdub_voice",
+      "title": "Get Descript overdub voice",
+      "description": "Fetch full details for one Descript overdub voice by voice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/voices/{voice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voice_id": {
+            "type": "string",
+            "description": "Descript overdub voice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "voice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_overdub_voice",
+      "title": "Create Descript overdub voice",
+      "description": "Create a new overdub voice record in Descript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/voices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voice_name": {
+            "type": "string",
+            "description": "Speaker Overdub profile name"
+          },
+          "consent_audio_url": {
+            "type": "string",
+            "description": "Voice consent statement audio URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "voice_name",
+          "consent_audio_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_overdub_voice",
+      "title": "Delete Descript overdub voice",
+      "description": "Permanently delete a overdub voice from Descript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/voices/{voice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voice_id": {
+            "type": "string",
+            "description": "Descript overdub voice identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "voice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_published_clips",
+      "title": "List Descript published clips",
+      "description": "Retrieve a paginated list of published clips from Descript.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/published_pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum published clips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_published_clip",
+      "title": "Get Descript published clip",
+      "description": "Fetch full details for one Descript published clip by page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/published_pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Descript published clip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_published_clip",
+      "title": "Create Descript published clip",
+      "description": "Create a new published clip record in Descript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/published_pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "composition_id": {
+            "type": "string",
+            "description": "Composition to publish"
+          },
+          "allow_downloads": {
+            "type": "boolean",
+            "description": "Enable MP4/WAV download"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "composition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_published_clip",
+      "title": "Delete Descript published clip",
+      "description": "Permanently delete a published clip from Descript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/published_pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Descript published clip identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_studio_sound",
+      "title": "Apply Descript Studio Sound",
+      "description": "Queue AI noise removal and vocal mastering on a composition track.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/compositions/{composition_id}/studio_sound"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "composition_id": {
+            "type": "string",
+            "description": "Target composition ID"
+          },
+          "intensity": {
+            "type": "number",
+            "description": "Enhancement intensity 0.0 to 1.0"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "composition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_descript_captions",
+      "title": "Export Descript SRT captions",
+      "description": "Download word-timed SRT or WebVTT subtitles from a Descript composition.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/compositions/{composition_id}/captions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "composition_id": {
+            "type": "string",
+            "description": "Composition ID"
+          },
+          "format": {
+            "type": "string",
+            "description": "srt or vtt format"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.descript.com",
+        "required": [
+          "composition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

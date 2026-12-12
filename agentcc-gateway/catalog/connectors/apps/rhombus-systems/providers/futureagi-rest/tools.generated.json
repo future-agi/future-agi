@@ -1,0 +1,544 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.rhombussystems.com/",
+    "sha256": "304daf4b5653816d98acdc0ede60f37799a5d664d63956988ff555e3bbd736b0"
+  },
+  "tools": [
+    {
+      "name": "list_rhombus_cameras",
+      "title": "List Rhombus Systems rhombus cameras",
+      "description": "Retrieve a paginated list of rhombus cameras from Rhombus Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/camera/getMinimalCameraStateList"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rhombus cameras per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rhombus_camera",
+      "title": "Get Rhombus Systems rhombus camera",
+      "description": "Fetch full details for one Rhombus Systems rhombus camera by camera_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/camera/getMinimalCameraStateList/{camera_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "camera_uuid": {
+            "type": "string",
+            "description": "Rhombus Systems rhombus camera identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com",
+        "required": [
+          "camera_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rhombus_cameras",
+      "title": "Search Rhombus Systems rhombus cameras",
+      "description": "Search and filter Rhombus Systems rhombus cameras by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/camera/getMinimalCameraStateList/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rhombus cameras"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_policy_alerts",
+      "title": "List Rhombus Systems policy alerts",
+      "description": "Retrieve a paginated list of policy alerts from Rhombus Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/event/getPolicyAlertsV2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum policy alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_policy_alert",
+      "title": "Get Rhombus Systems policy alert",
+      "description": "Fetch full details for one Rhombus Systems policy alert by alert_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/event/getPolicyAlertsV2/{alert_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_uuid": {
+            "type": "string",
+            "description": "Rhombus Systems policy alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com",
+        "required": [
+          "alert_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_policy_alerts",
+      "title": "Search Rhombus Systems policy alerts",
+      "description": "Search and filter Rhombus Systems policy alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/event/getPolicyAlertsV2/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for policy alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rhombus_doors",
+      "title": "List Rhombus Systems rhombus doors",
+      "description": "Retrieve a paginated list of rhombus doors from Rhombus Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/door/getMinimalDoorStateList"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rhombus doors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rhombus_door",
+      "title": "Get Rhombus Systems rhombus door",
+      "description": "Fetch full details for one Rhombus Systems rhombus door by door_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/door/getMinimalDoorStateList/{door_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "door_uuid": {
+            "type": "string",
+            "description": "Rhombus Systems rhombus door identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com",
+        "required": [
+          "door_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rhombus_door",
+      "title": "Update Rhombus Systems rhombus door",
+      "description": "Update fields on an existing Rhombus Systems rhombus door.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/door/getMinimalDoorStateList/{door_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "door_uuid": {
+            "type": "string",
+            "description": "Rhombus Systems rhombus door identifier"
+          },
+          "lock_state": {
+            "type": "string",
+            "description": "LOCKED or UNLOCKED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com",
+        "required": [
+          "door_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_saved_clips",
+      "title": "List Rhombus Systems saved clips",
+      "description": "Retrieve a paginated list of saved clips from Rhombus Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/video/savedClips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum saved clips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_saved_clip",
+      "title": "Get Rhombus Systems saved clip",
+      "description": "Fetch full details for one Rhombus Systems saved clip by clip_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/video/savedClips/{clip_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clip_uuid": {
+            "type": "string",
+            "description": "Rhombus Systems saved clip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com",
+        "required": [
+          "clip_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_saved_clip",
+      "title": "Create Rhombus Systems saved clip",
+      "description": "Create a new saved clip record in Rhombus Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/video/savedClips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "camera_uuid": {
+            "type": "string",
+            "description": "Source camera UUID"
+          },
+          "start_ms": {
+            "type": "integer",
+            "description": "Epoch ms start"
+          },
+          "duration_sec": {
+            "type": "integer",
+            "description": "Clip duration seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com",
+        "required": [
+          "camera_uuid",
+          "start_ms",
+          "duration_sec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_saved_clip",
+      "title": "Delete Rhombus Systems saved clip",
+      "description": "Permanently delete a saved clip from Rhombus Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/video/savedClips/{clip_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clip_uuid": {
+            "type": "string",
+            "description": "Rhombus Systems saved clip identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com",
+        "required": [
+          "clip_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unlock_rhombus_door",
+      "title": "Remote unlock Rhombus door",
+      "description": "Send a cloud unlock pulse to a Rhombus access-controlled doorway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/door/remoteUnlock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "door_uuid": {
+            "type": "string",
+            "description": "Rhombus door UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com",
+        "required": [
+          "door_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_camera_vod_uri",
+      "title": "Fetch Rhombus HLS VOD stream",
+      "description": "Generate a signed federated playback URL for recorded incident footage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/camera/getMediaUris"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "camera_uuid": {
+            "type": "string",
+            "description": "Camera UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com",
+        "required": [
+          "camera_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_climate_sensors",
+      "title": "Read Rhombus server-room sensors",
+      "description": "Query temperature, humidity, and tamper telemetry from Rhombus E1/E2 sensors.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/climate/getMinimalClimateStateList"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.rhombussystems.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

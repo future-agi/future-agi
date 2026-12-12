@@ -130,8 +130,13 @@ def _body(template, shape, **changes):
 
 
 def _post(client, body, key=None):
+    from django.test import TestCase
+
     headers = {"HTTP_IDEMPOTENCY_KEY": key} if key is not None else {}
-    return client.post(URL, body, format="json", **headers)
+    # The async workflow starts on commit. The test transaction never commits,
+    # so run the request's commit hooks as autocommit does on the real view.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return client.post(URL, body, format="json", **headers)
 
 
 def _rows(template):
@@ -526,9 +531,18 @@ def test_async_row_is_recorded_before_its_workflow_starts(
     from sdk.utils.async_evaluations import _handle_async_eval
 
     order = []
-    with patch(
-        "tfc.temporal.evaluations.start_evaluation_workflow",
-        side_effect=lambda evaluation_id: order.append(("workflow", evaluation_id)),
+    # The view runs in autocommit, where a commit hook runs as it is
+    # registered; stand in for that. Running hooks at the end instead would
+    # pass even if the row were recorded after the start was queued.
+    with (
+        patch(
+            "sdk.utils.async_evaluations.transaction",
+            SimpleNamespace(on_commit=lambda callback: callback()),
+        ),
+        patch(
+            "tfc.temporal.evaluations.start_evaluation_workflow",
+            side_effect=lambda evaluation_id: order.append(("workflow", evaluation_id)),
+        ),
     ):
         result = _handle_async_eval(
             eval_template=eval_template,
@@ -2081,8 +2095,15 @@ def test_batched_not_stored_followed_by_500_marks_replay_unavailable(
     assert _rows(eval_template) == 0
 
 
-class _TooLargeRefusal(RuntimeError):
-    code = "input_too_large_not_sent"
+# Stands in for the enterprise refusal class, matched by its module and name.
+_TooLargeRefusal = type(
+    "InputTooLargeNotSent",
+    (RuntimeError,),
+    {
+        "__module__": "ee.evals.llm.agent_evaluator.evaluator",
+        "code": "input_too_large_not_sent",
+    },
+)
 
 
 @pytest.mark.django_db

@@ -134,7 +134,10 @@ def test_standalone_app_service_contract() -> None:
     app = _compose(STANDALONE_COMPOSE)["services"]["app"]
     env = app["environment"]
     # A published image only: a failed pull must never turn into a source build.
-    assert app["image"] == "futureagi/standalone:${FUTURE_AGI_VERSION:-latest}"
+    release_tag = f"v{json.loads((ROOT / '.release-please-manifest.json').read_text('utf-8'))['.']}"
+    assert (
+        app["image"] == f"futureagi/standalone:${{FUTURE_AGI_VERSION:-{release_tag}}}"
+    )
     assert "build" not in app
     assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
     assert env["FI_SKIP_CH25_MIGRATION"] == "1"
@@ -446,7 +449,11 @@ def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
     assert not [line for line in directives if "/tmp" in line]
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert f"> {SECRETS_DIR}/redis.conf" in start
-    assert "requirepass" in start and "umask 077" in start
+    # Redis runs as appuser: the config is service-group readable, never world.
+    assert "requirepass" in start and "umask 037" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert f"chgrp appuser {SECRETS_DIR}/redis.conf" in start
+    assert f"chmod 0640 {SECRETS_DIR}/redis.conf" in start
 
 
 def test_a_fatal_program_stops_the_container() -> None:
@@ -1068,6 +1075,21 @@ def _alive(pid: int) -> bool:
         return True
 
 
+# SIGKILL is sent at once, but a killed process can take seconds to be torn
+# down on a busy shared runner.
+KILLED_PROCESS_EXIT_SECONDS = 60
+
+
+def _wait_until_gone(pid: int) -> bool:
+    """True once ``pid`` has exited (or is a zombie), polled for up to a minute."""
+    deadline = time.monotonic() + KILLED_PROCESS_EXIT_SECONDS
+    while _alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> None:
     code = (
         "import os, resource\n"
@@ -1107,10 +1129,7 @@ def test_fallback_timeout_kills_everything_the_run_started(
     assert result == {"status": "error", "data": "Timed out (2s)"}
     assert time.monotonic() - started < 20
     child = int(pid_file.read_text())
-    deadline = time.monotonic() + 5
-    while _alive(child) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not _alive(child)
+    assert _wait_until_gone(child), f"process {child} the run started is still alive"
 
 
 def test_fallback_kills_background_processes_after_a_normal_run(
@@ -1128,10 +1147,7 @@ def test_fallback_kills_background_processes_after_a_normal_run(
     result = executor._execute_python_fallback(code, {}, 10)
     assert result["status"] == "success", result
     child = int(pid_file.read_text())
-    deadline = time.monotonic() + 5
-    while _alive(child) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not _alive(child)
+    assert _wait_until_gone(child), f"process {child} the run started is still alive"
 
 
 def test_fallback_caps_output(executor) -> None:

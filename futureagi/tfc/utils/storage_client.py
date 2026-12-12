@@ -289,13 +289,20 @@ def get_presigned_object_url(
     object_key: str,
     *,
     expires: timedelta = DEFAULT_PRESIGN_EXPIRY,
+    response_headers: dict[str, str | list[str] | tuple[str]] | None = None,
 ) -> str:
     """Build a short-lived signed read URL for an object under a private storage prefix."""
     if expires <= timedelta(0) or expires > _MAX_PRESIGN_EXPIRY:
         raise ValueError("Presigned URL expiry must be between 1 second and 7 days")
-    return _get_presign_storage_client().presigned_get_object(
-        bucket_name, object_key, expires=expires
-    )
+    client = _get_presign_storage_client()
+    if response_headers:
+        return client.presigned_get_object(
+            bucket_name,
+            object_key,
+            expires=expires,
+            response_headers=response_headers,
+        )
+    return client.presigned_get_object(bucket_name, object_key, expires=expires)
 
 
 def get_object_url(bucket_name: str, object_key: str) -> str:
@@ -371,6 +378,7 @@ PRIVATE_PREFIXES = (
     "harness-sources/",
     "code-archives/",
     "harness-conversations/",
+    "falcon-ai/",
     "agent-contracts/",
     # Harness archives and records built around the agent.
     "harness-environments/",

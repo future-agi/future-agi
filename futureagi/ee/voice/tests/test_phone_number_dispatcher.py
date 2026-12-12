@@ -11,18 +11,18 @@ Covers:
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from simulate.temporal.types.activities import AcquireAndSignalPhoneNumbersBatchOutput
 from ee.voice.temporal.types.phone_number_dispatcher import (
     ActivePhoneNumber,
     PhoneNumberDispatcherState,
     PhoneNumberReleaseSignal,
     PhoneNumberRequest,
 )
+from simulate.temporal.types.activities import AcquireAndSignalPhoneNumbersBatchOutput
 
 # =============================================================================
 # Helpers
@@ -374,7 +374,6 @@ class TestPhoneNumberDispatcherStaleReaper:
     @pytest.mark.asyncio
     async def test_reap_stale_releases_phone_from_db(self):
         """Stale reaper calls release_phone_number activity for acquired phones."""
-        import temporalio.workflow as wf_mod
 
         now = datetime(2026, 2, 12, 12, 0, 0, tzinfo=timezone.utc)
         with (

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "artlist-mcp"
+version: "1.0.0"
+name: "Artlist MCP"
+description: "Search royalty-free cinematic stock footage, LUTs, and soundtracks on Artlist MCP."
+vendor:
+  name: "Artlist"
+  domains:
+    - "artlist.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "audio"
+  - "stock-media"
+  - "mcp"
+tags:
+  - "artlist"
+  - "footage"
+  - "music-licensing"
+  - "mcp"
+docsUrl: "https://artlist.io/help-center"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://artlist.io/help-center"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

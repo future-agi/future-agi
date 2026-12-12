@@ -66,6 +66,7 @@ from simulate.services.agent_overview import (
     hydrate_agent_rows,
     observability_on,
     observe_project_detail,
+    public_benchmark_placeholder_ids,
     recent_agent_runs,
     version_list_context,
 )
@@ -382,6 +383,11 @@ class AgentDefinitionView(APIView):
                 validated,
                 workspace=workspace,
             ).select_related("observability_provider__project", "production_project")
+            placeholder_ids = public_benchmark_placeholder_ids(
+                user_organization, workspace=workspace
+            )
+            if placeholder_ids:
+                agents = agents.exclude(id__in=placeholder_ids)
 
             # Apply search filter
             if search_query:

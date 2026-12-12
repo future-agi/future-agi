@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "workday-financials"
+version: "1.0.0"
+name: "Workday Financials"
+description: "Cloud enterprise financial management for accounting journals, supplier invoices, and worktags."
+vendor:
+  name: "Workday"
+  domains:
+    - "workday.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "enterprise"
+tags:
+  - "workday"
+  - "worktags"
+  - "journals"
+  - "supplier-invoices"
+docsUrl: "https://community.workday.com/sites/default/files/file-hosting/restapi/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://community.workday.com/sites/default/files/file-hosting/restapi/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

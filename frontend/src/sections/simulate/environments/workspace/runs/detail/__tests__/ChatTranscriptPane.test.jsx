@@ -210,7 +210,7 @@ describe("ChatTranscriptPane", () => {
     expect(screen.getByText(/args:/)).toBeInTheDocument();
   });
 
-  it("marks a tool row apart from the customer, under the label the server gives it", () => {
+  it("groups tool rows between messages, under the label the server gives each", async () => {
     render(
       <Pane
         turns={[
@@ -218,7 +218,9 @@ describe("ChatTranscriptPane", () => {
           {
             role: "tool",
             text: "get_order",
-            toolCalls: [{ name: "get_order" }],
+            toolCalls: [
+              { name: "get_order", arguments: { id: "AB-1" }, result: [] },
+            ],
           },
           {
             role: "tool",
@@ -226,16 +228,65 @@ describe("ChatTranscriptPane", () => {
             toolCalls: [{ name: "Billing", delegated_to: "Billing" }],
             toolLabel: "Served label",
           },
+          { role: "agent", text: "It ships today." },
         ]}
       />,
     );
 
     // The row's kind is the server's to say; the pane never reads it from the calls.
-    expect(screen.getByText(/· Served label$/)).toBeInTheDocument();
-    const tool = screen.getByText(/· Tool call$/).parentElement;
-    const customer = screen.getByText(/· Customer$/).parentElement;
-    expect(getComputedStyle(tool).borderLeftColor).not.toBe(
-      getComputedStyle(customer).borderLeftColor,
+    expect(screen.getByRole("button", { name: /2 steps/ })).toBeInTheDocument();
+    const rows = screen.getAllByTestId("tool-call-row");
+    expect(rows[0]).toHaveTextContent('get_order"AB-1"No results');
+    expect(rows[1]).toHaveTextContent("Served label · Billing");
+    // The call is said once: no repeated code line under it.
+    expect(screen.queryByText(/get_order\(/)).toBeNull();
+    expect(screen.getByText("It ships today.")).toBeInTheDocument();
+  });
+
+  it("collapses a long run of calls and opens it when a search matches inside", async () => {
+    const calls = Array.from({ length: 7 }, (_, i) => ({
+      role: "tool",
+      text: `find_similar_tickets ticket-${i}`,
+      toolCalls: [
+        {
+          name: "find_similar_tickets",
+          arguments: { text: `ticket-${i}` },
+          result: [],
+        },
+      ],
+    }));
+    render(<Pane turns={[{ role: "customer", text: "File it" }, ...calls]} />);
+    expect(
+      screen.getByRole("button", { name: /7 tool calls/ }),
+    ).toHaveTextContent("find_similar_tickets ×7");
+    expect(screen.queryByTestId("tool-call-row")).toBeNull();
+    await userEvent.type(
+      screen.getByPlaceholderText("Search transcript"),
+      "ticket-3",
     );
+    expect(screen.getByTestId("tool-call-row")).toHaveTextContent('"ticket-3"');
+  });
+  it("searches a tool row by the calls it shows, not its hidden text", async () => {
+    render(
+      <Pane
+        turns={[
+          { role: "customer", text: "File it" },
+          {
+            role: "tool",
+            text: "raw row text",
+            toolCalls: [
+              { name: "create_ticket", arguments: { title: "kafka lag" } },
+            ],
+          },
+        ]}
+      />,
+    );
+    const search = screen.getByPlaceholderText("Search transcript");
+    await userEvent.type(search, "kafka");
+    expect(screen.getByTestId("tool-call-row")).toHaveTextContent("kafka");
+    await userEvent.clear(search);
+    await userEvent.type(search, "raw row text");
+    expect(screen.queryByTestId("tool-call-group")).toBeNull();
+    expect(screen.getByText("No turns match that filter.")).toBeInTheDocument();
   });
 });

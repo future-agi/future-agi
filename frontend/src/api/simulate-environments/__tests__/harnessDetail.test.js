@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { harnessDetailToEnvironment } from "../harnessDetail";
-import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
+import {
+  BUILD_STATUS,
+  ENV_STATUS,
+} from "src/sections/simulate/environments/myEnvironments.constants";
 
 // The §6 example body from environments-api-contracts, trimmed to the fields the
 // adapter reads. Kept close to verbatim so the mapping is checked against the
@@ -500,6 +503,40 @@ describe("harnessDetailToEnvironment", () => {
     expect(harnessDetailToEnvironment(failed).env.buildStatus).toBe("failed");
   });
 
+  it("maps needs_input and awaiting_user_input overviews to BUILD_STATUS.NEEDS_INPUT", () => {
+    const fromStatus = {
+      id: "j1",
+      overview: {
+        id: "j1",
+        name: "paused",
+        status: "needs_input",
+        stage: "awaiting_user_input",
+      },
+      contract: null,
+      world: null,
+    };
+    expect(harnessDetailToEnvironment(fromStatus).env).toMatchObject({
+      status: ENV_STATUS.NEEDS_INPUT,
+      buildStatus: BUILD_STATUS.NEEDS_INPUT,
+    });
+
+    const fromStage = {
+      id: "j2",
+      overview: {
+        id: "j2",
+        name: "paused-stage",
+        status: "building",
+        stage: "awaiting_user_input",
+      },
+      contract: null,
+      world: null,
+    };
+    expect(harnessDetailToEnvironment(fromStage).env).toMatchObject({
+      status: ENV_STATUS.NEEDS_INPUT,
+      buildStatus: BUILD_STATUS.NEEDS_INPUT,
+    });
+  });
+
   it("reads a running overview as still building: the release checks are build steps", () => {
     const running = {
       id: "j1",
@@ -607,5 +644,55 @@ describe("harnessDetailToEnvironment", () => {
 
     expect(env.baseEnvironment).toBeNull();
     expect(env.refusalSignature).toBeNull();
+  });
+
+  it("maps source-reading and source-failed stages without flagging awaitingApproval or needs_input buildStatus", () => {
+    const reading = harnessDetailToEnvironment({
+      ...DETAIL,
+      overview: {
+        ...DETAIL.overview,
+        status: "reading",
+        stage: "reading_sources",
+      },
+    }).env;
+    expect(reading.status).toBe(ENV_STATUS.READING_SOURCES);
+    expect(reading.buildStatus).toBe(BUILD_STATUS.BUILDING);
+    expect(reading.awaitingApproval).toBe(false);
+
+    const applying = harnessDetailToEnvironment({
+      ...DETAIL,
+      overview: {
+        ...DETAIL.overview,
+        status: "applying_sources",
+        stage: "applying_sources",
+      },
+    }).env;
+    expect(applying.status).toBe(ENV_STATUS.APPLYING_SOURCES);
+    expect(applying.buildStatus).toBe(BUILD_STATUS.BUILDING);
+    expect(applying.awaitingApproval).toBe(false);
+
+    const failed = harnessDetailToEnvironment({
+      ...DETAIL,
+      overview: {
+        ...DETAIL.overview,
+        status: "needs_input",
+        stage: "source_read_failed",
+      },
+    }).env;
+    expect(failed.status).toBe(ENV_STATUS.SOURCE_FAILED);
+    expect(failed.buildStatus).toBe(BUILD_STATUS.BUILDING);
+    expect(failed.awaitingApproval).toBe(false);
+
+    const needsRepair = harnessDetailToEnvironment({
+      ...DETAIL,
+      overview: {
+        ...DETAIL.overview,
+        status: "needs_input",
+        stage: "source_needs_repair",
+      },
+    }).env;
+    expect(needsRepair.status).toBe(ENV_STATUS.NEEDS_REVIEW);
+    expect(needsRepair.buildStatus).toBe(BUILD_STATUS.BUILDING);
+    expect(needsRepair.awaitingApproval).toBe(false);
   });
 });

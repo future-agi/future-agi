@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sirion"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sirion/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Sirion AI CLM API key"
+      help: "API credential from your Sirion AI CLM developer settings."
+      helpUrl: "https://developer.sirion.ai/"
+  verify:
+    tool: "list_sirion_contracts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.sirion.ai/"
+    format: "openapi-3"
+    sha256: "e7b533c8d1c8f13f900783794c015d59ffd680e0a975f02c800bdf2c4af4912b"
+    licence: "Vendor API specification at sirion.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.sirion.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

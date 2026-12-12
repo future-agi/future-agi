@@ -250,6 +250,9 @@ func TestMirrorSkipsKeysLimitedToOrgProviders(t *testing.T) {
 			mirror := lockedFallbackUpstream(t, "mirror", &mirrored)
 			_, gateway := orgOnlyLockGateway(t, &witness, tc.org, func(cfg *config.Config) {
 				reservedMetaKeys(cfg)
+				pa := cfg.Providers["a"]
+				pa.Models = append(pa.Models, "backup-model")
+				cfg.Providers["a"] = pa
 				// The mirror target lists a model no request names, so every
 				// call it records is a mirrored request.
 				cfg.Providers["mirror"] = config.ProviderConfig{BaseURL: mirror.URL, APIFormat: "openai", APIKey: "synthetic-operator-mirror", Models: []string{"synthetic-mirror-model"}}

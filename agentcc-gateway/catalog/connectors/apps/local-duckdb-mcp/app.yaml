@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-duckdb-mcp"
+version: "1.0.0"
+name: "DuckDB Local MCP"
+description: "Local stdio MCP server for running analytical DuckDB SQL queries over local Parquet and CSV files."
+vendor:
+  name: "MotherDuck"
+  domains:
+    - "duckdb.org"
+    - "github.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "olap"
+  - "duckdb"
+  - "mcp"
+tags:
+  - "duckdb"
+  - "parquet"
+  - "sql"
+  - "stdio"
+docsUrl: "https://github.com/motherduckdb/mcp-server-motherduck"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/motherduckdb/mcp-server-motherduck"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

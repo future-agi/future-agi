@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "eagle-eye-vms"
+version: "1.0.0"
+name: "Eagle Eye Networks"
+description: "Manage cloud VMS cameras, bridges, video exports, and motion alerts in Eagle Eye Networks."
+vendor:
+  name: "Eagle Eye Networks"
+  domains:
+    - "een.com"
+    - "eagleeyenetworks.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "physical-security"
+  - "video-surveillance"
+  - "vms"
+tags:
+  - "eagle-eye"
+  - "vms"
+  - "bridges"
+  - "cameras"
+docsUrl: "https://developer.eagleeyenetworks.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.eagleeyenetworks.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

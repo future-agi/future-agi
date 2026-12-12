@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from rest_framework.request import Request
 
     from tracer.services.clickhouse.query_service import AnalyticsQueryService
-    from tracer.services.simulation_recordings import SpanEvidence
+    from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.views.trace import TraceView
 
 logger = structlog.get_logger(__name__)
@@ -193,8 +193,11 @@ def _withhold_trace_recordings(
     trace_data: dict[str, Any] | None,
     *,
     resource_json_by_span: dict[str, str],
-    span_evidence: tuple[SpanEvidence, ...] = (),
-    evidence_strict: bool = False,
+    project_id: str,
+    trace_id: str,
+    read_deadline: ReadDeadline,
+    analytics: AnalyticsQueryService,
+    unserved_rows: bool = False,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
 ) -> dict[str, Any] | None:
@@ -205,17 +208,29 @@ def _withhold_trace_recordings(
     simulation call whose run keeps no recordings, every span of the trace
     is served without them. The gate also checks the runs named by each
     origin-marked span, including marks and run references held only in its
-    resource attributes. ``span_evidence`` holds what every stored version of
-    the trace's spans names, those not served included (the trace lists read
-    the same rows), and ``evidence_strict`` is set where that read found the
-    trace over its bounds: the trace is then served in strict mode. A run or
-    call the request names
-    (``test_execution_id`` / ``call_execution_id``) is asked too, in the
-    caller's organization: it can only withhold more, never serve a trace
-    another link withholds. Where the organization is unknown, a provider
-    call id is matched to no call, so a trace any span of which (or its
-    trace row) names one is withheld too, in strict mode
-    (``_names_a_provider_call_id``), as the trace lists withhold it.
+    resource attributes. Where the trace has a stored row that is not served
+    (``unserved_rows``: a superseded or deleted version), what every stored
+    version of the trace's spans names is read too, those not served included
+    (the trace lists read the same rows), under what is left of
+    ``read_deadline``. Where neither the rows served nor the organization
+    start that read, one probe of every stored row, older and deleted
+    versions included, sent through ``analytics`` as the detail's other
+    statements are, asks first: the read runs only where a stored row is a
+    candidate of it, the trace has more rows than it takes, the probe ran
+    under an overflow mode other than ``throw``, it ran with ``final`` on or
+    with a table filter, or the probe overruns its caps
+    (``read_detail_trace_evidence``). The probe reads every
+    column the read's statement reads, under that statement's caps at half
+    its memory cap, except on a client that keeps its server's read-only
+    mode, which sends it with none of them. The trace is served in strict
+    mode where the read found it over its bounds.
+    A run or call the request names (``test_execution_id`` /
+    ``call_execution_id``) is asked too, in the caller's organization: it can
+    only withhold more, never serve a trace another link withholds. Where the
+    organization is unknown, a provider call id is matched to no call, so a
+    trace any span of which (or its trace row) names one is withheld too, in
+    strict mode (``_names_a_provider_call_id``), as the trace lists withhold
+    it.
 
     Each span entry is served without them whole: the span, and the parts
     attached to it (its eval scores, annotations and eval rollup). The
@@ -231,8 +246,9 @@ def _withhold_trace_recordings(
     the Postgres trace row, when there is one, is served without them, and
     with no URL at all, as the shared trace link serves its header. A trace
     of a run that keeps its recordings is returned as it is. A lookup that
-    fails or runs out of time raises ``RecordingLookupUnavailable``, and the
-    trace is not served.
+    fails or runs out of time raises ``RecordingLookupUnavailable``, and an
+    evidence read or a candidate probe that fails or runs out of time raises
+    ``TraceDetailReadUnavailable``: the trace is not served either way.
     """
     from simulate.utils.recording_visibility import (
         execution_recordings_kept,
@@ -242,8 +258,10 @@ def _withhold_trace_recordings(
     )
     from tracer.services.simulation_recordings import (
         PageRecordingGate,
+        read_detail_trace_evidence,
         recording_lookups,
         request_organization,
+        request_recording_memo,
         withhold_trace_spans,
     )
 
@@ -260,6 +278,22 @@ def _withhold_trace_recordings(
         span_attributes.append({})
         span_metadata.append(trace_data.get("metadata"))
         span_resources.append(None)
+    # A superseded or deleted stored row can still decide the recording
+    # verdict the trace lists reach. Read its evidence, not its content,
+    # where the rows served, the organization or one probe of every stored
+    # row start the read, as the span detail and the voice call detail do.
+    trace_evidence = read_detail_trace_evidence(
+        organization,
+        list(zip(span_attributes, span_metadata, span_resources, strict=True)),
+        project_id,
+        trace_id,
+        unserved_rows=unserved_rows,
+        deadline=read_deadline,
+        analytics=analytics,
+        memo=request_recording_memo(request),
+    )
+    evidence_strict = trace_evidence.strict
+    span_evidence = trace_evidence.elements
     recording_gate = PageRecordingGate(
         organization,
         span_attributes,
@@ -325,12 +359,14 @@ class TraceDetailHandlerV2(V2RewriteMixin, TraceDetailHandler):
         project_id: str | None = None,
         test_execution_id: UUID | None = None,
         call_execution_id: UUID | None = None,
+        cluster_id: str | None = None,
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
         self.project_id = project_id
         self.test_execution_id = test_execution_id
         self.call_execution_id = call_execution_id
+        self.cluster_id = cluster_id
 
     def fetch(self) -> TraceDetail:
         """Return the assembled trace-detail dict from ClickHouse."""
@@ -342,6 +378,7 @@ class TraceDetailHandlerV2(V2RewriteMixin, TraceDetailHandler):
             project_id=self.project_id,
             test_execution_id=self.test_execution_id,
             call_execution_id=self.call_execution_id,
+            cluster_id=self.cluster_id,
         )
 
 
@@ -354,6 +391,8 @@ def retrieve_trace_detail_ch(
     project_id: str | None = None,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
+    cluster_id: str | None = None,
+    restrict_to_cluster: bool = False,
     scope_project_ids: Sequence[str] | None = None,
 ) -> TraceDetail:
     """V2 trace detail from ClickHouse.
@@ -379,13 +418,11 @@ def retrieve_trace_detail_ch(
     from tracer.models.custom_eval_config import CustomEvalConfig
     from tracer.models.project import Project
     from tracer.models.trace import Trace
-    from tracer.services import simulation_recordings
     from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         MAX_TRACE_DETAIL_EVAL_CONFIGS,
         TRACE_DETAIL_DEADLINE_MS,
         TraceDetailNotFound,
-        TraceDetailReadUnavailable,
         read_trace_detail,
     )
     from tracer.views.trace import _project_workspace_scope_q
@@ -458,24 +495,6 @@ def retrieve_trace_detail_ch(
             "scope_searched" if any(authorized_project_ids) else "scope_empty"
         ) from None
     project_id = detail_read.project_id
-    span_evidence: tuple[SpanEvidence, ...] = ()
-    evidence_strict = False
-    if detail_read.has_unserved_span_rows:
-        # A superseded or deleted row can still decide the recording verdict
-        # the trace lists reach. Read its evidence, not its content, under
-        # what is left of the detail's wall.
-        key = simulation_recordings.trace_evidence_key(project_id, trace_id)
-        try:
-            evidence = simulation_recordings.read_trace_evidence(
-                [key],
-                execute=simulation_recordings.evidence_execute,
-                deadline=read_deadline,
-            )
-        except simulation_recordings.TraceEvidenceUnavailable as exc:
-            raise TraceDetailReadUnavailable("recording_evidence_unavailable") from exc
-        evidence_strict = key in evidence.strict
-        if not evidence_strict:
-            span_evidence = evidence.elements.get(key, ())
     span_rows = list(detail_read.spans)
     authorized_eval_config_ids = set(detail_read.eval_config_ids)
 
@@ -838,9 +857,12 @@ def retrieve_trace_detail_ch(
         request,
         span_map,
         trace_data,
-        resource_json_by_span=detail_read.resource_json_by_span,
-        span_evidence=span_evidence,
-        evidence_strict=evidence_strict,
+        resource_json_by_span=getattr(detail_read, "resource_json_by_span", None) or {},
+        project_id=project_id,
+        trace_id=trace_id,
+        read_deadline=read_deadline,
+        analytics=analytics,
+        unserved_rows=bool(getattr(detail_read, "has_unserved_span_rows", False)),
         test_execution_id=test_execution_id,
         call_execution_id=call_execution_id,
     )
@@ -873,10 +895,14 @@ def retrieve_trace_detail_ch(
     # span so the response shape matches the PG serializer.
     if trace_data is None:
         root_obs = (root_spans[0].get("observation_span") if root_spans else {}) or {}
+        # The trace's session is the root span's session; when the root has
+        # none, the first span (in read order) that carries one.
         session_id = None
-        if span_rows:
-            _sid = span_rows[0].get("trace_session_id")
-            session_id = str(_sid) if _sid else None
+        for _row in [r for r in span_rows if not r.get("parent_span_id")] + span_rows:
+            _sid = _row.get("trace_session_id")
+            if _sid and str(_sid) != "00000000-0000-0000-0000-000000000000":
+                session_id = str(_sid)
+                break
         trace_data = {
             "id": str(trace_id),
             "project": str(project_id),
@@ -900,4 +926,34 @@ def retrieve_trace_detail_ch(
     capture = compute_trace_capture_coverage(observation_spans_response)
     if capture is not None:
         result["capture_coverage"] = capture
+    if run_scope is None:
+        from django.db import DatabaseError
+
+        try:
+            from tracer.queries.trace_error_feed import (
+                annotate_trace_detail_with_error_feed,
+                is_error_feed_entitled,
+            )
+
+            entitlement_org = getattr(request, "organization", None)
+            entitlement_org_id = getattr(entitlement_org, "id", None)
+            if is_error_feed_entitled(organization_id=entitlement_org_id):
+                issues, active_cluster_id = annotate_trace_detail_with_error_feed(
+                    project_id=str(project_id),
+                    trace_id=str(trace_id),
+                    observation_spans=observation_spans_response,
+                    cluster_id=cluster_id or None,
+                    restrict_to_cluster=restrict_to_cluster,
+                )
+                if issues:
+                    result["issues"] = issues
+                    if active_cluster_id:
+                        result["active_cluster_id"] = active_cluster_id
+        except (DatabaseError, LookupError, ValueError, TypeError, RuntimeError) as exc:
+            logger.warning(
+                "trace_detail_error_feed_enrichment_failed",
+                trace_id=str(trace_id),
+                project_id=str(project_id),
+                error=str(exc),
+            )
     return result

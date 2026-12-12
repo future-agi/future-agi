@@ -42,7 +42,7 @@ func TestR2SelectedBuiltinValidationHook(t *testing.T) {
 						policy.Checks["keyword-blocklist"] = policy.Checks["secret"]
 						delete(policy.Checks, "secret")
 						g := &validatedRouteR2Check{name: "keyword-blocklist", invalid: invalid}
-						p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{"keyword-blocklist": g})
+						p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{"keyword-blocklist": g})
 						created := 0
 						if source == "dynamic" {
 							p.dynamicFactory = func(string, map[string]interface{}) Guardrail { created++; return g }

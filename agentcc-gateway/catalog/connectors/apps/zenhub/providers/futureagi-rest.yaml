@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "zenhub"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zenhub/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Authentication-Token"
+      secret: true
+      label: "Zenhub API key"
+      help: "API credential from your Zenhub developer settings."
+      helpUrl: "https://developers.zenhub.com"
+  verify:
+    tool: "list_zh_workspaces"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.zenhub.com"
+    format: "openapi-3"
+    sha256: "ba4747be30648efddde877d290a8daaacd3c6cd893956febb42855cd4747afa6"
+    licence: "Vendor API specification at zenhub.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.zenhub.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

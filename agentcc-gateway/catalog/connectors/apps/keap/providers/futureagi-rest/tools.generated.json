@@ -1,0 +1,719 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.infusionsoft.com/docs/restv2/",
+    "sha256": "1cb8b005b4de505b8f6b57ab71993012a2211aa90c34cd73e3e3ad976beac212"
+  },
+  "tools": [
+    {
+      "name": "list_keap_contacts",
+      "title": "List Keap keap contacts",
+      "description": "Retrieve a paginated list of keap contacts from Keap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/crm/rest/v2/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum keap contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_keap_contact",
+      "title": "Get Keap keap contact",
+      "description": "Fetch full details for one Keap keap contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/crm/rest/v2/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Keap keap contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_keap_contact",
+      "title": "Create Keap keap contact",
+      "description": "Create a new keap contact record in Keap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/crm/rest/v2/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "given_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "family_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email_addresses": {
+            "type": "array",
+            "description": "Contact email entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "given_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_keap_contact",
+      "title": "Update Keap keap contact",
+      "description": "Update fields on an existing Keap keap contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/crm/rest/v2/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Keap keap contact identifier"
+          },
+          "given_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "family_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email_addresses": {
+            "type": "array",
+            "description": "Contact email entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_keap_contact",
+      "title": "Delete Keap keap contact",
+      "description": "Permanently delete a keap contact from Keap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/crm/rest/v2/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Keap keap contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tag_categories",
+      "title": "List Keap tag categories",
+      "description": "Retrieve a paginated list of tag categories from Keap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/crm/rest/v2/tags/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tag categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tag_category",
+      "title": "Get Keap tag category",
+      "description": "Fetch full details for one Keap tag category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/crm/rest/v2/tags/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Keap tag category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tag_category",
+      "title": "Create Keap tag category",
+      "description": "Create a new tag category record in Keap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/crm/rest/v2/tags/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tag category name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Category description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tag_category",
+      "title": "Update Keap tag category",
+      "description": "Update fields on an existing Keap tag category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/crm/rest/v2/tags/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Keap tag category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tag category name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Category description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_affiliate_referrals",
+      "title": "List Keap affiliate referrals",
+      "description": "Retrieve a paginated list of affiliate referrals from Keap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/crm/rest/v2/affiliates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum affiliate referrals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_affiliate_referral",
+      "title": "Get Keap affiliate referral",
+      "description": "Fetch full details for one Keap affiliate referral by affiliate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/crm/rest/v2/affiliates/{affiliate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "affiliate_id": {
+            "type": "string",
+            "description": "Keap affiliate referral identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "affiliate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_affiliate_referral",
+      "title": "Create Keap affiliate referral",
+      "description": "Create a new affiliate referral record in Keap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/crm/rest/v2/affiliates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Affiliate tracking code"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Linked contact ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "Affiliate status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "code",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_affiliate_referral",
+      "title": "Update Keap affiliate referral",
+      "description": "Update fields on an existing Keap affiliate referral.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/crm/rest/v2/affiliates/{affiliate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "affiliate_id": {
+            "type": "string",
+            "description": "Keap affiliate referral identifier"
+          },
+          "code": {
+            "type": "string",
+            "description": "Affiliate tracking code"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Linked contact ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "Affiliate status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "affiliate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_keap_appointments",
+      "title": "List Keap keap appointments",
+      "description": "Retrieve a paginated list of keap appointments from Keap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/crm/rest/v2/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum keap appointments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_keap_appointment",
+      "title": "Get Keap keap appointment",
+      "description": "Fetch full details for one Keap keap appointment by appointment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/crm/rest/v2/appointments/{appointment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appointment_id": {
+            "type": "string",
+            "description": "Keap keap appointment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "appointment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_keap_appointment",
+      "title": "Create Keap keap appointment",
+      "description": "Create a new keap appointment record in Keap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/crm/rest/v2/appointments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Appointment title"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO datetime"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End ISO datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "title",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_keap_appointment",
+      "title": "Delete Keap keap appointment",
+      "description": "Permanently delete a keap appointment from Keap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/crm/rest/v2/appointments/{appointment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appointment_id": {
+            "type": "string",
+            "description": "Keap keap appointment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "appointment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_keap_tag",
+      "title": "Apply Keap contact tag",
+      "description": "Attach one or more automation tags to a Keap CRM contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/crm/rest/v2/contacts/{contact_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "tag_ids": {
+            "type": "array",
+            "description": "List of tag IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "contact_id",
+          "tag_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_keap_campaign",
+      "title": "Trigger Keap campaign goal",
+      "description": "Achieve an API campaign goal to advance a contact in Keap automation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/crm/rest/v2/campaigns/goals/{integration}/{call_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration": {
+            "type": "string",
+            "description": "Integration namespace"
+          },
+          "call_name": {
+            "type": "string",
+            "description": "Goal call name"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Contact ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.infusionsoft.com",
+        "required": [
+          "integration",
+          "call_name",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

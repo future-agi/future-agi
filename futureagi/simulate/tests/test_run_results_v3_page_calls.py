@@ -470,12 +470,14 @@ def test_slim_page_renders_the_same_rows_and_columns(run, goals):
     assert by_id[str(calls[0].id)]["sub_goal_results"][1] == {
         "name": "Verifies",
         "passed": None,
+        "verdict": "skipped",
         "subject_kind": "task",
         "display_name": "Verifies",
     }
     assert by_id[str(calls[0].id)]["sub_goal_results"][-1] == {
         "name": "Applies",
         "passed": None,
+        "verdict": "skipped",
         "subject_kind": "task",
         "display_name": "Applies",
         "result": "unmeasured",

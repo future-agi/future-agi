@@ -1,0 +1,526 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.dexcom.com/docs/dexcomv3/",
+    "sha256": "e3dca0cda85208709c10e6b5597b414810ae6dd02bc1f002b9c9b1bffd281195"
+  },
+  "tools": [
+    {
+      "name": "list_egv_readings",
+      "title": "List Dexcom egv readings",
+      "description": "Retrieve a paginated list of egv readings from Dexcom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/egvs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum egv readings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_egv_reading",
+      "title": "Get Dexcom egv reading",
+      "description": "Fetch full details for one Dexcom egv reading by egv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/egvs/{egv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "egv_id": {
+            "type": "string",
+            "description": "Dexcom egv reading identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com",
+        "required": [
+          "egv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_egv_readings",
+      "title": "Search Dexcom egv readings",
+      "description": "Search and filter Dexcom egv readings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/egvs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for egv readings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cgm_events",
+      "title": "List Dexcom cgm events",
+      "description": "Retrieve a paginated list of cgm events from Dexcom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cgm events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cgm_event",
+      "title": "Get Dexcom cgm event",
+      "description": "Fetch full details for one Dexcom cgm event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Dexcom cgm event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cgm_events",
+      "title": "Search Dexcom cgm events",
+      "description": "Search and filter Dexcom cgm events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for cgm events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cgm_alerts",
+      "title": "List Dexcom cgm alerts",
+      "description": "Retrieve a paginated list of cgm alerts from Dexcom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cgm alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cgm_alert",
+      "title": "Get Dexcom cgm alert",
+      "description": "Fetch full details for one Dexcom cgm alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Dexcom cgm alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cgm_alerts",
+      "title": "Search Dexcom cgm alerts",
+      "description": "Search and filter Dexcom cgm alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/alerts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for cgm alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cgm_calibrations",
+      "title": "List Dexcom cgm calibrations",
+      "description": "Retrieve a paginated list of cgm calibrations from Dexcom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/calibrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cgm calibrations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cgm_calibration",
+      "title": "Get Dexcom cgm calibration",
+      "description": "Fetch full details for one Dexcom cgm calibration by cal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/calibrations/{cal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cal_id": {
+            "type": "string",
+            "description": "Dexcom cgm calibration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com",
+        "required": [
+          "cal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cgm_calibrations",
+      "title": "Search Dexcom cgm calibrations",
+      "description": "Search and filter Dexcom cgm calibrations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/calibrations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for cgm calibrations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compute_tir_statistics",
+      "title": "Compute Dexcom time-in-range stats",
+      "description": "Calculate mean glucose, GMI, CV, and time-in-range percentages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/users/self/statistics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Analysis start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Analysis end date"
+          },
+          "target_low": {
+            "type": "integer",
+            "description": "Lower glucose mg/dL threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cgm_data_range",
+      "title": "Get Dexcom earliest/latest range",
+      "description": "Inspect earliest and latest available CGM sync timestamps for a user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/dataRange"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cgm_devices",
+      "title": "List paired Dexcom transmitters",
+      "description": "Retrieve active G7/G6 sensor transmitters and alert schedules.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/self/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_dexcom_share",
+      "title": "Revoke Dexcom share follower",
+      "description": "Remove an authorized clinician or caregiver follower link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/users/self/followers/{follower_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "follower_id": {
+            "type": "string",
+            "description": "Follower link ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dexcom.com",
+        "required": [
+          "follower_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

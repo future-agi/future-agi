@@ -8,6 +8,9 @@ from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
 from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.selectors.error_localizer import (
+    list_error_localizer_tasks_for_call_executions,
+)
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
 from simulate.serializers.requests.agent_version import (
     AgentVersionCreateRequestSerializer,
@@ -47,6 +50,7 @@ from simulate.utils.eval_summary import (
     _get_eval_config_for_agent_version,
 )
 from simulate.utils.recording_visibility import recordings_kept_context
+from simulate.utils.test_execution_utils import visible_transcripts_prefetch
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -544,9 +548,16 @@ class AgentVersionCallExecutionView(APIView):
                 deleted=False,
             )
 
-            call_executions = CallExecution.objects.filter(
-                agent_version=version, status="completed", eval_outputs__isnull=False
-            ).exclude(eval_outputs={})
+            call_executions = (
+                CallExecution.objects.filter(
+                    agent_version=version,
+                    status="completed",
+                    eval_outputs__isnull=False,
+                )
+                .exclude(eval_outputs={})
+                .select_related("scenario", "test_execution")
+                .prefetch_related(visible_transcripts_prefetch())
+            )
 
             paginator = ExtendedPageNumberPagination()
             # The call-log grid sends page_size, as it does to the trace lists;
@@ -556,10 +567,16 @@ class AgentVersionCallExecutionView(APIView):
             result_page = paginator.paginate_queryset(call_executions, request)
             # Whether each row's run keeps recordings, asked for the page at
             # once rather than once per row.
+            context = recordings_kept_context(result_page or [])
+            context["error_localizer_tasks_by_call"] = (
+                list_error_localizer_tasks_for_call_executions(
+                    [call.id for call in (result_page or ())], workspace=None
+                )
+            )
             serializer = CallExecutionSerializer(
                 result_page,
                 many=True,
-                context=recordings_kept_context(result_page or []),
+                context=context,
             )
 
             return paginator.get_paginated_response(serializer.data)

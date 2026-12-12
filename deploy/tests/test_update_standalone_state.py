@@ -143,6 +143,28 @@ class MigrationInventoryTests(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(self.probe.ProbeError):
                 self.inventory()
 
+    def test_cloud_app_append_is_read_as_inactive_only_outside_cloud(self):
+        original = self.settings.read_text()
+        cloud = 'if has_ee("ee.cloud") and is_cloud_env():\n    INSTALLED_APPS.append("ee.cloud")\n'
+        with patch.dict(os.environ):
+            os.environ.pop("EE_LICENSE_KEY", None)
+            os.environ.pop("CLOUD_DEPLOYMENT", None)
+            before = self.inventory()
+            self.settings.write_text(original + cloud)
+            # The Cloud-only app adds nothing to the inventory of an OSS install.
+            self.assertEqual(self.inventory(), before)
+            for name in ("CLOUD_DEPLOYMENT", "EE_LICENSE_KEY"):
+                with self.subTest(env=name), patch.dict(os.environ, {name: "1"}), \
+                        self.assertRaises(self.probe.ProbeError):
+                    self.inventory()
+            # Only the exact guard and app entry are known; the check declines anything else.
+            for text in ('if has_ee("ee.cloud"):\n    INSTALLED_APPS.append("ee.cloud")\n',
+                         'if is_cloud_env():\n    INSTALLED_APPS.append("ee.cloud")\n',
+                         'if has_ee("ee.cloud") and is_cloud_env():\n    INSTALLED_APPS.append("ee.cloud.apps.CloudConfig")\n'):
+                self.settings.write_text(original + text)
+                with self.subTest(text=text), self.assertRaises(self.probe.ProbeError):
+                    self.inventory()
+
     def test_optional_oss_app_presence_is_not_assumed(self):
         import shutil
         shutil.rmtree(self.root / "ee/licensing")

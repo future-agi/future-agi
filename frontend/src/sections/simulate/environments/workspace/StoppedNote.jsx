@@ -21,7 +21,9 @@ export default function StoppedNote({ wait, sx }) {
       <Typography
         sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
       >
-        {STOPPED_NOTE_COPY.text(wait.step)}
+        {wait.held
+          ? STOPPED_NOTE_COPY.neverStarted
+          : STOPPED_NOTE_COPY.text(wait.step)}
       </Typography>
       {wait.reason && (
         <CustomTooltip
@@ -51,6 +53,7 @@ export default function StoppedNote({ wait, sx }) {
 StoppedNote.propTypes = {
   wait: PropTypes.shape({
     step: PropTypes.string,
+    held: PropTypes.bool,
     reason: PropTypes.string,
   }).isRequired,
   sx: PropTypes.object,

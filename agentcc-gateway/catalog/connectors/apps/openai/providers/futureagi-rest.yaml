@@ -1,0 +1,55 @@
+# FutureAGI's own OpenAI connector: the agentcc-connectors runtime serves
+# these read-only tools over MCP and calls the OpenAI API with the user's API
+# key as a bearer token. Tools are generated from OpenAI's published OpenAPI
+# description, pinned at a commit of OpenAI's openai-openapi repository, and
+# the curated overlay beside this file (providers/futureagi-rest/tools.yaml).
+schema: "connector-manifest/v1#provider"
+app: openai
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+publisher: futureagi
+vendorStatus:
+  label: ga
+  source: https://platform.openai.com/docs/api-reference/introduction
+transport:
+  kind: http
+  url: "https://{connectorsHost}/openai/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: API key
+      help: "An OpenAI API key from the API keys page of the OpenAI platform. A restricted key with read permissions is enough."
+      helpUrl: https://platform.openai.com/docs/api-reference/authentication
+  verify: { tool: list_models }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: vendor_metered
+  source: https://platform.openai.com/docs/api-reference/authentication
+upstream:
+  spec:
+    url: https://raw.githubusercontent.com/openai/openai-openapi/498c71ddf6f1c45b983f972ccabca795da211a3e/openapi.yaml
+    format: openapi-3
+    sha256: 6a6c681b182002de4ad335fa80214158f2d8f383a418f865c87876c3ed67cad9
+    licence: MIT (openai/openai-openapi)
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://platform.openai.com/docs/api-reference/authentication
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://platform.openai.com/docs/api-reference/authentication
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude, oss: exclude }

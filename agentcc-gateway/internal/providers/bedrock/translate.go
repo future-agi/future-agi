@@ -11,9 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // sharedDownloadClient is a package-level HTTP client with connection pooling
@@ -99,8 +100,6 @@ type imageSource struct {
 	URL       string `json:"url,omitempty"`
 }
 
-// bedrockTool is Anthropic's tool shape, so it carries the same per-tool
-// strict flag the Anthropic translator forwards. Unset stays off the wire.
 type bedrockTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
@@ -109,9 +108,9 @@ type bedrockTool struct {
 }
 
 type bedrockToolChoice struct {
-	DisableParallelToolUse bool   `json:"disable_parallel_tool_use,omitempty"`
 	Type                   string `json:"type"`
 	Name                   string `json:"name,omitempty"`
+	DisableParallelToolUse bool   `json:"disable_parallel_tool_use,omitempty"`
 }
 
 type bedrockResponse struct {
@@ -121,10 +120,33 @@ type bedrockResponse struct {
 	Role       string                `json:"role"`
 	Content    []bedrockContentBlock `json:"content"`
 	StopReason string                `json:"stop_reason"`
-	Usage      bedrockUsage          `json:"usage"`
+	Usage      *bedrockUsage         `json:"usage"`
 }
 
-type bedrockUsage = anthropicfmt.Usage
+// bedrockUsage is the Anthropic usage block Bedrock returns for Claude.
+// InputTokens counts only the input after the last cache breakpoint; the
+// cache reads and writes are counted apart.
+type bedrockUsage struct {
+	InputTokens              *int `json:"input_tokens"`
+	CacheReadInputTokens     int  `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int  `json:"cache_creation_input_tokens,omitempty"`
+	OutputTokens             *int `json:"output_tokens"`
+}
+
+// toUsage maps the usage to the OpenAI shape: prompt tokens count every
+// input token, cache reads and writes included, and the reads and writes go
+// in prompt_tokens_details as cached_tokens and cache_write_tokens.
+func (u *bedrockUsage) toUsage() *models.Usage {
+	if u == nil {
+		return nil
+	}
+	prompt := models.AddTokenCount(u.InputTokens, u.CacheReadInputTokens+u.CacheCreationInputTokens)
+	usage := models.NewUsage(prompt, u.OutputTokens)
+	usage.PromptDetails.CachedTokens = u.CacheReadInputTokens
+	usage.PromptDetails.CacheWriteTokens = u.CacheCreationInputTokens
+	usage.MergeDetails()
+	return usage
+}
 
 // --- Translation functions ---
 
@@ -246,6 +268,13 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 		}
 	}
 
+	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(br.Tools) > 0 {
+		if br.ToolChoice == nil {
+			br.ToolChoice = &bedrockToolChoice{Type: "auto"}
+		}
+		br.ToolChoice.DisableParallelToolUse = true
+	}
+
 	if schema := extractResponseFormatSchema(req.ResponseFormat); len(schema) > 0 {
 		br.OutputConfig = &bedrockOutputConfig{
 			Format: &bedrockOutputFormat{
@@ -255,12 +284,6 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 		}
 	}
 
-	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(br.Tools) > 0 {
-		if br.ToolChoice == nil {
-			br.ToolChoice = &bedrockToolChoice{Type: "auto"}
-		}
-		br.ToolChoice.DisableParallelToolUse = true
-	}
 	return br, modelID
 }
 
@@ -523,11 +546,7 @@ func parseDataURI(uri string) (mediaType, data string) {
 
 // classifyToolChoice reads a tool_choice value and returns its mode ("auto",
 // "none", "required", "function" or "allowed_tools") and, for "function", the
-// function name. It accepts the OpenAI forms and the Anthropic-native objects
-// older SDKs send ({"type":"auto"}, {"type":"none"}, {"type":"any"},
-// {"type":"tool","name":"X"}). Anything else is an error: an unrecognised
-// choice must never be dropped, since that turns a forced tool call into an
-// optional one. A missing or null value returns an empty mode.
+// function name.
 func classifyToolChoice(raw json.RawMessage) (mode, name string, err error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", "", nil
@@ -538,12 +557,9 @@ func classifyToolChoice(raw json.RawMessage) (mode, name string, err error) {
 		case "auto", "none", "required":
 			return s, "", nil
 		}
-		// Constant text: the 400 must not reflect request content.
 		return "", "", fmt.Errorf("unsupported tool_choice mode")
 	}
 
-	// disable_parallel_tool_use is decoded with the object, so a value that is
-	// not a boolean refuses the choice instead of reading as an absent flag.
 	var obj struct {
 		Type                   string                `json:"type"`
 		Name                   string                `json:"name"`
@@ -555,7 +571,6 @@ func classifyToolChoice(raw json.RawMessage) (mode, name string, err error) {
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return "", "", fmt.Errorf("unsupported tool_choice")
 	}
-	// A flat and a nested name that disagree select no function.
 	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
 		return "", "", fmt.Errorf("unsupported tool_choice")
 	}
@@ -564,7 +579,6 @@ func classifyToolChoice(raw json.RawMessage) (mode, name string, err error) {
 		if obj.Function.Name != "" {
 			return "function", obj.Function.Name, nil
 		}
-		// Responses-style flat form: {"type":"function","name":"X"}.
 		if obj.Name != "" {
 			return "function", obj.Name, nil
 		}
@@ -584,8 +598,6 @@ func classifyToolChoice(raw json.RawMessage) (mode, name string, err error) {
 	return "", "", fmt.Errorf("unsupported tool_choice")
 }
 
-// nativeDisablesParallel reports whether raw is an Anthropic-native tool_choice
-// object (auto, any or tool) carrying disable_parallel_tool_use=true.
 func nativeDisablesParallel(raw json.RawMessage) bool {
 	var obj struct {
 		Type                   string `json:"type"`
@@ -601,9 +613,6 @@ func nativeDisablesParallel(raw json.RawMessage) bool {
 	return false
 }
 
-// normalizeToolChoice validates req.ToolChoice and rewrites an Anthropic-native
-// object to the OpenAI form the rest of the adapter works with. Unknown shapes
-// return a 400 invalid_tool_choice error. The request is copied, not mutated.
 func normalizeToolChoice(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
 	mode, name, err := classifyToolChoice(req.ToolChoice)
 	if err != nil {
@@ -621,7 +630,6 @@ func normalizeToolChoice(req *models.ChatCompletionRequest) (*models.ChatComplet
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("bedrock: encoding tool_choice: %v", err))
 	}
-	// Mirror the inbound /v1/messages mapping: disable_parallel_tool_use becomes parallel_tool_calls=false.
 	disableParallel := nativeDisablesParallel(req.ToolChoice)
 	if string(canonical) == string(req.ToolChoice) && !disableParallel {
 		return req, nil
@@ -740,7 +748,7 @@ func translateResponse(resp *bedrockResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: resp.Usage.Canonical(),
+		Usage: resp.Usage.toUsage(),
 	}
 }
 
@@ -767,18 +775,23 @@ func parseBedrockError(status int, body []byte) *models.APIError {
 	}
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Message != "" {
 		return &models.APIError{
-			Status:  mapBedrockStatus(status),
-			Type:    mapBedrockErrorType(status),
-			Code:    fmt.Sprintf("provider_%d", status),
-			Message: errResp.Message,
+			Status:         mapBedrockStatus(status),
+			Type:           mapBedrockErrorType(status),
+			Code:           fmt.Sprintf("provider_%d", status),
+			Message:        privacy.RedactCredentials(errResp.Message, common.ProviderRedacted),
+			ProviderStatus: status,
 		}
 	}
 
-	msg := string(body)
+	// Redact before the cut: a cut inside a URL or token can leave part of a
+	// credential that no longer reads as one.
+	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("bedrock error (HTTP %d): %s", status, msg))
+	e := models.ErrUpstreamProvider(status, fmt.Sprintf("bedrock error (HTTP %d): %s", status, msg))
+	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
+	return e
 }
 
 func mapBedrockStatus(status int) int {

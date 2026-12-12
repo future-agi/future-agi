@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "ollama-mcp"
+version: "1.0.0"
+name: "Ollama Local LLM MCP"
+description: "Local stdio MCP server managing Ollama model pulls, chat completions, and embeddings."
+vendor:
+  name: "Ollama"
+  domains:
+    - "ollama.com"
+    - "github.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "local-llm"
+  - "inference"
+  - "open-models"
+tags:
+  - "ollama"
+  - "local-llm"
+  - "llama"
+  - "embeddings"
+docsUrl: "https://github.com/ollama/ollama/tree/main/docs"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/ollama/ollama/tree/main/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

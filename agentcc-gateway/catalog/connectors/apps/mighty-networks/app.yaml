@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mighty-networks"
+version: "1.0.0"
+name: "Mighty Networks"
+description: "Creator community platform combining member feeds, structured articles, events, and plans."
+vendor:
+  name: "Mighty Software"
+  domains:
+    - "mightynetworks.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "community-platform"
+  - "creator-memberships"
+  - "publishing"
+tags:
+  - "community"
+  - "spaces"
+  - "articles"
+  - "memberships"
+docsUrl: "https://developers.mightynetworks.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.mightynetworks.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

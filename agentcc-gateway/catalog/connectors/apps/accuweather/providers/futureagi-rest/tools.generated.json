@@ -1,0 +1,537 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.accuweather.com/apis",
+    "sha256": "07e19e184ca54dee5b71b64d5ba295d57cd8a78889e2cfcbc871f30b542df61a"
+  },
+  "tools": [
+    {
+      "name": "list_aw_locations",
+      "title": "List AccuWeather aw locations",
+      "description": "Retrieve a paginated list of aw locations from AccuWeather.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/v1/cities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aw locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aw_location",
+      "title": "Get AccuWeather aw location",
+      "description": "Fetch full details for one AccuWeather aw location by location_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/v1/cities/search/{location_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_key": {
+            "type": "string",
+            "description": "AccuWeather aw location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "location_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_aw_locations",
+      "title": "Search AccuWeather aw locations",
+      "description": "Search and filter AccuWeather aw locations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/v1/cities/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for aw locations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_daily_forecasts",
+      "title": "List AccuWeather daily forecasts",
+      "description": "Retrieve a paginated list of daily forecasts from AccuWeather.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/forecasts/v1/daily/5day"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum daily forecasts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_daily_forecast",
+      "title": "Get AccuWeather daily forecast",
+      "description": "Fetch full details for one AccuWeather daily forecast by location_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/forecasts/v1/daily/5day/{location_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_key": {
+            "type": "string",
+            "description": "AccuWeather daily forecast identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "location_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_daily_forecasts",
+      "title": "Search AccuWeather daily forecasts",
+      "description": "Search and filter AccuWeather daily forecasts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/forecasts/v1/daily/5day/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for daily forecasts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_weather_indices",
+      "title": "List AccuWeather weather indices",
+      "description": "Retrieve a paginated list of weather indices from AccuWeather.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/indices/v1/daily/5day"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum weather indices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_weather_index",
+      "title": "Get AccuWeather weather index",
+      "description": "Fetch full details for one AccuWeather weather index by location_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/indices/v1/daily/5day/{location_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_key": {
+            "type": "string",
+            "description": "AccuWeather weather index identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "location_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_weather_indices",
+      "title": "Search AccuWeather weather indices",
+      "description": "Search and filter AccuWeather weather indices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/indices/v1/daily/5day/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for weather indices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tropical_storms",
+      "title": "List AccuWeather tropical storms",
+      "description": "Retrieve a paginated list of tropical storms from AccuWeather.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tropical/v1/gov/storms/active"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tropical storms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tropical_storm",
+      "title": "Get AccuWeather tropical storm",
+      "description": "Fetch full details for one AccuWeather tropical storm by storm_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tropical/v1/gov/storms/active/{storm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storm_id": {
+            "type": "string",
+            "description": "AccuWeather tropical storm identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "storm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tropical_storms",
+      "title": "Search AccuWeather tropical storms",
+      "description": "Search and filter AccuWeather tropical storms by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tropical/v1/gov/storms/active/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for tropical storms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_current_conditions",
+      "title": "Fetch AccuWeather current weather",
+      "description": "Retrieve RealFeel temperature, UV index, visibility, and pressure trend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/currentconditions/v1/{location_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_key": {
+            "type": "string",
+            "description": "AccuWeather location key"
+          },
+          "details": {
+            "type": "boolean",
+            "description": "Return full telemetry payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "location_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_hourly_12h",
+      "title": "Fetch AccuWeather 12-hour forecast",
+      "description": "Pull hour-by-hour precipitation probability, snow, and wind gusts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/forecasts/v1/hourly/12hour/{location_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_key": {
+            "type": "string",
+            "description": "AccuWeather location key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "location_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_severe_alerts",
+      "title": "Fetch AccuWeather severe alerts",
+      "description": "Check active government storm warnings and flash-flood watches.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/alerts/v1/{location_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_key": {
+            "type": "string",
+            "description": "AccuWeather location key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "location_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_geo_position",
+      "title": "Resolve GPS to AccuWeather key",
+      "description": "Map latitude and longitude coordinates to an AccuWeather location key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/v1/cities/geoposition/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "lat,lng string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dataservice.accuweather.com",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

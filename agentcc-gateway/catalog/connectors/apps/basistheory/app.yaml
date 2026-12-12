@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "basistheory"
+version: "1.0.0"
+name: "Basis Theory"
+description: "Independent PCI Level 1 payment vault and proxy enabling PSP-agnostic card tokenization and routing."
+vendor:
+  name: "Basis Theory"
+  domains:
+    - "basistheory.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "pci-vault"
+  - "security"
+tags:
+  - "basis-theory"
+  - "tokenization"
+  - "network-tokens"
+  - "proxy"
+docsUrl: "https://developers.basistheory.com/docs/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.basistheory.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
