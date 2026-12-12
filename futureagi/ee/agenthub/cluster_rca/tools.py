@@ -197,8 +197,8 @@ CLUSTER_RCA_TOOLS = [
             "name": "aggregate",
             "description": (
                 "Count-by-group. THE primitive for finding patterns across many items "
-                "in one call. Example: aggregate(metric='trace_count', "
-                "filter={cluster_id: X}, group_by='span_tool_name') tells you which tool "
+                "in one call. Example: aggregate(metric='span_count', "
+                "filter={}, group_by='span_tool_name') tells you which tool "
                 "dominates failures without reading 20 trace summaries. "
                 "Returns {buckets: [{key, count, pct}], total}. " + FILTER_DSL_NOTE
             ),
@@ -217,12 +217,16 @@ CLUSTER_RCA_TOOLS = [
                     "group_by": {
                         "type": "string",
                         "description": (
-                            "Column to bucket on. Same prefix rules as filter keys: "
-                            "bare key (e.g. 'span_tool_name', 'version', 'session_id', "
-                            "'scan_issue_category', 'scan_issue_fix_layer'), "
-                            "or 'attr.<key>' for span attributes, "
-                            "'eval.<name>' for eval metrics, 'ann.<name>' for annotations. "
-                            "For time-bucketed counts use the timeline tool instead."
+                            "For trace_count use version, session_id, eval_metric, "
+                            "attr.<key> or a scanner field. For span_count use "
+                            "span_tool_name, span_status, span_type or attr.<key>. "
+                            "For scan_issue_count use a scanner field or "
+                            "scan_issue_confidence. Scanner clusters reject "
+                            "scan_issue_category, scan_issue_group and "
+                            "scan_issue_fix_layer only when a single bucket covers "
+                            "the entire selection and repeats the cluster value. "
+                            "Eval clusters reject eval_metric under the same "
+                            "condition. Mixed values remain available."
                         ),
                     },
                 },

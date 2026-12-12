@@ -8,9 +8,9 @@ Exercises real PostgreSQL ``TraceErrorGroup``, ``ErrorClusterTraces``,
     ``(no session)``, ``(none)``, ``(unnamed)``, empty/null) never count as
     dominant dimensions and never trigger fake convergence hard-stops.
   - Real non-absent dominant dimensions still converge as intended.
-  - ``aggregate`` rejects ``group_by`` on the field that defines the cluster
-    (scanner ``issue_category`` / ``issue_group`` / ``fix_layer`` and eval
-    ``eval_metric``) while preserving ``list(...)`` rollup handlers.
+  - ``aggregate`` rejects a grouping only when it repeats a defining cluster
+    value across the full selection. Mixed scanner and eval results and
+    ``list(...)`` rollups remain available.
   - Any single-bucket 100% aggregate (built-in or ``attr.<key>``) returns
     ``{"degenerate": True, "information": "none"}`` alongside counts, while
     multi-bucket and partial (<100%) results omit those markers.
@@ -33,6 +33,7 @@ from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import (
     ClusterSource,
@@ -123,6 +124,16 @@ def _make_eval_config(project: Project, name: str = "Faithfulness") -> CustomEva
         config={"threshold": 0.8},
         mapping={"input": "input", "output": "output"},
         filters={},
+    )
+
+
+def _add_eval(trace_id: str, config: CustomEvalConfig) -> None:
+    EvalLogger.objects.create(
+        trace_id=trace_id,
+        observation_span_id=f"span-{uuid.uuid4().hex[:8]}",
+        custom_eval_config=config,
+        target_type="span",
+        output_bool=False,
     )
 
 
@@ -256,6 +267,21 @@ class TestAbsentBucketDominance:
             },
         )
         assert agent._dominant_dims == {}
+
+    @pytest.mark.parametrize("value", ["none", "null"])
+    def test_literal_attribute_values_can_be_dominant(self, project, value):
+        cluster, _ = _make_cluster(project, "S-ATTR01")
+        agent = _make_agent(cluster, project)
+        with patch(
+            "ee.agenthub.cluster_rca.agent.aggregate_attribute_over_traces",
+            return_value=[AttributeBucket(value=value, count=5)],
+        ):
+            agent._execute_tool(
+                "aggregate",
+                {"metric": "trace_count", "filter": {}, "group_by": "attr.tool_choice"},
+            )
+
+        assert agent._dominant_dims == {"attr.tool_choice": (value, 100.0)}
 
     def test_uniformly_absent_fields_do_not_fake_convergence_in_run_loop(self, project):
         """Two uniformly-absent dimensions must not trigger convergence hard-stop."""
@@ -437,7 +463,7 @@ class TestAbsentBucketDominance:
 
 @pytest.mark.django_db
 class TestClusterDefiningGroupByRejection:
-    """aggregate must reject group_by on the field that defines the cluster."""
+    """Only a uniform rollup can be rejected for repeating the cluster value."""
 
     @pytest.mark.parametrize("metric", ["trace_count", "scan_issue_count"])
     @pytest.mark.parametrize(
@@ -481,6 +507,84 @@ class TestClusterDefiningGroupByRejection:
         assert expected_val in res["message"]
         assert group_by in res["message"]
         assert agent._dominant_dims == {}
+
+    @pytest.mark.parametrize("metric", ["trace_count", "scan_issue_count"])
+    def test_scanner_seed_fields_preserve_mixed_buckets(self, project, metric):
+        cluster, trace_ids = _make_cluster(
+            project,
+            "S-MIXED01",
+            issue_category="Goal Deviation",
+            issue_group="Tool-related",
+            fix_layer="Tools",
+            trace_count=3,
+        )
+        for tid in trace_ids[:2]:
+            _add_finding(project, cluster, tid)
+        _add_finding(
+            project,
+            cluster,
+            trace_ids[2],
+            category="Timeout",
+            group_label="Planning",
+            fix_layer="Prompt",
+        )
+        agent = _make_agent(cluster, project)
+
+        for group_by, expected in (
+            ("scan_issue_category", {"Goal Deviation": 2, "Timeout": 1}),
+            ("scan_issue_group", {"Tool-related": 2, "Planning": 1}),
+            ("scan_issue_fix_layer", {"Tools": 2, "Prompt": 1}),
+        ):
+            result = agent._execute_tool(
+                "aggregate", {"metric": metric, "filter": {}, "group_by": group_by}
+            )
+            assert result["total"] == 3
+            assert {b["key"]: b["count"] for b in result["buckets"]} == expected
+            assert "degenerate" not in result
+
+    def test_single_bucket_can_differ_from_the_scanner_seed(self, project):
+        cluster, trace_ids = _make_cluster(project, "S-SEED01", fix_layer="Tools")
+        for tid in trace_ids:
+            _add_finding(project, cluster, tid, fix_layer="Prompt")
+
+        result = _make_agent(cluster, project)._execute_tool(
+            "aggregate",
+            {"metric": "trace_count", "filter": {}, "group_by": "scan_issue_fix_layer"},
+        )
+
+        assert result["buckets"] == [{"key": "Prompt", "count": 5, "pct": 100.0}]
+        assert result["degenerate"] is True
+
+    @pytest.mark.parametrize("failure", [RuntimeError, TypeError, ValueError])
+    def test_definition_lookup_failure_is_logged_and_cached(self, project, failure):
+        cluster, trace_ids = _make_cluster(
+            project, "S-CACHE01", issue_category="Goal Deviation"
+        )
+        for tid in trace_ids:
+            _add_finding(project, cluster, tid)
+        agent = _make_agent(cluster, project)
+
+        with (
+            patch(
+                "ee.agenthub.cluster_rca.agent.selectors.get_cluster_for_read",
+                side_effect=failure("lookup failed"),
+            ) as lookup,
+            patch("ee.agenthub.cluster_rca.agent.logger.warning") as warning,
+        ):
+            for metric in ("trace_count", "scan_issue_count"):
+                result = agent._execute_tool(
+                    "aggregate",
+                    {"metric": metric, "filter": {}, "group_by": "scan_issue_category"},
+                )
+                assert result["degenerate"] is True
+                assert result["total"] == len(trace_ids)
+
+        lookup.assert_called_once_with(str(cluster.id), str(project.id))
+        warning.assert_called_once_with(
+            "cluster_rca_definition_lookup_failed",
+            cluster_uuid=str(cluster.id),
+            error_type=failure.__name__,
+        )
 
     def test_scanner_cluster_allows_unset_field_and_preserves_list_rollups(
         self, project
@@ -548,7 +652,7 @@ class TestClusterDefiningGroupByRejection:
         self, project
     ):
         cfg = _make_eval_config(project, name="Faithfulness")
-        cluster, _ = _make_cluster(
+        cluster, trace_ids = _make_cluster(
             project,
             "E-EF4D735B",
             source=ClusterSource.EVAL,
@@ -556,6 +660,8 @@ class TestClusterDefiningGroupByRejection:
             issue_group="Faithfulness",
             trace_count=4,
         )
+        for tid in trace_ids:
+            _add_eval(tid, cfg)
         agent = _make_agent(cluster, project)
 
         rejected = agent._execute_tool(
@@ -573,6 +679,32 @@ class TestClusterDefiningGroupByRejection:
         )
         assert not allowed.get("is_error")
         assert allowed["buckets"] == []
+
+    def test_eval_metric_includes_other_evals_on_member_traces(self, project):
+        cfg = _make_eval_config(project, name="Faithfulness")
+        other = _make_eval_config(project, name="Completeness")
+        cluster, trace_ids = _make_cluster(
+            project,
+            "E-MIXED02",
+            source=ClusterSource.EVAL,
+            eval_config=cfg,
+            trace_count=3,
+        )
+        for tid in trace_ids:
+            _add_eval(tid, cfg)
+        _add_eval(trace_ids[0], other)
+
+        result = _make_agent(cluster, project)._execute_tool(
+            "aggregate",
+            {"metric": "trace_count", "filter": {}, "group_by": "eval_metric"},
+        )
+
+        assert result["total"] == 4
+        assert result["buckets"] == [
+            {"key": "Faithfulness", "count": 3, "pct": 75.0},
+            {"key": "Completeness", "count": 1, "pct": 25.0},
+        ]
+        assert "degenerate" not in result
 
     def test_llm_cannot_bypass_defining_guard_with_internal_kwarg(self, project):
         cluster, _ = _make_cluster(
@@ -635,14 +767,15 @@ class TestDegenerateSingleBucketMarker:
             assert res["degenerate"] is True
             assert res["information"] == "none"
 
+    @pytest.mark.parametrize("category", [None, "Timeout"])
     def test_multi_bucket_and_partial_single_bucket_omit_degenerate_marker(
-        self, project
+        self, project, category
     ):
         cluster, trace_ids = _make_cluster(
             project,
             "S-PARTIAL1",
             source=ClusterSource.SCANNER,
-            issue_category=None,
+            issue_category=category,
             issue_group=None,
             fix_layer=None,
             trace_count=5,
@@ -659,6 +792,19 @@ class TestDegenerateSingleBucketMarker:
         assert partial["buckets"] == [{"key": "Timeout", "count": 3, "pct": 60.0}]
         assert "degenerate" not in partial
         assert "information" not in partial
+
+        # Rounding to 100.0% cannot turn partial coverage into uniformity.
+        with patch(
+            "ee.agenthub.cluster_rca.agent.aggregate_span_field",
+            return_value=([{"key": "ERROR", "count": 9999}], 10000),
+        ):
+            rounded = agent._execute_tool(
+                "aggregate",
+                {"metric": "span_count", "filter": {}, "group_by": "span_status"},
+            )
+        assert rounded["buckets"][0]["pct"] == 100.0
+        assert "degenerate" not in rounded
+        assert "information" not in rounded
 
         # Two non-zero buckets even when top rounds to 100.0% (9999/10000).
         with patch(

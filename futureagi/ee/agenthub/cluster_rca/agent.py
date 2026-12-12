@@ -304,21 +304,18 @@ _SCANNER_DEFINING_FIELDS: dict[str, str] = {
     "scan_issue_fix_layer": "fix_layer",
 }
 
-_CLUSTER_DEFINING_VALID_METRICS: dict[str, tuple[str, ...]] = {
-    "scan_issue_category": ("trace_count", "scan_issue_count"),
-    "scan_issue_group": ("trace_count", "scan_issue_count"),
-    "scan_issue_fix_layer": ("trace_count", "scan_issue_count"),
-    "eval_metric": ("trace_count",),
-}
 
-
-def _is_absent_bucket_key(key: Any) -> bool:
+def _is_absent_bucket_key(key: Any, group_by: str) -> bool:
     """Return True when an aggregate bucket key represents an absent/null value."""
     if key is None:
         return True
     if not isinstance(key, str):
         return False
-    return key.strip().lower() in CLUSTER_RCA_ABSENT_BUCKET_KEYS
+    normalized = key.strip().lower()
+    if normalized in ("none", "null"):
+        # Attributes can carry literal strings such as tool_choice="none".
+        return not group_by.startswith("attr.")
+    return normalized in CLUSTER_RCA_ABSENT_BUCKET_KEYS
 
 
 def _finalize_aggregate_result(
@@ -338,7 +335,7 @@ def _finalize_aggregate_result(
         "metric": metric,
     }
     nonzero = [b for b in buckets if (b.get("count") or 0) > 0]
-    if len(nonzero) == 1 and total > 0 and nonzero[0]["pct"] >= 100.0:
+    if len(nonzero) == 1 and nonzero[0]["count"] == total:
         result["degenerate"] = True
         result["information"] = "none"
     return result
@@ -1428,15 +1425,30 @@ class ClusterAnalysisAgent:
             RuntimeError,
             TypeError,
             ValueError,
-        ):
-            return None
+        ) as exc:
+            logger.warning(
+                "cluster_rca_definition_lookup_failed",
+                cluster_uuid=str(cluster_uuid),
+                error_type=type(exc).__name__,
+            )
+            group = None
         self._cluster_def_key = cache_key
         self._cluster_def_group = group
         return group
 
-    def _cluster_defining_group_by_reason(self, group_by: str) -> str | None:
-        """Return an error message if ``group_by`` is the cluster's defining field."""
-        if not group_by or group_by not in _CLUSTER_DEFINING_VALID_METRICS:
+    def _cluster_defining_group_by_reason(
+        self, group_by: str, buckets: list[dict[str, Any]], total: int
+    ) -> str | None:
+        """Reject only a complete rollup that repeats the cluster's own value."""
+        if group_by not in _SCANNER_DEFINING_FIELDS and group_by != "eval_metric":
+            return None
+        # A scanner seed can differ from later members. A member trace can
+        # also have results for more than one eval. Check actual counts before
+        # consulting the cluster row, including when a filter narrowed scope.
+        if total <= 0 or len(buckets) != 1 or buckets[0]["count"] != total:
+            return None
+        key = buckets[0]["key"]
+        if _is_absent_bucket_key(key, group_by):
             return None
         group = self._get_cluster_definition()
         if group is None:
@@ -1447,12 +1459,11 @@ class ClusterAnalysisAgent:
             if field_attr is not None:
                 raw_val = getattr(group, field_attr, None)
                 val = raw_val.strip() if isinstance(raw_val, str) else ""
-                if val:
+                if val and val == key:
                     return (
-                        f"group_by='{group_by}' defines this cluster (already fixed "
-                        f"at '{val}' across all members). Group by an orthogonal "
-                        "dimension instead (version, span_tool_name, span_status, "
-                        "or attr.<key>)."
+                        f"group_by='{group_by}' only repeats the cluster value "
+                        f"'{val}' in this selection. Try scan_issue_count by "
+                        "scan_issue_confidence or trace_count by version."
                     )
         elif source == "eval" and group_by == "eval_metric":
             cfg = (
@@ -1463,14 +1474,12 @@ class ClusterAnalysisAgent:
             cfg_name = getattr(cfg, "name", None) if cfg is not None else None
             raw_name = cfg_name or getattr(group, "issue_group", None)
             eval_name = raw_name.strip() if isinstance(raw_name, str) else ""
-            if eval_name:
+            if eval_name and eval_name == key:
                 return (
-                    "group_by='eval_metric' defines this eval cluster (already "
-                    f"scoped to eval '{eval_name}'). Grouping by eval_metric only "
-                    "restates which evals run on these traces. Use "
+                    "group_by='eval_metric' only repeats the cluster's eval "
+                    f"'{eval_name}' in this selection. Use "
                     "list(dimension='eval_results') or read(entity='eval_result') "
-                    "for scores and explanations, or aggregate by an orthogonal "
-                    "dimension (version, span_tool_name, span_status, attr.<key>)."
+                    "for scores and explanations, or group by version."
                 )
         return None
 
@@ -1481,21 +1490,19 @@ class ClusterAnalysisAgent:
         >= CLUSTER_RCA_DOMINANT_PCT of a non-trivial total — a 1/1=100% split
         is not a pattern, so require CLUSTER_RCA_DOMINANT_MIN_TOTAL. Null,
         empty, or sentinel keys (e.g. ``(no version)``, ``(none)``) represent
-        uniform absence rather than a signal and are excluded, as are fields
-        that define the cluster itself.
+        uniform absence and are excluded. The aggregate handler already
+        rejects results that only restate a cluster's defining value.
         """
         if not group_by or result.get("is_error"):
             return
         group_by_str = str(group_by)
-        if self._cluster_defining_group_by_reason(group_by_str) is not None:
-            return
         buckets = result.get("buckets") or []
         total = result.get("total") or 0
         if not buckets or total < CLUSTER_RCA_DOMINANT_MIN_TOTAL:
             return
         top = max(buckets, key=lambda b: b.get("count", 0))
         key = top.get("key")
-        if _is_absent_bucket_key(key):
+        if _is_absent_bucket_key(key, group_by_str):
             return
         pct = top.get("pct", 0) or 0
         if pct >= CLUSTER_RCA_DOMINANT_PCT:
@@ -1614,7 +1621,7 @@ class ClusterAnalysisAgent:
 
         Returns {buckets: [{key, count, pct}], total, group_by, metric},
         plus {degenerate: true, information: "none"} on single-bucket 100%
-        results. Rejects group_by on the field that defines the cluster.
+        results. Rejects rollups that only repeat the cluster's defining value.
         """
         return self._run_aggregate(metric, filter, group_by)
 
@@ -1632,13 +1639,6 @@ class ClusterAnalysisAgent:
                 f"metric '{metric}' not wired in v1 (use trace_count | "
                 "span_count | scan_issue_count)",
             )
-
-        if reject_cluster_defining and metric in _CLUSTER_DEFINING_VALID_METRICS.get(
-            group_by, ()
-        ):
-            reason = self._cluster_defining_group_by_reason(group_by)
-            if reason is not None:
-                return tool_error(ERROR_CODE_INVALID_ARGS, reason)
 
         # Blast radius + attr./eval./column filtering → surviving trace set.
         trace_uuids, err = self._resolve_scoped_trace_uuids(filter)
@@ -1689,6 +1689,7 @@ class ClusterAnalysisAgent:
                 "trace_count": [
                     "version",
                     "session_id",
+                    "eval_metric",
                     "scan_issue_category",
                     "scan_issue_group",
                     "scan_issue_fix_layer",
@@ -1704,6 +1705,7 @@ class ClusterAnalysisAgent:
                     "scan_issue_category",
                     "scan_issue_group",
                     "scan_issue_fix_layer",
+                    "scan_issue_confidence",
                 ],
             }.get(metric, [])
             return tool_error(
@@ -1714,6 +1716,10 @@ class ClusterAnalysisAgent:
                 "list(dimension='attribute_keys') shows available keys.)",
             )
 
+        if reject_cluster_defining:
+            reason = self._cluster_defining_group_by_reason(group_by, buckets, total)
+            if reason is not None:
+                return tool_error(ERROR_CODE_INVALID_ARGS, reason)
         return _finalize_aggregate_result(buckets, total, group_by, metric)
 
     def _agg_trace_count(

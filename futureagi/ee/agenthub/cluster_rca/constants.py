@@ -51,7 +51,5 @@ CLUSTER_RCA_ABSENT_BUCKET_KEYS: frozenset[str] = frozenset(
         "(empty)",
         "(null)",
         "(unknown)",
-        "none",
-        "null",
     }
 )
