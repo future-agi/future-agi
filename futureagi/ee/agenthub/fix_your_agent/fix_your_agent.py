@@ -826,7 +826,9 @@ class SimulationEvaluator(Evaluator):
                         model = getattr(eval_config, "model", None) or getattr(
                             eval_template_for_runner, "model", None
                         )
-                    kb_id = getattr(eval_config, "kb_id", None)
+                    from simulate.models.eval_config import resolve_eval_config_kb_id
+
+                    kb_id = resolve_eval_config_kb_id(eval_config)
                     error_localizer = bool(
                         getattr(eval_config, "error_localizer", False)
                     )
