@@ -11461,8 +11461,10 @@ export const ApiPublicIngestionCreateBody = zod.object({
       type: zod.string().min(1),
       body: zod.object({}).passthrough().optional(),
       timestamp: zod.string().optional(),
+      metadata: zod.object({}).passthrough().optional(),
     }),
   ),
+  metadata: zod.object({}).passthrough().optional(),
 });
 
 /**
@@ -165012,4 +165014,21 @@ export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
       oauth_provider: zod.string().optional(),
     })
     .default(agentccAccountPoolsOauthRefreshCreateResponseAccountDefault),
+});
+
+/**
+ * The Langfuse Python and JS SDKs call ``GET /api/public/projects`` from
+``auth_check()`` to verify credentials before emitting traces. Returns
+the authenticated caller's observe projects scoped to their organization
+(and workspace when bound by the credential).
+ * @summary Langfuse-compatible ``GET /api/public/projects``.
+ */
+
+export const ApiPublicProjectsListResponse = zod.object({
+  data: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+    }),
+  ),
 });

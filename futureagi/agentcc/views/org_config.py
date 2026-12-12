@@ -101,6 +101,18 @@ def _has_active_data_masking(privacy: object) -> bool:
     return False
 
 
+def _has_active_audit_export(audit: object) -> bool:
+    """True when the audit payload enables audit logging or configures export sinks."""
+    if not isinstance(audit, dict) or not audit:
+        return False
+    if audit.get("enabled") is True:
+        return True
+    sinks = audit.get("sinks")
+    if isinstance(sinks, list) and len(sinks) > 0:
+        return True
+    return False
+
+
 def _has_enabled_protect_guardrail(guardrails: object) -> bool:
     """True when guardrails enable a Future AGI Protect check."""
     if not isinstance(guardrails, dict):
@@ -210,6 +222,11 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 from tfc.ee_gating import EEFeature, check_ee_feature
 
                 check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
+
+            if _has_active_audit_export(data.get("audit")):
+                from tfc.ee_gating import EEFeature, check_ee_feature
+
+                check_ee_feature(EEFeature.AUDIT_LOGS, org_id=str(org.id))
 
             # Checked as sent, before stored credentials are put back in.
             for section in MASKED_SECTIONS:

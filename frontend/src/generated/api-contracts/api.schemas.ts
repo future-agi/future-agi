@@ -5203,7 +5203,11 @@ export interface LangfuseHealthResponseApi {
   version: string;
 }
 
+export type LangfuseIngestionRequestApiMetadata = { [key: string]: unknown };
+
 export type LangfuseIngestionEventApiBody = { [key: string]: unknown };
+
+export type LangfuseIngestionEventApiMetadata = { [key: string]: unknown };
 
 export interface LangfuseIngestionEventApi {
   id?: string;
@@ -5211,10 +5215,12 @@ export interface LangfuseIngestionEventApi {
   type: string;
   body?: LangfuseIngestionEventApiBody;
   timestamp?: string;
+  metadata?: LangfuseIngestionEventApiMetadata;
 }
 
 export interface LangfuseIngestionRequestApi {
   batch: LangfuseIngestionEventApi[];
+  metadata?: LangfuseIngestionRequestApiMetadata;
 }
 
 export interface LangfuseIngestionSuccessApi {
@@ -64772,6 +64778,17 @@ export interface AccountPoolUpdateRequestApi {
   paused?: boolean;
   models?: string[];
   oauth_provider?: string;
+}
+
+export interface LangfuseProjectItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface LangfuseProjectsResponseApi {
+  data: LangfuseProjectItemApi[];
 }
 
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
