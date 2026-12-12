@@ -431,15 +431,104 @@ function formatNumericEntitlement(val) {
   return formatCompact(val);
 }
 
+const V2_MATRIX_PLAN_ORDER = ["developer", "team", "business", "enterprise"];
+const LEGACY_MATRIX_PLAN_ORDER = ["free", "payg", "boost", "scale", "enterprise"];
+const LEGACY_MATRIX_PLAN_LABELS = {
+  free: "Free",
+  payg: "PAYG",
+  boost: "+Boost",
+  scale: "+Scale",
+  enterprise: "+Enterprise",
+};
+const V2_MATRIX_PLAN_LABELS = {
+  developer: "Developer",
+  team: "Team",
+  business: "Business",
+  enterprise: "Enterprise",
+};
+
+function resolveMatrixPlans(plansData) {
+  const hasV2 = V2_MATRIX_PLAN_ORDER.some((key) => Boolean(plansData?.[key]));
+  if (hasV2) {
+    const keys = V2_MATRIX_PLAN_ORDER.filter((key) => Boolean(plansData?.[key]));
+    return keys.map((key) => {
+      const cfg = plansData[key] || {};
+      const name = cfg.display_name || V2_MATRIX_PLAN_LABELS[key] || key;
+      const monthly = cfg.platform_fee_monthly;
+      const priceHint =
+        typeof monthly === "number" && monthly > 0
+          ? ` (${fCurrency(monthly)}/mo)`
+          : key === "developer"
+            ? " ($0/mo)"
+            : "";
+      return { key, label: `${name}${priceHint}` };
+    });
+  }
+  return LEGACY_MATRIX_PLAN_ORDER.map((key) => ({
+    key,
+    label: LEGACY_MATRIX_PLAN_LABELS[key] || key,
+  }));
+}
+
+function buildCatalogUsageRateRows(pricing) {
+  if (!pricing || typeof pricing !== "object") {
+    return PLATFORM_RATE_CARD_ROWS;
+  }
+  const catalogRows = [];
+  for (const [dimKey, dim] of canonicalEntries(pricing)) {
+    const keyLower = String(dimKey || "").toLowerCase();
+    const nameLower = String(dim?.display_name || "").toLowerCase();
+    if (keyLower.includes("seat") || nameLower.includes("seat fee")) {
+      continue;
+    }
+    const tiers = Array.isArray(dim?.tiers) ? dim.tiers : [];
+    const paidTiers = tiers.filter((t) => Number(t?.price_per_unit || 0) > 0);
+    if (paidTiers.length === 0) {
+      continue;
+    }
+    const unit = dim?.display_unit || "unit";
+    const firstPaid = paidTiers[0];
+    const freeTier = tiers.find((t) => Number(t?.price_per_unit || 0) === 0);
+    const formattedUnitPrice =
+      Number(firstPaid.price_per_unit) >= 0.01
+        ? fCurrency(firstPaid.price_per_unit)
+        : fCurrency(firstPaid.price_per_unit, true);
+    const rateLabel =
+      paidTiers.length === 1
+        ? `${formattedUnitPrice} / ${unit}`
+        : `From ${formattedUnitPrice} / ${unit}`;
+    const allowanceLabel = freeTier?.up_to
+      ? `First ${formatCompact(freeTier.up_to)} ${unit} free`
+      : "Metered per unit";
+    catalogRows.push({
+      key: `catalog-${dimKey}`,
+      surface: dim?.display_name || dimKey,
+      rate: rateLabel,
+      allowance: allowanceLabel,
+      rule:
+        paidTiers.length > 1
+          ? `${paidTiers.length} volume tiers from pricing catalog`
+          : "Live rate from pricing catalog",
+    });
+  }
+  if (catalogRows.length === 0) {
+    return PLATFORM_RATE_CARD_ROWS;
+  }
+  const covered = new Set(
+    catalogRows.map((r) => String(r.surface || "").toLowerCase()),
+  );
+  const supplement = PLATFORM_RATE_CARD_ROWS.filter(
+    (row) => !covered.has(String(row.surface || "").toLowerCase()),
+  );
+  return [...catalogRows, ...supplement];
+}
+
 function FeatureMatrix({ plansData }) {
-  const plans = ["free", "payg", "boost", "scale", "enterprise"];
-  const planLabels = {
-    free: "Free",
-    payg: "PAYG",
-    boost: "+Boost",
-    scale: "+Scale",
-    enterprise: "+Enterprise",
-  };
+  const planColumns = resolveMatrixPlans(plansData);
+  const plans = planColumns.map((col) => col.key);
+  const planLabels = Object.fromEntries(
+    planColumns.map((col) => [col.key, col.label]),
+  );
 
   return (
     <TableContainer
@@ -471,7 +560,7 @@ function FeatureMatrix({ plansData }) {
             <React.Fragment key={group.name}>
               <TableRow>
                 <TableCell
-                  colSpan={6}
+                  colSpan={plans.length + 1}
                   sx={{
                     bgcolor: "action.hover",
                     fontWeight: 600,
@@ -1685,8 +1774,8 @@ export default function PricingPage() {
                 <TableCell sx={{ fontWeight: 600 }}>Details</TableCell>
               </TableRow>
             </TableHead>
-            <TableBody>
-              {PLATFORM_RATE_CARD_ROWS.map((row) => (
+            <TableBody data-testid="usage-rates-drawer-body">
+              {buildCatalogUsageRateRows(data?.pricing).map((row) => (
                 <TableRow key={row.key}>
                   <TableCell sx={{ fontWeight: 600 }}>{row.surface}</TableCell>
                   <TableCell sx={{ fontVariantNumeric: "tabular-nums" }}>
