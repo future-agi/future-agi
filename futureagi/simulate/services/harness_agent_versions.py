@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
+import hmac
 import json
 import logging
 import re
@@ -20,6 +21,7 @@ from datetime import timedelta
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, JSONField, Max, OuterRef, Q
 from django.db.models.expressions import RawSQL
@@ -1789,6 +1791,16 @@ def create_agent_version(
             and parent_runtime is not None
             and parent_runtime.preflight_status in (Status.PASSED, Status.LEGACY)
         )
+        inherited_report = (
+            copy.deepcopy(parent_runtime.preflight_report)
+            if inherit_preflight and parent_runtime is not None
+            else None
+        )
+        if inherited_report:
+            from simulate.services.ready_agent_reading import NOTE
+
+            # Preparation belongs to one version; its completion never updates a child.
+            inherited_report.pop(NOTE, None)
         runtime = HarnessAgentVersionRuntime(
             agent_definition=definition,
             organization=organization,
@@ -1817,11 +1829,7 @@ def create_agent_version(
                 if inherit_preflight and parent_runtime is not None
                 else Status.PENDING
             ),
-            preflight_report=(
-                copy.deepcopy(parent_runtime.preflight_report)
-                if inherit_preflight and parent_runtime is not None
-                else None
-            ),
+            preflight_report=inherited_report,
             preflighted_at=(
                 parent_runtime.preflighted_at
                 if inherit_preflight and parent_runtime is not None
@@ -2147,7 +2155,7 @@ def compare_credentials(
 
 
 def change_credentials(
-    environment: HostedHarnessJob,
+    environment: HostedHarnessJob | None,
     *,
     secret_values: Mapping[str, str],
     secret_files: Iterable[CredentialFile] = (),
@@ -2160,9 +2168,13 @@ def change_credentials(
     files over its credential set."""
     from simulate.services.harness_versioning.versions import versioning_enabled
 
-    if not versioning_enabled() or environment.environment_id is not None:
+    if not versioning_enabled() or (
+        environment is not None and environment.environment_id is not None
+    ):
         raise _agent_versions_unavailable()
     if parent is None:
+        if environment is None:
+            raise _agent_versions_unavailable()
         parent = (
             AgentVersion.no_workspace_objects.select_related("agent_definition")
             .filter(
@@ -2181,7 +2193,11 @@ def change_credentials(
     names = [*secret_values, *(one.alias for one in secret_files)]
     values_made_by_environment(names, generated_value_names(parent.id))
     # A rerun's caller checks against the rerun's own pair.
-    if activate and not changed_set_runnable(environment, environment, parent, names):
+    if (
+        activate
+        and environment is not None
+        and not changed_set_runnable(environment, environment, parent, names)
+    ):
         from simulate.services.harness_versioning.backfill import effective_runtime
 
         runtime = effective_runtime(environment, _side_row(parent.id), version=parent)
@@ -2438,9 +2454,13 @@ def _run_preflight(
         optional_api_keys,
         nullable_api_keys,
     ) = analysis
-    passed = not any(check["status"] == "failed" for check in secret_checks) or (
-        allow_unchecked_keys
-        and _failed_only_on_unchecked_keys(secret_checks, secret_probe)
+    blocked = any(check["status"] == "block" for check in secret_checks)
+    passed = not blocked and (
+        not any(check["status"] == "failed" for check in secret_checks)
+        or (
+            allow_unchecked_keys
+            and _failed_only_on_unchecked_keys(secret_checks, secret_probe)
+        )
     )
     error = source_error.code if source_error is not None else None
     found = (
@@ -2456,7 +2476,7 @@ def _run_preflight(
                 else {}
             ),
         }
-        if source_error is None
+        if source_error is None and not blocked
         else None
     )
     return passed, _report(
@@ -5437,8 +5457,158 @@ def _reused_agent_removed() -> HostedHarnessError:
     )
 
 
+def reused_credentials_differ(
+    organization: Any,
+    workspace: Any,
+    payload: Mapping[str, Any],
+    version_id: Any,
+    submitted_values: Mapping[str, str],
+    *,
+    submitted_files: Iterable[CredentialFile] = (),
+) -> bool:
+    """Compare submitted credentials against a reused agent version's stored values
+    using ``PlatformSecretResolver`` and ``hmac.compare_digest``.
+
+    Values are never logged; only the boolean outcome is logged.
+    """
+    from simulate.services.harness_credentials import encode_credential_file
+    from simulate.services.hosted_harness_gateway import PlatformSecretResolver
+
+    submitted_map: dict[str, str] = {
+        str(alias): str(secret_value)
+        for alias, secret_value in submitted_values.items()
+        if secret_value is not None and str(secret_value) != ""
+    }
+    for one in submitted_files:
+        submitted_map[one.alias] = (
+            one.content.decode("utf-8", "replace")
+            if one.alias == "GOOGLE_APPLICATION_CREDENTIALS_JSON"
+            else encode_credential_file(one.alias, one.content)
+        )
+    if not submitted_map:
+        return False
+
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=version_id
+        )
+        .only("id", "agent_version_id", "credential_names", "credential_blob")
+        .first()
+    )
+    # Build probe_refs exclusively from the saved AgentVersion's stored
+    # credentials — NEVER from incoming request payload secret_refs, otherwise
+    # an incoming ref would resolve and compare against itself.
+    has_blob = bool(runtime is not None and runtime.credential_blob)
+    probe_refs: dict[str, Any] = (
+        {
+            name: agent_version_secret_ref(name)
+            for name in version_credential_names(runtime)
+        }
+        if has_blob and runtime is not None
+        else {}
+    )
+
+    probe_job = HostedHarnessJob(
+        organization=organization,
+        workspace=workspace,
+        agent_version_id=version_id,
+        payload={
+            "agent": {
+                "secret_refs": probe_refs,
+            },
+        },
+    )
+    resolved_secrets: dict[str, str] = {}
+    if probe_refs:
+        try:
+            resolved_secrets = PlatformSecretResolver().resolve(probe_job)
+        except Exception:  # noqa: BLE001 - nothing of a value may reach logs
+            resolved_secrets = {}
+    if not has_blob:
+        try:
+            provider_stored = _row_values(_own_provider_row(version_id))
+        except Exception:  # noqa: BLE001 - nothing of a value may reach logs
+            provider_stored = {}
+        for alias, stored_val in provider_stored.items():
+            resolved_secrets.setdefault(alias, stored_val)
+
+    differs = False
+    for alias, submitted_val in submitted_map.items():
+        existing_val: str | None = (
+            resolved_secrets[alias]
+            if alias in resolved_secrets
+            else resolved_secrets.get(alias.upper())
+        )
+        if existing_val is None:
+            differs = True
+            break
+        if not hmac.compare_digest(
+            submitted_val.encode("utf-8"),
+            str(existing_val).encode("utf-8"),
+        ):
+            differs = True
+            break
+
+    logger.info(
+        "harness_credential_reuse_guard version=%s differs=%s",
+        version_id,
+        differs,
+    )
+    return differs
+
+
+def fork_reused_version_with_credentials(
+    organization: Any,
+    *,
+    parent_version_id: Any,
+    secret_values: Mapping[str, str],
+    secret_files: Iterable[CredentialFile] = (),
+    user: Any = None,
+) -> AgentVersion:
+    """Create a non-activated child version of a reused connected agent with the
+    submitted credentials overlaid on the parent's set, and run preflight on it.
+
+    Reuses the ``_rerun_credentials_agent`` pattern (``change_credentials(...,
+    activate=False)`` + ``preflight_agent_version(..., activate=False)``) so the
+    parent version remains untouched.
+    """
+    parent = (
+        AgentVersion.no_workspace_objects.select_related("agent_definition")
+        .filter(id=parent_version_id, organization_id=organization.id)
+        .first()
+    )
+    if parent is None:
+        raise _reused_agent_removed()
+    child = change_credentials(
+        None,
+        secret_values=secret_values,
+        secret_files=secret_files,
+        parent=parent,
+        user=user,
+        activate=False,
+    )
+    result = preflight_agent_version(child, activate=False)
+    if result.status != Status.PASSED:
+        raise HostedHarnessError(
+            "agent_preflight_failed",
+            "The changed credentials didn't pass their check, so nothing was built",
+            status_code=422,
+            details={
+                "agent_version_id": str(child.id),
+                "agent_definition_id": str(parent.agent_definition_id),
+                "preflight_report": public_preflight_report(result.report),
+            },
+        )
+    return child
+
+
 def bind_admitted(
-    job: HostedHarnessJob, metadata: dict[str, Any], match: AdmittedMatch
+    job: HostedHarnessJob,
+    metadata: dict[str, Any],
+    match: AdmittedMatch,
+    *,
+    submitted: SubmittedCredentials | None = None,
+    user: Any = None,
 ) -> AgentVersion:
     """Bind a build reusing a connected agent to exactly the version its admission
     matched, from the match alone, never from the job's payload, which submission
@@ -5507,6 +5677,30 @@ def bind_admitted(
             "The agent version this build reuses was removed; build again",
             status_code=409,
         )
+    if (
+        getattr(settings, "HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED", False)
+        and submitted is not None
+    ):
+        submitted_values = {
+            **submitted.secret_set.env,
+            **submitted.provider_secrets,
+        }
+        submitted_files = tuple(submitted.secret_set.files.values())
+        if (submitted_values or submitted_files) and reused_credentials_differ(
+            job.organization,
+            job.workspace,
+            job.payload or {},
+            version.id,
+            submitted_values,
+            submitted_files=submitted_files,
+        ):
+            version = fork_reused_version_with_credentials(
+                job.organization,
+                parent_version_id=version.id,
+                secret_values=submitted_values,
+                secret_files=submitted_files,
+                user=user,
+            )
     hold_row = True
     if match.kind == MATCH_REPOSITORY:
         claimed = claim_admitted_entry(
@@ -5563,7 +5757,7 @@ def ensure_environment_agent(
     config = agent.get("config") or {}
     metadata = dict(payload.get("metadata") or {})
     if admitted is not None and admitted.kind != MATCH_NAMED:
-        return bind_admitted(job, metadata, admitted)
+        return bind_admitted(job, metadata, admitted, submitted=submitted, user=user)
     if agent_reused:
         # The creation was checked as reusing a connected agent (so its credentials
         # were not), and nothing says which: never make or guess one.

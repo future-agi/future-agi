@@ -5,6 +5,7 @@ Serializers for the new RBAC endpoints.
 from rest_framework import serializers
 
 from tfc.constants.levels import Level
+from tfc.utils.email_fields import IDNAEmailField
 
 
 class _StrictSerializer(serializers.Serializer):
@@ -38,7 +39,7 @@ class InviteCreateSerializer(serializers.Serializer):
     """
 
     emails = serializers.ListField(
-        child=serializers.EmailField(),
+        child=IDNAEmailField(),
         min_length=1,
         max_length=50,
     )
@@ -76,14 +77,14 @@ class InviteCreateSerializer(serializers.Serializer):
 
 
 class InviteLinkSerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     invite_link = serializers.CharField()
 
 
 class InviteCreateResultSerializer(serializers.Serializer):
-    invited = serializers.ListField(child=serializers.EmailField())
+    invited = serializers.ListField(child=IDNAEmailField())
     already_members = serializers.ListField(
-        child=serializers.EmailField(),
+        child=IDNAEmailField(),
         required=False,
     )
     invites = InviteLinkSerializer(
@@ -181,7 +182,7 @@ class MemberWorkspaceAccessSerializer(serializers.Serializer):
 class MemberListItemSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField(allow_blank=True)
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     org_level = serializers.IntegerField(required=False, allow_null=True)
     org_role = serializers.CharField(required=False, allow_null=True)
     ws_level = serializers.IntegerField(required=False, allow_null=True)
@@ -220,7 +221,7 @@ class WorkspaceMemberRowSerializer(serializers.Serializer):
 
     id = serializers.UUIDField()
     name = serializers.CharField(allow_blank=True)
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     ws_level = serializers.IntegerField(required=False, allow_null=True)
     ws_role = serializers.CharField(required=False, allow_null=True)
     org_level = serializers.IntegerField(required=False, allow_null=True)

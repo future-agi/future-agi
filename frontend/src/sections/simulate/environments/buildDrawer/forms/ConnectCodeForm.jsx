@@ -299,6 +299,23 @@ export default function ConnectCodeForm({
           draftFor(kind, picked, form, requiredNames, shownChoiceNames),
         )
       }
+      onSelectSubfolder={
+        kind === "github"
+          ? (folder) => {
+              build.resetPreflight();
+              setPicked((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      entry: "",
+                      connectedAgentId: null,
+                      source: { ...prev.source, subfolder: folder },
+                    }
+                  : prev,
+              );
+            }
+          : undefined
+      }
       onBusyChange={onBusyChange}
     >
       <SourceLine

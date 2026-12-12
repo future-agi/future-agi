@@ -25,8 +25,10 @@ import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { paths } from "src/routes/paths";
 import { useDebounce } from "src/hooks/use-debounce";
+import { fToNow } from "src/utils/format-time";
 import {
   useGitHubConnection,
+  useGitHubInstallRequest,
   useSourceBranches,
   useSourceRepositories,
 } from "src/api/integrations";
@@ -180,7 +182,8 @@ InstallWindowNote.propTypes = {
   connectedBefore: PropTypes.bool,
 };
 
-function InstallApp({ onInstall, onPaste, canInstall, waiting }) {
+function InstallApp({ onInstall, onPaste, canInstall, waiting, requestedAt }) {
+  const requested = Boolean(requestedAt);
   return (
     <Box>
       <Stack
@@ -197,15 +200,23 @@ function InstallApp({ onInstall, onPaste, canInstall, waiting }) {
         <LogoTile icon="simple-icons:github" size={32} />
         <Box flex={1} minWidth={0}>
           <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-            Install the GitHub App to pick the agent
+            {requested
+              ? "Connection requested"
+              : "Install the GitHub App to pick the agent"}
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            Read only. We find the agents in the repositories you choose.
+            {requested
+              ? `Waiting for a GitHub organization owner to approve. Requested ${fToNow(requestedAt)}.`
+              : "Read only. We find the agents in the repositories you choose."}
           </Typography>
         </Box>
         <CustomTooltip
-          show={!canInstall}
-          title="You don't have permission to connect GitHub."
+          show={!canInstall || requested}
+          title={
+            requested
+              ? "A GitHub organization owner needs to approve the request first."
+              : "You don't have permission to connect GitHub."
+          }
           placement="top"
           arrow
           size="small"
@@ -215,7 +226,7 @@ function InstallApp({ onInstall, onPaste, canInstall, waiting }) {
               size="small"
               variant="outlined"
               color="inherit"
-              disabled={!canInstall || waiting}
+              disabled={!canInstall || waiting || requested}
               onClick={onInstall}
               startIcon={<Iconify icon="simple-icons:github" width={14} />}
               sx={{ flexShrink: 0, borderColor: "divider" }}
@@ -236,6 +247,7 @@ InstallApp.propTypes = {
   onPaste: PropTypes.func.isRequired,
   canInstall: PropTypes.bool.isRequired,
   waiting: PropTypes.bool,
+  requestedAt: PropTypes.string,
 };
 
 function PickFromGitHub({
@@ -588,6 +600,18 @@ export default function GitHubConnectFlow({
   const { enqueueSnackbar } = useSnackbar();
   const github = useGitHubConnection({ refetchOnWindowFocus: true });
   const connection = github.data;
+  const { data: installRequest } = useGitHubInstallRequest({
+    enabled: github.isSuccess && !connection,
+  });
+  const requestedAt = installRequest?.requested
+    ? installRequest.requested_at
+    : null;
+  const wasRequested = useRef(false);
+  const refetchGitHub = github.refetch;
+  useEffect(() => {
+    if (wasRequested.current && !requestedAt) refetchGitHub();
+    wasRequested.current = Boolean(requestedAt);
+  }, [requestedAt, refetchGitHub]);
   const keepsDraft = !onComplete || !!draftKey;
   const [draft] = useState(
     () => (keepsDraft && readConnectDraft(undefined, draftKey)) || {},
@@ -1018,6 +1042,7 @@ export default function GitHubConnectFlow({
         onPaste={() => setMode("link")}
         canInstall={canInstall}
         waiting={installWindow.status === "waiting"}
+        requestedAt={requestedAt}
       />
     );
   } else if (connection.status !== "active") {
@@ -1256,6 +1281,12 @@ export default function GitHubConnectFlow({
             canRun={!!name.trim() && canConnect}
             blockedReason={name.trim() ? null : NAME_FIRST_REASON}
             onRun={() => check.run(checkSource())}
+            onSelectSubfolder={(folder) => {
+              setManual(true);
+              setSubfolder(folder);
+              setPicked(null);
+              check.reset();
+            }}
             readyTitle="Ready to connect"
           />
           {!check.ready &&

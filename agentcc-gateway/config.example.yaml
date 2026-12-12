@@ -390,6 +390,10 @@ providers:
 #     - name: "prod-key"
 #       key: "sk-agentcc-prod-key-unrestricted"
 #       owner: "production"
+#       metadata_enforcement: "log_only" # off (default), log_only, reject
+#       metadata:
+#         org_id: "your-org-id" # schemas come from this org
+#       # Missing synced schema fails open; key defaults do not satisfy required tags.
 #       # no models = unrestricted access to all models
 
 # Load balancing across multiple providers for the same model.
@@ -653,12 +657,14 @@ logging:
 #   enabled: true
 #   service_name: "agentcc-gateway"
 #   exporter: "otlp"                   # stdout | otlp
-#   endpoint: "http://otel-collector:4318"   # required for otlp; /v1/traces is
-#                                            # appended when the URL has no path
+#   endpoint: "http://127.0.0.1:4318"  # standalone: http://127.0.0.1:4318
+#                                      # distributed: http://fi-collector:4318
+#                                      # /v1/traces is appended when no path
 #   protocol: "http/protobuf"          # the only supported OTLP transport
-#   headers:                           # hosted collectors authenticate here;
-#     X-Api-Key: "${FI_API_KEY}"       # keep credentials in the environment,
-#     X-Secret-Key: "${FI_SECRET_KEY}" # not in this file
+#   headers:                           # fi-collector requires X-Project-Name
+#     X-Api-Key: "${FI_API_KEY}"       # alongside X-Api-Key / X-Secret-Key;
+#     X-Secret-Key: "${FI_SECRET_KEY}" # keep credentials in the environment,
+#     X-Project-Name: "${FI_PROJECT_NAME:-agentcc-gateway}" # not in this file
 #   include_bodies: false              # attach prompt + completion to each span
 #                                      # (input.value / output.value). Off by
 #                                      # default: it sends user content to the
@@ -722,12 +728,15 @@ logging:
 #   attributes:                        # emitted as OTLP resource attributes
 #     environment: "production"
 #     region: "us-east-1"
+#     project_name: "${FI_PROJECT_NAME:-ai-gateway}"
+#     project_type: "observe"
 #
 # Exporting to the FutureAGI platform: point endpoint at
-# https://api.futureagi.com/v1/traces, authenticate with X-Api-Key/X-Secret-Key,
-# and set project_name (plus project_type: "observe") under attributes — the
-# platform reads those resource attributes to decide which project the spans
-# land in, and creates it on first use.
+# http://127.0.0.1:4318 (standalone), http://fi-collector:4318 (distributed),
+# or https://api.futureagi.com/v1/traces, authenticate with
+# X-Api-Key/X-Secret-Key, and set X-Project-Name in headers (and/or project_name
+# plus project_type: "observe" under attributes) — the collector rejects batches
+# that carry no project_name with HTTP 400, and creates the project on first use.
 #
 # Spans are queued and flushed in the background, so an unreachable collector
 # never adds latency to a request. The gateway's own x-agentcc-trace-id travels
