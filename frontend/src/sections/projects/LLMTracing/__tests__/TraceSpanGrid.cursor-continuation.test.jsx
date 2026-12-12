@@ -3,6 +3,9 @@ import { createTheme, ThemeProvider } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { palette } from "src/theme/palette";
+import {
+  setSkillTracesOverride,
+} from "src/sections/skills/runtime/skillTracesFlag";
 
 const {
   getMock,
@@ -2247,6 +2250,13 @@ describe("trace grid replaced datasource", () => {
     gridState.api = null;
     gridState.props = null;
     resetMetricIds.mockReset();
+    // The added link is a skill filter. With skill traces off the list is
+    // paused and mounts no grid, so these cases run with traces on.
+    setSkillTracesOverride(true);
+  });
+
+  afterEach(() => {
+    setSkillTracesOverride(null);
   });
 
   const renderReplaced = async () => {

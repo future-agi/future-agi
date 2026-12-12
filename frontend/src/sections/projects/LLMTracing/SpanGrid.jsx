@@ -22,12 +22,10 @@ import NumberQuickFilterPopover from "src/components/ComplexFilter/QuickFilterCo
 import {
   AllowedGroups,
   applyQuickFilters,
-  FILTER_FOR_HAS_EVAL,
   SPAN_DEFAULT_COLUMNS,
   mergeCellStyle,
   generateAnnotationColumnsForTracing,
   normalizeConfigKeys,
-  toBackendFilters,
 } from "./common";
 import CustomTraceRenderer from "./Renderers/CustomTraceRenderer";
 import CustomTraceHeaderRenderer from "./Renderers/CustomTraceHeaderRenderer";
@@ -81,7 +79,8 @@ import {
 } from "./observeListPayload";
 import { isExpectedRequestCancellation } from "src/utils/cacheUtils";
 import Iconify from "src/components/iconify";
-import { isSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import useObserveListScope from "./useObserveListScope";
+import SkillFilterPausedState from "./SkillFilterPausedState";
 import { RAN_AFTER_LOADING_COLUMN_ID } from "./defaultColumns";
 import {
   OBSERVE_SKILL_COPY,
@@ -177,7 +176,9 @@ export const SkillLoadNameCell = (props) => {
 
 SkillLoadNameCell.propTypes = { data: PropTypes.object };
 
-const getSpanListColumnDefs = (col) => {
+// `skillTraces` comes from the grid's flag hook, so a flag change rebuilds the
+// column defs and their cell renderers with it.
+const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
   const colId = col?.id;
   const isInputOutput = colId === "input" || colId === "output";
   const isCustomColumn = col?.groupBy === "Custom Columns";
@@ -249,7 +250,6 @@ const getSpanListColumnDefs = (col) => {
         return null;
       }
 
-      const skillTraces = isSkillTracesEnabled();
       if (skillTraces && colId === RAN_AFTER_LOADING_COLUMN_ID) {
         return { component: RanAfterLoadingCell };
       }
@@ -331,7 +331,9 @@ const SpanGrid = React.forwardRef(
       pendingCustomColumnsRef,
       canonicalOrderRef,
       canonicalColumnsRef,
-      enabled = true,
+      // The parent's switch; the list also stays off while it is paused for a
+      // skill filter (see useObserveListScope).
+      enabled: parentEnabled = true,
       // False while the list runs on a remembered project source that project
       // detail has not confirmed yet: responses are held until it is.
       sourceConfirmed = true,
@@ -385,6 +387,14 @@ const SpanGrid = React.forwardRef(
     const readStateRef = useRef("complete");
     const readMessage = getQueryReadMessage(readState);
     const [continuationNotice, setContinuationNotice] = useState(null);
+    const listScope = useObserveListScope({
+      filters,
+      extraFilters,
+      metricFilters,
+      hasEvalFilter,
+    });
+    const { skillTracesEnabled } = listScope;
+    const enabled = parentEnabled && !listScope.blocked;
     const [gridLoading, setGridLoading] = useState(enabled);
     const firstPageRequestRef = useRef(0);
     const loadingRequestRef = useRef(0);
@@ -589,8 +599,14 @@ const SpanGrid = React.forwardRef(
       // If columns are populated → process normally
       const grouping = {};
       const bottomRowObj = {};
+      const columnDefOptions = { skillTraces: skillTracesEnabled };
+      // "Ran after loading" is a skill-traces column. While they are off it is
+      // left out of the grid only; the saved column list still has it.
+      const shownColumns = skillTracesEnabled
+        ? columns
+        : columns.filter((col) => col?.id !== RAN_AFTER_LOADING_COLUMN_ID);
 
-      for (const eachCol of columns) {
+      for (const eachCol of shownColumns) {
         // Bucket each custom col alone so it stays flat in its store position
         // (a shared bucket collapsed them together and oscillated the order).
         if (eachCol?.groupBy && eachCol.groupBy !== "Custom Columns") {
@@ -613,7 +629,7 @@ const SpanGrid = React.forwardRef(
           if (!AllowedGroups.includes(group) && cols.length === 1) {
             const c = cols[0];
             bottomRowObj[c?.id] = c?.average ? `${c?.average}` : null;
-            const colDef = getSpanListColumnDefs(c);
+            const colDef = getSpanListColumnDefs(c, columnDefOptions);
             // Custom col: flat, but keep its width/style.
             if (c?.groupBy === "Custom Columns") {
               return {
@@ -632,7 +648,7 @@ const SpanGrid = React.forwardRef(
             marryChildren: true,
             children: cols.map((c) => {
               bottomRowObj[c?.id] = c?.average ? `Average ${c?.average}` : null;
-              const colDef = getSpanListColumnDefs(c);
+              const colDef = getSpanListColumnDefs(c, columnDefOptions);
               return {
                 ...colDef,
                 minWidth: 200,
@@ -660,7 +676,7 @@ const SpanGrid = React.forwardRef(
           },
         ],
       };
-    }, [columns, showMetricsIds]);
+    }, [columns, showMetricsIds, skillTracesEnabled]);
 
     const dataSource = useMemo(
       () => {
@@ -720,14 +736,10 @@ const SpanGrid = React.forwardRef(
                   // project_id as org-scoped (used by user-detail page).
                   ...(observeId ? { project_id: observeId } : {}),
                   page_size: requestPageSize,
-                  filters: JSON.stringify(
-                    toBackendFilters([
-                      ...filters,
-                      ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-                      ...(extraFilters || EMPTY_EXTRA_FILTERS),
-                      ...(metricFilters || []),
-                    ]),
-                  ),
+                  // Throws a cancellation, before any request, when the list
+                  // has a skill filter and skill traces turned off since this
+                  // datasource was built.
+                  ...listScope.requestParams(),
                 });
 
               const exactPage = await shareInFlightListPage({
@@ -1079,6 +1091,25 @@ const SpanGrid = React.forwardRef(
     useEffect(() => {
       return () => resetMetricIds();
     }, [resetMetricIds]);
+
+    // After every hook: the paused list mounts no grid, so nothing reads it.
+    // Both returns are rooted at a Box holding gridElementRef, so React keeps
+    // one root element across a pause and useFitHeight, which reads the ref
+    // once, goes on measuring the mounted list.
+    if (listScope.blocked) {
+      return (
+        <Box
+          ref={gridElementRef}
+          sx={{
+            height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <SkillFilterPausedState />
+        </Box>
+      );
+    }
     return (
       <Box
         ref={gridElementRef}

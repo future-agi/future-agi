@@ -21,10 +21,8 @@ import {
   applyQuickFilters,
   TRACE_DEFAULT_COLUMNS,
   getTraceListColumnDefs,
-  FILTER_FOR_HAS_EVAL,
   generateAnnotationColumnsForTracing,
   normalizeConfigKeys,
-  toBackendFilters,
 } from "./common";
 import { RENDERER_CONFIG } from "./Renderers/common";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -83,7 +81,8 @@ import {
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
 import { getRandomId } from "src/utils/utils";
-import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import useObserveListScope from "./useObserveListScope";
+import SkillFilterPausedState from "./SkillFilterPausedState";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
   skillsColumnDef,
@@ -137,7 +136,9 @@ const TraceGrid = React.forwardRef(
       pendingCustomColumnsRef,
       canonicalOrderRef,
       canonicalColumnsRef,
-      enabled = true,
+      // The parent's switch; the list also stays off while it is paused for a
+      // skill filter (see useObserveListScope).
+      enabled: parentEnabled = true,
       // False while the list runs on a remembered project source that project
       // detail has not confirmed yet: responses are held until it is.
       sourceConfirmed = true,
@@ -203,13 +204,27 @@ const TraceGrid = React.forwardRef(
     const [usageSort, setUsageSort] = useState([]);
     // Skill traces (SKILL-TRACES §7.1, lane ST9): the Skills column reads the
     // loads of the traces on the shown page in one bounded request.
-    const skillTracesEnabled = useSkillTracesEnabled();
+    const listScope = useObserveListScope({
+      filters,
+      extraFilters,
+      metricFilters,
+      hasEvalFilter,
+    });
+    const { skillTracesEnabled } = listScope;
+    const enabled = parentEnabled && !listScope.blocked;
     const [pageTraceIds, setPageTraceIds] = useState([]);
     // The list's probe for skill loads in the window: true, false, or null
     // while unknown (an older server, or a contract without the field). The
     // Skills column is hidden while the probe says there are none (§10 ST9).
     const [skillLinksExist, setSkillLinksExist] = useState(null);
     const [openAgent, setOpenAgent] = useState(null);
+    // The agent panel is a skill-traces screen: it unmounts as soon as they
+    // turn off, and its agent is forgotten so it does not reopen by itself
+    // when they turn back on.
+    const shownAgent = skillTracesEnabled ? openAgent : null;
+    useEffect(() => {
+      if (openAgent && !skillTracesEnabled) setOpenAgent(null);
+    }, [openAgent, skillTracesEnabled]);
     const needsSkillHydration =
       skillTracesEnabled &&
       skillLinksExist !== false &&
@@ -253,15 +268,7 @@ const TraceGrid = React.forwardRef(
     useEffect(() => {
       if (needsSkillHydration) syncShownTraceIds(gridRef?.current?.api);
     }, [gridRef, needsSkillHydration, syncShownTraceIds]);
-    const canUsageSort = supportsUsageSort(
-      projectId,
-      toBackendFilters([
-        ...filters,
-        ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-        ...(extraFilters || EMPTY_EXTRA_FILTERS),
-        ...(metricFilters || []),
-      ]),
-    );
+    const canUsageSort = supportsUsageSort(projectId, listScope.backendFilters);
     const listSortKey = JSON.stringify(runtimeLatencySort ? [runtimeLatencySort] : canUsageSort ? usageSort : []);
     useEffect(() => {
       if (!canUsageSort && usageSort.length) {
@@ -615,7 +622,6 @@ const TraceGrid = React.forwardRef(
                   // project_id as org-scoped (used by the cross-project user
                   // detail page).
                   ...(projectId ? { project_id: projectId } : {}),
-                  ...(projectId && skillTracesEnabled ? { include_skill_links: true } : {}),
                   page_size: requestPageSize,
                   ...(listSortKey !== "[]"
                     ? { sort_params: listSortKey }
@@ -625,14 +631,11 @@ const TraceGrid = React.forwardRef(
                   ...(requestedAttributeKeysKey === "[]"
                     ? {}
                     : { attribute_keys: requestedAttributeKeysKey }),
-                  filters: JSON.stringify(
-                    toBackendFilters([
-                      ...filters,
-                      ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-                      ...(extraFilters || EMPTY_EXTRA_FILTERS),
-                      ...(metricFilters || []),
-                    ]),
-                  ),
+                  // `filters`, plus `include_skill_links` on a project list
+                  // while skill traces are on. Throws a cancellation, before
+                  // any request, when the list has a skill filter and skill
+                  // traces turned off since this datasource was built.
+                  ...listScope.requestParams(Boolean(projectId)),
                   ...(dateInterval && { interval: dateInterval }),
                 });
 
@@ -1129,6 +1132,25 @@ const TraceGrid = React.forwardRef(
     }, [openReplaySessionDrawer, currentStep, validatedSteps]);
     const isGridReadPending = gridLoading || transitionLoading;
 
+    // After every hook: the paused list mounts no grid, so nothing reads it.
+    // Both returns are rooted at a Box holding gridElementRef, so React keeps
+    // one root element across a pause and useFitHeight, which reads the ref
+    // once, goes on measuring the mounted list.
+    if (listScope.blocked) {
+      return (
+        <Box
+          ref={gridElementRef}
+          sx={{
+            height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <SkillFilterPausedState />
+        </Box>
+      );
+    }
+
     return (
       <Box
         ref={gridElementRef}
@@ -1277,9 +1299,9 @@ const TraceGrid = React.forwardRef(
           onPageChange={goToPage}
           onPageSizeChange={changePageSize}
         />
-        {openAgent && (
+        {shownAgent && (
           <React.Suspense fallback={null}>
-            <AgentPanel open agent={openAgent} onClose={() => setOpenAgent(null)} />
+            <AgentPanel open agent={shownAgent} onClose={() => setOpenAgent(null)} />
           </React.Suspense>
         )}
         {!hideDetailDrawer && detailDrawerMounted && (

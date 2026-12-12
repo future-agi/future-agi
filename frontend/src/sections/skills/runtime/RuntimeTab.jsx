@@ -4,8 +4,8 @@ import { useSearchParams } from 'react-router-dom';
 import { Stack, Typography } from '@mui/material';
 import ContentSkeleton from 'src/components/content-skeleton';
 import MetricStrip from 'src/components/metric-strip';
-import RuntimePagination, { useRuntimePagination } from './RuntimePagination';
-import { runtimeErrorKind, useSkillRuntime } from 'src/api/skills/runtime';
+import RuntimePagination from './RuntimePagination';
+import { runtimeErrorKind } from 'src/api/skills/runtime';
 import TechnicalDetails from 'src/sections/skills/components/TechnicalDetails';
 import { AuthorizedProjectPicker } from 'src/sections/skills/governance/AdoptionPanel';
 import AgentPanel, { agentPanelInput } from './AgentPanel';
@@ -15,8 +15,8 @@ import ProductionMoveCard, { formatMetric } from './ProductionMoveCard';
 import RuntimeDiagnosis, { RuntimeNotes } from './RuntimeDiagnosis';
 import { RuntimeQueryState, WindowSelect } from './RuntimeParts';
 import {
-  ABOUT_LINES, ABOUT_THIS_DATA, DEFAULT_WINDOW, DIAGNOSIS, LOADING_RUNTIME, METRIC, PROJECTS_LABEL,
-  RUNTIME_ERROR, RUNTIME_TAB, formatCost, formatCount, formatMs, formatPercent, leadSentence,
+  ABOUT_LINES, ABOUT_THIS_DATA, DIAGNOSIS, LOADING_RUNTIME, METRIC, PROJECTS_LABEL, RUNTIME_ERROR, RUNTIME_TAB,
+  formatCost, formatCount, formatMs, formatPercent, leadSentence,
 } from './runtimeCopy';
 
 /** The four headline numbers; the strip wraps to 2×2 on a phone (§7.7). */
@@ -67,17 +67,22 @@ export function AboutRuntimeData() {
  * `skillTraces` is on. One window control (default 7 days) drives the lead,
  * the strip and the table; the move card owns its own window. There is no
  * Version filter: `viewingVersion` (the header's "Viewing vN") marks a row.
+ * `runtimeData` (useRuntimeTabData) holds the controls, the cursor and the
+ * read; the skill page owns it so its landing choice and this tab share one read.
  */
-export default function RuntimeTab({ skill, versions = [], productionVersion, viewingVersion, onRollback, onCheckTracing }) {
+export default function RuntimeTab({ runtimeData, skill, versions = [], productionVersion, viewingVersion, onRollback, onCheckTracing }) {
   const controlId = useId();
   const [params] = useSearchParams();
-  const [windowValue, setWindowValue] = useState(DEFAULT_WINDOW);
-  const [projectIds, setProjectIds] = useState([]);
   const [agent, setAgent] = useState(null);
-  const paging = useRuntimePagination([skill.id, windowValue, projectIds]);
-  const query = useSkillRuntime(skill.id, { window: windowValue, projectIds, cursor: paging.cursor });
+  const { query, paging, windowValue, projectIds } = runtimeData;
   const errorKind = query.isError ? runtimeErrorKind(query.error) : null;
-  const data = query.data;
+  // A failed read can still carry the last good page, since React Query keeps
+  // it through errors. After a denial those rows are no longer this user's to
+  // see, so rows show from a successful read only.
+  const data = query.isSuccess ? query.data : null;
+  // An open agent panel belongs to the rows it came from. When they are
+  // withheld it closes, and it stays closed when they come back.
+  if (agent && !data) setAgent(null);
   const rows = data?.rows ?? [];
   const agentRows = rows.filter((row) => row.agent);
   const urlMove = params.get('move');
@@ -91,8 +96,8 @@ export default function RuntimeTab({ skill, versions = [], productionVersion, vi
   return (
     <Stack spacing={2.5} aria-label={RUNTIME_TAB} data-tab="runtime">
       {!noProject && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'flex-start' }}>
-        <WindowSelect id={`${controlId}-window`} value={windowValue} onChange={setWindowValue} />
-        <AuthorizedProjectPicker multiple label={PROJECTS_LABEL} value={projectIds} onChange={setProjectIds} sx={{ minWidth: 240 }} />
+        <WindowSelect id={`${controlId}-window`} value={windowValue} onChange={runtimeData.setWindowValue} />
+        <AuthorizedProjectPicker multiple label={PROJECTS_LABEL} value={projectIds} onChange={runtimeData.setProjectIds} sx={{ minWidth: 240 }} />
       </Stack>}
 
       {loading ? (
@@ -132,15 +137,31 @@ export default function RuntimeTab({ skill, versions = [], productionVersion, vi
 
           <RuntimeNotes coverage={data.coverage} truncated={data.truncated} incomplete={incomplete} noEvals={noEvals} />
           <AboutRuntimeData />
+          {/* Mounted only beside its rows, so withheld rows take the panel down at once. */}
+          <AgentPanel open={agent !== null} agent={agent} window={windowValue} onClose={() => setAgent(null)} />
         </>
       )}
-      <RuntimePagination paging={paging} query={query} />
-      <AgentPanel open={Boolean(agent)} onClose={() => setAgent(null)} agent={agent} window={windowValue} />
+      {/* Pages stay reachable while a later page loads or fails: Previous keeps
+          working and Next waits for a successful page. A denial hides paging. */}
+      {errorKind !== 'denied' && (
+        <RuntimePagination
+          paging={paging}
+          query={{ data, isFetching: query.isFetching, isPending: query.isPending }}
+        />
+      )}
     </Stack>
   );
 }
 
 RuntimeTab.propTypes = {
+  runtimeData: PropTypes.shape({
+    query: PropTypes.object.isRequired,
+    paging: PropTypes.object.isRequired,
+    windowValue: PropTypes.string.isRequired,
+    setWindowValue: PropTypes.func.isRequired,
+    projectIds: PropTypes.array.isRequired,
+    setProjectIds: PropTypes.func.isRequired,
+  }).isRequired,
   skill: PropTypes.shape({ id: PropTypes.string.isRequired, name: PropTypes.string.isRequired }).isRequired,
   versions: PropTypes.array,
   productionVersion: PropTypes.number,
