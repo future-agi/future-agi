@@ -29,6 +29,13 @@ vi.mock("src/api/harness/harness", () => ({ cancelHarnessJob: vi.fn() }));
 vi.mock("src/api/harness/releases", () => ({
   continueHarnessCustomization: vi.fn(),
 }));
+const useEnvironmentSourceReview = vi.fn(() => ({
+  data: undefined,
+  isError: false,
+}));
+vi.mock("src/api/simulate-environments/sourceImports", () => ({
+  useEnvironmentSourceReview: (...args) => useEnvironmentSourceReview(...args),
+}));
 
 // The chat is the builder's own console; this page only places it.
 vi.mock("../../../buildEnvironment/console/BuilderConsole", () => ({
@@ -78,6 +85,11 @@ beforeEach(() => {
   cancelHarnessJob.mockResolvedValue({});
   continueHarnessCustomization.mockReset();
   continueHarnessCustomization.mockResolvedValue({});
+  useEnvironmentSourceReview.mockReset();
+  useEnvironmentSourceReview.mockReturnValue({
+    data: undefined,
+    isError: false,
+  });
   vi.mocked(useSimulationAccess).mockReturnValue({
     canEdit: true,
     canRun: true,
@@ -132,6 +144,21 @@ describe("The copy's design", () => {
       expect(screen.queryByText("Awaiting approval")).toBeNull();
     },
   );
+
+  it("shows Couldn't load sources (never Source failed) when fetching the copy's source review fails", () => {
+    useEnvironmentSourceReview.mockReturnValue({
+      data: undefined,
+      isError: true,
+    });
+    const job = jobOf("queued", {
+      source_review: { id: "review-1", state: "ready" },
+    });
+    job.status.stage = "awaiting_source_review";
+    render(job);
+    expect(screen.getByText("Couldn't load sources")).toBeInTheDocument();
+    expect(screen.queryByText("Source failed")).toBeNull();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+  });
 
   it("shows the change and where the copy comes from, beside the builder", () => {
     render(jobOf("running"));

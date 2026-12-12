@@ -405,6 +405,13 @@ export function resolveDesignReviewState({
         chatBlockedMessage: REVIEW_COPY.chatByState.sourceFailed,
         runBlockedReason: REVIEW_COPY.runBlockedByState.sourceFailed,
       },
+      sourcesUnavailable: {
+        headerStatus: ENV_STATUS.NEEDS_CHANGES,
+        headerLabel: REVIEW_COPY.headerLabels.sourcesUnavailable,
+        headerTooltip: REVIEW_COPY.approveBlocked.sourcesUnavailable,
+        chatBlockedMessage: REVIEW_COPY.chatByState.sourcesUnavailable,
+        runBlockedReason: REVIEW_COPY.runBlockedByState.sourcesUnavailable,
+      },
       sourceChoices: {
         headerStatus: ENV_STATUS.NEEDS_REVIEW,
         headerLabel: WORKSPACE_COPY.needsReviewLabel,
@@ -555,7 +562,8 @@ export function resolveDesignReviewState({
     chatBlockedMessage = REVIEW_COPY.chatByState.sourceFailed;
     runBlockedReason = REVIEW_COPY.runBlockedByState.sourceFailed;
   } else if (sourcesBlock === "sourcesUnavailable") {
-    headerStatus = ENV_STATUS.SOURCE_FAILED;
+    headerStatus = ENV_STATUS.NEEDS_CHANGES;
+    headerLabel = REVIEW_COPY.headerLabels.sourcesUnavailable;
     headerTooltip = REVIEW_COPY.approveBlocked.sourcesUnavailable;
     chatBlockedMessage = REVIEW_COPY.chatByState.sourcesUnavailable;
     runBlockedReason = REVIEW_COPY.runBlockedByState.sourcesUnavailable;
@@ -621,14 +629,15 @@ export function resolveSourceReviewState({
   const state = sourceReview?.state || jobSourceReview?.state || null;
   const chat = REVIEW_COPY.sourceReviewChat;
 
-  if (sourceLoadFailed) {
+  if (!sourceReview && sourceLoadFailed) {
     return {
       canApprove: false,
-      headerStatus: ENV_STATUS.SOURCE_FAILED,
-      headerTooltip: WORKSPACE_COPY.sourceFailedTooltip,
-      chatEmptyMessage: chat.failed.empty,
-      chatFrozenReason: chat.failed.frozen,
-      runBlockedReason: REVIEW_COPY.runBlockedByState.sourceFailed,
+      headerStatus: ENV_STATUS.NEEDS_CHANGES,
+      headerLabel: REVIEW_COPY.headerLabels.sourcesUnavailable,
+      headerTooltip: REVIEW_COPY.approveBlocked.sourcesUnavailable,
+      chatEmptyMessage: chat.unavailable.empty,
+      chatFrozenReason: chat.unavailable.frozen,
+      runBlockedReason: REVIEW_COPY.runBlockedByState.sourcesUnavailable,
     };
   }
   if (panelState?.cancelling) {

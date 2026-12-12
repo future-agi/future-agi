@@ -1240,6 +1240,197 @@ class TestApprove:
             else "source_acceptance_timed_out"
         )
 
+    def test_reopen_after_sources_refused_defers_contract_removal_to_commit_and_skips_on_rollback(
+        self,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+        django_capture_on_commit_callbacks,
+    ):
+        from django.db import transaction
+
+        from simulate.services.harness_design_review import (
+            reopen_after_sources_refused,
+        )
+        from simulate.services.harness_designs import AWAITING_REVIEW
+
+        def _make_approved_with_seed():
+            job = _sourced_build(user, workspace, documents)
+            row = _row(job)
+            seed_key = f"environment-contracts/{job.organization_id}/{job.id}/seed.json"
+            metadata = dict(job.payload["metadata"])
+            metadata["design_review"] = {
+                **metadata["design_review"],
+                "status": APPROVED,
+                "approved_seed_key": seed_key,
+            }
+            job.payload = {**job.payload, "metadata": metadata}
+            job.state = HostedHarnessJob.State.QUEUED
+            job.current_stage = AWAITING_REVIEW
+            job.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+            return job, row, seed_key
+
+        # 1. Commit path: remove_contract must NOT run while inside the open transaction,
+        #    and MUST run once the transaction commits.
+        job, row, seed_key = _make_approved_with_seed()
+        with (
+            patch("simulate.services.agent_contracts.remove_contract") as removed,
+            django_capture_on_commit_callbacks(execute=True) as callbacks,
+        ):
+            with transaction.atomic():
+                assert reopen_after_sources_refused(job.id, row.id) is True
+                removed.assert_not_called()
+        assert len(callbacks) == 1
+        removed.assert_called_once_with(seed_key)
+
+        # 2. Rollback path: if the enclosing transaction rolls back, remove_contract never runs.
+        job2, row2, _ = _make_approved_with_seed()
+        with (
+            patch("simulate.services.agent_contracts.remove_contract") as removed,
+            django_capture_on_commit_callbacks(execute=True) as callbacks,
+        ):
+            with pytest.raises(RuntimeError, match="abort"), transaction.atomic():
+                assert reopen_after_sources_refused(job2.id, row2.id) is True
+                removed.assert_not_called()
+                raise RuntimeError("abort")
+        assert callbacks == []
+        removed.assert_not_called()
+        job2.refresh_from_db()
+        assert job2.state == HostedHarnessJob.State.QUEUED
+
+    def test_fail_acceptance_rolls_back_review_update_if_design_reopen_raises(
+        self,
+        client,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.services.harness_designs import AWAITING_REVIEW
+        from simulate.tasks import environment_source_imports as tasks
+
+        job = _sourced_build(user, workspace, documents)
+        row = _row(job)
+        revision = _revision(client, workspace, job)
+        with (
+            patch.object(
+                tasks.accept_environment_source_review,
+                "apply_async",
+                return_value=None,
+            ),
+            patch(START),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            approved = _approve(client, workspace, job, _sources_body(row), revision)
+        assert approved.status_code == 200, approved.content
+        accepting = _row(job)
+        assert accepting.state == HarnessSourceReview.State.ACCEPTING
+        attempt = accepting.acceptance["attempt"]
+
+        with (
+            patch(
+                "simulate.services.harness_design_review.reopen_after_sources_refused",
+                side_effect=RuntimeError("reopen failed"),
+            ),
+            pytest.raises(RuntimeError, match="reopen failed"),
+        ):
+            reviews._fail_acceptance(
+                accepting.id, attempt, "source_accept_dispatch_failed"
+            )
+
+        accepting.refresh_from_db()
+        job.refresh_from_db()
+        assert accepting.state == HarnessSourceReview.State.ACCEPTING
+        assert accepting.acceptance["attempt"] == attempt
+        assert (job.state, job.current_stage) == (
+            HostedHarnessJob.State.QUEUED,
+            AWAITING_REVIEW,
+        )
+
+    def test_serialize_job_and_jobs_list_query_source_review_once(
+        self,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+    ):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from simulate.services.harness_provider import (
+            HostedHarnessProvider,
+            serialize_job,
+        )
+
+        # Build 4 waiting sourced jobs across distinct source review states.
+        reading_job = _sourced_build(user, workspace, documents)
+        HarnessSourceReview.objects.filter(pk=_row(reading_job).pk).update(
+            state=HarnessSourceReview.State.READING,
+            draft_digest="",
+            preview={},
+        )
+        applying_job = _sourced_build(user, workspace, documents)
+        HarnessSourceReview.objects.filter(pk=_row(applying_job).pk).update(
+            state=HarnessSourceReview.State.READING,
+            draft_digest="sha256:" + "a" * 64,
+            preview={"sources": [{"pin": {"source_id": f"src_{documents[0].id.hex}"}}]},
+        )
+        failed_job = _sourced_build(user, workspace, documents)
+        HarnessSourceReview.objects.filter(pk=_row(failed_job).pk).update(
+            state=HarnessSourceReview.State.NEEDS_REPAIR,
+            draft_digest="",
+            preview={
+                "sources": [],
+                "diagnostics": [
+                    {
+                        "code": "source_parse_failed",
+                        "severity": "blocking",
+                        "span": {"source_id": f"src_{documents[0].id.hex}"},
+                    }
+                ],
+            },
+        )
+        ready_job = _sourced_build(user, workspace, documents)
+
+        table = HarnessSourceReview._meta.db_table
+
+        def _source_review_queries(ctx) -> list[str]:
+            return [q["sql"] for q in ctx.captured_queries if table in q["sql"]]
+
+        # Single serialize_job reads HarnessSourceReview exactly once (no double preview fetch).
+        with CaptureQueriesContext(connection) as single_ctx:
+            single = serialize_job(applying_job)
+        assert len(_source_review_queries(single_ctx)) == 1
+        assert single["status"]["stage"] == "applying_sources"
+        assert single["job"]["metadata"]["source_review"]["applying"] is True
+
+        # Jobs list preloads all 4 waiting jobs' source reviews in a single batched query.
+        req = _request(user, workspace)
+        req.query_params = {}
+        with CaptureQueriesContext(connection) as list_ctx:
+            response = HostedHarnessProvider().list(req)
+        assert response.status_code == 200
+        assert len(_source_review_queries(list_ctx)) == 1
+        by_id = {entry["job"]["job_id"]: entry for entry in response.data}
+        assert by_id[str(reading_job.id)]["status"]["stage"] == "reading_sources"
+        assert (
+            by_id[str(reading_job.id)]["job"]["metadata"]["source_review"]["applying"]
+            is False
+        )
+        assert by_id[str(applying_job.id)]["status"]["stage"] == "applying_sources"
+        assert (
+            by_id[str(applying_job.id)]["job"]["metadata"]["source_review"]["applying"]
+            is True
+        )
+        assert by_id[str(failed_job.id)]["status"]["stage"] == "source_read_failed"
+        assert (
+            by_id[str(failed_job.id)]["job"]["metadata"]["source_review"]["failed"]
+            is True
+        )
+        assert by_id[str(ready_job.id)]["status"]["stage"] == AWAITING_STAGE
+
 
 @pytest.mark.django_db
 class TestRemove:

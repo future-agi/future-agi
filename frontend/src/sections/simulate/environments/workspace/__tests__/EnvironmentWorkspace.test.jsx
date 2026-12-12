@@ -1740,6 +1740,58 @@ describe("EnvironmentWorkspace route shell", () => {
     ).toBeEnabled();
   });
 
+  it("shows Couldn't load sources (never Source failed) when fetching the source review fails in design review or standalone review", async () => {
+    // Design review with sources: GET /harness-source-reviews/review-1/ fails.
+    mockSourcedBuild(false, "read", { reviewError: true });
+    const designView = renderWorkspace(
+      "/dashboard/simulate/environments/job-build",
+    );
+    expect(
+      await screen.findByText("Couldn't load sources"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Source failed")).toBeNull();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+    expect(
+      screen.getAllByText(
+        "The sources couldn't be loaded. Retry under Sources before approving the design.",
+      ).length,
+    ).toBeGreaterThan(0);
+    designView.unmount();
+
+    // Standalone source review: GET /harness-source-reviews/review-1/ fails.
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          name: "Agent build",
+          source_review: { id: "review-1", state: "ready", revision: 1 },
+        },
+      },
+      status: { stage: "awaiting_source_review", created_at: NOW },
+    });
+    const fallback = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-source-reviews/review-1/") {
+        return Promise.reject(
+          Object.assign(new Error("Server error"), { statusCode: 500 }),
+        );
+      }
+      return fallback(url);
+    });
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+    expect(
+      await screen.findByText("Couldn't load sources"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Source failed")).toBeNull();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+    expect(
+      screen.getByText(
+        "The sources couldn't be loaded. Retry beside this conversation to continue.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("goes straight to the build view once the design is approved, with the sources being added", async () => {
     mockSourcedBuild(false, "adding", { approved: true });
     renderWorkspace("/dashboard/simulate/environments/job-build");

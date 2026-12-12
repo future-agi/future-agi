@@ -1544,28 +1544,38 @@ def _attempt(row: HarnessSourceReview) -> str | None:
 
 def _fail_acceptance(review_id, attempt: str | None, code: str) -> bool:
     """Put the review back where it was accepted from, with the error, ready for a retry."""
-    row = HarnessSourceReview.objects.filter(
-        pk=review_id, state=State.ACCEPTING, acceptance__attempt=attempt
-    ).first()
-    if row is None:
-        return False
-    updated = bool(
-        HarnessSourceReview.objects.filter(
-            pk=row.pk, state=State.ACCEPTING, acceptance__attempt=attempt
-        ).update(
-            state=(row.acceptance or {}).get("return_state") or State.READY,
-            acceptance_key="",
-            acceptance_digest="",
-            acceptance={"error": code},
+    with transaction.atomic():
+        row = (
+            HarnessSourceReview.objects.filter(
+                pk=review_id, state=State.ACCEPTING, acceptance__attempt=attempt
+            )
+            .only("id", "owner_id", "owner_kind", "acceptance")
+            .first()
         )
-    )
-    if updated and row.owner_kind == Owner.BUILD_JOB:
-        from simulate.services.harness_design_review import (
-            reopen_after_sources_refused,
+        if row is None:
+            return False
+        if row.owner_kind == Owner.BUILD_JOB:
+            # Lock the owner before updating the review to match approve/_expire lock order.
+            HostedHarnessJob.no_workspace_objects.select_for_update().filter(
+                pk=row.owner_id
+            ).first()
+        updated = bool(
+            HarnessSourceReview.objects.filter(
+                pk=row.pk, state=State.ACCEPTING, acceptance__attempt=attempt
+            ).update(
+                state=(row.acceptance or {}).get("return_state") or State.READY,
+                acceptance_key="",
+                acceptance_digest="",
+                acceptance={"error": code},
+            )
         )
+        if updated and row.owner_kind == Owner.BUILD_JOB:
+            from simulate.services.harness_design_review import (
+                reopen_after_sources_refused,
+            )
 
-        reopen_after_sources_refused(row.owner_id, row.id)
-    return updated
+            reopen_after_sources_refused(row.owner_id, row.id)
+        return updated
 
 
 def dispatch_acceptance(review_id, attempt: str | None) -> bool:

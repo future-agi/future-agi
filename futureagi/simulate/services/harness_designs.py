@@ -40,6 +40,7 @@ from simulate.constants.harness_environment import (
 from simulate.models import (
     HarnessDesignDocument,
     HarnessEnvironmentRelease,
+    HarnessSourceReview,
     HarnessSuiteRelease,
     HostedHarnessConversation,
     HostedHarnessConversationMessage,
@@ -440,10 +441,18 @@ def annotate_design_phase(
     )
 
 
-_UNSET = object()
+class _Unset:
+    pass
 
 
-def design_phase(job: HostedHarnessJob, *, source_review: Any = _UNSET) -> str | None:
+_UNSET = _Unset()
+
+
+def design_phase(
+    job: HostedHarnessJob,
+    *,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> str | None:
     """Whether an unfinished design is waiting on the person or still being drafted, else None.
 
     Waiting: its sources are ready for review, or its design proposal is open. Reading or
@@ -461,10 +470,15 @@ def design_phase(job: HostedHarnessJob, *, source_review: Any = _UNSET) -> str |
             _sources_are_accepting,
         )
 
-        kw = {} if source_review is _UNSET else {"source_review": source_review}
-        if gated := _source_review_status_for_job(job, **kw):
+        if not isinstance(source_review, _Unset):
+            gated = _source_review_status_for_job(job, source_review=source_review)
+            accepting = _sources_are_accepting(job, source_review=source_review)
+        else:
+            gated = _source_review_status_for_job(job)
+            accepting = _sources_are_accepting(job)
+        if gated:
             return gated
-        if _sources_are_accepting(job, **kw):
+        if accepting:
             return None
         return STATUS_AWAITING_APPROVAL
     if job.current_stage == PENDING_DISPATCH:

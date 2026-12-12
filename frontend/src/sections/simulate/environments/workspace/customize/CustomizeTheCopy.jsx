@@ -154,6 +154,10 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
           : chat?.running || chat?.inFlight
             ? "in_progress"
             : state;
+  const shownLabel =
+    !finished && !parked && sourceReviewState?.headerLabel
+      ? sourceReviewState.headerLabel
+      : undefined;
   const cancel = useMutation({
     mutationFn: () => cancelHarnessJob(jobId),
     onSuccess: () => navigate(paths.dashboard.simulate.environments.root),
@@ -197,7 +201,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
         <Typography noWrap sx={{ typography: "m1", minWidth: 0 }}>
           {`${sourceTitle || "Ready environment"} · copy`}
         </Typography>
-        <StatusBadge status={shownState} />
+        <StatusBadge status={shownState} label={shownLabel} />
         <Box flex={1} />
         {/* A finished copy has nothing left to stop. */}
         {!finished && (

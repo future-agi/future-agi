@@ -197,6 +197,7 @@ export const REVIEW_COPY = {
     loading: "Loading design",
     loadingSources: "Loading sources",
     loadError: "Couldn't load",
+    sourcesUnavailable: "Couldn't load sources",
     editingRule: "Editing design",
     cancelled: "Cancelled",
     unavailable: "Not ready",
@@ -232,6 +233,11 @@ export const REVIEW_COPY = {
       empty:
         "A source couldn't be read. Check the reason beside this conversation before starting the builder.",
       frozen: "Fix or replace the failed source to continue.",
+    },
+    unavailable: {
+      empty:
+        "The sources couldn't be loaded. Retry beside this conversation to continue.",
+      frozen: "Retry loading the sources to continue.",
     },
     needsRepair: {
       empty:

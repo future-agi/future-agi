@@ -773,6 +773,69 @@ describe("resolveSourceReviewState for standalone source reviews", () => {
       headerStatus: ENV_STATUS.CANCELLING,
     });
   });
+
+  it("reports a failed source-review fetch as Couldn't load sources (never Source failed) and preserves cached review on refetch error", () => {
+    const designUnavailable = resolveDesignReviewState({
+      review: {
+        status: REVIEW_STATUS.AWAITING,
+        rules: [{ id: "r1", text: "Rule" }],
+        use_cases: [{ id: "u1", text: "Use case" }],
+        tables: [],
+        tools: [],
+      },
+      sources: { reviewId: "rev-1", items: [{ key: "document:d1", name: "a.pdf" }] },
+      sourceReview: null,
+      sourceLoadFailed: true,
+    });
+    expect(designUnavailable).toMatchObject({
+      sourcesBlock: "sourcesUnavailable",
+      headerStatus: ENV_STATUS.NEEDS_CHANGES,
+      headerLabel: "Couldn't load sources",
+      headerTooltip: REVIEW_COPY.approveBlocked.sourcesUnavailable,
+      chatBlockedMessage: REVIEW_COPY.chatByState.sourcesUnavailable,
+      runBlockedReason: REVIEW_COPY.runBlockedByState.sourcesUnavailable,
+    });
+    expect(designUnavailable.chatBlockedMessage).not.toMatch(/couldn't be read/i);
+
+    const standaloneUnavailable = resolveSourceReviewState({
+      sourceReview: null,
+      sourceLoadFailed: true,
+    });
+    expect(standaloneUnavailable).toMatchObject({
+      canApprove: false,
+      headerStatus: ENV_STATUS.NEEDS_CHANGES,
+      headerLabel: "Couldn't load sources",
+      headerTooltip: REVIEW_COPY.approveBlocked.sourcesUnavailable,
+      chatEmptyMessage: REVIEW_COPY.sourceReviewChat.unavailable.empty,
+      chatFrozenReason: REVIEW_COPY.sourceReviewChat.unavailable.frozen,
+      runBlockedReason: REVIEW_COPY.runBlockedByState.sourcesUnavailable,
+    });
+    expect(standaloneUnavailable.chatEmptyMessage).not.toMatch(
+      /couldn't be read/i,
+    );
+
+    // Failed background refetch while cached sourceReview exists must not clobber valid ready state.
+    const cachedReady = resolveSourceReviewState({
+      sourceReview: {
+        state: "ready",
+        draft_digest: "sha256:x",
+        scope: { schema_digest: "sha256:s" },
+      },
+      sourceLoadFailed: true,
+      panelState: {
+        reviewId: "rev-1",
+        state: "ready",
+        canAccept: true,
+        accepting: false,
+        pending: false,
+        stale: false,
+      },
+    });
+    expect(cachedReady).toMatchObject({
+      canApprove: true,
+      headerStatus: ENV_STATUS.AWAITING_APPROVAL,
+    });
+  });
 });
 
 describe("source read failures", () => {

@@ -495,7 +495,13 @@ _SOURCE_REVIEW_OWNERS = (
     HarnessSourceReview.Owner.BUILD_JOB,
     HarnessSourceReview.Owner.DESIGN,
 )
-_UNSET = object()
+
+
+class _Unset:
+    pass
+
+
+_UNSET = _Unset()
 
 
 def _active_source_review_in(state: str) -> QuerySet[HarnessSourceReview]:
@@ -673,9 +679,12 @@ def _active_source_review(job: HostedHarnessJob) -> HarnessSourceReview | None:
 
 
 def _resolved_source_review(
-    job: HostedHarnessJob, source_review: Any = _UNSET
+    job: HostedHarnessJob,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
 ) -> HarnessSourceReview | None:
-    if source_review is not _UNSET:
+    if not _job_waits_on_source_review(job):
+        return None
+    if not isinstance(source_review, _Unset):
         return source_review
     return _active_source_review(job)
 
@@ -715,14 +724,14 @@ def _source_review_status_for_job(
     job: HostedHarnessJob,
     *,
     sources_reading: bool | None = None,
-    source_review: Any = _UNSET,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
 ) -> str | None:
     """First-class status for an open source review blocking ``job``, else ``None``."""
     from simulate.services.harness_source_preview import source_review_status
 
     if not _job_waits_on_source_review(job):
         return None
-    if source_review is not _UNSET:
+    if not isinstance(source_review, _Unset):
         if source_review is None:
             return None
         return source_review_status(
@@ -752,13 +761,15 @@ def _source_review_status_for_job(
 
 
 def _sources_are_accepting(
-    job: HostedHarnessJob, *, source_review: Any = _UNSET
+    job: HostedHarnessJob,
+    *,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
 ) -> bool:
     from simulate.services.harness_designs import AWAITING_REVIEW
 
     if job.current_stage != AWAITING_REVIEW or not _job_waits_on_source_review(job):
         return False
-    if source_review is not _UNSET:
+    if not isinstance(source_review, _Unset):
         return (
             source_review is not None
             and source_review.state == HarnessSourceReview.State.ACCEPTING
@@ -770,7 +781,11 @@ def _sources_are_accepting(
     return review is not None and review.state == HarnessSourceReview.State.ACCEPTING
 
 
-def row_stage_for(job: HostedHarnessJob, *, source_review: Any = _UNSET) -> str:
+def row_stage_for(
+    job: HostedHarnessJob,
+    *,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> str:
     """The stage reported on an environment row/overview, reflecting open source-review blockers."""
     from simulate.services.harness_design_review import READING, stored_review
     from simulate.services.harness_source_preview import source_review_stage
@@ -786,7 +801,11 @@ def row_stage_for(job: HostedHarnessJob, *, source_review: Any = _UNSET) -> str:
     return job.current_stage
 
 
-def job_stage_for(job: HostedHarnessJob, *, source_review: Any = _UNSET) -> str:
+def job_stage_for(
+    job: HostedHarnessJob,
+    *,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> str:
     """The stage reported on ``serialize_job``, matching ``design_phase`` and open source blockers."""
     from simulate.services.harness_design_review import READING, stored_review
     from simulate.services.harness_designs import design_phase
@@ -1172,7 +1191,7 @@ def environment_row(
     registered_scenarios: int | None = None,
     runs_count: int | None = None,
     sources_reading: bool | None = None,
-    source_review: Any = _UNSET,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
     agent_source: dict[str, Any] | None = None,
     agent_versions: Mapping[Any, Any] | None = None,
     superseded_ids: set[uuid.UUID] | None = None,
@@ -1211,9 +1230,9 @@ def environment_row(
             )
     if agent_versions is None:
         agent_versions = environment_agent_versions([job])
-    active_review = (
+    active_review: HarnessSourceReview | None | _Unset = (
         _resolved_source_review(job, source_review)
-        if source_review is not _UNSET or sources_reading is None
+        if not isinstance(source_review, _Unset) or sources_reading is None
         else _UNSET
     )
     return {
@@ -1754,7 +1773,7 @@ def status_for(
     job: HostedHarnessJob,
     *,
     sources_reading: bool | None = None,
-    source_review: Any = _UNSET,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
 ) -> str:
     """Collapse the lifecycle into the status-pill states the list draws.
 
@@ -1795,9 +1814,9 @@ def status_for(
         return STATUS_AWAITING_APPROVAL
     from simulate.services.harness_designs import AWAITING_REVIEW, design_phase
 
-    active_review = (
+    active_review: HarnessSourceReview | None | _Unset = (
         source_review
-        if source_review is not _UNSET
+        if not isinstance(source_review, _Unset)
         else _active_source_review(job)
         if sources_reading is None
         and not hasattr(job, "sources_reading")
@@ -1807,7 +1826,11 @@ def status_for(
         and not hasattr(job, "sources_accepting")
         else _UNSET
     )
-    phase = design_phase(job, source_review=active_review)
+    phase = (
+        design_phase(job)
+        if isinstance(active_review, _Unset)
+        else design_phase(job, source_review=active_review)
+    )
     if phase:
         return phase
     adaptation = ((job.payload or {}).get("metadata") or {}).get("adaptation") or {}
