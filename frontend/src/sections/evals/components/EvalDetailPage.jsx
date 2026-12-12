@@ -26,6 +26,7 @@ import React, {
   useState,
 } from "react";
 import { useNavigate, useParams } from "react-router";
+import { useEvalDrawerDirty } from "src/pages/dashboard/evals/evalDrawerContext";
 import { useSearchParams } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import {

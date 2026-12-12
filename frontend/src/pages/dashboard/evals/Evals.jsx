@@ -82,14 +82,20 @@ const Evals = () => {
         anchor="right"
         open={drawerOpen}
         onClose={handleCloseDrawer}
+        sx={coveredDrawerSx(covered)}
         PaperProps={{
-          sx: {
-            width: "min(1120px, 92vw)",
+          "data-testid": "evaluation-detail-drawer",
+          sx: (theme) => ({
+            width: { xs: "100vw", md: "min(1120px, 88vw)" },
             maxWidth: "100vw",
+            height: "100vh",
+            borderRadius: "0px !important",
+            backgroundColor: "background.paper",
+            boxShadow: theme.customShadows?.drawer || theme.shadows[16],
             display: "flex",
             flexDirection: "column",
-            ...coveredDrawerSx(covered),
-          },
+            overflow: "hidden",
+          }),
         }}
       >
         <EvalDrawerContext.Provider value={drawerContextValue}>
@@ -101,14 +107,15 @@ const Evals = () => {
         open={confirmDiscardOpen}
         onClose={handleKeepEditing}
         title="Discard unsaved changes?"
-        content="You have unsaved edits in this evaluation. Closing the drawer will discard them."
+        content="You have unsaved changes to this evaluation. Discard them and close the drawer?"
         action={
           <Button
+            size="small"
             variant="contained"
             color="error"
             onClick={closeImmediately}
           >
-            Discard changes
+            Discard
           </Button>
         }
       />

@@ -230,7 +230,7 @@ describe("Evals right-side drawer dirty-state guard with real EvalCreatePage", (
       /^\/dashboard\/evaluations\/create/,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     await waitFor(() => {
       expect(screen.getByTestId("current-path").textContent).toBe(
         "/dashboard/evaluations",
