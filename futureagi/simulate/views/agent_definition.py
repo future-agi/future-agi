@@ -408,21 +408,20 @@ class AgentDefinitionView(APIView):
                 except AgentDefinition.DoesNotExist:
                     pass
 
-            page = int(request.query_params.get("page", 1))
-            if required_agent and page == 1:
-                agents = agents.exclude(id=required_agent.id).order_by("-created_at")
-                paginator = ExtendedPageNumberPagination()
-                result_page = paginator.paginate_queryset(agents, request)
-                paginator.page.paginator.count += 1
-                result_page = [required_agent] + (result_page or [])[
-                    : paginator.get_page_size(request) - 1
-                ]
+            # Pinning only reorders rows; every page slices the same ordering so
+            # no agent is dropped between pages.
+            if required_agent:
+                agents = agents.annotate(
+                    pin_rank=models.Case(
+                        models.When(id=required_agent.id, then=models.Value(0)),
+                        default=models.Value(1),
+                        output_field=models.IntegerField(),
+                    )
+                ).order_by("pin_rank", "-created_at", "-id")
             else:
-                if required_agent:
-                    agents = agents.exclude(id=required_agent.id)
                 agents = agents.order_by("-created_at")
-                paginator = ExtendedPageNumberPagination()
-                result_page = paginator.paginate_queryset(agents, request)
+            paginator = ExtendedPageNumberPagination()
+            result_page = paginator.paginate_queryset(agents, request)
 
             env_refs, _ = hydrate_agent_rows(result_page or [], workspace=workspace)
             serializer = AgentDefinitionListResponseSerializer(
