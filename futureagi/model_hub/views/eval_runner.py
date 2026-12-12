@@ -3936,16 +3936,30 @@ class CustomEvalTemplateCreateView(CreateAPIView):
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
             logger.debug(f"Prepared eval config: {validated_data}")
+            stored_config = (
+                validated_data.get("configuration")
+                if validated_data.get("configuration", None)
+                else validated_data.get("config")
+            )
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_config_knowledge_bases,
+            )
+
+            try:
+                validate_eval_config_knowledge_bases(
+                    stored_config,
+                    organization=organization,
+                    workspace=getattr(request, "workspace", None),
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
             eval_template = EvalTemplate.objects.create(
                 name=validated_data.get("name"),
                 organization=organization,
                 owner=OwnerChoices.USER.value,
                 eval_tags=validated_data.get("eval_tags"),
-                config=(
-                    validated_data.get("configuration")
-                    if validated_data.get("configuration", None)
-                    else validated_data.get("config")
-                ),
+                config=stored_config,
                 choices=validated_data.get("choices"),
                 description=validated_data.get("description"),
                 criteria=validated_data.get("criteria"),
@@ -4016,6 +4030,20 @@ class EvalTemplateCreateView(CreateAPIView):
                 return self._gm.bad_request(
                     "Only user-owned eval templates can be created through this endpoint."
                 )
+
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_config_knowledge_bases,
+            )
+
+            try:
+                validate_eval_config_knowledge_bases(
+                    validated_data.get("config"),
+                    organization=organization,
+                    workspace=workspace,
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
 
             eval_template = EvalTemplate.objects.create(
                 name=validated_data.get("name"),

@@ -41,12 +41,14 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 )
 
 # Every stored CH25 ``spans`` column, in the declared order of
-# ``v2/schema/002_spans_v2.sql`` — that is, exactly the set an ordinary
-# ``SELECT *`` returns (MATERIALIZED and ALIAS columns are excluded; no later
-# schema file adds a stored column). The latest-state collapse that replaced
-# ``FROM spans FINAL`` projects this set verbatim, so no consumer of the former
-# source loses a column. ``test_span_latest_state_argmax`` pins it against the
-# schema files; a stored column added there must be added here too.
+# ``v2/schema/002_spans_v2.sql`` followed by the stored columns a later schema
+# file adds (``028_environment_release.sql``) — that is, exactly the set an
+# ordinary ``SELECT *`` returns (MATERIALIZED and ALIAS columns are excluded;
+# the 040 trajectory pointers are listed apart, below). The latest-state
+# collapse that replaced ``FROM spans FINAL`` projects this set verbatim, so no
+# consumer of the former source loses a column.
+# ``test_span_latest_state_argmax`` pins it against the schema files; a stored
+# column added there must be added here too.
 _PHYSICAL_SPAN_COLUMNS = (
     "project_id",
     "observation_type",

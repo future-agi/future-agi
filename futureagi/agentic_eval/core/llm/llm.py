@@ -41,6 +41,7 @@ from model_hub.utils.custom_model_credentials import (
     AWS_CREDENTIALS_REQUIRED,
     PROVIDER_UNKNOWN,
     VERTEX_CREDENTIALS_REQUIRED,
+    VERTEX_SIGN_IN_FAILED,
     CustomModelCredentialError,
     api_key_kwargs,
     aws_credential_kwargs,
@@ -53,6 +54,7 @@ from model_hub.utils.custom_model_credentials import (
     log_dropped_credential_fields,
     service_account_info,
     vertex_location,
+    vertex_sign_in_failed,
 )
 
 logger = structlog.get_logger(__name__)
@@ -2620,6 +2622,17 @@ class LLM:
         except EmptyCompletionError:
             raise
         except Exception as e:
+            if vertex_sign_in_failed(e):
+                # A fixed message; Google's token endpoint reply is not shown.
+                logger.error(
+                    "llm_call_failed",
+                    model=self.model_name,
+                    provider=provider,
+                    error_type=type(e).__name__,
+                )
+                raise ValueError(
+                    f"LLM call failed ({self.model_name}): {VERTEX_SIGN_IN_FAILED}"
+                ) from e
             # Walk the exception chain to find the provider error.
             # traceai_litellm can crash with TypeError/json errors that
             # mask the real provider error underneath.

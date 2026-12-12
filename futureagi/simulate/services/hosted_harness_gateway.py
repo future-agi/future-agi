@@ -5557,26 +5557,38 @@ class HostedHarnessGateway:
     _provider_error: HostedHarnessError | None = None
 
     def __init__(self, *, require_provider: bool = True) -> None:
+        from simulate.services.hosted_harness_ingress import (
+            _PUBLIC_BASE_URL_DOCS_PATH,
+            _SANDBOX_NOT_CONFIGURED_MESSAGE,
+            _SANDBOX_SDK_MISSING_MESSAGE,
+        )
+
         try:
             self.client = get_sandbox_provider()
         except SandboxProviderUnavailableError as exc:
             # The provider SDK is the optional `sandbox` extra. Retrying cannot
             # install it, so this is neither a 503 nor retryable.
+            logger.warning("hosted_harness_sandbox_sdk_missing detail=%s", exc)
             error = HostedHarnessError(
                 "sandbox_sdk_missing",
-                str(exc),
+                _SANDBOX_SDK_MISSING_MESSAGE,
                 status_code=501,
                 retryable=False,
+                details={"docs_path": _PUBLIC_BASE_URL_DOCS_PATH},
             )
             if require_provider:
                 raise error from exc
             self._provider_error = error
         except SandboxProviderConfigurationError as exc:
+            logger.warning(
+                "hosted_harness_sandbox_provider_not_configured detail=%s", exc
+            )
             error = HostedHarnessError(
                 "sandbox_provider_not_configured",
-                str(exc),
+                _SANDBOX_NOT_CONFIGURED_MESSAGE,
                 status_code=503,
                 retryable=True,
+                details={"docs_path": _PUBLIC_BASE_URL_DOCS_PATH},
             )
             if require_provider:
                 raise error from exc

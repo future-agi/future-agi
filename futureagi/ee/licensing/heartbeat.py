@@ -139,7 +139,8 @@ def send_heartbeat() -> bool:
         )
 
         # The lookups and usage collection above can block; a key removed
-        # meanwhile must stop the check-in.
+        # meanwhile must stop the check-in. A blank key counts as removed, and
+        # the skip is logged as it is before any DB work.
         license_key = _configured_license_key()
         if not license_key:
             return False

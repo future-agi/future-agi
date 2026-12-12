@@ -475,7 +475,13 @@ class TestIntegrationsReencryptLifecycle:
         discovered_pairs = {(m, c) for m, cols in discovered for c in cols}
         if apps.is_installed("ee.falcon_ai"):
             mcp_connector = apps.get_model("falcon_ai", "MCPConnector")
-            assert (mcp_connector, "auth_header_value") in discovered_pairs
+            for col in (
+                "auth_header_value",
+                "oauth_client_secret",
+                "oauth_access_token",
+                "oauth_refresh_token",
+            ):
+                assert (mcp_connector, col) in discovered_pairs
 
         for model, cols in discovered:
             cursor_pk = uuid.uuid4()
@@ -525,6 +531,45 @@ class TestIntegrationsReencryptLifecycle:
         assert missing == [], (
             f"CredentialManager-encrypted columns missing from reencrypt.COLUMNS: {missing}"
         )
+
+        from tracer.models.external_eval_config import ExternalEvalConfig
+        from tracer.models.monitor import EncryptedDeliveryField
+
+        delivery_registered = {
+            (model, col) for model, cols in reencrypt.DELIVERY_COLUMNS for col in cols
+        }
+        missing_delivery = []
+        for model in apps.get_models():
+            if model._meta.abstract or model._meta.proxy:
+                continue
+            for field in model._meta.local_fields:
+                if isinstance(field, EncryptedDeliveryField):
+                    if (model, field.name) not in delivery_registered:
+                        missing_delivery.append(f"{model._meta.label}.{field.name}")
+        assert missing_delivery == [], (
+            f"EncryptedDeliveryField columns missing from reencrypt.DELIVERY_COLUMNS: {missing_delivery}"
+        )
+
+        json_registered = {
+            (model, col, key)
+            for model, col, keys in reencrypt.JSON_KEY_COLUMNS
+            for key in keys
+        }
+        for secret_key in ExternalEvalConfig.SECRET_CREDENTIAL_KEYS:
+            assert (ExternalEvalConfig, "credentials", secret_key) in json_registered
+
+        falcon_opt = {
+            col
+            for app_label, model_name, cols in reencrypt.OPTIONAL_MODEL_COLUMNS
+            if (app_label, model_name) == ("falcon_ai", "MCPConnector")
+            for col in cols
+        }
+        assert {
+            "auth_header_value",
+            "oauth_client_secret",
+            "oauth_access_token",
+            "oauth_refresh_token",
+        } <= falcon_opt
 
     def test_enc_text_columns_rotate_skip_plaintext_and_flag_malformed(
         self, settings, monkeypatch
@@ -936,3 +981,83 @@ class TestSettingsMultiKeyStartupValidation:
                     CredentialManager.encrypt({"ok": True})
                 assert bad not in str(exc_info.value)
                 assert key_b not in str(exc_info.value)
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credentials(
+    settings,
+):
+    """End-to-end PG rotation for enc:v1: UserAlertMonitor webhooks and ExternalEvalConfig JSON secrets."""
+    from accounts.models.organization import Organization
+    from model_hub.models.ai_model import AIModel
+    from model_hub.models.evaluation import EvalTemplate
+    from tracer.models.external_eval_config import ExternalEvalConfig
+    from tracer.models.monitor import UserAlertMonitor
+    from tracer.models.project import Project
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+
+    org = Organization.objects.create(name=f"ReencryptV1-{uuid.uuid4().hex[:8]}")
+    proj = Project.no_workspace_objects.create(
+        name=f"ReencryptV1P-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    tpl = EvalTemplate.objects.create(
+        name=f"ReencryptV1Tpl-{uuid.uuid4().hex[:8]}", organization=org
+    )
+
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+    monitor = UserAlertMonitor.objects.create(
+        name="rotation-monitor",
+        organization=org,
+        project=proj,
+        slack_webhook_url="https://hooks.slack.com/services/T0/B0/ROTATE1",
+        webhook_url="https://example.com/webhooks/ROTATE2",
+    )
+    ext_cfg = ExternalEvalConfig.objects.create(
+        organization=org,
+        platform="langfuse",
+        eval_template=tpl,
+        name="rotation-ext-eval",
+        mapping={"input": "input"},
+        status="pending",
+        credentials=ExternalEvalConfig.encrypt_credentials(
+            {
+                "langfuse_host": "https://cloud.langfuse.com",
+                "langfuse_public_key": "pk-rotate-1",
+                "langfuse_secret_key": "sk-rotate-secret-1",
+            }
+        ),
+    )
+
+    # Rotate with [key_b, key_a]
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"]["tracer_useralertmonitor.slack_webhook_url"] >= 1
+    assert dry["remaining_by_column"]["tracer_useralertmonitor.webhook_url"] >= 1
+    assert (
+        dry["remaining_by_column"][
+            "tracer_external_eval_config.credentials.langfuse_secret_key"
+        ]
+        >= 1
+    )
+
+    res = reencrypt.run()
+    assert res["migrated"] >= 3
+    assert res["remaining"] == 0
+    assert res["undecryptable"] == 0
+
+    # Retire key_a completely: both stores must still decrypt under key_b alone
+    _configure_keys(settings, "keys_list", key_b)
+    monitor.refresh_from_db()
+    assert monitor.slack_webhook_url == "https://hooks.slack.com/services/T0/B0/ROTATE1"
+    assert monitor.webhook_url == "https://example.com/webhooks/ROTATE2"
+
+    ext_cfg.refresh_from_db()
+    decrypted = ext_cfg.get_decrypted_credentials()
+    assert decrypted["langfuse_secret_key"] == "sk-rotate-secret-1"
+    assert decrypted["langfuse_public_key"] == "pk-rotate-1"

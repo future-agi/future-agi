@@ -78,8 +78,8 @@ write_split_worker_supervisor_conf() {
         replaced_workers = 1
       }
     }
-    in_api && /^environment=FI_EMBEDDED_TEMPORAL_WORKER="true"$/ {
-      $0 = "environment=FI_EMBEDDED_TEMPORAL_WORKER=\"false\""
+    in_api && /^environment=.*FI_EMBEDDED_TEMPORAL_WORKER="true"/ {
+      sub(/FI_EMBEDDED_TEMPORAL_WORKER="true"/, "FI_EMBEDDED_TEMPORAL_WORKER=\"false\"")
       replaced_env = 1
     }
     { print }
@@ -95,6 +95,7 @@ write_split_worker_supervisor_conf() {
 [program:worker]
 command=/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker
 user=appuser
+environment=HOME="/home/appuser"
 directory=/app/backend
 priority=35
 autostart=true
@@ -132,13 +133,28 @@ touch /app/backend/tfc/logs/wsgi.log
 chown -R appuser:appuser /data/temporal /data/collector /data/telemetry /app/backend/tfc/logs 2>/dev/null || true
 chmod 700 /data/temporal /data/collector /data/telemetry
 if id -u objects >/dev/null 2>&1; then
-  chown appuser:objects /data 2>/dev/null || chown root:objects /data
-  chmod 710 /data
-  chown -R objects:objects /data/objects
-  chmod 700 /data/objects
+  if ! chown root:objects /data 2>/dev/null; then
+    fail "cannot set ownership of /data to root:objects; check /data volume mount permissions (e.g. root_squash NFS or read-only mount)"
+  fi
+  if id -Gn appuser 2>/dev/null | tr " " "\n" | grep -qx objects; then
+    chmod 710 /data || fail "cannot set permissions 0710 on /data"
+  else
+    # Fallback for base images where appuser is not in group objects: allow traverse only.
+    chmod 711 /data || fail "cannot set permissions 0711 on /data"
+  fi
+  if ! find /data/objects \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
+    fail "cannot set ownership of /data/objects to objects:objects; check /data volume mount permissions"
+  fi
+  chmod 700 /data/objects || fail "cannot set permissions 0700 on /data/objects"
 else
   chown appuser:appuser /data /data/objects 2>/dev/null || true
   chmod 700 /data /data/objects
+fi
+# Ensure API/worker log directory and wsgi.log belong to appuser before bootstrap writes logs as root.
+if [ -d /app/backend/tfc ]; then
+  install -d -m 0755 /app/backend/tfc/logs
+  touch /app/backend/tfc/logs/wsgi.log
+  chown -R appuser:appuser /app/backend/tfc/logs 2>/dev/null || true
 fi
 # api and collector start only after this boot's bootstrap succeeds.
 rm -f /data/.bootstrap-ok
@@ -287,11 +303,28 @@ esac
 # GOOGLE_APPLICATION_CREDENTIALS from .env is its path on the host. Without a
 # key (the /dev/null mount) the variable is dropped, so Google's other
 # credential sources keep working.
+# Stage bind-mounted gateway secrets when the host file owner/mode blocks appuser.
+install -d -m 0750 -o root -g appuser /run/futureagi/secrets 2>/dev/null || install -d -m 0700 /run/futureagi/secrets
+AGENTCC_CONFIG_FILE=/etc/futureagi/secrets/agentcc.yaml
+if [ -f /etc/futureagi/secrets/agentcc.yaml ] && id -u appuser >/dev/null 2>&1 \
+  && ! su -s /bin/sh appuser -c "test -r /etc/futureagi/secrets/agentcc.yaml" 2>/dev/null; then
+  install -m 0640 -o root -g appuser /etc/futureagi/secrets/agentcc.yaml /run/futureagi/secrets/agentcc.yaml
+  AGENTCC_CONFIG_FILE=/run/futureagi/secrets/agentcc.yaml
+fi
+export AGENTCC_CONFIG_FILE
+
+STANDALONE_VERTEX_CREDENTIALS=/etc/futureagi/secrets/vertex.json
 if [ -s /etc/futureagi/secrets/vertex.json ]; then
-  export GOOGLE_APPLICATION_CREDENTIALS=/etc/futureagi/secrets/vertex.json
+  if id -u appuser >/dev/null 2>&1 \
+    && ! su -s /bin/sh appuser -c "test -r /etc/futureagi/secrets/vertex.json" 2>/dev/null; then
+    install -m 0640 -o root -g appuser /etc/futureagi/secrets/vertex.json /run/futureagi/secrets/vertex.json
+    STANDALONE_VERTEX_CREDENTIALS=/run/futureagi/secrets/vertex.json
+  fi
+  export GOOGLE_APPLICATION_CREDENTIALS="$STANDALONE_VERTEX_CREDENTIALS"
 else
   unset GOOGLE_APPLICATION_CREDENTIALS
 fi
+export STANDALONE_VERTEX_CREDENTIALS
 
 # The gateway posts its request logs to the API with this shared secret. Both
 # run in this container, so without one in .env, a random one for this start
