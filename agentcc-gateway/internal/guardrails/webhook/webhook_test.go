@@ -3,8 +3,11 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +25,8 @@ func makeInput(content string) *guardrails.CheckInput {
 				{Role: "user", Content: raw},
 			},
 		},
-		Metadata: map[string]string{"key": "value"},
+		Metadata:           map[string]string{"key": "value"},
+		CallerMetadataKeys: []string{"key"},
 	}
 }
 
@@ -100,6 +104,99 @@ func TestWebhook_ReceivesPayload(t *testing.T) {
 	}
 	if received.Request == nil {
 		t.Error("expected request to be passed")
+	}
+}
+
+// The receiver gets the caller's own dimensions and the request's org and key
+// IDs, and nothing else from the request's metadata: not the caller's gateway
+// key, not key metadata, whatever it is called or holds, and not the
+// gateway's internal entries. The request keeps its own metadata.
+func TestWebhook_PayloadSendsOnlyCallerDimensionsAndIDs(t *testing.T) {
+	const gatewayKey = "sk-agentcc-webhook-test-00000000"
+	keyMetadataValue := "sk-" + strings.Repeat("k", 24)
+	var raw []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ = io.ReadAll(r.Body)
+		json.NewEncoder(w).Encode(webhookResponse{Pass: true})
+	}))
+	defer srv.Close()
+
+	input := makeInput("Hello")
+	input.Metadata = map[string]string{
+		// Written by the gateway.
+		"authorization":      "Bearer " + gatewayKey,
+		"x-api-key":          gatewayKey,
+		"key_webhook_secret": "synthetic-signing-value",
+		"key_openai":         keyMetadataValue,
+		"key_region":         "synthetic-key-region",
+		"auth_key_owner":     "synthetic-owner",
+		"guardrail_name":     "synthetic-guardrail",
+		"org_id":             "org-1",
+		"auth_key_id":        "key-1",
+		// Sent by the caller.
+		"custom_tag":   "prod",
+		"session_ref":  "abc123",
+		"api_key":      "synthetic-caller-value",
+		"upstream_ref": "Bearer " + strings.Repeat("u", 20),
+	}
+	input.CallerMetadataKeys = []string{"custom_tag", "session_ref", "api_key", "upstream_ref"}
+	before := maps.Clone(input.Metadata)
+
+	g := New("test-hook", map[string]interface{}{"url": srv.URL})
+	if r := g.Check(context.Background(), input); !r.Pass {
+		t.Fatalf("expected pass, got %+v", r)
+	}
+
+	for _, value := range []string{gatewayKey, "synthetic-signing-value", keyMetadataValue, "synthetic-caller-value"} {
+		if strings.Contains(string(raw), value) {
+			t.Errorf("webhook payload carries %q: %s", value, raw)
+		}
+	}
+	var received webhookRequest
+	if err := json.Unmarshal(raw, &received); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	want := map[string]string{
+		"org_id":      "org-1",
+		"auth_key_id": "key-1",
+		"custom_tag":  "prod",
+		"session_ref": "abc123",
+	}
+	if !maps.Equal(received.Metadata, want) {
+		t.Errorf("webhook metadata = %v, want %v", received.Metadata, want)
+	}
+	if !maps.Equal(input.Metadata, before) {
+		t.Error("the request's own metadata was changed")
+	}
+}
+
+// With no caller dimensions, the receiver gets only the org and key IDs; with
+// none of those either, it gets no metadata at all.
+func TestWebhookMetadata_IdentityOnlyWithoutCallerKeys(t *testing.T) {
+	md := map[string]string{
+		"org_id":       "org-1",
+		"auth_key_id":  "key-1",
+		"custom_tag":   "prod",
+		"input_tokens": "12",
+	}
+	want := map[string]string{"org_id": "org-1", "auth_key_id": "key-1"}
+	if got := webhookMetadata(md, nil); !maps.Equal(got, want) {
+		t.Errorf("webhookMetadata = %v, want %v", got, want)
+	}
+	if got := webhookMetadata(map[string]string{"input_tokens": "12"}, nil); got != nil {
+		t.Errorf("webhookMetadata = %v, want nil", got)
+	}
+	if got := webhookMetadata(nil, []string{"custom_tag"}); got != nil {
+		t.Errorf("webhookMetadata(nil) = %v, want nil", got)
+	}
+}
+
+// The identity IDs are spelled out here rather than read from
+// webhookIdentityKeys, so widening that list fails this test.
+func TestWebhookIdentityKeys(t *testing.T) {
+	want := []string{"org_id", "auth_key_id"}
+	if !slices.Equal(webhookIdentityKeys, want) {
+		t.Errorf("webhookIdentityKeys = %v, want %v", webhookIdentityKeys, want)
 	}
 }
 

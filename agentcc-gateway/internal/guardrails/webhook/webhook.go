@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
@@ -139,7 +140,7 @@ func (g *WebhookGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 	}
 
 	payload := webhookRequest{
-		Metadata: input.Metadata,
+		Metadata: webhookMetadata(input.Metadata, input.CallerMetadataKeys),
 	}
 	if input.Request != nil {
 		payload.Request = input.Request
@@ -271,6 +272,35 @@ func exactVerdict(body []byte) (bool, float64, error) {
 		score = *value
 	}
 	return *pass, score, nil
+}
+
+// webhookIdentityKeys are the only entries the gateway writes into a
+// request's metadata that a webhook receives: the organization and the key
+// the request came in on. Callers cannot set either (auth_ and org_ keys are
+// refused from caller metadata), so a receiver can rely on them.
+var webhookIdentityKeys = []string{"org_id", "auth_key_id"}
+
+// webhookMetadata is the metadata a webhook receives: the entries named by
+// callerKeys, the caller's own dimensions, and webhookIdentityKeys. No other
+// entry is sent, so the caller's gateway key, key metadata copied in as
+// key_<name>, and internal state stay in the gateway. A caller key that a
+// plugin also writes is sent with the value the request holds now; callers
+// cannot name authorization or a key_ entry. What is picked then goes
+// through models.ExportMetadata, so an entry that names or holds a credential
+// is left out too. md is not changed: later plugins still read it.
+func webhookMetadata(md map[string]string, callerKeys []string) map[string]string {
+	if len(md) == 0 {
+		return nil
+	}
+	picked := make(map[string]string, len(callerKeys)+len(webhookIdentityKeys))
+	for _, keys := range [][]string{callerKeys, webhookIdentityKeys} {
+		for _, k := range keys {
+			if v, ok := md[k]; ok {
+				picked[k] = v
+			}
+		}
+	}
+	return models.ExportMetadata(picked)
 }
 
 func errorResult(msg string) *guardrails.CheckResult {

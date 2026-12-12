@@ -254,14 +254,13 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 }
 
 func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
-	if input.InspectionOnly {
-		owned, err := cloneCheckInput(input)
-		if err != nil {
-			e.handleError(rule, err)
-			return
-		}
-		input = owned
+	// The check outlives the request, so it runs on its own snapshot.
+	owned, err := asyncCheckInput(input)
+	if err != nil {
+		e.handleError(rule, err)
+		return
 	}
+	input = owned
 	// Acquire semaphore slot to bound concurrency. Drop if full.
 	select {
 	case e.asyncSem <- struct{}{}:
