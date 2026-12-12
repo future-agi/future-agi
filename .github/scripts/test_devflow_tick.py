@@ -1371,5 +1371,137 @@ class ManualClose(unittest.TestCase):
         self.assertEqual(t.queue_failures([run], {1: shard_failed()})[0]["started"], "2026-11-26T10:55:00Z")
 
 
+class CompletedRunCache(unittest.TestCase):
+    """Completed runs' jobs and GCE shard runs are immutable: caching them on
+    Api across loop ticks avoids re-fetching the whole 2-hour window."""
+
+    def gce_api(self, queue_status="completed", gce_status="completed"):
+        f = GCE_FIXTURE
+        q_runs = [dict(r, status=queue_status) for r in f["queue_runs"]]
+        g_runs = [dict(r, status=gce_status) for r in f["gce_runs"]]
+        lists = {
+            "/repos/o/r/actions/workflows/backend-queue-ci.yml/runs": ("workflow_runs", q_runs, None),
+            "/repos/o/r/actions/workflows/e2e-ci.yml/runs": ("workflow_runs", [], None),
+            "/repos/o/r/actions/workflows/backend-queue-gce.yml/runs": ("workflow_runs", g_runs, None),
+        }
+        lists.update({f"/repos/o/r/actions/runs/{r['id']}/jobs": ("jobs", [dict(j) for j in f["queue_jobs"]], None)
+                      for r in q_runs})
+        lists.update({f"/repos/o/r/actions/runs/{r['id']}/jobs": ("jobs", [dict(j) for j in f["gce_jobs"]], None)
+                      for r in g_runs})
+        return FakeApi(lists, size=100), q_runs, g_runs
+
+    def test_completed_queue_and_gce_runs_hit_cache_on_tick_two(self):
+        api, _, _ = self.gce_api()
+        _, failures1, by_run1 = t.collect_queue(api, NOW, breaker_only=True)
+        self.assertEqual(sorted(f["pr"] for f in failures1 if f["job"] == SHARD), [10, 11, 12])
+        self.assertEqual(len(api.completed_jobs), 3)
+        self.assertEqual(len(api.completed_gce_shards), 3)
+
+        api.calls.clear()
+        _, failures2, by_run2 = t.collect_queue(api, NOW + timedelta(minutes=5), breaker_only=True)
+        # Tick 2 lists workflow runs only: zero /jobs or GCE workflow calls.
+        self.assertFalse(any("/jobs" in c for c in api.calls), api.calls)
+        self.assertFalse(any("backend-queue-gce.yml" in c for c in api.calls), api.calls)
+        self.assertEqual(failures2, failures1)
+        # Cached queue jobs must not be mutated in place (no duplicate GCE fold).
+        self.assertEqual({k: len(v) for k, v in by_run2.items()}, {k: len(v) for k, v in by_run1.items()})
+
+    def test_in_progress_runs_and_new_attempts_bypass_cache(self):
+        # 1) In-progress queue run is not cached; once completed it is cached.
+        api, q_runs, _ = self.gce_api(queue_status="in_progress")
+        t.collect_queue(api, NOW, breaker_only=True)
+        self.assertEqual(api.completed_jobs, {})
+        self.assertEqual(api.completed_gce_shards, {})
+
+        api.calls.clear()
+        t.collect_queue(api, NOW + timedelta(minutes=2), breaker_only=True)
+        self.assertTrue(any("/jobs" in c for c in api.calls))
+
+        for r in q_runs:
+            r["status"] = "completed"
+        api.calls.clear()
+        t.collect_queue(api, NOW + timedelta(minutes=4), breaker_only=True)
+        self.assertEqual(len(api.completed_jobs), 3)
+        self.assertEqual(len(api.completed_gce_shards), 3)
+
+        # Bumping run_attempt or updated_at invalidates that run's cache entry.
+        q_runs[0]["run_attempt"] = 2
+        q_runs[0]["updated_at"] = "2026-11-26T12:05:00Z"
+        api.calls.clear()
+        t.collect_queue(api, NOW + timedelta(minutes=6), breaker_only=True)
+        self.assertTrue(any("/actions/runs/1/jobs" in c for c in api.calls))
+        self.assertFalse(any("/actions/runs/2/jobs" in c for c in api.calls))
+
+        # 2) Completed queue run with an in-progress GCE run does not cache GCE shards.
+        api_gce, _, g_runs = self.gce_api(queue_status="completed", gce_status="in_progress")
+        t.collect_queue(api_gce, NOW, breaker_only=True)
+        self.assertEqual(len(api_gce.completed_jobs), 3)
+        self.assertEqual(api_gce.completed_gce_shards, {})
+
+        api_gce.calls.clear()
+        t.collect_queue(api_gce, NOW + timedelta(minutes=2), breaker_only=True)
+        self.assertFalse(any("/actions/runs/1/jobs" in c for c in api_gce.calls))
+        self.assertTrue(any("backend-queue-gce.yml" in c for c in api_gce.calls))
+
+        for g in g_runs:
+            g["status"] = "completed"
+        t.collect_queue(api_gce, NOW + timedelta(minutes=4), breaker_only=True)
+        self.assertEqual(len(api_gce.completed_gce_shards), 3)
+
+    def test_completed_run_cache_evicts_outside_breaker_window(self):
+        api, _, _ = self.gce_api()
+        t.collect_queue(api, NOW, breaker_only=True)
+        self.assertEqual(len(api.completed_jobs), 3)
+        self.assertEqual(len(api.completed_gce_shards), 3)
+
+        # Advance past BREAKER_WINDOW from the newest run (11:20Z -> 13:21Z).
+        later = datetime(2026, 11, 26, 13, 21, tzinfo=UTC)
+        api.lists["/repos/o/r/actions/workflows/backend-queue-ci.yml/runs"] = ("workflow_runs", [], None)
+        t.collect_queue(api, later, breaker_only=True)
+        self.assertEqual(api.completed_jobs, {})
+        self.assertEqual(api.completed_gce_shards, {})
+
+    def test_completed_rollup_runs_hit_cache_on_tick_two(self):
+        run = rollup_run(91, 80)
+        lists = {
+            "/repos/o/r/issues": (None, [rollup_issue(80, [1, 2])], None),
+            "/repos/o/r/actions/workflows/backend-ci.yml/runs": ("workflow_runs", [run], None),
+            "/repos/o/r/actions/workflows/e2e-ci.yml/runs": ("workflow_runs", [], None),
+            "/repos/o/r/actions/runs/91/jobs": ("jobs", pr_shard_failed(), None),
+        }
+        api = FakeApi(lists, size=100)
+        fails1, members1 = t.collect_rollups(api, NOW, TRAIN_APP)
+        self.assertEqual(len(fails1), 1)
+        self.assertEqual(members1, {80: [1, 2]})
+        self.assertEqual(len(api.completed_jobs), 1)
+
+        api.calls.clear()
+        fails2, members2 = t.collect_rollups(api, NOW + timedelta(minutes=5), TRAIN_APP)
+        self.assertFalse(any("/jobs" in c for c in api.calls), api.calls)
+        self.assertEqual((fails2, members2), (fails1, members1))
+
+    def test_api_request_count_increments_per_http_request(self):
+        from unittest import mock
+
+        class Resp:
+            headers = {}
+
+            def read(self):
+                return b'{"ok": true}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        api = t.Api("o/r", "tok")
+        self.assertEqual(api.request_count, 0)
+        with mock.patch("urllib.request.urlopen", return_value=Resp()):
+            api.get("/issues")
+            api.get("/pulls")
+        self.assertEqual(api.request_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

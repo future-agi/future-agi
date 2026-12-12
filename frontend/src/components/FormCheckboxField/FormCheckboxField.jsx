@@ -21,12 +21,14 @@ export const FormCheckboxField = ({
   control,
   fieldName,
   label,
-  labelPlacement = "start",
+  labelPlacement = /** @type {import("@mui/material").FormControlLabelProps["labelPlacement"]} */ (
+    "start"
+  ),
   helperText,
-  defaultValue,
-  size = "medium",
-  labelProps,
-  checkboxSx,
+  defaultValue = undefined,
+  size = /** @type {import("@mui/material").CheckboxProps["size"]} */ (
+    "medium"
+  ),
   ...props
 }) => {
   const theme = useTheme();
@@ -66,7 +68,7 @@ export const FormCheckboxField = ({
               <FormControlLabel
                 sx={{
                   marginLeft: 0,
-                  ...labelProps,
+                  ...props.labelProps,
                   "& .MuiFormControlLabel-label": {
                     color:
                       theme.palette.mode === "light"
@@ -83,7 +85,7 @@ export const FormCheckboxField = ({
                     }}
                     inputProps={{ "aria-label": "controlled" }}
                     size={size}
-                    sx={{ ...checkboxSx }}
+                    sx={{ ...props.checkboxSx }}
                   />
                 }
                 label={isCustom ? "" : label}

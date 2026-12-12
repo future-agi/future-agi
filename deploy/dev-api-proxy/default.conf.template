@@ -6,12 +6,24 @@ resolver 127.0.0.11 valid=5s ipv6=off;
 # the proxy is restarted manually.
 upstream dev_backend {
     zone dev_backend 64k;
-    server backend:80 resolve;
+    server ${DEV_API_PROXY_BACKEND_HOST}:80 resolve;
 }
 
 upstream dev_fi_collector {
     zone dev_fi_collector 64k;
     server fi-collector:4318 resolve;
+}
+
+# Restrict /ws/ protocol upgrades to WebSocket only so non-WebSocket Upgrade
+# tokens (e.g. h2c) are dropped and plain HTTP requests close cleanly.
+map $http_upgrade $dev_ws_upgrade {
+    ~*^websocket$ websocket;
+    default       "";
+}
+
+map $http_upgrade $dev_ws_connection {
+    ~*^websocket$ upgrade;
+    default       close;
 }
 
 server {
@@ -51,6 +63,47 @@ server {
         proxy_next_upstream off;
 
         proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Epoch improvement model calls are non-streaming blocking completions
+    # (AGENT_FIX_MODEL_TIMEOUT_SECONDS defaults to 900s). The generic 30s DEV
+    # timeout cuts Diagnose and Propose calls mid-flight while spending
+    # credits. Only this exact UUID route gets the 960s read window; never
+    # replay this paid POST onto another upstream.
+    location ~ "^/simulate/api/agent-fix-engine/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/v1/chat/completions$" {
+        client_max_body_size 0;
+
+        proxy_pass http://dev_backend;
+        proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};
+        proxy_read_timeout 960s;
+        proxy_send_timeout ${DEV_API_PROXY_SEND_TIMEOUT};
+        proxy_next_upstream off;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Channels ASGI WebSocket routes (/ws/simulation-updates/, /ws/connect/,
+    # /ws/prompt-stream/, /ws/graphs/, /ws/falcon-ai/). Requires HTTP/1.1
+    # Upgrade/Connection pass-through and a long idle window; Sec-WebSocket-*
+    # headers (including fi.auth.v1 subprotocol auth) pass through by default.
+    location ^~ /ws/ {
+        proxy_pass http://dev_backend;
+        proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_next_upstream off;
+
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $dev_ws_upgrade;
+        proxy_set_header Connection $dev_ws_connection;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

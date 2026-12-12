@@ -26,6 +26,7 @@ from tracer.utils.adapters.base import (
     register_adapter,
     set_io_value,
 )
+from tracer.utils.adapters.skill_reads import otel_genai_skill_read
 from tracer.utils.attribute_text import text_attribute
 from tracer.utils.content_attributes import has_io_alias
 from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
@@ -224,6 +225,20 @@ class OtelGenAIAdapter(BaseTraceAdapter):
     def detect(self, attributes: dict[str, Any]) -> bool:
         # Match standard OTEL GenAI spans (gen_ai.*) that are NOT OpenLLMetry
         return any(k.startswith("gen_ai.") for k in attributes)
+
+    def normalize_span_data(self, span_data: dict[str, Any]) -> dict[str, Any]:
+        """normalize(), plus the unverified skill-read marker for a tool read.
+
+        The marker needs the resolved span kind, so it is computed after
+        normalize(). A marker the span arrived with is dropped: only the adapter
+        sets one.
+        """
+        attributes = self.normalize(span_data["attributes"])
+        read = otel_genai_skill_read(
+            attributes, span_name=span_data.get("name"), status=span_data.get("status")
+        )
+        attributes.update(read)
+        return attributes
 
     def normalize(self, attributes: dict[str, Any]) -> dict[str, Any]:
         # --- Extract values (gen_ai.* keys are PRESERVED, not stripped) ---

@@ -1430,7 +1430,10 @@ class TestBuiltEnvironments:
         monkeypatch.setattr(
             versions,
             "_cached_sealed",
-            lambda *args: ({"environment-bundle/manifest.json": b"{}"}, "bundles/k"),
+            lambda *args, **_kwargs: (
+                {"environment-bundle/manifest.json": b"{}"},
+                "bundles/k",
+            ),
         )
         assert trainer.get(f"{BASE}/list_environments").json() == [ENV]
         sid = _open(trainer)
@@ -1506,7 +1509,7 @@ class TestBuiltEnvironments:
         monkeypatch.setattr(
             rl_built,
             "_agent_runtime",
-            lambda job: SimpleNamespace(),
+            lambda job, **_kwargs: SimpleNamespace(),
         )
         monkeypatch.setattr(
             rl_built.assembly, "bundle_key", lambda *args: "another-bundle"
@@ -1997,7 +2000,10 @@ class TestBootRetry:
     def test_a_second_timeout_fails_the_session_and_leaves_no_sandbox(
         self, trainer, lock, provider, monkeypatch
     ):
-        self._time_out(monkeypatch, 2)
+        monkeypatch.setattr(rl_sessions.time, "sleep", lambda _s: None)
+        self._time_out(
+            monkeypatch, 1 + len(rl_sessions._TRANSIENT_BOOT_BACKOFF_SECONDS)
+        )
 
         sid, _response = self._boot(trainer)
 
@@ -2007,7 +2013,10 @@ class TestBootRetry:
             RlSession.State.FAILED,
             "sandbox_not_ready",
         )
-        assert provider.deleted == ["sbx-0", "sbx-1"]
+        assert provider.deleted == [
+            f"sbx-{i}"
+            for i in range(1 + len(rl_sessions._TRANSIENT_BOOT_BACKOFF_SECONDS))
+        ]
         assert provider.sandboxes == {}
 
     def test_a_refusal_to_serve_is_not_retried(

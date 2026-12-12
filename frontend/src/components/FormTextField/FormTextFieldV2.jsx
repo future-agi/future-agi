@@ -69,12 +69,6 @@ const FormTextFieldV2 = React.forwardRef(
                 ?.message || helperText
             }
             sx={{
-              "& .MuiOutlinedInput-notchedOutline legend": {
-                width:
-                  (label?.length || 0) > 7
-                    ? `${(label?.length || 0) - 1}ch`
-                    : `${label?.length || 0}ch`,
-              },
               "& .MuiFormHelperText-root": {
                 marginLeft: 0,
               },
@@ -122,17 +116,8 @@ const FormTextFieldV2 = React.forwardRef(
                   },
               },
             }}
-            InputLabelProps={{
-              shrink: true,
-              style: {
-                display: "flex",
-                paddingLeft: 2,
-                paddingRight: 2,
-                flexDirection: "row",
-                alignItems: "center",
-                background: "var(--bg-paper)",
-              },
-            }}
+            // Label layout comes from the theme; inline label styles here overrode it.
+            InputLabelProps={{ shrink: true }}
             {...rest}
           />
         )}

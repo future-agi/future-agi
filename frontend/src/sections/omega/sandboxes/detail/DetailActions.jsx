@@ -1,0 +1,262 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
+import Typography from "@mui/material/Typography";
+import LoadingButton from "@mui/lab/LoadingButton";
+import { useSnackbar } from "notistack";
+import { useNavigate } from "react-router-dom";
+
+import { ClosableDialog } from "src/components/custom-dialog";
+
+import { useSandboxesApi } from "../api/SandboxesApiContext";
+import {
+  newIdempotencyKey,
+  retryIdempotent,
+  useDeleteSandbox,
+  useSandboxMutation,
+} from "../api/queries";
+import SandboxIcon from "../components/SandboxIcon";
+import { sandboxPath, sandboxesPath } from "../lib/links";
+import {
+  PAUSE_HELPER,
+  pauseErrorText,
+  resumeErrorText,
+  sandboxErrorText,
+} from "../lib/offerCopy";
+
+/**
+ * Pause, Hibernate / Resume and Delete for a sandbox the caller owns. Pause
+ * shows only when the API's `actions.pause` says so (never worked out here). Run sandboxes get
+ * none. Delete leaves for the list before anything re-reads the sandbox. From
+ * the confirm on it tells the page it is leaving (`onLeaving(true)`), so the
+ * page never redirects on the way out, not even when its own poll reads
+ * "destroyed" while the DELETE is in flight; a failed DELETE says so and
+ * clears it (`onLeaving(false)`).
+ */
+export default function DetailActions({ sandbox, onLeaving }) {
+  const navigate = useNavigate();
+  const { enqueueSnackbar } = useSnackbar();
+  const [confirming, setConfirming] = useState(false);
+  const notifyError = (error) =>
+    enqueueSnackbar(sandboxErrorText(error), { variant: "error" });
+  const hibernate = useSandboxMutation((api) => api.hibernate(sandbox.id), {
+    onError: notifyError,
+  });
+  const api = useSandboxesApi();
+  const pause = useSandboxMutation((client) => client.pause(sandbox.id), {
+    onError: async (error) => {
+      // A 409 names the state in plain words; read it back when EE did not.
+      let state;
+      if (error?.code === "conflict" && !error.detail?.state) {
+        state = await api
+          .get(sandbox.id)
+          .then((view) => view.state)
+          .catch(() => undefined);
+      }
+      enqueueSnackbar(pauseErrorText(error, state), { variant: "error" });
+    },
+  });
+  const resume = useSandboxMutation((client) => client.resume(sandbox.id), {
+    onError: (error) =>
+      enqueueSnackbar(resumeErrorText(error), { variant: "error" }),
+  });
+  const fork = useSandboxMutation(
+    (client) =>
+      client.fork(
+        sandbox.id,
+        { name: `${sandbox.name}-fork`.slice(0, 120) },
+        { idempotencyKey: newIdempotencyKey() },
+      ),
+    {
+      retry: retryIdempotent,
+      onSuccess: (created) => {
+        enqueueSnackbar(`Forked ${sandbox.name}`, { variant: "success" });
+        if (created?.id) navigate(sandboxPath(created.id));
+      },
+      onError: notifyError,
+    },
+  );
+  const quickSnapshot = useSandboxMutation(
+    (client) =>
+      client.snapshot(sandbox.id, { idempotencyKey: newIdempotencyKey() }),
+    {
+      retry: retryIdempotent,
+      onSuccess: () => {
+        enqueueSnackbar("Snapshot taken", { variant: "success" });
+      },
+      onError: notifyError,
+    },
+  );
+  const destroy = useDeleteSandbox(sandbox.id, {
+    onError: (error) => {
+      onLeaving?.(false);
+      notifyError(error);
+    },
+    onDeleted: () => {
+      // Replace: Back must not land on the deleted sandbox's tab.
+      navigate(sandboxesPath(), { replace: true });
+      enqueueSnackbar(`Deleted ${sandbox.name}`, { variant: "success" });
+    },
+  });
+
+  if (sandbox.readOnly || sandbox.state === "destroyed") return null;
+  const busy =
+    hibernate.isPending ||
+    pause.isPending ||
+    resume.isPending ||
+    fork.isPending ||
+    quickSnapshot.isPending ||
+    destroy.isPending;
+  const paused = sandbox.state === "active" && Boolean(sandbox.pausedAt);
+  const canFork = typeof api.fork === "function";
+  const canSnapshot =
+    sandbox.state === "active" && !paused && typeof api.snapshot === "function";
+
+  return (
+    <>
+      {canSnapshot && (
+        <LoadingButton
+          size="small"
+          variant="outlined"
+          color="inherit"
+          loading={quickSnapshot.isPending}
+          disabled={busy}
+          onClick={() => quickSnapshot.mutate()}
+          startIcon={<SandboxIcon name="camera" size={14} />}
+          data-testid="sandbox-quick-snapshot"
+        >
+          Snapshot
+        </LoadingButton>
+      )}
+      {canFork && (
+        <LoadingButton
+          size="small"
+          variant="outlined"
+          color="inherit"
+          loading={fork.isPending}
+          disabled={busy}
+          onClick={() => fork.mutate()}
+          startIcon={<SandboxIcon name="fork" size={14} />}
+          data-testid="sandbox-fork"
+        >
+          Fork
+        </LoadingButton>
+      )}
+      {sandbox.state === "active" && (
+        <LoadingButton
+          size="small"
+          variant="outlined"
+          color="inherit"
+          loading={hibernate.isPending}
+          disabled={busy}
+          onClick={() => hibernate.mutate()}
+          startIcon={<SandboxIcon name="stop" size={14} />}
+          data-testid="sandbox-hibernate"
+        >
+          Hibernate
+        </LoadingButton>
+      )}
+      {sandbox.actions?.pause === true && !paused && (
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-start",
+            gap: 0.5,
+            maxWidth: 320,
+          }}
+        >
+          <LoadingButton
+            size="small"
+            variant="outlined"
+            color="inherit"
+            loading={pause.isPending}
+            disabled={busy}
+            onClick={() => pause.mutate()}
+            startIcon={<SandboxIcon name="pause" size={14} />}
+            aria-describedby="sandbox-pause-help"
+            data-testid="sandbox-pause"
+          >
+            Pause
+          </LoadingButton>
+          <Typography
+            id="sandbox-pause-help"
+            typography="s2"
+            color="text.secondary"
+          >
+            {PAUSE_HELPER}
+          </Typography>
+        </Box>
+      )}
+      {/* The page's one Resume, in Hibernate's style: the Run and Files tabs
+          point here instead of offering their own. */}
+      {(sandbox.state === "hibernated" || paused) && (
+        <LoadingButton
+          size="small"
+          variant="outlined"
+          color="inherit"
+          loading={resume.isPending}
+          disabled={busy}
+          onClick={() => resume.mutate()}
+          startIcon={<SandboxIcon name="play" size={14} />}
+          data-testid="sandbox-resume"
+        >
+          Resume
+        </LoadingButton>
+      )}
+      <Button
+        size="small"
+        color="inherit"
+        disabled={busy}
+        onClick={() => setConfirming(true)}
+        startIcon={<SandboxIcon name="trash" size={14} />}
+        data-testid="sandbox-delete"
+        sx={{ color: "text.secondary" }}
+      >
+        Delete
+      </Button>
+      <ClosableDialog
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ typography: "m3" }}>
+          Delete {sandbox.name}?
+        </DialogTitle>
+        <DialogContent>
+          <Typography typography="s1" color="text.secondary">
+            Its container stops and its files are removed. Restore a snapshot as
+            a new sandbox first if you need its files later.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button color="inherit" onClick={() => setConfirming(false)}>
+            Cancel
+          </Button>
+          <LoadingButton
+            color="error"
+            variant="contained"
+            loading={destroy.isPending}
+            onClick={() => {
+              onLeaving?.(true);
+              destroy.mutate();
+            }}
+            data-testid="sandbox-delete-confirm"
+          >
+            Delete
+          </LoadingButton>
+        </DialogActions>
+      </ClosableDialog>
+    </>
+  );
+}
+
+DetailActions.propTypes = {
+  sandbox: PropTypes.object.isRequired,
+  onLeaving: PropTypes.func,
+};
