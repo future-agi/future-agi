@@ -329,6 +329,104 @@ def test_openai_branch_passes_dict_custom_model_api_key_and_base_url(monkeypatch
     }
 
 
+@pytest.mark.parametrize(
+    "cred_dict",
+    [
+        {"key": "sk-customer-only", "api_base": "https://customer-judge.example/v1"},
+        {
+            "api_key": "sk-customer-only",
+            "api_base": "https://customer-judge.example/v1",
+        },
+        {"key": "sk-customer-only", "base_url": "https://customer-judge.example/v1"},
+        {
+            "api_key": "sk-customer-only",
+            "base_url": "https://customer-judge.example/v1",
+        },
+        {
+            "api_key": "   ",
+            "key": "  sk-customer-only  ",
+            "api_base": "  https://customer-judge.example/v1  ",
+        },
+    ],
+)
+def test_openai_custom_dict_credentials_normalize_key_and_never_leak_platform_key(
+    monkeypatch, cred_dict
+):
+    """Saved custom OpenAI-compatible judge credentials in {key, api_base} or
+    {api_key, base_url} shapes must use the customer's key + base_url and never
+    fall back to or leak OPENAI_API_KEY."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-platform-secret-must-never-leak")
+    captured_sync = {}
+    captured_async = {}
+
+    class _FakeOpenAI:
+        def __init__(self, **kwargs):
+            captured_sync.update(kwargs)
+
+    class _FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            captured_async.update(kwargs)
+
+    from agentic_eval.core.llm import llm as llm_mod
+
+    monkeypatch.setattr(llm_mod, "OpenAI", _FakeOpenAI)
+    monkeypatch.setattr(llm_mod, "AsyncOpenAI", _FakeAsyncOpenAI)
+
+    instance = llm_mod.LLM(
+        provider="openai",
+        model_name="custom-openai-judge",
+        api_key=cred_dict,
+    )
+    assert instance.llm_client is not None
+    assert instance.provider_api_keys["openai"] == "sk-customer-only"
+    assert captured_sync == {
+        "api_key": "sk-customer-only",
+        "base_url": "https://customer-judge.example/v1",
+    }
+    assert captured_async == {
+        "api_key": "sk-customer-only",
+        "base_url": "https://customer-judge.example/v1",
+    }
+
+
+@pytest.mark.parametrize(
+    "bad_cred",
+    [
+        {"api_base": "https://customer-judge.example/v1"},
+        {"key": "", "api_base": "https://customer-judge.example/v1"},
+        {"api_key": "   ", "base_url": "https://customer-judge.example/v1"},
+        {
+            "key": "os.environ/OPENAI_API_KEY",
+            "api_base": "https://customer-judge.example/v1",
+        },
+        {},
+    ],
+)
+def test_openai_custom_dict_missing_or_env_ref_key_refuses_without_leaking_platform_key(
+    monkeypatch, bad_cred
+):
+    """A custom OpenAI-compatible dict credential without a real customer key
+    must raise CustomModelCredentialError before building any OpenAI client so
+    the platform OPENAI_API_KEY is never sent to a custom base_url."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-platform-secret-must-never-leak")
+    from agentic_eval.core.llm import llm as llm_mod
+    from model_hub.utils.custom_model_credentials import CustomModelCredentialError
+
+    with (
+        patch.object(llm_mod, "OpenAI") as sync_cls,
+        patch.object(llm_mod, "AsyncOpenAI") as async_cls,
+        pytest.raises(CustomModelCredentialError),
+    ):
+        llm_mod.LLM(
+            provider="openai",
+            model_name="custom-openai-judge",
+            api_key=bad_cred,
+        )
+
+    sync_cls.assert_not_called()
+    async_cls.assert_not_called()
+
+
 @pytest.mark.django_db
 def test_eval_playground_missing_key_names_ai_gateway_providers(
     monkeypatch, api_client, user, organization, workspace

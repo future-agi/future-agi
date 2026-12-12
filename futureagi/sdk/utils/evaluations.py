@@ -278,10 +278,14 @@ def _run_composite_eval(
     }
     _engine_runtime_config: dict[str, Any] = {}
     if isinstance(eval_config, dict):
-        _engine_runtime_config = {
-            **{k: v for k, v in eval_config.items() if k != "params"},
-            **({"params": eval_config["params"]} if "params" in eval_config else {}),
-        }
+        _params = eval_config.get("params") or {}
+        if isinstance(_params, dict) and _params:
+            _engine_runtime_config = {
+                **eval_config,
+                **{k: v for k, v in _params.items() if k != "params"},
+            }
+        else:
+            _engine_runtime_config = dict(eval_config)
 
     start_time = time.time()
     try:

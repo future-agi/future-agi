@@ -9,6 +9,7 @@ import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
   useAgentScan,
+  useStopReplacedScan,
   useConnectAgent,
   useStartScan,
 } from "src/api/agents/agentConnect";
@@ -32,6 +33,7 @@ import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
 import useSoleAgentPick from "./useSoleAgentPick";
 import { TextLink } from "./connectBits";
+import { choiceNames, choicesPayload, mergeChoices } from "./envChoices";
 import {
   clearConnectDraft,
   credentialFileRefs,
@@ -40,6 +42,7 @@ import {
   preflightMissingFileNames,
   preflightMissingNames,
   preflightRejectedNames,
+  preflightChoiceGroups,
   preflightRequiredNames,
   readConnectDraft,
   saveConnectDraft,
@@ -128,6 +131,7 @@ export default function UploadConnectFlow({
   const [projectConflict, setProjectConflict] = useState(null);
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
+  const stopScan = useStopReplacedScan(scanId);
   const connect = useConnectAgent();
   useEffect(() => {
     onBusyChange?.(connect.isPending);
@@ -208,7 +212,10 @@ export default function UploadConnectFlow({
     setManual(false);
     startScan.mutate(source, {
       onSuccess: (data) => {
-        if (currentUpload.current !== scanning) return;
+        if (currentUpload.current !== scanning) {
+          stopScan(data.id);
+          return;
+        }
         setScanId(data.id);
       },
       onError: (e) => {
@@ -236,6 +243,9 @@ export default function UploadConnectFlow({
 
   const envNames = manual ? [] : picked?.envNames || [];
   const scanRequiredEnvNames = manual ? [] : picked?.requiredEnvNames || [];
+  const scanRequiredEnvChoices = choicesPayload(
+    manual ? [] : picked?.requiredEnvChoices,
+  );
   const chosenEntry = manual ? "" : picked?.entry || "";
   const selection = selectionKey(source, scanId, chosenEntry, manual);
   useEffect(() => {
@@ -287,7 +297,18 @@ export default function UploadConnectFlow({
       ...preflightRejectedNames(check.result),
     ]),
   ];
-  const allEnvNames = [...new Set([...envNames, ...requiredEnvNames])];
+  const allEnvNames = [
+    ...new Set([
+      ...envNames,
+      ...requiredEnvNames,
+      ...choiceNames(
+        mergeChoices(
+          scanRequiredEnvChoices,
+          preflightChoiceGroups(check.result),
+        ),
+      ),
+    ]),
+  ];
   const credentials = credentialsOf(held, selection);
   const credentialFileMissing =
     missingFileNames.length > 0 && credentials.secretFiles.length === 0;
@@ -323,6 +344,7 @@ export default function UploadConnectFlow({
         entry: chosenEntry,
         envNames,
         requiredEnvNames: scanRequiredEnvNames,
+        requiredEnvChoices: scanRequiredEnvChoices,
         name: defaultName(manual ? null : picked, folder),
       });
       return;
@@ -349,6 +371,12 @@ export default function UploadConnectFlow({
         ...(chosenEntry ? { entry: chosenEntry } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, allEnvNames),
+        ...(requiredEnvNames.length
+          ? { required_env_names: requiredEnvNames }
+          : {}),
+        ...(scanRequiredEnvChoices.length
+          ? { required_env_choices: scanRequiredEnvChoices }
+          : {}),
         ...(files.length ? { files } : {}),
         ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
@@ -501,6 +529,8 @@ export default function UploadConnectFlow({
           requiredEnvNames={requiredEnvNames}
           missingEnvNames={missingEnvNames}
           rejectedEnvNames={rejectedEnvNames}
+          choiceGroups={preflightChoiceGroups(check.result)}
+          requiredChoices={scanRequiredEnvChoices}
           values={credentials.values}
           onValue={(envName, value) => {
             setPreflightFeedback((prev) =>

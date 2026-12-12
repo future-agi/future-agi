@@ -36,11 +36,17 @@ def _lookup_gateway_byok_key(
     if not provider or not organization_id:
         return None
     try:
+        from django.core.exceptions import ImproperlyConfigured
+        from django.db import DatabaseError
+
         from model_hub.services.gateway_provider_keys import (
             is_platform_secret_value,
             lookup_gateway_provider_credential,
         )
-
+        from model_hub.utils.model_endpoints import refuse_platform_values
+    except ImportError:
+        return None
+    try:
         plain_key, _ = lookup_gateway_provider_credential(
             organization_id, provider, workspace_id=workspace_id
         )
@@ -49,8 +55,17 @@ def _lookup_gateway_byok_key(
             and plain_key.strip()
             and not is_platform_secret_value(plain_key)
         ):
+            refuse_platform_values(plain_key)
             return plain_key.strip()
-    except (ImportError, LookupError, ValueError, TypeError, RuntimeError):
+    except (
+        DatabaseError,
+        ImproperlyConfigured,
+        LookupError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ):
         return None
     return None
 
@@ -64,11 +79,17 @@ def _lookup_org_byok_key(
     if not provider or not organization_id:
         return None
     try:
+        from django.core.exceptions import ImproperlyConfigured
+        from django.db import DatabaseError
+
         from model_hub.services.gateway_provider_keys import (
             is_platform_secret_value,
             lookup_model_hub_provider_key,
         )
-
+        from model_hub.utils.model_endpoints import refuse_platform_values
+    except ImportError:
+        return None
+    try:
         plain_key = lookup_model_hub_provider_key(
             organization_id, provider, workspace_id=workspace_id
         )
@@ -77,8 +98,17 @@ def _lookup_org_byok_key(
             and plain_key.strip()
             and not is_platform_secret_value(plain_key)
         ):
+            refuse_platform_values(plain_key)
             return plain_key.strip()
-    except (ImportError, LookupError, ValueError, TypeError, RuntimeError):
+    except (
+        DatabaseError,
+        ImproperlyConfigured,
+        LookupError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ):
         return None
     return None
 
@@ -91,16 +121,14 @@ def optional_provider_key(
     organization_id: Any = None,
     workspace_id: Any = None,
 ) -> str | None:
-    """Return a non-empty provider key from caller, env, AI Gateway BYOK, or org ApiKey.
+    """Return ``env_var``'s value when set, else ``supplied`` if it is a
+    non-empty string, else the organization's AI Gateway BYOK or model-hub
+    ``ApiKey`` credential for ``provider`` when ``organization_id`` is provided.
 
-    Precedence preserves existing behavior while adding tenant BYOK fallback:
-    1. Explicit ``supplied`` non-empty string (caller-resolved tenant key wins over env)
-       Wait: when ``env_var`` is set and ``supplied`` is not set, ``env_var`` is used;
-       when both are set, ``env_var`` takes precedence for direct platform keys just as
-       before unless the caller explicitly passed a key and ``env_var`` is unset.
-    2. Platform environment variable ``env_var``.
-    3. Organization/workspace AI Gateway BYOK credential (``AgentccProviderCredential``).
-    4. Organization/workspace ``model_hub.ApiKey`` credential.
+    The platform environment variable comes first, as it always has; a key
+    supplied by the caller for this provider is the fallback; an active AI
+    Gateway BYOK credential or org ``ApiKey`` for the tenant is consulted last.
+    Returns ``None`` when none is set.
     """
     env_value = os.getenv(env_var)
     if env_value and env_value.strip():
@@ -112,12 +140,9 @@ def optional_provider_key(
     )
     if gw_key is not None:
         return gw_key
-    org_key = _lookup_org_byok_key(
+    return _lookup_org_byok_key(
         provider, organization_id=organization_id, workspace_id=workspace_id
     )
-    if org_key is not None:
-        return org_key
-    return None
 
 
 def required_provider_key(

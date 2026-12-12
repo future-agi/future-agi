@@ -48,6 +48,7 @@ from model_hub.utils.custom_model_credentials import (
     has_aws_credentials,
     has_bedrock_api_key,
     is_filled_secret,
+    is_secret_reference,
     literal_azure_ad_token,
     log_dropped_credential_fields,
     service_account_info,
@@ -275,12 +276,32 @@ class LLM:
             ValueError: If required environment variables are missing.
         """
 
+        def _dict_api_key(cred: dict[str, Any]) -> str | None:
+            raw_key = cred.get("api_key")
+            if not is_filled_secret(raw_key):
+                raw_key = cred.get("key")
+            if (
+                not isinstance(raw_key, str)
+                or not is_filled_secret(raw_key)
+                or is_secret_reference(raw_key)
+            ):
+                return None
+            return raw_key.strip()
+
+        def _dict_base_url(cred: dict[str, Any]) -> str | None:
+            raw_base = cred.get("api_base")
+            if not is_filled_secret(raw_base):
+                raw_base = cred.get("base_url")
+            if not isinstance(raw_base, str) or not raw_base.strip():
+                return None
+            return raw_base.strip()
+
         def _key_for(name: str, env_var: str) -> str | None:
             # The platform env var comes first, as before; the caller's key is
             # the fallback, and only for self.provider's own slot.
             supplied = api_key if self.provider == name else None
             if isinstance(supplied, dict):
-                supplied = supplied.get("api_key")
+                supplied = _dict_api_key(supplied)
             return optional_provider_key(supplied, env_var)
 
         self.provider_api_keys = {
@@ -337,15 +358,18 @@ class LLM:
         # Initialize provider-specific client
         if self.provider == "openai":
             if isinstance(api_key, dict):
-                resolved_key = api_key.get("api_key") or self.provider_api_keys.get(
-                    "openai"
-                )
-                resolved_base = api_key.get("api_base") or api_key.get("base_url")
-                client_kwargs: dict[str, Any] = {
-                    "api_key": resolved_key if isinstance(resolved_key, str) else None
-                }
-                if isinstance(resolved_base, str) and resolved_base.strip():
-                    client_kwargs["base_url"] = resolved_base.strip()
+                # Custom OpenAI-compatible credentials (saved as {"key", "api_base"}
+                # or {"api_key", "api_base"/"base_url"}) must always use the
+                # caller's own key and never fall back to or leak the platform
+                # OPENAI_API_KEY to a custom endpoint.
+                resolved_key = _dict_api_key(api_key)
+                resolved_base = _dict_base_url(api_key)
+                if not resolved_key:
+                    raise CustomModelCredentialError(API_KEY_REQUIRED)
+                client_kwargs: dict[str, Any] = {"api_key": resolved_key}
+                if resolved_base is not None:
+                    client_kwargs["base_url"] = resolved_base
+                self.provider_api_keys["openai"] = resolved_key
                 self.llm_client = OpenAI(**client_kwargs)
                 self.llm_client_async = AsyncOpenAI(**client_kwargs)
             else:
@@ -357,15 +381,18 @@ class LLM:
                     api_key=openai_key if isinstance(openai_key, str) else None
                 )
         elif self.provider == "anthropic":
-            anthropic_key = self.provider_api_keys.get("anthropic")
-            if isinstance(anthropic_key, dict):
-                anthropic_key = anthropic_key.get("api_key")
-            self.llm_client = anthropic.Client(
-                api_key=anthropic_key if isinstance(anthropic_key, str) else None
-            )  # type: ignore
-            self.llm_client_async = AsyncAnthropic(
-                api_key=anthropic_key if isinstance(anthropic_key, str) else None
-            )
+            if isinstance(api_key, dict):
+                anthropic_key: str | None = _dict_api_key(api_key)
+                if not anthropic_key:
+                    raise CustomModelCredentialError(API_KEY_REQUIRED)
+                self.provider_api_keys["anthropic"] = anthropic_key
+            else:
+                raw_anthropic_key = self.provider_api_keys.get("anthropic")
+                anthropic_key = (
+                    raw_anthropic_key if isinstance(raw_anthropic_key, str) else None
+                )
+            self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore
+            self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
         elif self.provider == "openrouter":
             openrouter_key = self._endpoint_key(api_key, "OPENROUTER_API_KEY")
             # Left as None, not an SDK client, when no OpenRouter key is set.
@@ -496,15 +523,15 @@ class LLM:
                 None,
                 env_var,
                 provider=self.provider,
-                organization_id=self.org_id,
-                workspace_id=self.workspace_id,
+                organization_id=getattr(self, "org_id", None),
+                workspace_id=getattr(self, "workspace_id", None),
             )
         return required_provider_key(
             self.provider,
             api_key,
             env_var,
-            organization_id=self.org_id,
-            workspace_id=self.workspace_id,
+            organization_id=getattr(self, "org_id", None),
+            workspace_id=getattr(self, "workspace_id", None),
         )
 
     def _require_direct_client(self, attr: str) -> None:

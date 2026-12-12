@@ -76,7 +76,17 @@ def _composite_accepted_keys(
             and isinstance(child_code, str)
             and child_code.strip()
         ):
-            code_params, accepts_any = _code_eval_parameters(child_code)
+            try:
+                from evaluations.utils.code_eval_entry import code_eval_entry
+
+                child_entry = code_eval_entry(child_code)
+            except ImportError:
+                child_entry = None
+            if child_entry is not None:
+                code_params = list(child_entry.parameters)
+                accepts_any = False
+            else:
+                code_params, accepts_any = _code_eval_parameters(child_code)
             if accepts_any:
                 return True, [], [], True
             child_keys = [*code_params, *child_keys]
