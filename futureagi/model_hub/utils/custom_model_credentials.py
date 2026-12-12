@@ -66,6 +66,10 @@ VERTEX_SIGN_IN_FAILED = (
     "Vertex AI could not sign in with the saved service account. Check the key "
     "in your Vertex AI credentials."
 )
+VERTEX_LOCATION_INVALID = (
+    "The saved Vertex AI location is not valid. Enter a Google Cloud region "
+    "such as us-central1, or global."
+)
 
 # Google's own sign-in addresses. A saved service account always signs in
 # here, whatever addresses the saved key gives.
@@ -361,13 +365,31 @@ def vertex_sign_in_failed(exc):
     return False
 
 
+def _is_vertex_location(location):
+    """True for "global" or a Google Cloud region name such as us-central1."""
+    import re
+
+    return isinstance(location, str) and bool(
+        re.fullmatch(r"[a-z][a-z0-9-]{1,62}", location)
+    )
+
+
 def vertex_location(config):
-    """The saved Vertex AI location, from the config or its ``config_json``."""
+    """The saved Vertex AI location, from the config or its ``config_json``.
+
+    The location becomes part of the address Vertex AI is called at, so only
+    "global" or a region name is used. Any other saved value raises
+    ``CustomModelCredentialError`` with ``VERTEX_LOCATION_INVALID`` rather than
+    falling back on a default region.
+    """
     if not isinstance(config, Mapping):
         return None
     for layer in _credential_layers(config):
-        if layer.get("location"):
-            return layer["location"]
+        location = layer.get("location")
+        if location:
+            if not _is_vertex_location(location):
+                raise CustomModelCredentialError(VERTEX_LOCATION_INVALID)
+            return location
     return None
 
 
@@ -486,7 +508,13 @@ def custom_model_credential_error(provider, config):
         for layer in _credential_layers(config):
             if any(field in layer for field in _VERTEX_NON_CREDENTIAL_KEYS):
                 return VERTEX_CREDENTIALS_REQUIRED
-        return None if service_account_info(config) else VERTEX_CREDENTIALS_REQUIRED
+        if not service_account_info(config):
+            return VERTEX_CREDENTIALS_REQUIRED
+        try:
+            vertex_location(config)
+        except CustomModelCredentialError as error:
+            return str(error)
+        return None
 
     if provider in _AWS_PROVIDERS:
         # Bedrock takes a saved API key as its bearer token, with its region

@@ -40,12 +40,14 @@ from model_hub.utils.custom_model_credentials import (
     DISALLOWED_CREDENTIAL_FIELDS,
     VERTEX_AUDIO_NOT_SUPPORTED,
     VERTEX_CREDENTIALS_REQUIRED,
+    VERTEX_LOCATION_INVALID,
     VERTEX_SIGN_IN_FAILED,
     CustomModelCredentialError,
     audio_api_key,
     check_litellm_payload_credentials,
     custom_model_credential_error,
     service_account_info,
+    vertex_location,
     vertex_sign_in_failed,
 )
 from model_hub.utils.utils import validate_model_working
@@ -1357,3 +1359,48 @@ def test_evaluator_sign_in_failure_shows_the_fixed_message(monkeypatch):
     expected = f"LLM call failed (local-model): {VERTEX_SIGN_IN_FAILED}"
     assert str(caught.value) == expected
     assert ENDPOINT_REPLY not in str(caught.value)
+
+
+# The saved Vertex AI location becomes part of the address Vertex AI is called
+# at, so only "global" or a region name is used; anything else is turned away
+# with one fixed message instead of falling back on a default region.
+
+NOT_A_REGION = ["us-central1.example.test", "example.test/v1#", "US-CENTRAL1", "-1"]
+
+
+@pytest.mark.parametrize("location", ["us-central1", "europe-west4", "global"])
+def test_a_region_name_is_used_as_saved(location):
+    config = {**SERVICE_ACCOUNT, "location": location}
+
+    assert vertex_location(config) == location
+    assert vertex_location({"config_json": config}) == location
+    assert custom_model_credential_error("vertex_ai", config) is None
+    payload = _add_api_key("vertex_ai", config, model=VERTEX_MODEL)
+    assert payload["vertex_location"] == location
+
+
+@pytest.mark.parametrize("location", NOT_A_REGION)
+def test_a_saved_location_that_is_not_a_region_is_turned_away(location):
+    config = {**SERVICE_ACCOUNT, "location": location}
+
+    with pytest.raises(CustomModelCredentialError) as caught:
+        vertex_location({"config_json": config})
+    assert str(caught.value) == VERTEX_LOCATION_INVALID
+    assert custom_model_credential_error("vertex_ai", config) == (
+        VERTEX_LOCATION_INVALID
+    )
+    with pytest.raises(CustomModelCredentialError, match="location is not valid"):
+        _add_api_key("vertex_ai", config, model=VERTEX_MODEL)
+
+
+@pytest.mark.parametrize("location", NOT_A_REGION)
+def test_validation_turns_away_a_location_that_is_not_a_region(completion, location):
+    result = validate_model_working(
+        f"vertex_ai/{VERTEX_MODEL}",
+        {"config_json": {**SERVICE_ACCOUNT, "location": location}},
+        "vertex_ai",
+    )
+
+    assert isinstance(result, Exception)
+    assert str(result) == VERTEX_LOCATION_INVALID
+    completion.assert_not_called()
