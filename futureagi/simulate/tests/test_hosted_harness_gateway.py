@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import tracemalloc
 import uuid
@@ -5625,7 +5626,8 @@ def _windowed_recovery(monkeypatch, stream, *, max_artifact_bytes=0):
 
 @pytest.mark.parametrize("stop", ["window", "size"])
 def test_offline_recovery_on_a_stop_caps_its_download(monkeypatch, stop):
-    pulled, closed = [], []
+    pulled = []
+    closed = threading.Event()
 
     def stream(clock):
         # A gzip header, then empty stored blocks without end: it inflates to
@@ -5639,7 +5641,7 @@ def test_offline_recovery_on_a_stop_caps_its_download(monkeypatch, stop):
                 yield chunk
                 chunk = b"\x00\x00\x00\xff\xff" * 13107
         finally:
-            closed.append(True)
+            closed.set()
 
     gateway, attempt, clock, timeouts = _windowed_recovery(monkeypatch, stream)
     for name in ("ingest_artifact", "ingest_event_batch", "ingest_manifest"):
@@ -5651,21 +5653,25 @@ def test_offline_recovery_on_a_stop_caps_its_download(monkeypatch, stop):
     if stop == "window":
         with pytest.raises(TimeoutError):
             gateway._recover_offline_delivery(attempt, within=25)
+        # The reader thread closes the stream once it sees the consumer gone.
+        assert closed.wait(timeout=10)
         # Every provider call, the download included, was capped by the window,
         # and the stream stopped at the first chunk that arrived past it.
         assert timeouts == {"get": 15, "exec": 25, "download": 25}
-        assert len(pulled) == 3
-        assert clock["t"] == 30
+        # The reader thread may prefetch past the chunk that tripped the window.
+        assert len(pulled) >= 3
+        assert clock["t"] >= 30
     else:
         with pytest.raises(HostedHarnessError) as error:
             gateway._recover_offline_delivery(attempt, within=1000)
         assert error.value.code == "offline_delivery_too_large"
+        assert closed.wait(timeout=10)
         # A window longer than every cap leaves the caps as they are, and the
         # byte cap still stops the download at the first chunk past it.
         assert timeouts == {"get": 15, "exec": 120, "download": 180}
         max_bytes = 16 * 1024 * 1024
-        assert sum(pulled) - pulled[-1] <= max_bytes < sum(pulled)
-    assert closed == [True]
+        # The reader thread runs at most a couple of chunks ahead of the consumer.
+        assert max_bytes < sum(pulled) <= max_bytes + 4 * 65535
 
 
 # The spool's entries in replay order: two artifacts, 101 events in batches of 100
