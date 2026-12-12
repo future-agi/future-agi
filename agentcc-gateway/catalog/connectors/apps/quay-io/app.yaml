@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "quay-io"
+version: "1.0.0"
+name: "Red Hat Quay"
+description: "Manage Red Hat Quay container repositories, tags, robot accounts, image builds, and Clair scans."
+vendor:
+  name: "Red Hat"
+  domains:
+    - "quay.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "container-registry"
+  - "containers"
+  - "devops"
+tags:
+  - "quay"
+  - "red-hat"
+  - "oci"
+  - "clair"
+docsUrl: "https://docs.quay.io/api/swagger/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.quay.io/api/swagger/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

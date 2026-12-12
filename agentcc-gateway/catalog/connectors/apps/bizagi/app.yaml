@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bizagi"
+version: "1.0.0"
+name: "Bizagi"
+description: "Low-code BPMN process automation engine orchestrating enterprise cases and tasks."
+vendor:
+  name: "Bizagi"
+  domains:
+    - "bizagi.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bpm"
+  - "process-modeling"
+  - "case-management"
+tags:
+  - "bizagi"
+  - "bpmn"
+  - "cases"
+  - "automation"
+docsUrl: "https://help.bizagi.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.bizagi.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

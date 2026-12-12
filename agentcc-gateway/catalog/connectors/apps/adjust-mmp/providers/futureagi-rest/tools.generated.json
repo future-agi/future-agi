@@ -1,0 +1,740 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.adjust.com",
+    "sha256": "ef45b7392398d25c4e51d85725884e753c67566164205cdea3222cce1da49f71"
+  },
+  "tools": [
+    {
+      "name": "list_adjust_trackers",
+      "title": "List Adjust adjust trackers",
+      "description": "Retrieve a paginated list of adjust trackers from Adjust.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_token}/trackers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adjust trackers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adjust_tracker",
+      "title": "Get Adjust adjust tracker",
+      "description": "Fetch full details for one Adjust adjust tracker by adjust_tracker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_token}/trackers/{adjust_tracker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "adjust_tracker_id": {
+            "type": "string",
+            "description": "Adjust adjust tracker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token",
+          "adjust_tracker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adjust_tracker",
+      "title": "Create Adjust adjust tracker",
+      "description": "Create a new adjust tracker record in Adjust.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_token}/trackers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign tracker name"
+          },
+          "label": {
+            "type": "string",
+            "description": "Network label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adjust_tracker",
+      "title": "Update Adjust adjust tracker",
+      "description": "Update fields on an existing Adjust adjust tracker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/apps/{app_token}/trackers/{adjust_tracker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "adjust_tracker_id": {
+            "type": "string",
+            "description": "Adjust adjust tracker identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign tracker name"
+          },
+          "label": {
+            "type": "string",
+            "description": "Network label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token",
+          "adjust_tracker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_adjust_tracker",
+      "title": "Delete Adjust adjust tracker",
+      "description": "Permanently delete a adjust tracker from Adjust.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apps/{app_token}/trackers/{adjust_tracker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "adjust_tracker_id": {
+            "type": "string",
+            "description": "Adjust adjust tracker identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token",
+          "adjust_tracker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adjust_events",
+      "title": "List Adjust adjust events",
+      "description": "Retrieve a paginated list of adjust events from Adjust.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_token}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adjust events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adjust_event",
+      "title": "Get Adjust adjust event",
+      "description": "Fetch full details for one Adjust adjust event by adjust_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_token}/events/{adjust_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "adjust_event_id": {
+            "type": "string",
+            "description": "Adjust adjust event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token",
+          "adjust_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adjust_event",
+      "title": "Create Adjust adjust event",
+      "description": "Create a new adjust event record in Adjust.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_token}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "name": {
+            "type": "string",
+            "description": "In-app event name"
+          },
+          "unique": {
+            "type": "boolean",
+            "description": "Deduplicate per device"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adjust_event",
+      "title": "Update Adjust adjust event",
+      "description": "Update fields on an existing Adjust adjust event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/apps/{app_token}/events/{adjust_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "adjust_event_id": {
+            "type": "string",
+            "description": "Adjust adjust event identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "In-app event name"
+          },
+          "unique": {
+            "type": "boolean",
+            "description": "Deduplicate per device"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token",
+          "adjust_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_skan_cv_mappings",
+      "title": "List Adjust skan cv mappings",
+      "description": "Retrieve a paginated list of skan cv mappings from Adjust.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_token}/skadnetwork"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skan cv mappings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skan_cv_mapping",
+      "title": "Get Adjust skan cv mapping",
+      "description": "Fetch full details for one Adjust skan cv mapping by skan_cv_mapping_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_token}/skadnetwork/{skan_cv_mapping_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "skan_cv_mapping_id": {
+            "type": "string",
+            "description": "Adjust skan cv mapping identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token",
+          "skan_cv_mapping_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skan_cv_mapping",
+      "title": "Create Adjust skan cv mapping",
+      "description": "Create a new skan cv mapping record in Adjust.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_token}/skadnetwork"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "mode": {
+            "type": "string",
+            "description": "revenue, engagement, or custom"
+          },
+          "mappings": {
+            "type": "array",
+            "description": "Conversion value definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token",
+          "mode",
+          "mappings"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_skan_cv_mapping",
+      "title": "Update Adjust skan cv mapping",
+      "description": "Update fields on an existing Adjust skan cv mapping.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/apps/{app_token}/skadnetwork/{skan_cv_mapping_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "skan_cv_mapping_id": {
+            "type": "string",
+            "description": "Adjust skan cv mapping identifier"
+          },
+          "mode": {
+            "type": "string",
+            "description": "revenue, engagement, or custom"
+          },
+          "mappings": {
+            "type": "array",
+            "description": "Conversion value definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token",
+          "skan_cv_mapping_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_datascape_reports",
+      "title": "List Adjust datascape reports",
+      "description": "Retrieve a paginated list of datascape reports from Adjust.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/reports-service/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum datascape reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_datascape_report",
+      "title": "Get Adjust datascape report",
+      "description": "Fetch full details for one Adjust datascape report by datascape_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/reports-service/reports/{datascape_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "datascape_report_id": {
+            "type": "string",
+            "description": "Adjust datascape report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "datascape_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_datascape_reports",
+      "title": "Search Adjust datascape reports",
+      "description": "Search and filter Adjust datascape reports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/reports-service/reports/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for datascape reports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_datascape_metrics",
+      "title": "Query Adjust Datascape metrics",
+      "description": "Retrieve attributed installs, ad spend, and cohort ROAS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/reports-service/report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date_period": {
+            "type": "string",
+            "description": "Date range YYYY-MM-DD:YYYY-MM-DD"
+          },
+          "metrics": {
+            "type": "string",
+            "description": "Comma-separated metrics"
+          },
+          "dimensions": {
+            "type": "string",
+            "description": "Grouping dimensions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "date_period",
+          "metrics",
+          "dimensions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "forget_adjust_device",
+      "title": "Forget Adjust GDPR device",
+      "description": "Submit a GDPR erasure request for an advertising device ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/gdpr_forget_device"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_token": {
+            "type": "string",
+            "description": "App token"
+          },
+          "adid": {
+            "type": "string",
+            "description": "Adjust device ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://automate.adjust.com",
+        "required": [
+          "app_token",
+          "adid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

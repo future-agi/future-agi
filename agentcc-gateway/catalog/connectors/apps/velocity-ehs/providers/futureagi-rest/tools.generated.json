@@ -1,0 +1,710 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.ehs.com/",
+    "sha256": "91c3a4d09ba7d2aff59c261e615958893f5d2bf51510cf09900551b7e55470c8"
+  },
+  "tools": [
+    {
+      "name": "list_sds_sheets",
+      "title": "List VelocityEHS sds sheets",
+      "description": "Retrieve a paginated list of sds sheets from VelocityEHS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/chemical/sds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sds sheets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sds_sheet",
+      "title": "Get VelocityEHS sds sheet",
+      "description": "Fetch full details for one VelocityEHS sds sheet by sds_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/chemical/sds/{sds_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sds_id": {
+            "type": "string",
+            "description": "VelocityEHS sds sheet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "sds_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sds_sheets",
+      "title": "Search VelocityEHS sds sheets",
+      "description": "Search and filter VelocityEHS sds sheets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/chemical/sds/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sds sheets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sds_sheet",
+      "title": "Create VelocityEHS sds sheet",
+      "description": "Create a new sds sheet record in VelocityEHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chemical/sds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_name": {
+            "type": "string",
+            "description": "Hazardous chemical product name"
+          },
+          "manufacturer": {
+            "type": "string",
+            "description": "Chemical manufacturer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "product_name",
+          "manufacturer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sds_sheet",
+      "title": "Update VelocityEHS sds sheet",
+      "description": "Update fields on an existing VelocityEHS sds sheet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/chemical/sds/{sds_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sds_id": {
+            "type": "string",
+            "description": "VelocityEHS sds sheet identifier"
+          },
+          "product_name": {
+            "type": "string",
+            "description": "Hazardous chemical product name"
+          },
+          "manufacturer": {
+            "type": "string",
+            "description": "Chemical manufacturer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "sds_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ehs_incidents",
+      "title": "List VelocityEHS ehs incidents",
+      "description": "Retrieve a paginated list of ehs incidents from VelocityEHS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ehs incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ehs_incident",
+      "title": "Get VelocityEHS ehs incident",
+      "description": "Fetch full details for one VelocityEHS ehs incident by incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "VelocityEHS ehs incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ehs_incidents",
+      "title": "Search VelocityEHS ehs incidents",
+      "description": "Search and filter VelocityEHS ehs incidents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/incidents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ehs incidents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ehs_incident",
+      "title": "Create VelocityEHS ehs incident",
+      "description": "Create a new ehs incident record in VelocityEHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Plant or warehouse site ID"
+          },
+          "incident_type": {
+            "type": "string",
+            "description": "Injury, NearMiss, or Spill"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "site_id",
+          "incident_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ehs_incident",
+      "title": "Update VelocityEHS ehs incident",
+      "description": "Update fields on an existing VelocityEHS ehs incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "VelocityEHS ehs incident identifier"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Plant or warehouse site ID"
+          },
+          "incident_type": {
+            "type": "string",
+            "description": "Injury, NearMiss, or Spill"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_capa_actions",
+      "title": "List VelocityEHS capa actions",
+      "description": "Retrieve a paginated list of capa actions from VelocityEHS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum capa actions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_capa_action",
+      "title": "Get VelocityEHS capa action",
+      "description": "Fetch full details for one VelocityEHS capa action by capa_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/actions/{capa_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "capa_id": {
+            "type": "string",
+            "description": "VelocityEHS capa action identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "capa_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_capa_action",
+      "title": "Create VelocityEHS capa action",
+      "description": "Create a new capa action record in VelocityEHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Linked EHS incident ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Corrective/preventive measure"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "incident_id",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_capa_action",
+      "title": "Delete VelocityEHS capa action",
+      "description": "Permanently delete a capa action from VelocityEHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/actions/{capa_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "capa_id": {
+            "type": "string",
+            "description": "VelocityEHS capa action identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "capa_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chemical_containers",
+      "title": "List VelocityEHS chemical containers",
+      "description": "Retrieve a paginated list of chemical containers from VelocityEHS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/chemical/inventory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chemical containers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chemical_container",
+      "title": "Get VelocityEHS chemical container",
+      "description": "Fetch full details for one VelocityEHS chemical container by container_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/chemical/inventory/{container_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": "string",
+            "description": "VelocityEHS chemical container identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "container_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chemical_container",
+      "title": "Create VelocityEHS chemical container",
+      "description": "Create a new chemical container record in VelocityEHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chemical/inventory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sds_id": {
+            "type": "string",
+            "description": "Linked SDS UUID"
+          },
+          "location_code": {
+            "type": "string",
+            "description": "Storage room code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "sds_id",
+          "location_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_chemical_container",
+      "title": "Delete VelocityEHS chemical container",
+      "description": "Permanently delete a chemical container from VelocityEHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/chemical/inventory/{container_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": "string",
+            "description": "VelocityEHS chemical container identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "container_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_osha_300a",
+      "title": "Generate VelocityEHS OSHA 300A",
+      "description": "Compile annual OSHA Form 300A injury and illness summary statistics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/osha300a"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Facility site ID"
+          },
+          "year": {
+            "type": "integer",
+            "description": "Reporting calendar year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "site_id",
+          "year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "print_ghs_label",
+      "title": "Render GHS chemical container label",
+      "description": "Generate a compliant GHS pictogram and H-statement container label PDF.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/chemical/sds/{sds_id}/ghs-label"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sds_id": {
+            "type": "string",
+            "description": "Safety Data Sheet UUID"
+          },
+          "size": {
+            "type": "string",
+            "description": "2x4 or 4x6 label size"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ehs.com",
+        "required": [
+          "sds_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "optimo-route"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/optimo-route/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "OptimoRoute API key"
+      help: "API credential from your OptimoRoute developer settings."
+      helpUrl: "https://optimoroute.com/api/"
+  verify:
+    tool: "list_optimo_orders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://optimoroute.com/api/"
+    format: "openapi-3"
+    sha256: "37803b80d02063a08997d871d53c33414031ea79dc76884a37b58669adaedaa4"
+    licence: "Vendor API specification at optimoroute.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://optimoroute.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

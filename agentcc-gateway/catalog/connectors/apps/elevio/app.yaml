@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "elevio"
+version: "1.0.0"
+name: "Elevio"
+description: "Contextual in-app help assistant delivering targeted support articles and tooltips inside SaaS apps."
+vendor:
+  name: "Dixa"
+  domains:
+    - "elev.io"
+    - "elevio.help"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "in-app-help"
+  - "knowledge-base"
+  - "self-service"
+tags:
+  - "contextual-help"
+  - "in-app"
+  - "articles"
+  - "widget"
+docsUrl: "https://api-docs.elevio.help/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.elevio.help/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

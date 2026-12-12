@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "africas-talking"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/africas-talking/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "apiKey"
+      secret: true
+      label: "Africa's Talking API key"
+      help: "API credential from your Africa's Talking developer settings."
+      helpUrl: "https://developers.africastalking.com/docs/sms/overview"
+  verify:
+    tool: "list_at_sms"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.africastalking.com/docs/sms/overview"
+    format: "openapi-3"
+    sha256: "13226da36a26ff8a972869238f5d3a42a52fbc7bdb8a5107672479b625946027"
+    licence: "Vendor API specification at africastalking.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.africastalking.com/docs/sms/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

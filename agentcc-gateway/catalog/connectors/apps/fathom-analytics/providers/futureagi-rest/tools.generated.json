@@ -1,0 +1,678 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://usefathom.com/api",
+    "sha256": "14918bacd86c8040fe9cb14ff1b7107d0c13bdc0f85704d3f1d96e8bdd46e5d6"
+  },
+  "tools": [
+    {
+      "name": "list_fathom_sites",
+      "title": "List Fathom Analytics fathom sites",
+      "description": "Retrieve a paginated list of fathom sites from Fathom Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fathom sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fathom_site",
+      "title": "Get Fathom Analytics fathom site",
+      "description": "Fetch full details for one Fathom Analytics fathom site by fathom_site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{fathom_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fathom_site_id": {
+            "type": "string",
+            "description": "Fathom Analytics fathom site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "fathom_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fathom_site",
+      "title": "Create Fathom Analytics fathom site",
+      "description": "Create a new fathom site record in Fathom Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Site display name"
+          },
+          "sharing": {
+            "type": "string",
+            "description": "none, private, or public"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fathom_site",
+      "title": "Update Fathom Analytics fathom site",
+      "description": "Update fields on an existing Fathom Analytics fathom site.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/sites/{fathom_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fathom_site_id": {
+            "type": "string",
+            "description": "Fathom Analytics fathom site identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Site display name"
+          },
+          "sharing": {
+            "type": "string",
+            "description": "none, private, or public"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "fathom_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fathom_site",
+      "title": "Delete Fathom Analytics fathom site",
+      "description": "Permanently delete a fathom site from Fathom Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sites/{fathom_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fathom_site_id": {
+            "type": "string",
+            "description": "Fathom Analytics fathom site identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "fathom_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_site_events",
+      "title": "List Fathom Analytics site events",
+      "description": "Retrieve a paginated list of site events from Fathom Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Fathom site ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum site events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_site_event",
+      "title": "Get Fathom Analytics site event",
+      "description": "Fetch full details for one Fathom Analytics site event by site_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sites/{site_id}/events/{site_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Fathom site ID"
+          },
+          "site_event_id": {
+            "type": "string",
+            "description": "Fathom Analytics site event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "site_id",
+          "site_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_site_event",
+      "title": "Create Fathom Analytics site event",
+      "description": "Create a new site event record in Fathom Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sites/{site_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Fathom site ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom event goal name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "site_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_site_event",
+      "title": "Update Fathom Analytics site event",
+      "description": "Update fields on an existing Fathom Analytics site event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/sites/{site_id}/events/{site_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Fathom site ID"
+          },
+          "site_event_id": {
+            "type": "string",
+            "description": "Fathom Analytics site event identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom event goal name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "site_id",
+          "site_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_site_event",
+      "title": "Delete Fathom Analytics site event",
+      "description": "Permanently delete a site event from Fathom Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sites/{site_id}/events/{site_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Fathom site ID"
+          },
+          "site_event_id": {
+            "type": "string",
+            "description": "Fathom Analytics site event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "site_id",
+          "site_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fathom_aggregations",
+      "title": "List Fathom Analytics fathom aggregations",
+      "description": "Retrieve a paginated list of fathom aggregations from Fathom Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/aggregations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string",
+            "description": "pageview or event"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Site or event ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fathom aggregations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "entity",
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fathom_aggregation",
+      "title": "Get Fathom Analytics fathom aggregation",
+      "description": "Fetch full details for one Fathom Analytics fathom aggregation by fathom_aggregation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/aggregations/{fathom_aggregation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string",
+            "description": "pageview or event"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Site or event ID"
+          },
+          "fathom_aggregation_id": {
+            "type": "string",
+            "description": "Fathom Analytics fathom aggregation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "entity",
+          "entity_id",
+          "fathom_aggregation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fathom_aggregations",
+      "title": "Search Fathom Analytics fathom aggregations",
+      "description": "Search and filter Fathom Analytics fathom aggregations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/aggregations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string",
+            "description": "pageview or event"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Site or event ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fathom aggregations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "entity",
+          "entity_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fathom_account_info",
+      "title": "List Fathom Analytics fathom account info",
+      "description": "Retrieve a paginated list of fathom account info from Fathom Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fathom account info per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fathom_account_item",
+      "title": "Get Fathom Analytics fathom account item",
+      "description": "Fetch full details for one Fathom Analytics fathom account item by fathom_account_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/account/{fathom_account_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fathom_account_item_id": {
+            "type": "string",
+            "description": "Fathom Analytics fathom account item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "fathom_account_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fathom_account_info",
+      "title": "Search Fathom Analytics fathom account info",
+      "description": "Search and filter Fathom Analytics fathom account info by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/account/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fathom account info"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_current_visitors",
+      "title": "Fetch Fathom live visitors",
+      "description": "Retrieve current active visitor counts and top pages on a site.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/current_visitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site ID"
+          },
+          "detailed": {
+            "type": "boolean",
+            "description": "Include referrer breakdown"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "wipe_site_data",
+      "title": "Wipe Fathom site history",
+      "description": "Permanently clear historical pageview data for a Fathom site.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sites/{site_id}/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.usefathom.com",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

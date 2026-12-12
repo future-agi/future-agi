@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "fly-io"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/fly-io/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Fly.io API credential"
+      help: "Credential from your Fly.io developer dashboard."
+      helpUrl: "https://fly.io/docs/machines/api/"
+  verify:
+    tool: "list_apps"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://fly.io/docs/machines/api/"
+    format: "openapi-3"
+    sha256: "be302ebc702404e0b44eb2b77990640ef19a337f40a7c24aff7882ee037b9f91"
+    licence: "Vendor API specification at fly.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://fly.io/docs/machines/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

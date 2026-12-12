@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "descope"
+version: "1.0.0"
+name: "Descope"
+description: "Drag-and-drop CIAM and B2B tenant authentication platform with passkeys, SSO, and RBAC."
+vendor:
+  name: "Descope"
+  domains:
+    - "descope.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ciam"
+  - "iam"
+  - "authentication"
+tags:
+  - "descope"
+  - "auth-flows"
+  - "passkeys"
+  - "sso"
+docsUrl: "https://docs.descope.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.descope.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

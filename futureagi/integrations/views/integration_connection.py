@@ -1,7 +1,10 @@
+import ipaddress
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlparse
 
 import structlog
+from cryptography.fernet import InvalidToken
 from django.db import IntegrityError
 from django.db.models import Q
 from django.http import Http404
@@ -15,11 +18,15 @@ from rest_framework.viewsets import ModelViewSet
 
 from integrations.models import (
     ACTION_ONLY_PLATFORMS,
+    EXPORT_PLATFORMS,
+    HOST_URL_PLATFORMS,
     ORG_SCOPED_PLATFORMS,
     ConnectionStatus,
     IntegrationConnection,
     IntegrationPlatform,
+    SyncLog,
 )
+from integrations.permissions import CanManageIntegrations
 from integrations.serializers.contracts import (
     INTEGRATION_ERROR_RESPONSES,
     INTEGRATION_SYNC_ERROR_RESPONSES,
@@ -37,8 +44,15 @@ from integrations.serializers.integration_connection import (
     IntegrationConnectionUpdateSerializer,
     ValidateCredentialsSerializer,
 )
+from integrations.services import credentials as _credentials_mod
 from integrations.services.base import get_integration_service
 from integrations.services.credentials import CredentialManager
+from integrations.services.disconnect import disconnect_integration
+from integrations.services.export_destinations import (
+    fixed_destination,
+    settings_from_destination,
+)
+from integrations.services.export_failures import exception_fields
 from integrations.services.github_app import (
     can_manage_org_github,
     disconnect_org_github_connections,
@@ -51,51 +65,26 @@ from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.utils.otel import get_or_create_project
 
-logger = structlog.get_logger(__name__)
-
-
-integration_errors = swagger_auto_schema(responses=INTEGRATION_ERROR_RESPONSES)
-
-
-def _build_credentials(data: dict) -> dict:
-    """Build a credentials dict from serializer data.
-
-    If a `credentials` JSON dict is provided (new platforms), use it.
-    Otherwise fall back to public_key/secret_key (Langfuse compat).
-    """
-    creds = data.get("credentials") or {}
-    if creds:
-        return creds
-    pk = data.get("public_key", "")
-    sk = data.get("secret_key", "")
-    if pk or sk:
-        return {"public_key": pk, "secret_key": sk}
-    return {}
-
-
-def _resolve_host_url(service, host_url) -> str:
-    """Resolve the platform host once, so the host credentials are validated
-    against is the host that gets saved and later synced/exported to.
-
-    An omitted host falls back to the platform service's own default, which is
-    empty for platforms that either need an explicit host or don't use one.
-    The platform's normalizer then runs on the result, so a submitted host
-    the platform never calls (the PostHog placeholder) is not saved either.
-    """
-    default = getattr(service, "default_host_url", "")
-    fallback = default if isinstance(default, str) else ""
-    resolved = (host_url or "").strip() or fallback
-    normalize = getattr(service, "normalize_host_url", None)
-    if callable(normalize):
-        normalized = normalize(resolved)
-        if isinstance(normalized, str):
-            resolved = normalized
-    return resolved
-
-
-BACKFILL_START_FAILED_MESSAGE = (
-    "Could not start the initial sync. Use Sync Now to retry."
+UNREADABLE_CREDENTIALS = getattr(
+    _credentials_mod,
+    "UNREADABLE_CREDENTIALS",
+    "This connection's saved credentials can't be read. Reconnect it to use it again.",
 )
+UnreadableCredentials = getattr(_credentials_mod, "UnreadableCredentials", ValueError)
+
+
+def _credentials_are_unreadable(encrypted_blob) -> bool:
+    checker = getattr(CredentialManager, "unreadable", None)
+    if callable(checker):
+        return bool(checker(encrypted_blob))
+    if not encrypted_blob:
+        return False
+    try:
+        CredentialManager.decrypt(encrypted_blob)
+    except (ValueError, TypeError, InvalidToken):
+        return True
+    return False
+
 
 SYNC_IN_PROGRESS_MESSAGE = (
     "Connection is already syncing. Please wait for the current sync to complete."
@@ -131,31 +120,106 @@ def _release_sync_claim(connection, previous_status, claimed_at) -> None:
     ).update(status=previous_status, updated_at=datetime.now(UTC))
 
 
-def _dispatch_sync_response(connection, previous_status=None, claimed_at=None):
-    """Start the connection's sync workflow and build the Sync Now response.
+logger = structlog.get_logger(__name__)
 
-    The shared per-connection workflow id makes Temporal the judge of whether
-    a sync is already queued or running. When the caller claimed the row, the
-    claim is given back if no workflow was started for it.
+# Mixpanel's /track accepts events from the last 5 days
+# (https://docs.mixpanel.com/reference/track-event).
+MIXPANEL_TRACK_DAYS = 5
+# Datadog's log intake accepts logs from the last 18 hours
+# (integrations/temporal/activities.py DATADOG_LOG_MAX_AGE).
+DATADOG_LOG_HOURS = 18
+INITIAL_DISPATCH_FAILED = (
+    "The first sync could not be started. We will retry "
+    "automatically, or choose Sync Now to retry now."
+)
+
+
+def _with_dispatch_status(connection, data):
+    # The general diagnostic projection points at Sync History. An initial
+    # dispatch failure has no sync log, so expose only this fixed safe note.
+    # A connection whose saved credentials cannot be read keeps saying that.
+    if (
+        connection.status == ConnectionStatus.ERROR
+        and connection.status_message == INITIAL_DISPATCH_FAILED
+        and not data.get("credentials_unreadable")
+    ):
+        data["status_message"] = INITIAL_DISPATCH_FAILED
+    return data
+
+
+# The credentials Edit replaces on an export, by the keys its wizard step
+# stores them under; the rest (the Datadog site, the bucket, region and
+# prefix) decide where it delivers and are set when it is added.
+EDITABLE_CREDENTIALS: dict[str, tuple[str, ...]] = {
+    IntegrationPlatform.DATADOG: ("api_key",),
+    IntegrationPlatform.POSTHOG: ("api_key",),
+    IntegrationPlatform.MIXPANEL: ("project_token", "api_secret"),
+    IntegrationPlatform.CLOUD_STORAGE: ("access_key_id", "secret_access_key"),
+}
+
+# What reconnects a connection whose saved credentials cannot be read: every
+# key its Add Integration step requires, entered again (a Langfuse key pair as
+# public_key and secret_key, the others as credentials). The rest of what it
+# stored is read back from where it delivers (settings_from_destination).
+RECONNECT_CREDENTIALS: dict[str, tuple[str, ...]] = {
+    IntegrationPlatform.LANGFUSE: ("public_key", "secret_key"),
+    IntegrationPlatform.DATADOG: ("api_key",),
+    IntegrationPlatform.POSTHOG: ("api_key",),
+    IntegrationPlatform.MIXPANEL: ("project_token",),
+    IntegrationPlatform.CLOUD_STORAGE: ("access_key_id", "secret_access_key"),
+}
+
+
+integration_errors = swagger_auto_schema(responses=INTEGRATION_ERROR_RESPONSES)
+
+
+def _build_credentials(data: dict) -> dict:
+    """Build a credentials dict from serializer data.
+
+    If a `credentials` JSON dict is provided (new platforms), use it.
+    Otherwise fall back to public_key/secret_key (Langfuse compat).
     """
-    from integrations.temporal.activities import dispatch_connection_sync
-    from tfc.temporal.drop_in.runner import is_workflow_already_started
+    creds = data.get("credentials") or {}
+    if creds:
+        return creds
+    pk = data.get("public_key", "")
+    sk = data.get("secret_key", "")
+    if pk or sk:
+        return {"public_key": pk, "secret_key": sk}
+    return {}
 
+
+_UNREACHABLE_HOST_MESSAGE = "This host URL cannot be used for an integration."
+
+
+def _unreachable_host_error(host_url) -> str | None:
+    """An error when ``host_url`` names a host the server must never reach.
+
+    Applies ``tfc.utils.ssrf_guard``'s never-reachable rule (loopback,
+    link-local and cloud metadata addresses) to an IP-literal host and to the
+    local and metadata host names, without a DNS lookup. Private network
+    addresses stay allowed, as for an operator's self-hosted service.
+    """
+    from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
+
+    if not host_url:
+        return None
     try:
-        dispatch_connection_sync(str(connection.id))
-    except Exception as e:
-        if claimed_at is not None:
-            _release_sync_claim(connection, previous_status, claimed_at)
-        if is_workflow_already_started(e):
-            return _error_response(SYNC_IN_PROGRESS_MESSAGE, status.HTTP_409_CONFLICT)
-        logger.warning(
-            "Failed to dispatch sync activity",
-            connection_id=str(connection.id),
-            error=str(e),
-        )
-        return _error_response("Failed to trigger sync. Please try again.")
-
-    return _success_response({"message": "Sync triggered."})
+        host = urlparse(str(host_url)).hostname
+    except ValueError:
+        return _UNREACHABLE_HOST_MESSAGE
+    if not host:
+        return None
+    host = host.rstrip(".").lower()
+    if host == "localhost" or host.endswith(".localhost") or host in METADATA_HOSTNAMES:
+        return _UNREACHABLE_HOST_MESSAGE
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if classify_ip(address) is IPClass.NEVER:
+        return _UNREACHABLE_HOST_MESSAGE
+    return None
 
 
 def _success_response(result, status_code=status.HTTP_200_OK):
@@ -169,6 +233,65 @@ def _error_response(message, status_code=status.HTTP_400_BAD_REQUEST):
     )
 
 
+def _resolve_host_url(service, host_url) -> str:
+    """Resolve the platform host once, so the host credentials are validated
+    against is the host that gets saved and later synced/exported to.
+
+    An omitted host falls back to the platform service's own default, which is
+    empty for platforms that either need an explicit host or don't use one.
+    The platform's normalizer then runs on the result, so a submitted host
+    the platform never calls (the PostHog placeholder) is not saved either.
+    """
+    default = getattr(service, "default_host_url", "")
+    fallback = default if isinstance(default, str) else ""
+    resolved = (host_url or "").strip() or fallback
+    normalize = getattr(service, "normalize_host_url", None)
+    if callable(normalize):
+        normalized = normalize(resolved)
+        if isinstance(normalized, str):
+            resolved = normalized
+    return resolved
+
+
+BACKFILL_START_FAILED_MESSAGE = (
+    "Could not start the initial sync. Use Sync Now to retry."
+)
+
+
+def _dispatch_sync_response(
+    connection, previous_status=None, claimed_at=None, *, retry: bool = False
+):
+    """Start the connection's sync workflow and build the Sync Now response.
+
+    The shared per-connection workflow id makes Temporal the judge of whether
+    a sync is already queued or running. When the caller claimed the row, the
+    claim is given back if no workflow was started for it.
+    """
+    from integrations.temporal.activities import dispatch_connection_sync
+    from tfc.temporal.drop_in.runner import is_workflow_already_started
+
+    try:
+        if retry:
+            dispatch_connection_sync(str(connection.id), retry=True)
+        else:
+            dispatch_connection_sync(str(connection.id))
+    except Exception as e:  # noqa: BLE001 - Temporal dispatch boundary maps already-started/transport errors to HTTP responses
+        if claimed_at is not None:
+            _release_sync_claim(connection, previous_status, claimed_at)
+        if is_workflow_already_started(e):
+            return _error_response(SYNC_IN_PROGRESS_MESSAGE, status.HTTP_409_CONFLICT)
+        logger.warning(
+            "Failed to dispatch sync activity",
+            connection_id=str(connection.id),
+            **exception_fields(e),
+        )
+        return _error_response("Failed to trigger sync. Please try again.")
+
+    return _success_response(
+        {"message": "Retry started." if retry else "Sync triggered."}
+    )
+
+
 def _validation_error_response(errors):
     return _error_response(errors, status.HTTP_400_BAD_REQUEST)
 
@@ -179,7 +302,20 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     """API endpoints for managing integration connections."""
 
     serializer_class = IntegrationConnectionListSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanManageIntegrations]
+    # Adding, changing and removing a connection: org Owner or Admin, or an
+    # Admin of the workspace. Listing, reading and Sync now stay open.
+    integration_admin_actions = frozenset(
+        {
+            "create",
+            "validate_credentials",
+            "update",
+            "partial_update",
+            "destroy",
+            "pause",
+            "resume",
+        }
+    )
 
     def get_queryset(self):
         request = getattr(self, "request", None)
@@ -253,11 +389,18 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                         "total_pages": total_pages,
                         "next_page": next_page_number,
                     },
-                    "connections": serializer.data,
+                    "connections": [
+                        _with_dispatch_status(connection, data)
+                        for connection, data in zip(
+                            paginated_queryset, serializer.data, strict=False
+                        )
+                    ],
                 }
             )
-        except Exception as e:
-            logger.exception("Error listing integration connections", error=str(e))
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
+            logger.warning(
+                "Error listing integration connections", **exception_fields(e)
+            )
             return _error_response(
                 "Failed to list integration connections.",
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -269,23 +412,20 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
         try:
             instance = self.get_object()
             serializer = IntegrationConnectionDetailSerializer(instance)
-            data = serializer.data
+            data = _with_dispatch_status(instance, serializer.data)
             logger.info(
                 "Retrieve connection detail",
                 connection_id=str(instance.id),
-                display_name=data.get("display_name"),
-                host_url=data.get("host_url"),
-                external_project_name=data.get("external_project_name"),
-                public_key_display=data.get("public_key_display"),
-                project_name=data.get("project_name"),
             )
             return _success_response(data)
         except Http404:
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
-            logger.exception("Error retrieving integration connection", error=str(e))
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
+            logger.warning(
+                "Error retrieving integration connection", **exception_fields(e)
+            )
             return _error_response(
                 "Failed to retrieve connection.",
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -313,22 +453,67 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     "Workspace context is required to create an integration."
                 )
 
-            # The connection belongs to the organization authentication
-            # resolved for this request, and the workspace must be in it.
             organization = getattr(request, "organization", None)
             if organization is None or workspace.organization_id != organization.id:
                 return _error_response(
                     "Organization context is required to create an integration."
                 )
 
+            host_error = _unreachable_host_error(data.get("host_url"))
+            if host_error:
+                return _error_response(host_error)
+
             ensure_services_loaded()
 
-            # 1. Validate credentials against the platform
-            service = get_integration_service(data["platform"])
+            platform = data["platform"]
+            service = get_integration_service(platform)
             credentials = _build_credentials(data)
             ca_cert = data.get("ca_certificate") or None
-            host_url = _resolve_host_url(service, data.get("host_url"))
+            # The connection stores where it delivers: the address the user
+            # entered for a Langfuse or PostHog instance, otherwise the
+            # destination its credentials name.
+            destination = fixed_destination(platform, credentials)
+            if destination is not None:
+                host_url = destination
+            else:
+                host_url = _resolve_host_url(service, data.get("host_url"))
+                if platform in HOST_URL_PLATFORMS and not host_url:
+                    return _error_response(
+                        f"host_url: Enter the address of your "
+                        f"{IntegrationPlatform(platform).label} instance."
+                    )
 
+            # Mixpanel's /track, used without an API secret, accepts events
+            # from the last 5 days only.
+            backfill_from_date = data.get("backfill_from_date")
+            if (
+                platform == IntegrationPlatform.MIXPANEL
+                and not credentials.get("api_secret")
+                and data.get("backfill_option") == "from_date"
+                and backfill_from_date
+                and backfill_from_date
+                < datetime.now(UTC) - timedelta(days=MIXPANEL_TRACK_DAYS)
+            ):
+                return _error_response(
+                    "backfill_from_date: Without an API secret, Mixpanel accepts "
+                    f"request logs from the last {MIXPANEL_TRACK_DAYS} days. Add "
+                    "the API secret to export older ones."
+                )
+
+            # Datadog's log intake accepts logs from the last 18 hours.
+            if (
+                platform == IntegrationPlatform.DATADOG
+                and data.get("backfill_option") == "from_date"
+                and backfill_from_date
+                and backfill_from_date
+                < datetime.now(UTC) - timedelta(hours=DATADOG_LOG_HOURS)
+            ):
+                return _error_response(
+                    "backfill_from_date: Datadog accepts logs from the last "
+                    f"{DATADOG_LOG_HOURS} hours. Pick a start within them."
+                )
+
+            # 1. Validate credentials against the platform
             validation = service.validate_credentials(
                 host_url=host_url,
                 credentials=credentials,
@@ -362,10 +547,12 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             # 2. Encrypt credentials
             encrypted = CredentialManager.encrypt(credentials)
 
-            # 3. Resolve FutureAGI project
+            # 3. Resolve FutureAGI project. An export sends the gateway's
+            # request logs out and an action-only platform receives alerts or
+            # issues: neither imports into a project.
             project = None
             project_id = data.get("project_id")
-            if is_action_only:
+            if is_action_only or platform in EXPORT_PLATFORMS:
                 project = None
             elif project_id:
                 try:
@@ -410,8 +597,13 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 workspace=workspace,
                 created_by=request.user,
                 platform=data["platform"],
-                display_name=data.get("display_name") or ext_project_name,
-                host_url=host_url or f"https://{data['platform']}.com",
+                display_name=data.get("display_name")
+                or (
+                    IntegrationPlatform(platform).label
+                    if ext_project_name == platform
+                    else ext_project_name
+                ),
+                host_url=host_url,
                 encrypted_credentials=encrypted,
                 ca_certificate=ca_cert or "",
                 project=project,
@@ -430,12 +622,27 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     )
 
                     start_backfill_workflow(str(connection.id))
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - backfill dispatch boundary marks connection ERROR instead of failing creation
                     logger.warning(
                         "Failed to start backfill workflow",
                         connection_id=str(connection.id),
-                        error=str(e),
+                        **exception_fields(e),
                     )
+                    # No task is running. Keep the backfill settings, but make
+                    # the saved connection retryable by polling and Sync Now.
+                    updated = IntegrationConnection.no_workspace_objects.filter(
+                        pk=connection.pk,
+                        status=ConnectionStatus.BACKFILLING,
+                    ).update(
+                        status=ConnectionStatus.ERROR,
+                        status_message=INITIAL_DISPATCH_FAILED,
+                        updated_at=datetime.now(UTC),
+                    )
+                    if updated:
+                        connection.status = ConnectionStatus.ERROR
+                        connection.status_message = INITIAL_DISPATCH_FAILED
+                    else:
+                        connection.refresh_from_db()
                     # Keep the connection (credentials and project mapping are
                     # saved) but don't leave it BACKFILLING with nothing
                     # running. ERROR shows the message on the detail page,
@@ -455,7 +662,9 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     )
                     connection.refresh_from_db(using="default")
 
-            result = IntegrationConnectionDetailSerializer(connection).data
+            result = _with_dispatch_status(
+                connection, IntegrationConnectionDetailSerializer(connection).data
+            )
             return _success_response(result, status.HTTP_201_CREATED)
 
         except IntegrityError:
@@ -468,8 +677,10 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return _error_response(
                 "A connection with these settings already exists in this workspace."
             )
-        except Exception as e:
-            logger.exception("Error creating integration connection", error=str(e))
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
+            logger.warning(
+                "Error creating integration connection", **exception_fields(e)
+            )
             return _error_response(
                 "Failed to create connection.",
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -513,17 +724,89 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     "Reconnect GitHub through the GitHub App to change this connection."
                 )
             data = request.validated_data
+            update_fields = ["updated_at"]
+
+            if "host_url" in data and instance.platform not in HOST_URL_PLATFORMS:
+                return _error_response(
+                    f"host_url: A {instance.get_platform_display()} connection "
+                    "delivers where its credentials point; it has no host to change."
+                )
+            host_error = _unreachable_host_error(data.get("host_url"))
+            if host_error:
+                return _error_response(host_error)
 
             # Update display_name if provided
             if "display_name" in data:
                 instance.display_name = data["display_name"]
+                update_fields.append("display_name")
 
-            # If keys are being updated, re-validate
-            if "public_key" in data or "secret_key" in data:
-                current_creds = CredentialManager.decrypt(
-                    bytes(instance.encrypted_credentials)
-                )
-                new_creds = {**current_creds}
+            replaced = data.get("credentials") or {}
+            if replaced:
+                editable = EDITABLE_CREDENTIALS.get(instance.platform, ())
+                refused = sorted(set(replaced) - set(editable))
+                if refused or not all(replaced.values()):
+                    return _error_response(
+                        f"credentials: A {instance.get_platform_display()} "
+                        "connection replaces only "
+                        f"{', '.join(editable) or 'no credentials'} here, each "
+                        "with a value."
+                    )
+
+            keys_changed = (
+                "public_key" in data or "secret_key" in data or bool(replaced)
+            )
+            # A new key, host or certificate is checked with the platform, as the
+            # Add Integration wizard checks them, before it is saved; a new host
+            # or certificate is checked with the stored keys.
+            endpoint_changed = (
+                "host_url" in data and data["host_url"] != instance.host_url
+            ) or (
+                "ca_certificate" in data
+                and (data["ca_certificate"] or None)
+                != (instance.ca_certificate or None)
+            )
+
+            # If keys or the endpoint are being updated, re-validate
+            if keys_changed or endpoint_changed:
+                current_creds: dict | None
+                try:
+                    current_creds = CredentialManager.decrypt(
+                        bytes(instance.encrypted_credentials)
+                    )
+                except UnreadableCredentials:
+                    # Saved credentials that cannot be read. Keys entered
+                    # again reconnect the connection, checked with the rest
+                    # of what it stored as read back from where it delivers.
+                    # Without new keys, or where that rest cannot be read
+                    # back, there is nothing to check with.
+                    required = RECONNECT_CREDENTIALS.get(instance.platform, ())
+                    current_creds = settings_from_destination(
+                        instance.platform, instance.host_url
+                    )
+                    if not keys_changed or not required or current_creds is None:
+                        return _error_response(UNREADABLE_CREDENTIALS)
+                    entered = (
+                        data
+                        if instance.platform == IntegrationPlatform.LANGFUSE
+                        else replaced
+                    )
+                    missing = [key for key in required if not entered.get(key)]
+                    if missing:
+                        field = "credentials" if entered is replaced else missing[0]
+                        return _error_response(
+                            f"{field}: Enter {' and '.join(required)} to "
+                            "reconnect this connection."
+                        )
+                if (
+                    instance.platform == IntegrationPlatform.CLOUD_STORAGE
+                    and replaced
+                    and current_creds.get("sub_platform") != "s3"
+                ):
+                    return _error_response(
+                        "credentials: Only an Amazon S3 connection replaces its "
+                        "keys here."
+                    )
+                new_creds = {**current_creds, **replaced}
                 if "public_key" in data:
                     new_creds["public_key"] = data["public_key"]
                 if "secret_key" in data:
@@ -546,21 +829,31 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                         validation.get("error", "Invalid credentials.")
                     )
 
-                instance.encrypted_credentials = CredentialManager.encrypt(new_creds)
+                if keys_changed:
+                    instance.encrypted_credentials = CredentialManager.encrypt(
+                        new_creds
+                    )
+                    update_fields.append("encrypted_credentials")
 
-                # Clear error state if keys were updated successfully
+                # A connection in error that passes the check is active again.
                 if instance.status == ConnectionStatus.ERROR:
                     instance.status = ConnectionStatus.ACTIVE
                     instance.status_message = ""
+                    update_fields.extend(["status", "status_message"])
 
             if "host_url" in data:
                 instance.host_url = data["host_url"]
+                update_fields.append("host_url")
             if "ca_certificate" in data:
                 instance.ca_certificate = data["ca_certificate"]
+                update_fields.append("ca_certificate")
             if "sync_interval_seconds" in data:
                 instance.sync_interval_seconds = data["sync_interval_seconds"]
+                update_fields.append("sync_interval_seconds")
 
-            instance.save()
+            # An export may commit while this Edit waits for its row lock.
+            # Persist only intentional edits, never the stale delivery state.
+            instance.save(update_fields=update_fields)
 
             result = IntegrationConnectionDetailSerializer(instance).data
             return _success_response(result)
@@ -569,8 +862,10 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
-            logger.exception("Error updating integration connection", error=str(e))
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
+            logger.warning(
+                "Error updating integration connection", **exception_fields(e)
+            )
             return _error_response(
                 "Failed to update connection.",
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -590,17 +885,16 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 if instance.platform == IntegrationPlatform.GITHUB:
                     disconnect_org_github_connections(instance.organization)
                     return _success_response({"deleted": True})
-            if instance.platform == IntegrationPlatform.SLACK:
-                instance.encrypted_credentials = CredentialManager.encrypt({})
-                instance.save(update_fields=["encrypted_credentials"])
-            instance.delete()  # BaseModel soft delete
+            disconnect_integration(instance)
             return _success_response({"deleted": True})
         except Http404:
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
-            logger.exception("Error deleting integration connection", error=str(e))
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
+            logger.warning(
+                "Error deleting integration connection", **exception_fields(e)
+            )
             return _error_response(
                 "Failed to delete connection.",
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -625,8 +919,11 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             logger.info(
                 "Validate credentials request",
                 platform=data["platform"],
-                host_url=data["host_url"],
             )
+
+            host_error = _unreachable_host_error(data.get("host_url"))
+            if host_error:
+                return _error_response(host_error)
 
             ensure_services_loaded()
 
@@ -651,8 +948,8 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             else:
                 return _error_response(result.get("error", "Invalid credentials."))
 
-        except Exception as e:
-            logger.exception("Error validating credentials", error=str(e))
+        except Exception as e:  # noqa: BLE001 - credential validation HTTP boundary returns sanitized error response
+            logger.warning("Error validating credentials", **exception_fields(e))
             return _error_response(
                 "Validation failed. Please check your credentials and try again."
             )
@@ -668,12 +965,20 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     )
     @action(detail=True, methods=["post"], url_path="sync_now")
     def sync_now(self, request, pk=None):
-        """Trigger an immediate sync for this connection."""
+        """Sync this connection now; on a connection in Error, retry it.
+
+        Answers 200 only when a sync was dispatched; otherwise it refuses
+        with the reason (action-only, already syncing, paused, or within a
+        minute of the last attempt)."""
         try:
             instance = self.get_object()
 
             if instance.platform in ACTION_ONLY_PLATFORMS:
                 return _error_response("Action-only integrations do not support sync.")
+
+            # A sync needs the saved credentials; nothing is started without them.
+            if _credentials_are_unreadable(instance.encrypted_credentials):
+                return _error_response(UNREADABLE_CREDENTIALS)
 
             if instance.status in (
                 ConnectionStatus.SYNCING,
@@ -692,13 +997,25 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     "Connection is paused. Resume it before triggering a sync."
                 )
 
-            # Cooldown: prevent sync spam (min 60s between manual syncs)
-            if instance.last_synced_at:
-                elapsed = (datetime.now(UTC) - instance.last_synced_at).total_seconds()
+            retry = instance.status == ConnectionStatus.ERROR
+
+            # Cooldown: at least 60 s since the last attempt, failed or not.
+            attempts = [instance.last_synced_at]
+            latest = (
+                SyncLog.objects.filter(connection=instance)
+                .order_by("-started_at")
+                .values_list("started_at", flat=True)
+                .first()
+            )
+            attempts.append(latest)
+            last_attempt = max((t for t in attempts if t), default=None)
+            if last_attempt:
+                elapsed = (datetime.now(UTC) - last_attempt).total_seconds()
                 if elapsed < 60:
-                    remaining = int(60 - elapsed)
+                    remaining = max(1, math.ceil(60 - elapsed))
+                    again = "retrying" if retry else "triggering another sync"
                     return _error_response(
-                        f"Please wait {remaining} seconds before triggering another sync."
+                        f"Please wait {remaining} seconds before {again}."
                     )
 
             claimed_from = instance.status
@@ -711,14 +1028,16 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             # A conflict here means a scheduled sync for this connection is
             # queued or running; the claim is handed back unless that sync's
             # worker has already taken the row over.
-            return _dispatch_sync_response(instance, claimed_from, claimed_at)
+            return _dispatch_sync_response(
+                instance, claimed_from, claimed_at, retry=retry
+            )
 
         except Http404:
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
-            logger.exception("Error triggering sync", error=str(e))
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
+            logger.warning("Error triggering sync", **exception_fields(e))
             return _error_response(
                 "Failed to trigger sync.", status.HTTP_500_INTERNAL_SERVER_ERROR
             )
@@ -754,8 +1073,8 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
-            logger.exception("Error pausing connection", error=str(e))
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
+            logger.warning("Error pausing connection", **exception_fields(e))
             return _error_response(
                 "Failed to pause connection.",
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -782,8 +1101,8 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             if instance.status != ConnectionStatus.PAUSED:
                 return _error_response("Only paused connections can be resumed.")
 
-            # Check if the project still exists
-            if not instance.project:
+            # An import needs the project it imports into; an export has none.
+            if instance.platform not in EXPORT_PLATFORMS and not instance.project:
                 return _error_response(
                     "The linked FutureAGI project has been deleted. "
                     "Please relink to a project before resuming."
@@ -800,8 +1119,8 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return _error_response(
                 "Integration connection not found.", status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
-            logger.exception("Error resuming connection", error=str(e))
+        except Exception as e:  # noqa: BLE001 - HTTP view boundary returns 500 error envelope
+            logger.warning("Error resuming connection", **exception_fields(e))
             return _error_response(
                 "Failed to resume connection.",
                 status.HTTP_500_INTERNAL_SERVER_ERROR,

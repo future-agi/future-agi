@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "conga-clm"
+version: "1.0.0"
+name: "Conga CLM"
+description: "Enterprise Contract Lifecycle Management and document generation platform for revenue and legal ops."
+vendor:
+  name: "Conga"
+  domains:
+    - "conga.com"
+    - "congacloud.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "clm"
+  - "contracts"
+  - "revenue-ops"
+tags:
+  - "conga"
+  - "apttus"
+  - "composer"
+  - "agreements"
+docsUrl: "https://documentation.conga.com/clm"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.conga.com/clm"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

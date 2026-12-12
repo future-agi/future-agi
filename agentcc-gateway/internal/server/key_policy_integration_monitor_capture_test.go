@@ -40,7 +40,7 @@ func TestKeyPolicyIntegrationMonitorStreamObservationCaptureBound(t *testing.T) 
 				io.WriteString(w, "data: {\"id\":\"capture-control\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-5.5\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":3,\"total_tokens\":8}}\n\ndata: [DONE]\n\n")
 			}))
 			defer upstream.Close()
-			cfg := &tenant.GuardrailConfig{FailOpen: false, KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("hallucination-detection", "monitor", "block", true, nil)}}
+			cfg := &tenant.GuardrailConfig{FailOpen: boolPtr(false), KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("hallucination-detection", "monitor", "block", true, nil)}}
 			srv, audit := runtimePolicyServer(t, upstream.URL, cfg, map[string]guardrails.Guardrail{"hallucination-detection": hallucination.New(nil)})
 			srv.handlers.SetCaptureStreamContent(capture)
 			response := runtimePolicySend(srv, guardedRoutes[0], true, "a")

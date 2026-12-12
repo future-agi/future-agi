@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kestra"
+version: "1.0.0"
+name: "Kestra"
+description: "Declarative YAML event-driven orchestration for flows, triggers, and namespaces."
+vendor:
+  name: "Kestra Technologies"
+  domains:
+    - "kestra.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "event-orchestration"
+  - "yaml-workflows"
+  - "data-ops"
+tags:
+  - "kestra"
+  - "yaml-flows"
+  - "namespaces"
+  - "orchestration"
+docsUrl: "https://kestra.io/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://kestra.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

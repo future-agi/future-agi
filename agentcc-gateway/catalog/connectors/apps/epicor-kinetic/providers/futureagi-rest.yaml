@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "epicor-kinetic"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/epicor-kinetic/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Epicor Kinetic API key"
+      help: "API credential from your Epicor Kinetic developer settings."
+      helpUrl: "https://developer.epicor.com/"
+  verify:
+    tool: "list_epicor_ap_invoices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.epicor.com/"
+    format: "openapi-3"
+    sha256: "6e43b5e2670cff1fb4eed197dbfc553e1a3e0aa2b359fe98b49d6efa005db938"
+    licence: "Vendor API specification at epicor.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.epicor.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

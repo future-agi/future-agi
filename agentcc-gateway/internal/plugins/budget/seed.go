@@ -11,6 +11,17 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
+// OrgSpendSummary holds spend data for a single org, used to seed
+// per-org hierarchy counters on gateway startup.
+type OrgSpendSummary struct {
+	TotalSpend float64            `json:"total_spend"`
+	PerKey     map[string]float64 `json:"per_key"`
+	PerUser    map[string]float64 `json:"per_user"`
+	PerModel   map[string]float64 `json:"per_model"`
+	PerTeam    map[string]float64 `json:"per_team"`
+	PerTag     map[string]float64 `json:"per_tag"`
+}
+
 type spendSeeder interface {
 	SeedSpendFloorAt(org, level, key, period string, at time.Time, totalSpend float64, modelSpend map[string]float64) bool
 }
@@ -53,7 +64,23 @@ func (r *StartupRestore) ConfigChanged(orgID string) {
 	}
 }
 
+// ConfigChangedSeededPeriod behaves like ConfigChanged and returns the
+// canonical period seeded from the startup snapshot (or "" if none was seeded).
+func (r *StartupRestore) ConfigChangedSeededPeriod(orgID string) string {
+	period, seed := r.claimWithPeriod(orgID)
+	if seed != nil {
+		seed()
+		return period
+	}
+	return ""
+}
+
 func (r *StartupRestore) claim(orgID string) func() {
+	_, seed := r.claimWithPeriod(orgID)
+	return seed
+}
+
+func (r *StartupRestore) claimWithPeriod(orgID string) (string, func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ready != nil {
@@ -62,28 +89,105 @@ func (r *StartupRestore) claim(orgID string) func() {
 		} else {
 			delete(r.ready, orgID)
 		}
-		return nil
+		return "", nil
 	}
 	snapshot := r.pending
 	if snapshot == nil {
-		return nil
+		return "", nil
 	}
 	now := time.Now().UTC()
 	if !snapshot.CurrentAt(now) {
 		r.pending = nil // none of the remaining orgs can use this snapshot
-		return nil
+		return "", nil
 	}
 	spend, ok := snapshot.Orgs[orgID]
 	orgCfg := r.plugin.tenantStore.Get(orgID)
 	if !ok || orgCfg == nil {
-		return nil
+		return "", nil
 	}
 	delete(snapshot.Orgs, orgID)
 	if len(snapshot.Orgs) == 0 {
 		r.pending = nil
 	}
 	budgets := orgCfg.Budgets
-	return func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend) }
+	return snapshot.Period, func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend) }
+}
+
+// OrgBudgetPeriods returns the distinct canonical periods configured on an
+// org's enabled budgets (org, key, and user levels). Returns nil when budgets
+// are disabled or the org has no active limits.
+func (p *Plugin) OrgBudgetPeriods(orgID string) []string {
+	if p.tenantStore == nil || orgID == "" {
+		return nil
+	}
+	orgCfg := p.tenantStore.Get(orgID)
+	if orgCfg == nil || orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
+		return nil
+	}
+	budgets := orgCfg.Budgets
+	seen := make(map[string]bool)
+	var periods []string
+	add := func(raw string) {
+		cp := budgetpkg.CanonicalPeriod(restorePeriod(budgets, raw))
+		if !seen[cp] {
+			seen[cp] = true
+			periods = append(periods, cp)
+		}
+	}
+	if budgets.OrgLimit > 0 {
+		add(budgets.OrgPeriod)
+	}
+	for _, lc := range budgets.Keys {
+		if lc != nil && lc.Limit > 0 {
+			add(lc.Period)
+		}
+	}
+	for _, lc := range budgets.Users {
+		if lc != nil && lc.Limit > 0 {
+			add(lc.Period)
+		}
+	}
+	return periods
+}
+
+// SeedOrgFromSummary applies a current-period spend summary as a floor on the
+// org's matching in-memory and Redis budget counters.
+func (p *Plugin) SeedOrgFromSummary(orgID string, summary *tenant.SpendSummary) bool {
+	if summary == nil || p.tenantStore == nil || orgID == "" {
+		return false
+	}
+	now := time.Now().UTC()
+	if !summary.CurrentAt(now) {
+		return false
+	}
+	spend, ok := summary.Orgs[orgID]
+	if !ok {
+		return false
+	}
+	orgCfg := p.tenantStore.Get(orgID)
+	if orgCfg == nil || orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
+		return false
+	}
+	p.seedOrgSpend(orgID, orgCfg.Budgets, summary.Period, now, spend)
+	return true
+}
+
+// ReseedOrg refreshes an org's budget counters from current-period spend for
+// every configured budget period (skipping skipPeriod when already seeded).
+// Call this when an org enables budgets or changes its limit/period mid-period
+// so already-recorded spend is enforced immediately.
+func (p *Plugin) ReseedOrg(orgID, skipPeriod string, load func(period string) *tenant.SpendSummary) {
+	if load == nil {
+		return
+	}
+	for _, period := range p.OrgBudgetPeriods(orgID) {
+		if period == skipPeriod {
+			continue
+		}
+		if summary := load(period); summary != nil {
+			p.SeedOrgFromSummary(orgID, summary)
+		}
+	}
 }
 
 func restorePeriod(budgets *tenant.BudgetsConfig, period string) string {
@@ -125,7 +229,7 @@ func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summa
 	// window rolls over between checking the period and writing the floor.
 	seed := func(level, key, period string, limit, spend float64, models map[string]float64) {
 		period = restorePeriod(budgets, period)
-		if period != summaryPeriod {
+		if budgetpkg.CanonicalPeriod(period) != summaryPeriod {
 			return
 		}
 		if limit > 0 {
@@ -149,10 +253,154 @@ func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summa
 			seed("user", user, lc.Period, lc.Limit, spend, nil)
 		}
 	}
+	for team, lc := range budgets.Teams {
+		if spend, ok := summary.PerTeam[team]; lc != nil && ok {
+			seed("team", team, lc.Period, lc.Limit, spend, nil)
+		}
+	}
+	for tag, lc := range budgets.Tags {
+		if spend, ok := summary.PerTag[tag]; lc != nil && ok {
+			seed("tag", tag, lc.Period, lc.Limit, spend, nil)
+		}
+	}
 
 	slog.Info("org spend seeded", "org_id", orgID, "total", summary.TotalSpend)
 }
 
+// SeedOrgSpend initialises the per-org hierarchy counters from historical
+// spend data retrieved from the control plane.
+//
+// cmd/agentcc/main.go reads the summary for the gateway's default period
+// (budgets.default_period, else monthly: seedPeriod), so a counter is seeded
+// only when it counts over that period; a counter of another period starts
+// from the gateway's start. The org level is seeded for every org, its
+// budgets on, off or not set, as it is counted for every org
+// (recordOrgHierarchicalSpend). A seed never lowers what the gateway has
+// already counted in the same period.
+func (p *Plugin) SeedOrgSpend(orgID string, summary OrgSpendSummary) {
+	if p.tenantStore == nil {
+		return
+	}
+	var budgets *tenant.BudgetsConfig
+	if orgCfg := p.tenantStore.Get(orgID); orgCfg != nil {
+		budgets = orgCfg.Budgets
+	}
+
+	hc := p.getOrgHierarchy(orgID)
+	now := p.clock()
+	seeded := budgetpkg.RefusalPeriod(p.seedPeriod())
+	inSeedPeriod := func(period string) bool { return budgetpkg.RefusalPeriod(period) == seeded }
+
+	// Seed org-level counter.
+	if orgPeriod := orgBudgetPeriod(budgets); inSeedPeriod(orgPeriod) {
+		seedCounter(hc.getOrCreateCounter("org", ""), orgPeriod, now, summary.TotalSpend, summary.PerModel)
+	}
+	if budgets == nil {
+		slog.Debug("org spend seeded", "org_id", orgID, "total", summary.TotalSpend)
+		return
+	}
+
+	defaultPeriod := budgets.DefaultPeriod
+	if defaultPeriod == "" {
+		defaultPeriod = "monthly"
+	}
+
+	// Seed per-key counters.
+	if budgets.Keys != nil {
+		for keyName, lc := range budgets.Keys {
+			if lc == nil || lc.Limit <= 0 {
+				continue
+			}
+			spend, ok := summary.PerKey[keyName]
+			if !ok {
+				continue
+			}
+			period := lc.Period
+			if period == "" {
+				period = defaultPeriod
+			}
+			if !inSeedPeriod(period) {
+				continue
+			}
+			bc := hc.getOrCreateCounter("key", keyName)
+			seedCounter(bc, period, now, spend, nil)
+		}
+	}
+
+	// Seed per-user counters.
+	if budgets.Users != nil {
+		for userName, lc := range budgets.Users {
+			if lc == nil || lc.Limit <= 0 {
+				continue
+			}
+			spend, ok := summary.PerUser[userName]
+			if !ok {
+				continue
+			}
+			period := lc.Period
+			if period == "" {
+				period = defaultPeriod
+			}
+			if !inSeedPeriod(period) {
+				continue
+			}
+			bc := hc.getOrCreateCounter("user", userName)
+			seedCounter(bc, period, now, spend, nil)
+		}
+	}
+
+	// Seed per-team and per-tag counters, under the names the org's team and
+	// tag budgets count by (recordOrgHierarchicalSpend).
+	seedLevel := func(level string, levels map[string]*tenant.BudgetLevelConfig, spends map[string]float64) {
+		for name, lc := range levels {
+			if lc == nil || lc.Limit <= 0 {
+				continue
+			}
+			spend, ok := spends[name]
+			if !ok {
+				continue
+			}
+			period := lc.Period
+			if period == "" {
+				period = defaultPeriod
+			}
+			if !inSeedPeriod(period) {
+				continue
+			}
+			seedCounter(hc.getOrCreateCounter(level, name), period, now, spend, nil)
+		}
+	}
+	seedLevel("team", budgets.Teams, summary.PerTeam)
+	seedLevel("tag", budgets.Tags, summary.PerTag)
+
+	if budgets.Enabled {
+		slog.Info("org spend seeded", "org_id", orgID, "total", summary.TotalSpend)
+	} else {
+		slog.Debug("org spend seeded", "org_id", orgID, "total", summary.TotalSpend)
+	}
+}
+
+// RedisLevelKey is the key an org budget level's Redis counter is stored
+// under for a level key (a key name, user, team or tag): the start-up seed
+// writes the counter the requests read.
+func RedisLevelKey(key string) string { return redisKeyPart(key) }
+
+// seedPeriod is the period cmd/agentcc/main.go reads the start-up spend
+// summary for: the gateway's default budget period (the node tracker's,
+// built from the same config), else monthly.
+func (p *Plugin) seedPeriod() string {
+	if p.tracker != nil {
+		if period := p.tracker.DefaultPeriod(); period != "" {
+			return period
+		}
+	}
+	return "monthly"
+}
+
+// seedCounter sets a counter to the seed for the current period. A counter
+// already in that period keeps the larger of what it counted and the seed,
+// in total and per model: both count real spend, the seed from the request
+// logs and the counter since the gateway started.
 func seedCounter(bc *orgBudgetCounter, period string, now time.Time, totalSpend float64, modelSpend map[string]float64) {
 	if bc == nil {
 		return
@@ -168,6 +416,9 @@ func seedCounter(bc *orgBudgetCounter, period string, now time.Time, totalSpend 
 		bc.periodStart = start
 		bc.totalSpend = 0
 		clear(bc.modelSpend)
+	}
+	if bc.modelSpend == nil {
+		bc.modelSpend = make(map[string]float64)
 	}
 	bc.totalSpend = max(bc.totalSpend, totalSpend)
 	for m, s := range modelSpend {

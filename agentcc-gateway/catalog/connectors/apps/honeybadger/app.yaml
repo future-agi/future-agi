@@ -1,0 +1,22 @@
+# Cited pages (saved 2026-11-21):
+#   https://docs.honeybadger.io/resources/mcp/
+#     sha256 d01e4d7f6a34eadc9a0aef473d60e49b04f461c0c738bf4a04d6221c2a6a339f  (2026-11-21)
+schema: "connector-manifest/v1#app"
+id: honeybadger
+version: 1.0.0
+name: Honeybadger
+description: "Error tracking, uptime monitoring and Insights from Honeybadger, for investigating errors."
+vendor:
+  name: Honeybadger
+  domains: [honeybadger.io]
+eeCategory: developer
+group: other
+categories: [developer, observability]
+tags: [error-tracking, uptime, observability]
+docsUrl: https://docs.honeybadger.io/resources/mcp/
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.honeybadger.io/resources/mcp/
+    fetchedAt: 2026-11-21

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "clicksend"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/clicksend/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "ClickSend API key"
+      help: "API credential from your ClickSend developer settings."
+      helpUrl: "https://developers.clicksend.com/docs/rest/v3/"
+  verify:
+    tool: "list_cs_sms_messages"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.clicksend.com/docs/rest/v3/"
+    format: "openapi-3"
+    sha256: "8e39ea560b9ba3cd85c1ee793ac7a65e8ac6aac16c4f72b612c63f3fc0a94786"
+    licence: "Vendor API specification at clicksend.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.clicksend.com/docs/rest/v3/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

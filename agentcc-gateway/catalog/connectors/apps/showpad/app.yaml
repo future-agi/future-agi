@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "showpad"
+version: "1.0.0"
+name: "Showpad"
+description: "Revenue enablement platform combining buyer Shared Spaces, sales assets, and rep coaching."
+vendor:
+  name: "Showpad"
+  domains:
+    - "showpad.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-enablement"
+  - "coaching"
+  - "content"
+tags:
+  - "enablement"
+  - "shared-spaces"
+  - "assets"
+  - "coaching"
+docsUrl: "https://developer.showpad.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.showpad.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

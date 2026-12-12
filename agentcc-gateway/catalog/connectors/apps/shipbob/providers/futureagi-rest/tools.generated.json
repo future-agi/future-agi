@@ -1,0 +1,644 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.shipbob.com/",
+    "sha256": "aec6e1435b46c0c6f6ae33451c26c88c7387d269322846d32813e887b972146e"
+  },
+  "tools": [
+    {
+      "name": "list_sb_orders",
+      "title": "List ShipBob sb orders",
+      "description": "Retrieve a paginated list of sb orders from ShipBob.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sb orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sb_order",
+      "title": "Get ShipBob sb order",
+      "description": "Fetch full details for one ShipBob sb order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "ShipBob sb order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sb_order",
+      "title": "Create ShipBob sb order",
+      "description": "Create a new sb order record in ShipBob.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "Merchant order reference"
+          },
+          "shipping_method": {
+            "type": "string",
+            "description": "Standard or 2-Day Express"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "reference_id",
+          "shipping_method"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sb_order",
+      "title": "Delete ShipBob sb order",
+      "description": "Permanently delete a sb order from ShipBob.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.0/order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "ShipBob sb order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sb_inventory",
+      "title": "List ShipBob sb inventory",
+      "description": "Retrieve a paginated list of sb inventory from ShipBob.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/inventory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sb inventory per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sb_inventory_item",
+      "title": "Get ShipBob sb inventory item",
+      "description": "Fetch full details for one ShipBob sb inventory item by inventory_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/inventory/{inventory_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inventory_id": {
+            "type": "string",
+            "description": "ShipBob sb inventory item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "inventory_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sb_inventory",
+      "title": "Search ShipBob sb inventory",
+      "description": "Search and filter ShipBob sb inventory by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/inventory/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sb inventory"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sb_inventory_item",
+      "title": "Update ShipBob sb inventory item",
+      "description": "Update fields on an existing ShipBob sb inventory item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.0/inventory/{inventory_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inventory_id": {
+            "type": "string",
+            "description": "ShipBob sb inventory item identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Fulfillment SKU title"
+          },
+          "is_digital": {
+            "type": "boolean",
+            "description": "Digital non-shippable item flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "inventory_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_receiving_orders",
+      "title": "List ShipBob receiving orders",
+      "description": "Retrieve a paginated list of receiving orders from ShipBob.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/receiving"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum receiving orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_receiving_order",
+      "title": "Get ShipBob receiving order",
+      "description": "Fetch full details for one ShipBob receiving order by wro_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/receiving/{wro_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wro_id": {
+            "type": "string",
+            "description": "ShipBob receiving order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "wro_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_receiving_order",
+      "title": "Create ShipBob receiving order",
+      "description": "Create a new receiving order record in ShipBob.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/receiving"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fulfillment_center_id": {
+            "type": "integer",
+            "description": "Destination ShipBob FC ID"
+          },
+          "expected_arrival_date": {
+            "type": "string",
+            "description": "ISO ETA date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "fulfillment_center_id",
+          "expected_arrival_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_receiving_order",
+      "title": "Delete ShipBob receiving order",
+      "description": "Permanently delete a receiving order from ShipBob.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.0/receiving/{wro_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wro_id": {
+            "type": "string",
+            "description": "ShipBob receiving order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "wro_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sb_returns",
+      "title": "List ShipBob sb returns",
+      "description": "Retrieve a paginated list of sb returns from ShipBob.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/return"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sb returns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sb_return",
+      "title": "Get ShipBob sb return",
+      "description": "Fetch full details for one ShipBob sb return by return_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/return/{return_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_id": {
+            "type": "string",
+            "description": "ShipBob sb return identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "return_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sb_return",
+      "title": "Create ShipBob sb return",
+      "description": "Create a new sb return record in ShipBob.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/return"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "description": "RMA return reference"
+          },
+          "inventory": {
+            "type": "array",
+            "description": "Returned SKU quantities and actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "reference_id",
+          "inventory"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sb_return",
+      "title": "Update ShipBob sb return",
+      "description": "Update fields on an existing ShipBob sb return.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.0/return/{return_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_id": {
+            "type": "string",
+            "description": "ShipBob sb return identifier"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "RMA return reference"
+          },
+          "inventory": {
+            "type": "array",
+            "description": "Returned SKU quantities and actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "return_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_sb_fulfillment",
+      "title": "Estimate ShipBob fulfillment cost",
+      "description": "Preview multi-warehouse pick, pack, and 2-day shipping cost for an order.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/1.0/order/estimate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient_zip": {
+            "type": "string",
+            "description": "Customer ZIP code"
+          },
+          "products": {
+            "type": "array",
+            "description": "SKU quantities array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "recipient_zip",
+          "products"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fc_stock_levels",
+      "title": "Check ShipBob FC stock levels",
+      "description": "Inspect fulfillable on-hand and committed stock per fulfillment center.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.0/inventory/{inventory_id}/centers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inventory_id": {
+            "type": "string",
+            "description": "ShipBob inventory ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shipbob.com",
+        "required": [
+          "inventory_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

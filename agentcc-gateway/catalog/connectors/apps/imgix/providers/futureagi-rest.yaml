@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "imgix"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/imgix/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "imgix API key"
+      help: "API credential from your imgix developer settings."
+      helpUrl: "https://docs.imgix.com/apis/management"
+  verify:
+    tool: "list_imgix_sources"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.imgix.com/apis/management"
+    format: "openapi-3"
+    sha256: "5ac68322a329696cb7f372cb6df1acfb19ff741fee9e93101135de69dddcc865"
+    licence: "Vendor API specification at imgix.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.imgix.com/apis/management"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

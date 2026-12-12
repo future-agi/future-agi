@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nhost"
+version: "1.0.0"
+name: "Nhost"
+description: "Automate Nhost PostgreSQL projects, Hasura GraphQL backends, storage, and serverless services."
+vendor:
+  name: "Nhost"
+  domains:
+    - "nhost.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "baas"
+  - "postgresql"
+  - "graphql"
+tags:
+  - "nhost"
+  - "hasura"
+  - "postgres"
+  - "storage"
+docsUrl: "https://docs.nhost.io/reference/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.nhost.io/reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

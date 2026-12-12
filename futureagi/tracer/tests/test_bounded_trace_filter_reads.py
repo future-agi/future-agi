@@ -58,6 +58,7 @@ from tracer.tests.test_trace_root_physical_replay import (
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
 START = datetime(2025, 1, 1)
 END = START + timedelta(days=365)
+_DISPLAY_TRACE_NAME = "coalesce(nullIf(trace_name, ''), name, '')"
 
 
 def _no_simulation_calls(organization: Any, memo: dict | None = None) -> bool:
@@ -3898,9 +3899,9 @@ def test_trace_mixed_root_and_any_span_filters_keep_distinct_scopes() -> None:
     )
     match_sql, params = builder.build_filter_match_query(["trace-a"])
 
-    assert "lowerUTF8(toString(trace_name))" not in seed_sql
+    assert "latest_filter_param_0" not in seed_sql
     assert "has(span_attr_str.keys, %(latest_filter_key_1)s)" in seed_sql
-    assert "argMax(trace_name, _peerdb_version)" in match_sql
+    assert f"argMax({_DISPLAY_TRACE_NAME}, _peerdb_version)" in match_sql
     assert "mapContains(span_attr_str, %(latest_filter_key_1)s)" in match_sql
     assert params["latest_filter_param_0"] == "café"
     assert params["latest_filter_param_1"] == "rejected"
@@ -4871,7 +4872,7 @@ def test_trace_search_is_a_literal_latest_root_predicate_in_bounded_reads() -> N
     match_sql, match_params = builder.build_filter_match_query(["trace-a"])
 
     literal_seed = (
-        "positionUTF8(lowerUTF8(toString(trace_name)), "
+        f"positionUTF8(lowerUTF8(toString({_DISPLAY_TRACE_NAME})), "
         "lowerUTF8(toString(%(latest_filter_param_0)s))) > 0"
     )
     literal_latest = (
@@ -4880,7 +4881,8 @@ def test_trace_search_is_a_literal_latest_root_predicate_in_bounded_reads() -> N
     )
     assert literal_seed in seed_sql
     assert literal_latest in match_sql
-    assert "argMax(trace_name, _peerdb_version) AS latest_column_value_0" in match_sql
+    latest_value = f"argMax({_DISPLAY_TRACE_NAME}, _peerdb_version)"
+    assert f"{latest_value} AS latest_column_value_0" in match_sql
     assert seed_params["latest_filter_param_0"] == "100%_D"
     assert match_params["latest_filter_param_0"] == "100%_D"
     assert "ILIKE" not in seed_sql + match_sql
@@ -4914,7 +4916,7 @@ def test_trace_search_and_any_span_filter_share_bounded_classifier() -> None:
     # a root predicate, so it belongs in the ordered-root seed and classifier.
     assert "has(span_attr_str.keys, %(latest_filter_key_0)s)" in anchor_sql
     assert "latest_filter_param_1" not in anchor_params
-    assert "positionUTF8(lowerUTF8(toString(trace_name))" in ordered_sql
+    assert f"positionUTF8(lowerUTF8(toString({_DISPLAY_TRACE_NAME}))" in ordered_sql
     assert ordered_params["latest_filter_param_1"] == "SyntheticAgent"
     assert "latest_attr_value_0" in match_sql
     assert "latest_column_value_1" in match_sql
@@ -8300,6 +8302,21 @@ def test_numbered_page_budget_can_reserve_a_speculative_anchor_query() -> None:
         )
         is True
     )
+
+
+def test_voice_delegate_filters_the_stored_trace_name() -> None:
+    builder = VoiceCallListQueryBuilder(
+        project_id=PROJECT_ID,
+        page_number=0,
+        page_size=30,
+        filters=[_time_filter()],
+        eval_config_ids=[],
+        annotation_label_ids=[],
+    )
+
+    delegate = builder._bounded_delegate()
+
+    assert delegate._use_display_trace_name is False
 
 
 def test_voice_numbered_page_ceiling_is_deterministic() -> None:

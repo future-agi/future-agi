@@ -1,0 +1,685 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.angellist.com/",
+    "sha256": "97eb4f3529458ad4cdd541c3b41681c4a5bbefa18c2eea64e4f601abd15ae69d"
+  },
+  "tools": [
+    {
+      "name": "list_al_funds",
+      "title": "List AngelList Venture al funds",
+      "description": "Retrieve a paginated list of al funds from AngelList Venture.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/funds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/INVESTING/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum al funds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_al_fund",
+      "title": "Get AngelList Venture al fund",
+      "description": "Fetch full details for one AngelList Venture al fund by al_fund_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/funds/{al_fund_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/INVESTING/CLOSED"
+          },
+          "al_fund_id": {
+            "type": "string",
+            "description": "AngelList Venture al fund identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "al_fund_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_al_funds",
+      "title": "Search AngelList Venture al funds",
+      "description": "Search and filter AngelList Venture al funds by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/funds/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/INVESTING/CLOSED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for al funds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_al_capital_calls",
+      "title": "List AngelList Venture al capital calls",
+      "description": "Retrieve a paginated list of al capital calls from AngelList Venture.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/capital-calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/ISSUED/FUNDED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum al capital calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_al_capital_call",
+      "title": "Get AngelList Venture al capital call",
+      "description": "Fetch full details for one AngelList Venture al capital call by al_capital_call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/capital-calls/{al_capital_call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/ISSUED/FUNDED"
+          },
+          "al_capital_call_id": {
+            "type": "string",
+            "description": "AngelList Venture al capital call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "al_capital_call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_al_capital_call",
+      "title": "Create AngelList Venture al capital call",
+      "description": "Create a new al capital call record in AngelList Venture.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/capital-calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/ISSUED/FUNDED"
+          },
+          "fund_id": {
+            "type": "string",
+            "description": "Fund UUID"
+          },
+          "call_percentage": {
+            "type": "number",
+            "description": "Percent of commitment"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Wire due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "fund_id",
+          "call_percentage",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_al_capital_call",
+      "title": "Update AngelList Venture al capital call",
+      "description": "Update fields on an existing AngelList Venture al capital call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/capital-calls/{al_capital_call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/ISSUED/FUNDED"
+          },
+          "al_capital_call_id": {
+            "type": "string",
+            "description": "AngelList Venture al capital call identifier"
+          },
+          "fund_id": {
+            "type": "string",
+            "description": "Fund UUID"
+          },
+          "call_percentage": {
+            "type": "number",
+            "description": "Percent of commitment"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Wire due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "al_capital_call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_al_investments",
+      "title": "List AngelList Venture al investments",
+      "description": "Retrieve a paginated list of al investments from AngelList Venture.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/investments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "security_type": {
+            "type": "string",
+            "description": "SAFE/Preferred/Note"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum al investments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_al_investment",
+      "title": "Get AngelList Venture al investment",
+      "description": "Fetch full details for one AngelList Venture al investment by al_investment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/investments/{al_investment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "security_type": {
+            "type": "string",
+            "description": "SAFE/Preferred/Note"
+          },
+          "al_investment_id": {
+            "type": "string",
+            "description": "AngelList Venture al investment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "al_investment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_al_investment",
+      "title": "Create AngelList Venture al investment",
+      "description": "Create a new al investment record in AngelList Venture.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/investments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "security_type": {
+            "type": "string",
+            "description": "SAFE/Preferred/Note"
+          },
+          "fund_id": {
+            "type": "string",
+            "description": "Fund UUID"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Portfolio company name"
+          },
+          "cost_basis_usd": {
+            "type": "number",
+            "description": "Invested USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "fund_id",
+          "company_name",
+          "cost_basis_usd"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_al_investment",
+      "title": "Update AngelList Venture al investment",
+      "description": "Update fields on an existing AngelList Venture al investment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/investments/{al_investment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "security_type": {
+            "type": "string",
+            "description": "SAFE/Preferred/Note"
+          },
+          "al_investment_id": {
+            "type": "string",
+            "description": "AngelList Venture al investment identifier"
+          },
+          "fund_id": {
+            "type": "string",
+            "description": "Fund UUID"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Portfolio company name"
+          },
+          "cost_basis_usd": {
+            "type": "number",
+            "description": "Invested USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "al_investment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_al_lp_commitments",
+      "title": "List AngelList Venture al lp commitments",
+      "description": "Retrieve a paginated list of al lp commitments from AngelList Venture.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/commitments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SIGNED/COUNTERSINGED/FUNDED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum al lp commitments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_al_lp_commitment",
+      "title": "Get AngelList Venture al lp commitment",
+      "description": "Fetch full details for one AngelList Venture al lp commitment by al_lp_commitment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/commitments/{al_lp_commitment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SIGNED/COUNTERSINGED/FUNDED"
+          },
+          "al_lp_commitment_id": {
+            "type": "string",
+            "description": "AngelList Venture al lp commitment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "al_lp_commitment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_al_lp_commitment",
+      "title": "Create AngelList Venture al lp commitment",
+      "description": "Create a new al lp commitment record in AngelList Venture.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/commitments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SIGNED/COUNTERSINGED/FUNDED"
+          },
+          "fund_id": {
+            "type": "string",
+            "description": "Fund UUID"
+          },
+          "lp_email": {
+            "type": "string",
+            "description": "Limited partner email"
+          },
+          "commitment_usd": {
+            "type": "number",
+            "description": "Committed USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "fund_id",
+          "lp_email",
+          "commitment_usd"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_al_lp_commitment",
+      "title": "Delete AngelList Venture al lp commitment",
+      "description": "Permanently delete a al lp commitment from AngelList Venture.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/commitments/{al_lp_commitment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "SIGNED/COUNTERSINGED/FUNDED"
+          },
+          "al_lp_commitment_id": {
+            "type": "string",
+            "description": "AngelList Venture al lp commitment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "al_lp_commitment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_al_capital_call",
+      "title": "Issue AngelList Capital Call",
+      "description": "Send capital call wire notices to all limited partners in a fund.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/capital-calls/{call_id}/issue"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Capital call UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_al_k1_status",
+      "title": "Check AngelList K-1 Tax Status",
+      "description": "Retrieve Schedule K-1 preparation and delivery status by tax year.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/funds/{fund_id}/tax/k1-status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fund_id": {
+            "type": "string",
+            "description": "Fund UUID"
+          },
+          "tax_year": {
+            "type": "integer",
+            "description": "Tax year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.angellist.com",
+        "required": [
+          "fund_id",
+          "tax_year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

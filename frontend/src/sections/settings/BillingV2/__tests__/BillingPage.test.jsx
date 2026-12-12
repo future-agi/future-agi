@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockGet = vi.fn();
@@ -37,9 +37,13 @@ vi.mock("src/utils/format-number", () => ({
   fCurrency: (val, compact) => `$${Number(val || 0).toFixed(compact ? 4 : 2)}`,
 }));
 
-vi.mock("notistack", () => ({
-  enqueueSnackbar: vi.fn(),
-}));
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    enqueueSnackbar: vi.fn(),
+  };
+});
 
 vi.mock("src/pages/dashboard/settings/stripeVariables", () => ({
   stripePromise: Promise.resolve({
@@ -136,7 +140,7 @@ describe("BillingPageV2", () => {
       if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
       if (url.includes("payment-methods"))
         return Promise.resolve(MOCK_PAYMENT_METHODS);
-      return Promise.resolve({ data: { result: {} } });
+      return Promise.reject({ response: { status: 404 } });
     });
   });
 
@@ -222,7 +226,7 @@ describe("BillingPageV2", () => {
       if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
       if (url.includes("payment-methods"))
         return Promise.resolve({ data: { result: { paymentMethods: [] } } });
-      return Promise.resolve({ data: { result: {} } });
+      return Promise.reject({ response: { status: 404 } });
     });
 
     const { default: BillingPageV2 } = await import("../BillingPage");
@@ -231,5 +235,262 @@ describe("BillingPageV2", () => {
     await waitFor(() => {
       expect(screen.getByText(/Free plan/i)).toBeInTheDocument();
     });
+  });
+
+  it("hides DataRetentionSection and CustomContractAndCreditsCard cleanly without error banners when endpoints return 404", async () => {
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Current Period")).toBeInTheDocument();
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("data-retention-section")).toBeNull();
+      expect(screen.queryByTestId("billing-custom-contract-card")).toBeNull();
+    });
+    expect(
+      screen.queryByText(
+        /Unable to load your current data retention settings/i,
+      ),
+    ).toBeNull();
+    expect(
+      screen.queryByText(/Unable to load custom contract details/i),
+    ).toBeNull();
+  });
+
+  it("suppresses contradicting $0 out-of-credit refusal banner when no Future AGI models are served (OME-2010)", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes("billing-overview")) return Promise.resolve(MOCK_BILLING);
+      if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      if (url.includes("notifications")) {
+        return Promise.resolve({
+          data: {
+            result: {
+              banners: [
+                {
+                  id: "managed_models_disabled",
+                  type: "info",
+                  message:
+                    "The gateway serves no Future AGI models right now, so no credit is being spent.",
+                },
+                {
+                  id: "out_of_credit",
+                  type: "warning",
+                  message:
+                    "Your Future AGI credit balance is empty. The gateway refuses requests to Future AGI models until credit is added; select Add credits to top up.",
+                },
+              ],
+            },
+          },
+        });
+      }
+      return Promise.reject({ response: { status: 404 } });
+    });
+
+    const {
+      default: BillingPageV2,
+      shouldShowOutOfCreditBanner,
+      filterContradictingCreditBanners,
+    } = await import("../BillingPage");
+
+    expect(
+      shouldShowOutOfCreditBanner({
+        available_usd: 0,
+        gateway_warning: "managed_models_disabled",
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowOutOfCreditBanner({
+        available_usd: 0,
+        gateway_warning: null,
+      }),
+    ).toBe(true);
+    expect(
+      filterContradictingCreditBanners([
+        {
+          id: "b1",
+          message:
+            "The gateway serves no Future AGI models right now, so no credit is being spent.",
+        },
+        {
+          id: "b2",
+          message:
+            "Your Future AGI credit balance is empty. The gateway refuses requests until credit is added.",
+        },
+      ]),
+    ).toHaveLength(1);
+    expect(
+      filterContradictingCreditBanners(
+        [
+          {
+            id: "b2",
+            code: "out_of_credit",
+            message:
+              "Your Future AGI credit balance is empty. The gateway refuses requests until credit is added.",
+          },
+        ],
+        { gatewayWarning: "managed_models_disabled" },
+      ),
+    ).toHaveLength(0);
+
+    renderWithQuery(<BillingPageV2 />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/no credit is being spent/i),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/gateway refuses requests/i)).toBeNull();
+  });
+
+  it("reads ?suggested_hard_cap= query param on Billing settings SpendLimitCard and saves via PUT (OME-1822)", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/dashboard/settings/billing?suggested_hard_cap=700",
+    );
+    mockGet.mockImplementation((url) => {
+      if (url.includes("billing-overview"))
+        return Promise.resolve(MOCK_BILLING);
+      if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+      if (url.includes("notifications"))
+        return Promise.resolve(MOCK_NOTIFICATIONS);
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      if (url.includes("spend-limit"))
+        return Promise.resolve({
+          data: { result: { hard_cap_usd: 450, alert_thresholds: [50, 80, 100] } },
+        });
+      return Promise.reject({ response: { status: 404 } });
+    });
+    mockPut.mockResolvedValue({
+      data: { result: { hard_cap_usd: 700, alert_thresholds: [50, 80, 100] } },
+    });
+
+    try {
+      const { default: BillingPageV2 } = await import("../BillingPage");
+      renderWithQuery(<BillingPageV2 />);
+
+      const banner = await screen.findByTestId("suggested-hard-cap-banner");
+      expect(banner).toHaveTextContent(/Suggested monthly spend limit/i);
+      expect(banner).toHaveTextContent(/\$700\.00/);
+
+      const capInput = screen.getByLabelText("Monthly hard cap (USD)");
+      expect(capInput).toHaveValue("700");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: /Save spend limit/i }),
+      );
+
+      await waitFor(() => {
+        expect(mockPut).toHaveBeenCalledWith("/usage/v2/spend-limit/", {
+          hard_cap_usd: 700,
+        });
+      });
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
+  });
+
+
+  it("formats raw snake_case meter keys into human-readable invoice descriptions", async () => {
+    const { formatInvoiceLineDescription } = await import("../BillingPage");
+    expect(
+      formatInvoiceLineDescription({ description: "sandbox_vcpu_hours" }),
+    ).toBe("Sandbox Compute (vCPU-hr)");
+    expect(
+      formatInvoiceLineDescription({ description: "observe_ingest_gb" }),
+    ).toBe("Observe Trace Ingest");
+    expect(
+      formatInvoiceLineDescription({ description: "custom_meter_units" }),
+    ).toBe("Custom Meter Units");
+    expect(
+      formatInvoiceLineDescription({ description: "Business Plan" }),
+    ).toBe("Business Plan");
+  });
+
+  it("renders two-plan proration transitions and clean empty state when invoice plan snapshot is null", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes("billing-overview"))
+        return Promise.resolve(MOCK_BILLING);
+      if (url === "/usage/v2/invoices/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              invoices: [
+                {
+                  id: "inv-proration",
+                  period_start: "2026-04-01",
+                  period_end: "2026-04-30",
+                  plan: "business",
+                  plans: ["team", "business"],
+                  total: 145.0,
+                  status: "paid",
+                },
+                {
+                  id: "inv-null-plan",
+                  period_start: "2026-03-01",
+                  period_end: "2026-03-31",
+                  plan: null,
+                  plans: [],
+                  total: 25.0,
+                  status: "paid",
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url === "/usage/v2/invoices/inv-proration/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              id: "inv-proration",
+              plan: "business",
+              plans: ["team", "business"],
+              line_items: [
+                {
+                  line_type: "plan",
+                  description: "Unused time on Team",
+                  amount: -14.5,
+                },
+                {
+                  line_type: "plan",
+                  description: "Remaining time on Business",
+                  amount: 159.5,
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url.includes("notifications"))
+        return Promise.resolve(MOCK_NOTIFICATIONS);
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      return Promise.reject({ response: { status: 404 } });
+    });
+
+    const { default: BillingPageV2 } = await import("../BillingPage");
+
+    renderWithQuery(<BillingPageV2 />);
+
+    expect(
+      await screen.findByTestId("invoice-plan-inv-proration"),
+    ).toHaveTextContent("Team → Business");
+    expect(screen.getByTestId("invoice-plan-inv-null-plan")).toHaveTextContent(
+      "—",
+    );
+
+    fireEvent.click(screen.getByTestId("invoice-plan-inv-proration"));
+    expect(
+      await screen.findByTestId("invoice-proration-plans-inv-proration"),
+    ).toHaveTextContent("Plan transition: Team → Business");
   });
 });

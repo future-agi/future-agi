@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "loox-reviews"
+version: "1.0.0"
+name: "Loox"
+description: "Visual photo and video product reviews and referral app for DTC ecommerce storefronts."
+vendor:
+  name: "Loox"
+  domains:
+    - "loox.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-reviews"
+  - "photo-reviews"
+  - "referrals"
+tags:
+  - "photo-reviews"
+  - "ugc"
+  - "referrals"
+  - "shopify"
+docsUrl: "https://docs.loox.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.loox.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

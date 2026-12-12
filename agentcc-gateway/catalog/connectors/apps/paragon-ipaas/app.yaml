@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "paragon-ipaas"
+version: "1.0.0"
+name: "Paragon"
+description: "Embedded integration platform powering customer-facing SaaS app workflows."
+vendor:
+  name: "Paragon"
+  domains:
+    - "useparagon.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "embedded-ipaas"
+  - "saas-integrations"
+  - "workflows"
+tags:
+  - "paragon"
+  - "embedded-ipaas"
+  - "workflows"
+  - "connect"
+docsUrl: "https://docs.useparagon.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.useparagon.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
