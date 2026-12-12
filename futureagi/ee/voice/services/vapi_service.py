@@ -189,6 +189,17 @@ def _extract_vapi_message_content(item: dict, role: str) -> str:
     return content
 
 
+def _response_body_length(response: requests.Response) -> int:
+    """Return the response body size in bytes without logging its contents."""
+    content = getattr(response, "content", None)
+    if isinstance(content, (bytes, bytearray)):
+        return len(content)
+    text = getattr(response, "text", None)
+    if isinstance(text, str):
+        return len(text.encode("utf-8"))
+    return 0
+
+
 class VapiService(VoiceServiceBlueprint):
     def __init__(self, api_key: str | None = None):
         self.api_key = api_key or os.getenv("VAPI_API_KEY")
@@ -209,11 +220,13 @@ class VapiService(VoiceServiceBlueprint):
         use_provider_message: bool = False,
         *,
         log_response: bool = True,
+        call_id: str | None = None,
     ) -> None:
         """
         Centralized error handler for VAPI API responses.
 
-        Optionally logs the response body for debugging, then raises VapiApiError.
+        Optionally logs the status code, body length (and call_id when given)
+        without recording the raw provider body, then raises VapiApiError.
         When *use_provider_message* is True (outbound calls), extracts the
         provider's own error message from the JSON body so it is baked into
         str(e) — custom exception attributes like response_body can be lost
@@ -221,12 +234,14 @@ class VapiService(VoiceServiceBlueprint):
         """
         response_text = response.text
         if log_response:
-            logger.error(
-                "vapi_api_error",
-                action=action,
-                status_code=response.status_code,
-                response_body=response_text,
-            )
+            log_fields: dict[str, Any] = {
+                "action": action,
+                "status_code": response.status_code,
+                "response_body_length": _response_body_length(response),
+            }
+            if call_id is not None:
+                log_fields["call_id"] = call_id
+            logger.error("vapi_api_error", **log_fields)
         provider_message = None
         if use_provider_message:
             try:
@@ -579,7 +594,11 @@ class VapiService(VoiceServiceBlueprint):
                 self._handle_error_response(response, "create assistant")
 
         except Exception as e:
-            logger.exception(f"Error creating assistant ({assistant_type}): {str(e)}")
+            logger.error(
+                "create_assistant_failed",
+                assistant_type=assistant_type,
+                error_type=type(e).__name__,
+            )
             raise
 
     def create_phone_call(
@@ -701,7 +720,7 @@ class VapiService(VoiceServiceBlueprint):
                 self._handle_error_response(response, "create call")
 
         except Exception as e:
-            logger.error(f"Error creating call: {str(e)}")
+            logger.error("create_phone_call_failed", error_type=type(e).__name__)
             raise
 
     def fetch_call(
@@ -724,7 +743,7 @@ class VapiService(VoiceServiceBlueprint):
             )
 
             if response.status_code != 200:
-                self._handle_error_response(response, "get call")
+                self._handle_error_response(response, "get call", call_id=call_id)
             try:
                 call_data = response.json()
             except ValueError:
@@ -742,8 +761,32 @@ class VapiService(VoiceServiceBlueprint):
                 )
             return identified
 
+        except VapiApiError:
+            raise
+        except requests.HTTPError as e:
+            err_response = getattr(e, "response", None)
+            if err_response is not None:
+                logger.error(
+                    "vapi_api_error",
+                    action="get call",
+                    call_id=call_id,
+                    status_code=getattr(err_response, "status_code", None),
+                    response_body_length=_response_body_length(err_response),
+                    error_type=type(e).__name__,
+                )
+            else:
+                logger.error(
+                    "fetch_call_failed",
+                    call_id=call_id,
+                    error_type=type(e).__name__,
+                )
+            raise
         except Exception as e:
-            logger.error(f"Error getting call: {str(e)}")
+            logger.error(
+                "fetch_call_failed",
+                call_id=call_id,
+                error_type=type(e).__name__,
+            )
             raise
 
     def list_calls(
@@ -816,7 +859,7 @@ class VapiService(VoiceServiceBlueprint):
                 self._handle_error_response(response, "list calls")
 
         except Exception as e:
-            logger.error(f"Error listing calls: {str(e)}")
+            logger.error("list_calls_failed", error_type=type(e).__name__)
             raise
 
     def update_call(
@@ -846,10 +889,14 @@ class VapiService(VoiceServiceBlueprint):
             if response.status_code == 200:
                 return response.json()
             else:
-                self._handle_error_response(response, "update call")
+                self._handle_error_response(response, "update call", call_id=call_id)
 
         except Exception as e:
-            logger.error(f"Error updating call: {str(e)}")
+            logger.error(
+                "update_call_failed",
+                call_id=call_id,
+                error_type=type(e).__name__,
+            )
             raise
 
     def delete_call(self, controlUrl: str) -> bool:
@@ -871,14 +918,18 @@ class VapiService(VoiceServiceBlueprint):
                 )
 
                 logger.info(
-                    f"Response status: {response.status_code}, text: {response.text}"
+                    "vapi_end_call_response",
+                    status_code=response.status_code,
+                    response_body_length=_response_body_length(response),
                 )
 
                 if response.status_code == 200:
                     logger.info("Call ended successfully")
                 else:
                     logger.error(
-                        f"Failed to end call: {response.status_code} - {response.text}"
+                        "vapi_end_call_failed",
+                        status_code=response.status_code,
+                        response_body_length=_response_body_length(response),
                     )
 
             except requests.exceptions.Timeout:
@@ -888,8 +939,8 @@ class VapiService(VoiceServiceBlueprint):
                 # For websocket endpoints, timeout might be expected behavior
                 # The call might still be ended even if we don't get a response
                 logger.info("Call ended (timeout treated as success)")
-            except Exception as e:
-                logger.error(f"Error ending call: {str(e)}")
+            except Exception as e:  # noqa: BLE001 - end-call thread is best-effort
+                logger.error("vapi_end_call_error", error_type=type(e).__name__)
 
         # Start the call ending in a separate thread
         thread = threading.Thread(target=_end_call, daemon=True)
@@ -989,7 +1040,7 @@ class VapiService(VoiceServiceBlueprint):
                 self._handle_error_response(response, "list phone numbers")
 
         except Exception as e:
-            logger.error(f"Error listing phone numbers: {str(e)}")
+            logger.error("list_phone_numbers_failed", error_type=type(e).__name__)
             raise
 
     def get_phone_number(self, phone_number_id: str) -> dict[str, Any]:
@@ -1010,7 +1061,7 @@ class VapiService(VoiceServiceBlueprint):
                 self._handle_error_response(response, "get phone number")
 
         except Exception as e:
-            logger.error(f"Error getting phone number: {str(e)}")
+            logger.error("get_phone_number_failed", error_type=type(e).__name__)
             raise
 
     def create_phone_number(
@@ -1042,7 +1093,7 @@ class VapiService(VoiceServiceBlueprint):
                 self._handle_error_response(response, "create phone number")
 
         except Exception as e:
-            logger.error(f"Error creating phone number: {str(e)}")
+            logger.error("create_phone_number_failed", error_type=type(e).__name__)
             raise
 
     def list_assistants(self, limit: int = 100) -> dict[str, Any]:
@@ -1066,7 +1117,7 @@ class VapiService(VoiceServiceBlueprint):
                 self._handle_error_response(response, "list assistants")
 
         except Exception as e:
-            logger.error(f"Error listing assistants: {str(e)}")
+            logger.error("list_assistants_failed", error_type=type(e).__name__)
             raise
 
     def get_assistant(self, assistant_id: str) -> dict[str, Any]:
@@ -1110,7 +1161,7 @@ class VapiService(VoiceServiceBlueprint):
                 self._handle_error_response(response, "update assistant")
 
         except Exception as e:
-            logger.error(f"Error updating assistant: {str(e)}")
+            logger.error("update_assistant_failed", error_type=type(e).__name__)
             raise
 
     def delete_assistant(self, assistant_id: str) -> bool:
@@ -1132,12 +1183,12 @@ class VapiService(VoiceServiceBlueprint):
                     "vapi_api_error",
                     action="delete assistant",
                     status_code=response.status_code,
-                    response_body=response.text,
+                    response_body_length=_response_body_length(response),
                 )
                 return False
 
-        except Exception as e:
-            logger.error(f"Error deleting assistant: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - cleanup reports failure as False
+            logger.error("delete_assistant_failed", error_type=type(e).__name__)
             return False
 
     def validate_api_key(self) -> bool:
@@ -1275,7 +1326,10 @@ class VapiService(VoiceServiceBlueprint):
                 )
 
         except Exception as e:
-            logger.error(f"Error assigning assistant to phone: {str(e)}")
+            logger.error(
+                "assign_assistant_to_phone_failed",
+                error_type=type(e).__name__,
+            )
             raise
 
     def create_outbound_call(
@@ -1346,7 +1400,7 @@ class VapiService(VoiceServiceBlueprint):
                 )
 
         except Exception as e:
-            logger.error(f"Error creating outbound call: {str(e)}")
+            logger.error("create_outbound_call_failed", error_type=type(e).__name__)
             raise
 
     def iter_call_log_entries(
@@ -1475,7 +1529,7 @@ class VapiService(VoiceServiceBlueprint):
                 self._handle_error_response(response, "create chat session")
 
         except Exception as e:
-            logger.exception(f"Error creating chat session: {str(e)}")
+            logger.error("create_chat_session_failed", error_type=type(e).__name__)
             raise
 
     def get_chat_session(
@@ -1510,12 +1564,12 @@ class VapiService(VoiceServiceBlueprint):
                     "vapi_api_error",
                     action="get chat session",
                     status_code=response.status_code,
-                    response_body=response.text,
+                    response_body_length=_response_body_length(response),
                 )
                 return None
 
         except Exception as e:
-            logger.exception(f"Error getting chat session: {str(e)}")
+            logger.error("get_chat_session_failed", error_type=type(e).__name__)
             return None
 
     def send_message_to_chat(
@@ -1570,7 +1624,7 @@ class VapiService(VoiceServiceBlueprint):
                 self._handle_error_response(response, "send message to chat session")
 
         except Exception as e:
-            logger.exception(f"Error sending message to chat session: {str(e)}")
+            logger.error("send_chat_message_failed", error_type=type(e).__name__)
             raise Exception(f"Error sending message to chat session: {str(e)}")
 
     def parse_user_message_for_vapi(
