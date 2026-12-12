@@ -154,7 +154,10 @@ def main() -> int:
 
     django.setup()
 
-    if not getattr(settings, "USAGE_EVENTS_ENABLED", False) or not is_auto_start_enabled():
+    if (
+        not getattr(settings, "USAGE_EVENTS_ENABLED", False)
+        or not is_auto_start_enabled()
+    ):
         return 0
     if _load_usage_consumer_workflow() is None:
         return 0
