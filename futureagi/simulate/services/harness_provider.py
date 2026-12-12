@@ -3003,7 +3003,7 @@ class HostedHarnessProvider:
                 suite = connect_target(target, data.get("suite_id"))
                 refuse_pending_connect(target)
             else:
-                suite = visible_suite(organization, data["suite_id"])
+                suite = visible_suite(organization, data["suite_id"], workspace)
             secret_values: dict[str, str] = dict(data.get("credential_values") or {})
             source: dict[str, Any] | None = None
             code_agent: dict[str, Any] | None = None
@@ -3120,7 +3120,7 @@ class HostedHarnessProvider:
                 require_source_scope(request, write=True)
             payload = customization_payload(
                 organization,
-                suite=visible_suite(organization, data["suite_id"]),
+                suite=visible_suite(organization, data["suite_id"], workspace),
                 name=data["name"],
                 change=data["change"],
                 idempotency_key=idempotency_key,
@@ -3283,7 +3283,11 @@ class HostedHarnessProvider:
                 personal_data_mode=data.get("personal_data_mode"),
                 modality=data.get("modality"),
                 template_suite=(
-                    visible_suite(organization, data["template_suite_id"])
+                    visible_suite(
+                        organization,
+                        data["template_suite_id"],
+                        request_workspace(request),
+                    )
                     if data.get("template_suite_id")
                     else None
                 ),

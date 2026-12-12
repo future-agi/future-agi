@@ -714,7 +714,7 @@ class TestReleases:
             releases._visible(HarnessEnvironmentRelease, organization, earlier.digest)
             == earlier
         )
-        assert releases.visible_suite(organization, suite.id) == suite
+        assert releases.visible_suite(organization, suite.id, workspace) == suite
         assert _run(composition, "a").payload["metadata"]["run_manifest"]
 
 
