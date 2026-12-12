@@ -1613,7 +1613,11 @@ def build_preflight(
         from simulate.services.harness_design_review import reading_environment
 
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
-        reader = reading_environment(version.id) if ready else None
+        reader = (
+            reading_environment(version.id, organization_id=version.organization_id)
+            if ready
+            else None
+        )
         if reader is not None:
             version_status = "in_progress"
             version_message = (

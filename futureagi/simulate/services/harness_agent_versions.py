@@ -4791,7 +4791,11 @@ def _require_ready(
                 "check_step": check_step(runtime),
             },
         )
-    reader = reading_environment(runtime.agent_version_id, exclude_job_id=job_id)
+    reader = reading_environment(
+        runtime.agent_version_id,
+        organization_id=runtime.organization_id,
+        exclude_job_id=job_id,
+    )
     if reader is not None:
         raise HostedHarnessError(
             "version_not_ready",
