@@ -285,6 +285,63 @@ func TestSelectedInvalidTransportCannotResolveRealtimeDefaults(t *testing.T) {
 	}
 }
 
+func TestPreflightCarriesOnlyTheRequiredOrgRevision(t *testing.T) {
+	p := keyTestPlugin(&tenant.GuardrailConfig{
+		KeyPolicies: []*tenant.KeyGuardrailPolicy{keyTestPolicy("selected", "enforce", "block", false)},
+	}, map[string]Guardrail{"secret": &runtimeAdmissionCheck{name: "secret", stage: StagePre}})
+	p.tenantStore.Set("other", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{}})
+	preflight := keyTestContext("key-a")
+	state := preflight.Inspection
+	other := p.orgSnapshotFor(preflight, "other")
+	err := p.AdmitSelectedOperation(t.Context(), preflight)
+	required := p.orgSnapshotFor(preflight, "org")
+	preflight.Release()
+	if err != nil || !state.Required(models.InspectionInput) {
+		t.Fatalf("expected a pending input check, got %v", err)
+	}
+
+	for _, org := range []string{"org", "other"} {
+		p.tenantStore.Set(org, &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{TimeoutMs: 2000}})
+		if err := p.ReloadOrg(org); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := models.AcquireRequestContext()
+	defer handler.Release()
+	handler.Inspection = state
+	if got := p.orgSnapshotFor(handler, "other"); got == other || got != p.publishedOrgSnapshot("other") {
+		t.Fatal("handler reused an unrelated organization's preflight revision")
+	}
+	if got := p.orgSnapshotFor(handler, "org"); got != required {
+		t.Fatal("the required revision changed after reading another organization")
+	}
+}
+
+func TestPreflightFailedFirstBuildIsRetriedByHandler(t *testing.T) {
+	cfg := reloadOrgConfig(map[string]map[string]interface{}{"alpha": {"gen": "initial"}})
+	cfg.Guardrails.KeyPolicies = []*tenant.KeyGuardrailPolicy{keyTestPolicy("selected", "enforce", "block", false)}
+	factory := newRebuildFactory("", "initial", 1)
+	p := keyTestPlugin(cfg.Guardrails, nil)
+	p.dynamicFactory = factory.build
+	preflight := keyTestContext("key-a")
+	state := preflight.Inspection
+	err := p.AdmitSelectedOperation(t.Context(), preflight)
+	preflight.Release()
+	if err != nil || !state.Required(models.InspectionInput) || p.publishedOrgSnapshot("org") != nil {
+		t.Fatalf("expected an unpublished first build with a pending check, got %v", err)
+	}
+	if state.GuardrailSnapshot() != nil {
+		t.Fatal("a failed build crossed the preflight boundary")
+	}
+	handler := models.AcquireRequestContext()
+	defer handler.Release()
+	handler.Inspection = state
+	got := p.orgSnapshotFor(handler, "org")
+	if got == nil || got != p.publishedOrgSnapshot("org") || factory.count("initial") != 2 {
+		t.Fatal("handler did not retry and publish the complete configuration")
+	}
+}
+
 func TestSelectedPreflightSnapshotCarriesAcrossReleaseAndReload(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

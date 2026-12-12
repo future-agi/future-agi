@@ -14,6 +14,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/expression"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
@@ -23,13 +24,42 @@ import (
 
 // hookBeforeHandler runs fn once right after HTTP inspection preflight finishes
 // (after preflight releases its RequestContext) and before the route handler runs.
-func hookBeforeHandler(rt *Router, fn func()) {
+func hookBeforeHandler(rt *Router, fn func(*http.Request)) {
 	orig := rt.dispatch
 	var once sync.Once
 	rt.dispatch = func(w http.ResponseWriter, r *http.Request, registration RouteInspection, handler http.HandlerFunc) {
 		orig(w, r, registration, func(hw http.ResponseWriter, hr *http.Request) {
-			once.Do(fn)
+			once.Do(func() { fn(hr) })
 			handler(hw, hr)
+		})
+	}
+}
+
+func TestPreflightWithoutRequiredStageUsesHandlerRevisionHTTP(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run("stream="+routeR2JSON(t, stream), func(t *testing.T) {
+			srv, wire, _ := routeR2Server(t, routeR2Options{org: routeR2Org()})
+			defer srv.asyncWorker.Stop()
+			plugin := srv.engine.Plugin("guardrails").(*guardrails.GuardrailPlugin)
+			hookBeforeHandler(srv.router, func(r *http.Request) {
+				state := models.InspectionFromContext(r.Context())
+				if state == nil || state.GuardrailSnapshot() != nil {
+					t.Error("preflight without requirements must leave the revision unpinned")
+				}
+				check := routeR2Policy("enforce", "block", "request-gate", map[string]interface{}{
+					"expression": "request.user == 'review'",
+				})
+				srv.TenantStore.Set("org-r2", &tenant.OrgConfig{Guardrails: routeR2Org(check)})
+				if err := plugin.ReloadOrg("org-r2"); err != nil {
+					t.Error(err)
+				}
+			})
+			body := `{"model":"gpt-5.5","user":"review","messages":[{"role":"user","content":"hello"}],"stream":` + routeR2JSON(t, stream) + `}`
+			w := routeR2Send(srv, "/v1/chat/completions", body, "a")
+			paths, _ := wire.snapshot()
+			if w.Code != http.StatusForbidden || errorOf(t, w).Code != "content_blocked" || len(paths) != 0 {
+				t.Fatalf("expected the handler revision before dispatch, got status=%d calls=%d", w.Code, len(paths))
+			}
 		})
 	}
 }
@@ -55,7 +85,7 @@ func TestPreflightReloadMoveSelectedInputToOrgScopeHTTP(t *testing.T) {
 
 			// Move pii-detection from selected-key scope to org scope between
 			// HTTP preflight (which releases its RequestContext) and the handler.
-			hookBeforeHandler(srv.router, func() {
+			hookBeforeHandler(srv.router, func(*http.Request) {
 				srv.TenantStore.Set("org-r2", &tenant.OrgConfig{
 					Guardrails: &tenant.GuardrailConfig{
 						PipelineMode: "sequential",
@@ -132,7 +162,7 @@ func TestPreflightReloadMoveSelectedOutputToOrgScopeHTTP(t *testing.T) {
 				t.Fatal("missing guardrails plugin")
 			}
 
-			hookBeforeHandler(srv.router, func() {
+			hookBeforeHandler(srv.router, func(*http.Request) {
 				srv.TenantStore.Set("org-runtime", &tenant.OrgConfig{
 					Guardrails: &tenant.GuardrailConfig{
 						Checks: map[string]*tenant.GuardrailCheck{
@@ -238,7 +268,7 @@ func TestPreflightReloadMoveSelectedInputToOrgScopeWithCacheHTTP(t *testing.T) {
 			}
 
 			// Move the selected-key check to org scope between preflight and handler.
-			hookBeforeHandler(srv.router, func() {
+			hookBeforeHandler(srv.router, func(*http.Request) {
 				tenants.Set("preflight-cache-org", &tenant.OrgConfig{
 					Cache: &tenant.CacheConfig{Enabled: true},
 					Guardrails: &tenant.GuardrailConfig{

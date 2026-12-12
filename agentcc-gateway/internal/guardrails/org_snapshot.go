@@ -42,14 +42,13 @@ type orgSnapshot struct {
 	config     *tenant.OrgConfig    // nil when the org has no config
 	configHash [32]byte             // the store's hash of config
 	hasConfig  bool                 // whether the store held a config for the org
+	incomplete bool                 // unavailable stand-ins stay local to this context
 	builtAt    time.Time            // when the build started
 	checks     map[string]Guardrail // enabled org checks by name; nil value = no implementation
 }
 
-// requestSnapshots is what a request holds in GuardrailSnapshot (and pins on
-// InspectionState across HTTP preflight and handler contexts): the snapshot it
-// took for each org it read, on first use. Most requests read one org; a stored
-// read can also read its principal's.
+// requestSnapshots is local to a RequestContext. Only the immutable revision
+// behind a required inspection crosses from HTTP preflight to the handler.
 type requestSnapshots struct {
 	mu    sync.Mutex
 	owner *GuardrailPlugin
@@ -77,6 +76,22 @@ func (r *requestSnapshots) put(snap *orgSnapshot) *orgSnapshot {
 	}
 	r.snaps = append(r.snaps, snap)
 	return snap
+}
+
+// pinRequiredSnapshot keeps a pending inspection on the revision that
+// declared it. Otherwise the handler takes its own snapshot after reading
+// the body, including any configuration published during that read.
+func (p *GuardrailPlugin) pinRequiredSnapshot(rc *models.RequestContext, orgID string) {
+	if !rc.Inspection.Required(models.InspectionInput) && !rc.Inspection.Required(models.InspectionOutput) {
+		return
+	}
+	held, _ := rc.GuardrailSnapshot.(*requestSnapshots)
+	if held == nil || held.owner != p {
+		return
+	}
+	if snap := held.get(orgID); snap != nil && !snap.incomplete {
+		rc.Inspection.SetGuardrailSnapshot(snap)
+	}
 }
 
 // How long a snapshot older than its org's config can keep serving.
@@ -290,18 +305,17 @@ func (p *GuardrailPlugin) orgSnapshotFor(rc *models.RequestContext, orgID string
 		return nil
 	}
 	held, _ := rc.GuardrailSnapshot.(*requestSnapshots)
-	if held == nil || held.owner != p {
-		if fromState, ok := rc.Inspection.GuardrailSnapshot().(*requestSnapshots); ok && fromState.owner == p {
-			held = fromState
-			rc.GuardrailSnapshot = held
-		}
-	}
 	if held != nil && held.owner == p {
 		if s := held.get(orgID); s != nil {
 			return s
 		}
 	} else {
 		held = &requestSnapshots{owner: p}
+	}
+	pinned, _ := rc.Inspection.GuardrailSnapshot().(*orgSnapshot)
+	if pinned != nil && pinned.owner == p && pinned.orgID == orgID {
+		rc.GuardrailSnapshot = held
+		return held.put(pinned)
 	}
 	slot := p.slotFor(orgID)
 	var snap *orgSnapshot
@@ -325,7 +339,6 @@ func (p *GuardrailPlugin) orgSnapshotFor(rc *models.RequestContext, orgID string
 	}
 	snap = held.put(snap)
 	rc.GuardrailSnapshot = held
-	rc.Inspection.SetGuardrailSnapshot(held)
 	return snap
 }
 
@@ -487,6 +500,7 @@ func (p *GuardrailPlugin) buildOrgSnapshot(orgID string, revision uint64, cfg *t
 		snap.checks[name] = g
 	}
 	if len(failed) > 0 {
+		snap.incomplete = true
 		return snap, fmt.Errorf("guardrail checks could not be built: %s", strings.Join(failed, ", "))
 	}
 	return snap, nil

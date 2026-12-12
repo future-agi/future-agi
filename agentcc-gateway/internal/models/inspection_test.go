@@ -190,7 +190,10 @@ func TestInspectionGuardrailSnapshotRoundTrip(t *testing.T) {
 		t.Fatal("fresh inspection state started with a snapshot")
 	}
 	sentinel := &struct{ rev uint64 }{rev: 7}
+	first.SetGuardrailSnapshot(nil)
 	first.SetGuardrailSnapshot(sentinel)
+	first.SetGuardrailSnapshot(&struct{ rev uint64 }{rev: 8})
+	first.SetGuardrailSnapshot(nil)
 	if first.GuardrailSnapshot() != sentinel {
 		t.Fatal("inspection state did not retain its pinned guardrail snapshot")
 	}

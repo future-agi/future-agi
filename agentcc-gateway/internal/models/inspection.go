@@ -264,15 +264,16 @@ func (s *InspectionState) GuardrailSnapshot() any {
 	return s.guardrailSnapshot
 }
 
-// SetGuardrailSnapshot pins a guardrail snapshot to this request's inspection
-// state across request contexts created for the same request.
+// SetGuardrailSnapshot retains the first non-nil revision for the request.
 func (s *InspectionState) SetGuardrailSnapshot(snapshot any) {
-	if s == nil {
+	if s == nil || snapshot == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.guardrailSnapshot = snapshot
+	if s.guardrailSnapshot == nil {
+		s.guardrailSnapshot = snapshot
+	}
 }
 
 type inspectionContextKey struct{}
