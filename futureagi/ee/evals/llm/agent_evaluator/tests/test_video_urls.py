@@ -78,6 +78,9 @@ def judge_requests(monkeypatch):
             ]
         }
 
+    monkeypatch.setattr(
+        AgentEvaluator, "_managed_ai_available", staticmethod(lambda: True)
+    )
     monkeypatch.setattr(EvalLLMClient, "stream_with_retry", stream)
     return captured
 
