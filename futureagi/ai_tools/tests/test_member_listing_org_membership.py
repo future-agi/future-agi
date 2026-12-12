@@ -583,7 +583,12 @@ def test_a_founders_profile_does_not_credit_the_previous_organizations_inviter(u
     workspace = Workspace.objects.create(
         name="Default Workspace", organization=new_org, created_by=founder
     )
-    context = ToolContext(user=founder, organization=new_org, workspace=workspace)
+    context = ToolContext(
+        user=founder,
+        organization=new_org,
+        workspace=workspace,
+        support_session=False,
+    )
 
     result = run_tool("get_user", {"user_id": str(founder.id)}, context)
 
