@@ -12,6 +12,7 @@ from ee.agenthub.deterministic_agent.prompts import (
     PLANNING_PROMPT,
     VALIDATION_PROMPT,
 )
+from ee.licensing.activation_client import ManagedServiceError
 from ee.turing.client import TuringClient
 from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
 from agentic_eval.core.llm.llm import LLM
@@ -21,9 +22,38 @@ from agentic_eval.core.utils.llm_payloads import standardize_to_data_uri
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_utils.json import JsonHelper
 from lxml import etree
+from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage import get_file_from_s3
 
 logger = structlog.get_logger(__name__)
+
+# Managed-service codes that mean the licence does not allow the call.
+_LICENCE_REFUSAL_CODES = frozenset({"NO_ENTERPRISE_LICENSE", "FEATURE_DENIED"})
+
+
+class ExpectedRefusal(ValueError):
+    """The evaluation was refused by billing, plan or licence state.
+
+    The message is the refusal reason for the caller.
+    """
+
+
+def _expected_refusal_reason(error: BaseException) -> str | None:
+    """The refusal reason when ``error`` is an expected refusal, else None."""
+    if isinstance(error, ExpectedRefusal):
+        return str(error)
+    if isinstance(error, EvaluationDenied):
+        return str(error)
+    if isinstance(error, ManagedServiceError):
+        if error.code in _LICENCE_REFUSAL_CODES:
+            return error.detail
+        return None
+    if isinstance(error, ValueError):
+        args = error.args
+        if args and isinstance(args[0], str):
+            if args[0].startswith("API call not allowed"):
+                return " ".join(str(arg).strip() for arg in args)
+    return None
 
 
 class DeterministicAgent:
@@ -70,6 +100,18 @@ class DeterministicAgent:
             **context,
         )
         raise ValueError(self.EMPTY_EVAL_RESPONSE_ERROR_MESSAGE)
+
+    def _raise_refusal(self, error: BaseException, reason: str, *, stage: str) -> None:
+        """Log an expected refusal at warning and hand the reason to the caller."""
+        logger.warning(
+            "deterministic_agent_evaluation_refused",
+            stage=stage,
+            model_name=str(self.model_name),
+            reason=reason,
+        )
+        if isinstance(error, (ValueError, EvaluationDenied)):
+            raise error
+        raise ExpectedRefusal(reason) from error
 
     @staticmethod
     def _provider_for_logs(model_config: Optional[Any]) -> str:
@@ -258,10 +300,13 @@ class DeterministicAgent:
                     knowledge_base_id=self.knowledge_base_id,
                     check_internet=False,
                 )
-            except ValueError:
-                # Modality validation errors are safe to surface to the user.
-                raise
             except Exception as e:
+                reason = _expected_refusal_reason(e)
+                if reason is not None:
+                    self._raise_refusal(e, reason, stage=stage)
+                if isinstance(e, ValueError):
+                    # Modality validation errors are safe to surface to the user.
+                    raise
                 self._raise_user_facing_error(
                     "deterministic_agent_turing_call_failed",
                     stage=stage,
@@ -303,6 +348,9 @@ class DeterministicAgent:
                 raise
             return ""
         except Exception as e:
+            reason = _expected_refusal_reason(e)
+            if reason is not None:
+                self._raise_refusal(e, reason, stage=stage)
             self._raise_user_facing_error(
                 "deterministic_agent_llm_call_failed",
                 stage=stage,
@@ -950,6 +998,9 @@ Return ONLY the fixed JSON, nothing else.""",
             # An empty fallback reply in a parse retry is not a parse failure.
             raise
         except Exception as e:
+            if _expected_refusal_reason(e) is not None:
+                # A refusal is not a parse failure; no repair pass can fix it.
+                raise
             # Attempt one JSON-repair pass if parsing fails.
             logger.exception(
                 "deterministic_agent_response_parse_failed",
@@ -964,6 +1015,9 @@ Return ONLY the fixed JSON, nothing else.""",
                     response, choices, multi_choice
                 )
             except Exception as repair_error:
+                if _expected_refusal_reason(repair_error) is not None:
+                    # Already logged as a refusal by the repair call.
+                    raise
                 self._raise_user_facing_error(
                     "deterministic_agent_response_repair_failed",
                     error=str(repair_error),

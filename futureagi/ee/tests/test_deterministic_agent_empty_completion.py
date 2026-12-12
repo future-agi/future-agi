@@ -5,7 +5,10 @@ import pytest
 
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
-from ee.agenthub.deterministic_agent.deterministic_agent import DeterministicAgent
+from ee.agenthub.deterministic_agent.deterministic_agent import (
+    DeterministicAgent,
+    ExpectedRefusal,
+)
 
 PAYLOAD = {
     "inputs": ["yes"],
@@ -283,6 +286,131 @@ def test_blank_turing_reply_outside_validation_raises():
 
     repair.assert_not_called()
     assert agent.token_usage["total_tokens"] == 0
+
+
+MESSAGES = [{"role": "user", "content": "plan"}]
+AGENT_LOGGER = "ee.agenthub.deterministic_agent.deterministic_agent.logger"
+
+
+def _assert_logged_as_refusal(log):
+    # A refusal is logged at warning and never as an error event.
+    log.error.assert_not_called()
+    log.exception.assert_not_called()
+    log.warning.assert_called_once()
+    assert log.warning.call_args.args == ("deterministic_agent_evaluation_refused",)
+
+
+def test_licence_refusal_is_returned_with_reason_and_not_logged_as_error():
+    from ee.licensing.activation_client import ManagedServiceError
+
+    refusal = ManagedServiceError(
+        "NO_ENTERPRISE_LICENSE", "Managed AI requires an Enterprise license"
+    )
+    with (
+        patch("ee.licensing.managed_ai.chat_completion", side_effect=refusal),
+        patch(AGENT_LOGGER) as log,
+    ):
+        agent = DeterministicAgent(model_name="turing_large")
+        with pytest.raises(
+            ExpectedRefusal, match="^Managed AI requires an Enterprise license$"
+        ):
+            agent._call_llm(messages=MESSAGES, stage="planning")
+
+    _assert_logged_as_refusal(log)
+
+
+def test_other_managed_service_errors_are_still_logged_as_errors():
+    from ee.licensing.activation_client import ManagedServiceError
+
+    failure = ManagedServiceError("GATEWAY_TIMEOUT", "Managed AI gateway timed out")
+    with (
+        patch("ee.licensing.managed_ai.chat_completion", side_effect=failure),
+        patch(AGENT_LOGGER) as log,
+    ):
+        agent = DeterministicAgent(model_name="turing_large")
+        with pytest.raises(ValueError) as exc:
+            agent._call_llm(messages=MESSAGES, stage="planning")
+
+    assert not isinstance(exc.value, ExpectedRefusal)
+    log.error.assert_called_once()
+
+
+def test_api_call_refusal_on_turing_path_is_not_logged_as_error():
+    refusal = ValueError("API call not allowed: insufficient_credits")
+    with (
+        patch("ee.licensing.managed_ai.chat_completion", side_effect=refusal),
+        patch(AGENT_LOGGER) as log,
+    ):
+        agent = DeterministicAgent(model_name="turing_large")
+        with pytest.raises(ValueError, match="API call not allowed: insufficient"):
+            agent._call_llm(messages=MESSAGES, stage="planning")
+
+    _assert_logged_as_refusal(log)
+
+
+def test_api_call_refusal_on_direct_path_is_not_logged_as_error(agent_transport):
+    agent, _ = agent_transport
+    refusal = ValueError("API call not allowed : ", "insufficient_credits")
+    with (
+        patch.object(agent.llm, "_get_completion_content", side_effect=refusal),
+        patch(AGENT_LOGGER) as log,
+    ):
+        with pytest.raises(ValueError) as exc:
+            agent._call_llm(messages=MESSAGES, stage="planning")
+
+    assert exc.value is refusal
+    _assert_logged_as_refusal(log)
+
+
+def test_refusal_in_parse_retry_is_returned_not_repaired(agent_transport):
+    agent, _ = agent_transport
+    refusal = ValueError("API call not allowed: insufficient_credits")
+
+    def call_stage(*, stage, **kwargs):
+        if stage == "planning":
+            return "Check for an affirmative answer."
+        if stage == "analysis":
+            return "Category: yes"
+        if stage == "validation":
+            return '{"choices": ["yes"]}'
+        raise refusal
+
+    with (
+        patch.object(agent, "_call_llm", side_effect=call_stage),
+        patch.object(agent, "_fix_json_response") as repair,
+        patch(AGENT_LOGGER) as log,
+    ):
+        with pytest.raises(ValueError) as exc:
+            agent.evaluate(PAYLOAD)
+
+    assert exc.value is refusal
+    repair.assert_not_called()
+    log.exception.assert_not_called()
+
+
+def test_refusal_in_json_repair_is_returned_not_logged_as_error(agent_transport):
+    agent, _ = agent_transport
+    refusal = ValueError("API call not allowed: insufficient_credits")
+
+    def call_stage(*, stage, **kwargs):
+        if stage == "planning":
+            return "Check for an affirmative answer."
+        if stage == "analysis":
+            return "Category: yes"
+        if stage == "validation":
+            return "no json object here"
+        assert stage == "json_repair"
+        raise refusal
+
+    with (
+        patch.object(agent, "_call_llm", side_effect=call_stage),
+        patch(AGENT_LOGGER) as log,
+    ):
+        with pytest.raises(ValueError) as exc:
+            agent.evaluate(PAYLOAD)
+
+    assert exc.value is refusal
+    log.error.assert_not_called()
 
 
 def test_validation_empty_on_every_retry_fails(agent_transport):
