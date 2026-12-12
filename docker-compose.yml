@@ -213,6 +213,9 @@ services:
       FI_HTTP_ADDR: ":4318"
       FI_ADMIN_ADDR: 127.0.0.1:9464
       FI_DEAD_LETTER_FILE: /data/collector/dead_letter.jsonl
+      FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}
+      FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}
+      FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}
       # Observed attributes go through a local spool straight into the index,
       # as the index's writer (Distributed publishes them to Kafka instead).
       FI_OBSERVED_CATALOG_MODE: direct
@@ -250,6 +253,7 @@ services:
       AGENTCC_HARNESS_API_KEY: ${AGENTCC_HARNESS_API_KEY:-}
       AGENTCC_BASE_URL: ${AGENTCC_BASE_URL:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+      AGENTCC_GOMEMLIMIT: ${AGENTCC_GOMEMLIMIT:-768MiB}
       RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
       RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
       MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}

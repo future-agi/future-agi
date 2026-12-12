@@ -5203,7 +5203,11 @@ export interface LangfuseHealthResponseApi {
   version: string;
 }
 
+export type LangfuseIngestionRequestApiMetadata = { [key: string]: unknown };
+
 export type LangfuseIngestionEventApiBody = { [key: string]: unknown };
+
+export type LangfuseIngestionEventApiMetadata = { [key: string]: unknown };
 
 export interface LangfuseIngestionEventApi {
   id?: string;
@@ -5211,10 +5215,12 @@ export interface LangfuseIngestionEventApi {
   type: string;
   body?: LangfuseIngestionEventApiBody;
   timestamp?: string;
+  metadata?: LangfuseIngestionEventApiMetadata;
 }
 
 export interface LangfuseIngestionRequestApi {
   batch: LangfuseIngestionEventApi[];
+  metadata?: LangfuseIngestionRequestApiMetadata;
 }
 
 export interface LangfuseIngestionSuccessApi {
@@ -5234,6 +5240,17 @@ export interface LangfuseIngestionErrorApi {
 export interface LangfuseIngestionResponseApi {
   successes: LangfuseIngestionSuccessApi[];
   errors: LangfuseIngestionErrorApi[];
+}
+
+export interface LangfuseProjectItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface LangfuseProjectsResponseApi {
+  data: LangfuseProjectItemApi[];
 }
 
 export type LangfuseTracesResponseApiDataItem = { [key: string]: unknown };
