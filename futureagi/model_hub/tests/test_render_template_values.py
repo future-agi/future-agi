@@ -117,9 +117,7 @@ class TestJinjaSpacedNames:
 
     def test_nested_empty_loops_within_max_range_hit_iteration_budget(self):
         template = (
-            "{% for i in range(500) %}"
-            "{% for j in range(500) %}{% endfor %}"
-            "{% endfor %}"
+            "{% for i in range(500) %}{% for j in range(500) %}{% endfor %}{% endfor %}"
         )
         with pytest.raises(run_prompt.PromptRenderLimitError):
             render_template(template, {}, "jinja2")

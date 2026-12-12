@@ -671,7 +671,9 @@ _active_render_budget: ContextVar[_JinjaRenderBudget | None] = ContextVar(
 
 class PromptRenderLimitError(ValueError):
     def __init__(self, message: str | None = None) -> None:
-        super().__init__(message or f"Prompt exceeds {_MAX_JINJA_RENDER_CHARS} characters.")
+        super().__init__(
+            message or f"Prompt exceeds {_MAX_JINJA_RENDER_CHARS} characters."
+        )
 
 
 def _check_render_budget() -> None:
