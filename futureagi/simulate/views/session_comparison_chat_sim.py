@@ -22,6 +22,7 @@ from simulate.utils.session_comparison import (
     fetch_voice_trace_comparison_transcripts,
     resolve_session_project_id,
 )
+from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
@@ -114,6 +115,7 @@ class SessionComparisonChatSimView(APIView):
             )
             call_exec = get_object_or_404(
                 CallExecution,
+                run_test_workspace_filter(request, "test_execution__run_test"),
                 id=call_execution_id,
                 test_execution__run_test__organization=organization,
             )

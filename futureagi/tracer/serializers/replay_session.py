@@ -206,6 +206,14 @@ class GenerateScenarioSerializer(serializers.Serializer):
     graph = serializers.DictField(required=False, allow_null=True)
     generate_graph = serializers.BooleanField(default=True)
 
+    def validate_personas(self, value):
+        """Accept only built-in personas and ones the caller may use."""
+        from simulate.serializers.requests.scenarios import (
+            validate_usable_persona_ids,
+        )
+
+        return validate_usable_persona_ids(self.context.get("request"), value)
+
     def validate_custom_columns(self, value):
         """Validate custom columns don't have duplicate names."""
         if not value:
