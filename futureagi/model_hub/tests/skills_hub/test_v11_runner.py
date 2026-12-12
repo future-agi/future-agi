@@ -159,6 +159,38 @@ def test_no_target_has_no_access_and_competitors_remain():
         variant_bundles(snapshot=snapshot, variant="without_target")
 
 
+def test_base_arm_reads_the_frozen_base_under_the_target_identity():
+    target = bundle(root="proposed instructions")
+    base = bundle(skill_id=target["skill_id"], root="base instructions")
+    snapshot = {
+        "candidate": target,
+        "production": None,
+        "base": base,
+        "competitors": [],
+        "plan_fingerprint": "stable",
+    }
+    bundles = variant_bundles(snapshot=snapshot, variant="base")
+    candidate = variant_bundles(snapshot=snapshot, variant="candidate")
+    assert list(bundles) == list(candidate)
+    (handle,) = bundles
+    arguments = json.dumps({"skill_id": handle})
+    load = {"id": "t1", "function": {"name": "load_skill", "arguments": arguments}}
+    output, record, requested = process_tool(
+        call=load,
+        call_id="c",
+        bundles=bundles,
+        activated=set(),
+        target_id=target["skill_id"],
+        remaining_bytes=1000,
+    )
+    # The receipt names the target, so the target-load check counts the base arm.
+    assert requested and output["text"] == "base instructions"
+    assert record["skill_id"] == target["skill_id"] and record["path"] == "SKILL.md"
+    assert record["outcome"] == "delivered" and record["digest"] == base["digest"]
+    with pytest.raises(SkillsHubError):
+        variant_bundles(snapshot={**snapshot, "base": None}, variant="base")
+
+
 def test_tools_require_activation_and_exact_paths():
     item = bundle(extra=[{"path": "empty.txt", "content": ""}])
     active: set[str] = set()
@@ -437,7 +469,9 @@ def test_inventory_filename_review_and_overlap_cannot_be_overridden():
 def test_secret_findings_include_case_and_fixture_and_reject_fabrication():
     item = case()
     # Synthetic private-key marker exercises the detector, not a real credential.
-    marker = "-----BEGIN PRIVATE KEY-----\nSYNTHETIC NONKEY\n-----END PRIVATE KEY-----"
+    # Built at runtime so no PEM-shaped literal sits in source.
+    pem = "PRIVATE KEY-----"
+    marker = "-----BEGIN " + pem + "\nSYNTHETIC NONKEY\n" + "-----END " + pem
     item["prompt"] = marker
     item["fixtures"] = [{"id": str(uuid4()), "name": "synthetic", "text": marker}]
     plan = build_inventory(bundles=[], cases=[item])

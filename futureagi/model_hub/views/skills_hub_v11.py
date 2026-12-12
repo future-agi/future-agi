@@ -394,9 +394,8 @@ class SkillAssistView(SkillsV11View):
         proposal = selectors.get_owned_proposal(
             principal=self.principal, skill_id=skill_id, proposal_id=proposal_id
         )
-        return self.output(
-            request, s.AssistProposalOut, selectors.proposal_summary(proposal=proposal)
-        )
+        value = selectors.proposal_summary(principal=self.principal, proposal=proposal)
+        return self.output(request, s.AssistProposalOut, value)
 
 
 class SkillApplyAssistView(SkillsV11View):

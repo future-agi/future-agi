@@ -29,9 +29,13 @@ export const caseInput = (value) => ({
   checks: value.checks.map(({ id, kind, critical, config }) => ({ id, kind, critical, config: kind === 'contains' || kind === 'not_contains' ? { text: config.text, case_sensitive: config.caseSensitive } : config })),
   reviewed: value.reviewed,
 });
-export const candidateInput = (value) => value.kind === 'draft'
-  ? { kind: value.kind, revision: value.revision, digest: value.digest }
-  : { kind: value.kind, version: value.version, digest: value.digest };
+export const candidateInput = (value) => {
+  // A proposal is named by id; the server tests it only beside the frozen base draft it was written from.
+  if (value.kind === 'assist_proposal') return { kind: value.kind, proposal_id: value.proposalId, digest: value.digest };
+  return value.kind === 'draft'
+    ? { kind: value.kind, revision: value.revision, digest: value.digest }
+    : { kind: value.kind, version: value.version, digest: value.digest };
+};
 export const runConfigInput = (value) => ({
   candidate: candidateInput(value.candidate),
   cases: value.cases.kind === 'saved'
@@ -71,6 +75,7 @@ export const mapTestingOptions = (value) => ({
 export const mapRunPreview = (value) => ({
   ...fields(value, [['fingerprint'], ['production_event_id', 'productionEventId'], ['release_revision', 'releaseRevision'], ['case_count', 'caseCount'], ['variant_count', 'variantCount'], ['repetitions'], ['attempt_count', 'attemptCount'], ['max_task_calls', 'maxTaskCalls'], ['max_judge_calls', 'maxJudgeCalls'], ['warnings']]),
   candidate: mapSnapshotIdentity(value.candidate), production: nullable(mapSnapshotIdentity, value.production), competitors: value.competitors.map(mapSnapshotIdentity),
+  base: value.base == null ? null : mapSnapshotIdentity(value.base), assistProposalId: value.assist_proposal_id ?? null,
   estimate: { upperBoundUsd: value.estimate.upper_bound_usd, pricingSource: value.estimate.pricing_source }, limits: mapLimits(value.limits),
   inventory: value.inventory.map((bundle) => ({ skillId: bundle.skill_id, digest: bundle.digest, files: bundle.files.map((file) => ({ path: file.path, sha256: file.sha256, sizeBytes: file.size_bytes, flags: file.flags })) })),
   outboundFindings: value.outbound_findings.map(mapOutboundFinding),
@@ -80,7 +85,7 @@ export const assistInput = (value) => ({
   kind: value.kind, model: modelConfigInput(value.model), max_estimated_cost_usd: value.maxEstimatedCostUsd,
   ...(value.kind === 'summary' ? { from_version: value.fromVersion, to: candidateInput(value.to) } : { revision: value.revision, expected_digest: value.expectedDigest }),
   ...(value.kind === 'draft' ? { instruction: value.instruction, context_text: value.contextText } : {}),
-  ...(value.kind === 'description' ? { source_run_id: value.sourceRunId, case_ids: value.caseIds } : {}),
+  ...(['description', 'revise'].includes(value.kind) ? { source_run_id: value.sourceRunId, case_ids: value.caseIds } : {}),
 });
 export const mapAssistPreview = (value) => ({
   inputFingerprint: value.input_fingerprint,
@@ -102,6 +107,7 @@ export const mapExecutionConfiguration = (value) => ({
 export const mapRun = (value) => ({
   ...fields(value, [['id'], ['status'], ['profile'], ['visibility'], ['created_at', 'createdAt'], ['started_at', 'startedAt'], ['finished_at', 'finishedAt'], ['deadline_at', 'deadlineAt'], ['parent_run_id', 'parentRunId'], ['execution_fingerprint', 'executionFingerprint'], ['suite_revision', 'suiteRevision'], ['selected_case_ids', 'selectedCaseIds'], ['full_suite', 'fullSuite'], ['repetitions'], ['validity'], ['validity_reasons', 'validityReasons'], ['error'], ['payload_expires_at', 'payloadExpiresAt'], ['payload_expired', 'payloadExpired']]),
   candidate: mapSnapshotIdentity(value.candidate), production: nullable(mapSnapshotIdentity, value.production), competitors: value.competitors.map(mapSnapshotIdentity),
+  base: value.base == null ? null : mapSnapshotIdentity(value.base), assistProposalId: value.assist_proposal_id ?? null,
   executionConfiguration: mapExecutionConfiguration(value.execution_configuration), currentness: mapCurrentness(value.currentness), metrics: mapMetrics(value.metrics),
   counts: fields(value.counts, [['planned'], ['finished'], ['answered'], ['graded'], ['errors'], ['incomplete'], ['not_started', 'notStarted']]),
   decision: fields(value.decision, [['state'], ['improved_cases', 'improvedCases'], ['regressed_cases', 'regressedCases'], ['unchanged_cases', 'unchangedCases'], ['unmatched_cases', 'unmatchedCases']]),
@@ -156,7 +162,27 @@ export const mapSourceDraft = (value) => value == null ? value : { ...mapDraft(v
 export const mapStagedSource = (value) => ({ draft: mapSourceDraft(value.draft), published: value.published, consumed: value.consumed ? { skillId: value.consumed.skill_id, draftRevision: value.consumed.draft_revision } : null });
 export const mapStagedImport = (value) => ({ ...mapStagedSource(value), skill: mapSkill(value.skill) });
 export const mapAssistAck = (value) => ({ ...mapJobAck(value), kind: value.kind, baseRevision: value.base_revision, baseDigest: value.base_digest });
+// One version's side of a proposal check: planned and completed attempts plus pass/graded pairs.
+const mapRevisionArm = (value) => fields(value, [
+  ['planned'], ['completed'], ['routing_passed', 'routingPassed'], ['routing_graded', 'routingGraded'],
+  ['delivery_passed', 'deliveryPassed'], ['delivery_graded', 'deliveryGraded'], ['answer_passed', 'answerPassed'], ['answer_graded', 'answerGraded'],
+]);
+export const mapRevisionComparison = (value) => ({
+  diff: mapCompare(value.diff),
+  capabilities: { ...value.capabilities, beforeDigest: value.capabilities.before_digest, afterDigest: value.capabilities.after_digest },
+});
+// Counts stay exactly as the server sent them. The delta is the server's own figure (null when it reports none);
+// nothing here derives one from the counts.
+export const mapRevisionVerification = (value) => ({
+  ...fields(value, [['run_id', 'runId'], ['status'], ['validity'], ['validity_reasons', 'validityReasons'], ['delta_percentage_points', 'deltaPercentagePoints']]),
+  proposal: mapRevisionArm(value.proposal),
+  base: mapRevisionArm(value.base),
+  decision: fields(value.decision, [['improved_cases', 'improvedCases'], ['regressed_cases', 'regressedCases'], ['unchanged_cases', 'unchangedCases'], ['unmatched_cases', 'unmatchedCases']]),
+});
 export const mapAssist = (value) => ({
   ...fields(value, [['id'], ['status'], ['kind'], ['base_revision', 'baseRevision'], ['base_digest', 'baseDigest'], ['input_fingerprint', 'inputFingerprint'], ['proposal'], ['missing_information', 'missingInformation'], ['exposed_case_ids', 'exposedCaseIds'], ['error'], ['payload_expired', 'payloadExpired']]),
+  proposal: value.proposal ? { ...value.proposal, changedPaths: value.proposal.changed_paths ?? [] } : value.proposal,
   checks: nullable(mapChecks, value.checks), metrics: mapMetrics(value.metrics),
+  comparison: value.comparison == null ? null : mapRevisionComparison(value.comparison),
+  verification: value.verification == null ? null : mapRevisionVerification(value.verification),
 });

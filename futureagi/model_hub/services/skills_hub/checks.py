@@ -469,13 +469,15 @@ def run_checks(
     *,
     expected_name: str | None = None,
     stored: bool = False,
+    strict_paths: set[str] | None = None,
 ) -> dict:
     """Check portable metadata, paths, text, budgets, references and credentials.
 
     ``stored`` checks content already stored (a saved draft or a published
     version) against the STORED_MAX_* bounds, so lowering a setting does not
     block reading, testing or compiling it; new content keeps the configured
-    bounds.
+    bounds. On ``strict_paths``, suspected secrets and executable content are
+    errors rather than advisory findings.
     """
     max_files, max_file_bytes, max_version_bytes = (
         (STORED_MAX_FILES, STORED_MAX_FILE_BYTES, STORED_MAX_VERSION_BYTES)
@@ -630,6 +632,25 @@ def run_checks(
             )
     for path, content in texts.items():
         items.extend(_link_checks(path, content, set(texts)))
+    if strict_paths:
+        # A generated change must not introduce secrets (including in a name)
+        # or executable content. Match file identities before display redaction.
+        flagged = {item["path"] for item in items if item["code"] == "secret_suspected"}
+        for path in sorted(strict_paths):
+            content = texts.get(path, "")
+            if _secret_matches(path) or any(secret in path for secret in secrets):
+                message = "Remove the credential from the file name."
+            elif path not in flagged and any(secret in content for secret in secrets):
+                message = "Remove the credential from the file content."
+            else:
+                continue
+            items.append(_item("secret_suspected", "error", message, path=path))
+        for item in items:
+            if item.get("path") in strict_paths and item["code"] in {
+                "secret_suspected",
+                "executable_content",
+            }:
+                item["severity"] = "error"
     # Never echo credentials via diagnostics, including metadata and filenames.
     for item in items:
         if "path" in item:

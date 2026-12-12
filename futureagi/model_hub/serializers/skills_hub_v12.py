@@ -504,6 +504,8 @@ class ContextBaseline(ContextSerializer):
 
 
 class ContextRunConfig(v11.RunConfig):
+    # Revision proposals are skill-only; contexts keep the draft/version candidate.
+    candidate = v11.CandidateRef()
     cases = ContextCaseSelection()
     baselines = s.ListField(child=ContextBaseline(), min_length=1, max_length=2)
     competitors = v11.CompetitorRef(many=True, max_length=0)
