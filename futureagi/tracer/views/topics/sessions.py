@@ -43,8 +43,10 @@ from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
+    TopicFilterError,
     charge,
     credits_refused,
+    filtered_unit_ids,
     model_gate,
     rate_limited,
     request_organization,
@@ -91,36 +93,6 @@ def _unit_label(project, config) -> dict:
 
 def _iso(value):
     return value.isoformat() if value is not None else None
-
-
-def _matched(request, project, unit: str, filters: list, window):
-    """The unit ids the hub's filters keep, or None for no narrowing.
-    Raises the scope's ScopeUnavailable for filters it can't read."""
-    if not filters:
-        return None
-    try:
-        from tracer.services.topics import scope
-    except ImportError:
-        return None
-    bind = getattr(scope, "bound_filters", None)
-    bound = bind(request, filters) if bind else filters
-    return scope.matching_unit_ids(str(project.id), unit, bound, window)
-
-
-def _scope_refusal(gm, exc):
-    try:
-        from tracer.services.topics import scope
-    except ImportError:
-        return gm.bad_request(str(exc))
-    return scope.unavailable_response(gm, exc)
-
-
-def _scope_error():
-    try:
-        from tracer.services.topics.scope import ScopeUnavailable
-    except ImportError:
-        return ()
-    return ScopeUnavailable
 
 
 def _fallback_ask(fact) -> str:
@@ -311,9 +283,11 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
         unit = _unit(config)
         start, end = data["start"], data["end"]
         try:
-            matched = _matched(request, project, unit, data["filters"], (start, end))
-        except _scope_error() as exc:
-            return _scope_refusal(self._gm, exc)
+            matched = filtered_unit_ids(
+                request, project, unit, data["filters"], (start, end)
+            )
+        except TopicFilterError as exc:
+            return exc.response(self._gm)
         rows = self._rows(project, topic, (start, end), matched, data)
         kind = data["kind"]
 
@@ -356,11 +330,11 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
             day_matched = None
             if data["filters"]:
                 try:
-                    day_matched = _matched(
+                    day_matched = filtered_unit_ids(
                         request, project, unit, data["filters"], day_window
                     )
-                except _scope_error() as exc:
-                    return _scope_refusal(self._gm, exc)
+                except TopicFilterError as exc:
+                    return exc.response(self._gm)
             day_rows = self._rows(project, topic, day_window, day_matched, data)
             daily = _daily(day_rows, end)
         page_size = data["page_size"]

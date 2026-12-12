@@ -3305,12 +3305,13 @@ export function recentMarkers(markers, now = Date.now()) {
  * Records a release by hand and returns its marker. The same name and time
  * again returns the marker already recorded.
  */
-export async function recordMarker({ projectId, name, at, kind }) {
+export async function recordMarker({ projectId, name, at, kind, metadata }) {
   const response = await axios.post(apiPath("/tracer/why/markers/"), {
     project_id: projectId,
     name,
     at,
     ...(kind ? { kind } : {}),
+    ...(metadata ? { metadata } : {}),
   });
   return response?.data?.result ?? null;
 }

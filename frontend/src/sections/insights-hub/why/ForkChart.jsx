@@ -398,6 +398,7 @@ function roleColor(theme, role, worse) {
   if (role === "without" || role === "withoutRange") {
     return theme.palette.text.secondary;
   }
+  if (role === "recovery") return theme.palette.status.success.solid;
   if (role === "normal") return theme.palette.text.tertiary;
   return theme.palette.text.disabled;
 }
@@ -405,11 +406,14 @@ function roleColor(theme, role, worse) {
 // With no control cohort the answer is a measured shift, not a causal fork.
 // Colour the actual observations from the change onward and retain the
 // previous point as the shared endpoint of the two strokes.
-function observedSeries(model) {
+function observedSeries(model, recoveredAt) {
   const { points, onset, forkLines, series } = model;
   if (forkLines.length || onset === null || onset > model.to) return series;
   const index = points.findIndex((p) => p.x >= onset);
   if (index < 1) return series;
+  const recovery =
+    recoveredAt == null ? -1 : points.findIndex((p) => p.x >= recoveredAt);
+  const back = recovery > index;
   // Apex aligns line series by index. Shorter, offset arrays can make
   // the final path close down to the axis. Both strokes must share the
   // same time grid, with explicit gaps outside each observed interval.
@@ -425,9 +429,23 @@ function observedSeries(model) {
       role: "movement",
       type: "line",
       data: points.map((point, i) =>
-        i >= index - 1 ? point : { ...point, y: null },
+        i >= index - 1 && (!back || i < recovery)
+          ? point
+          : { ...point, y: null },
       ),
     },
+    ...(back
+      ? [
+          {
+            name: "Recovery",
+            role: "recovery",
+            type: "line",
+            data: points.map((point, i) =>
+              i >= recovery - 1 ? point : { ...point, y: null },
+            ),
+          },
+        ]
+      : []),
   ];
 }
 
@@ -905,7 +923,11 @@ export default function ForkChart({
   const [scale, setScale] = useState(null);
   const model = forkChartModel(result, { bucket, metric, marked });
   if (!model) return null;
-  const series = observedSeries(model);
+  const recovered = result?.change_journey?.transitions?.[1];
+  const series = observedSeries(
+    model,
+    recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
+  );
   const unit = unitOf(result);
   const axis = chartAxisColors(theme);
   const ranges = series.some((s) => s.type === "rangeArea");
@@ -1005,7 +1027,7 @@ export default function ForkChart({
       // The overall line only: the levels are averages over the compared
       // days, not values at the hovered time.
       enabledOnSeries: series.flatMap((s, index) =>
-        s.role === "overall" || s.role === "movement" ? [index] : [],
+        ["overall", "movement", "recovery"].includes(s.role) ? [index] : [],
       ),
       intersect: false,
       x: { formatter: tooltipWhen },

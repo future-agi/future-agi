@@ -25,6 +25,7 @@ export function topicWhyBody({
   lens,
   measure,
   runId,
+  filters,
   start,
   end,
 }) {
@@ -39,6 +40,7 @@ export function topicWhyBody({
     return null;
   return {
     project_id: projectId,
+    ...(!runId && filters?.length ? { topic_filters: filters } : {}),
     metric: {
       type: "topic_measure",
       id: measure,
@@ -76,6 +78,7 @@ export default function TopicWhyButton(props) {
     lens,
     measure,
     runId,
+    filters: props.filters,
     start,
     end,
   });
@@ -85,7 +88,7 @@ export default function TopicWhyButton(props) {
     !body ||
     !measure ||
     measure === "thumbs_down_rate" ||
-    measure.includes(":")
+    (measure.includes(":") && !(measure.startsWith("eval:") && !runId))
   )
     return null;
   const close = () => {
@@ -108,7 +111,12 @@ export default function TopicWhyButton(props) {
       client.invalidateQueries({ queryKey: whyListKeys.list(projectId) });
       if (mounted.current)
         navigate(paths.dashboard.insightsHub.why(projectId, response.id), {
-          state: { from: "topics" },
+          state: {
+            from: "topics",
+            ...(props.cohort
+              ? { cohort: props.cohort, scopeId: response.id }
+              : {}),
+          },
           replace: params.get("action") === "why",
         });
     } catch {
@@ -144,8 +152,13 @@ export default function TopicWhyButton(props) {
               {name}
             </Typography>
             <Typography variant="s1">
-              {measure.replaceAll("_", " ")} ·{" "}
-              {runId ? "Saved report sample" : "Sorted topic sessions"}
+              {measure.startsWith("eval:")
+                ? "Selected evaluation"
+                : measure.replaceAll("_", " ")}{" "}
+              · {runId ? "Saved report sample" : "Sorted topic sessions"}
+              {props.filters?.length
+                ? ` · ${props.filters.length} active filter${props.filters.length === 1 ? "" : "s"}`
+                : ""}
             </Typography>
             <Typography variant="s1" color="text.secondary">
               {body.start.slice(0, 10)} –{" "}
@@ -184,4 +197,6 @@ TopicWhyButton.propTypes = {
   measure: PropTypes.string.isRequired,
   name: PropTypes.string,
   runId: PropTypes.string,
+  filters: PropTypes.array,
+  cohort: PropTypes.string,
 };

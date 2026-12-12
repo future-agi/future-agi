@@ -56,6 +56,33 @@ def scoped_project(request, project_id):
     return scoped_projects(request).filter(id=project_id).first()
 
 
+class TopicFilterError(Exception):
+    """A filtered read must never fall back to every session in the topic."""
+
+    def response(self, gm):
+        return gm.custom_error_response(
+            status.HTTP_400_BAD_REQUEST, str(self), code="filters_unreadable"
+        )
+
+
+def filtered_unit_ids(request, project, unit, filters, window):
+    if not filters:
+        return None
+    try:
+        from tracer.services.topics.scope import (
+            ScopeUnavailable,
+            bound_filters,
+            matching_unit_ids,
+        )
+    except ImportError as exc:
+        raise TopicFilterError("The filter reader is unavailable.") from exc
+    try:
+        bound = bound_filters(request, filters)
+        return matching_unit_ids(str(project.id), unit, bound, window)
+    except ScopeUnavailable as exc:
+        raise TopicFilterError(str(exc)) from exc
+
+
 def lens_ids(config: TopicConfig | None) -> list[str]:
     """The ids of the lenses a project sorts by: its saved ones, else the
     built-in three."""

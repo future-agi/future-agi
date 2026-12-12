@@ -10,6 +10,7 @@ import {
   Link as RouterLink,
   Navigate,
   useLocation,
+  useNavigate,
   useOutletContext,
   useParams,
   useSearchParams,
@@ -45,6 +46,7 @@ import AlertDrawer from "./AlertDrawer";
 import AskAboutChange from "./AskAboutChange";
 import BehaviourSection from "./BehaviourSection";
 import CauseRows from "./CauseRows";
+import ChangeJourney from "./ChangeJourney";
 import ChipPopover from "./ChipPopover";
 import ScopeMenus from "./ScopeMenus";
 import TopicEvidence from "./TopicEvidence";
@@ -135,12 +137,18 @@ function Frame({
   actions,
   children,
 }) {
+  const navigate = useNavigate();
   const origin = originOf(from);
+  const observe = from === "observe-graph";
   const weekly = from === "weekly-changes";
   const back = weekly
     ? paths.dashboard.insightsHub.whyList(observeId)
     : hubPath(observeId, origin.tab);
-  const label = weekly ? "What changed this week" : origin.label;
+  const label = observe
+    ? "Observe"
+    : weekly
+      ? "What changed this week"
+      : origin.label;
   return (
     <Box sx={{ px: { xs: 2, md: 3 }, pt: 2, pb: 5, maxWidth: 1240 }}>
       <Stack
@@ -157,7 +165,22 @@ function Frame({
         >
           <Link
             component={RouterLink}
-            to={back}
+            to={observe ? paths.dashboard.observe : back}
+            onClick={
+              observe
+                ? (event) => {
+                    if (
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
+                      return;
+                    event.preventDefault();
+                    navigate(-1);
+                  }
+                : undefined
+            }
             variant="s1"
             underline="hover"
             color="text.secondary"
@@ -456,7 +479,11 @@ function windowText(request) {
 function scopeText(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (metric?.type === "topic_measure")
-    return metric.run_id ? "Topic · report sample" : "Live topic";
+    return metric.run_id
+      ? "Topic · report sample"
+      : explanation?.request?.scope?.filter_count
+        ? `Live topic · ${explanation.request.scope.filter_count} active filter${explanation.request.scope.filter_count === 1 ? "" : "s"}`
+        : "Live topic";
   return metric?.type === ASK_ANSWER
     ? "Ask run's answered rows"
     : "Whole project";
@@ -685,7 +712,11 @@ export default function WhyPage() {
   const { observeId, explanationId } = useParams();
   const location = useLocation();
   // The screen that opened the page, for the first crumb.
-  const from = location.state?.from;
+  const from =
+    location.state?.from === "observe-graph" &&
+    location.state?.sourceProjectId !== observeId
+      ? null
+      : location.state?.from;
   // The hub page above holds the project it checked.
   const hub = useOutletContext();
   const [searchParams] = useSearchParams();
@@ -960,6 +991,7 @@ export default function WhyPage() {
         projectId={projectId ?? undefined}
         onAddMarker={addMarker}
       />
+      <ChangeJourney key={explanationId} explanation={explanation} />
       <Hero
         explanation={explanation}
         sources={sources}

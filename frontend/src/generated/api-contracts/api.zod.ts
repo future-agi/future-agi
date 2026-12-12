@@ -163299,6 +163299,9 @@ export const tracerWhyExplanationsCreateBodyBucketDefault = `hour`;
 export const tracerWhyExplanationsCreateBodyCompareDefault = `auto`;
 export const tracerWhyExplanationsCreateBodyScopeFiltersItemValueMax = 1000;
 
+export const tracerWhyExplanationsCreateBodyTopicFiltersItemGroupMin = 0;
+export const tracerWhyExplanationsCreateBodyTopicFiltersItemGroupMax = 2147483647;
+
 export const TracerWhyExplanationsCreateBody = zod.object({
   project_id: zod.string().uuid(),
   metric: zod.object({
@@ -163357,6 +163360,75 @@ export const TracerWhyExplanationsCreateBody = zod.object({
         .optional(),
     })
     .optional(),
+  topic_filters: zod
+    .array(
+      zod.object({
+        column_id: zod
+          .string()
+          .describe(
+            "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+          ),
+        property_id: zod
+          .string()
+          .optional()
+          .describe("Optional stable namespaced Property Registry identity."),
+        display_name: zod
+          .string()
+          .optional()
+          .describe("Optional UI label for chips and saved views."),
+        source: zod
+          .string()
+          .optional()
+          .describe(
+            "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+          ),
+        output_type: zod
+          .string()
+          .optional()
+          .describe(
+            "Optional metric output type metadata used by eval and annotation filters.",
+          ),
+        group: zod
+          .number()
+          .min(tracerWhyExplanationsCreateBodyTopicFiltersItemGroupMin)
+          .max(tracerWhyExplanationsCreateBodyTopicFiltersItemGroupMax)
+          .optional()
+          .describe(
+            "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+          ),
+        filter_config: zod.object({
+          filter_type: zod
+            .string()
+            .describe(
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+            ),
+          filter_op: zod
+            .string()
+            .describe(
+              "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+            ),
+          filter_value: zod
+            .unknown()
+            .optional()
+            .describe(
+              "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+            ),
+          col_type: zod
+            .string()
+            .optional()
+            .describe(
+              "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+            ),
+          attribute_value_types: zod
+            .array(zod.enum(["string", "number", "boolean"]))
+            .optional()
+            .describe(
+              "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+            ),
+        }),
+      }),
+    )
+    .optional(),
   split_at: zod.string().datetime({ offset: true }).optional(),
 });
 
@@ -163407,6 +163479,8 @@ export const TracerWhyExplanationsReadResponse = zod.object({
     error: zod.string(),
     error_code: zod.string(),
     marked_expected: zod.boolean().optional(),
+    recovery_evidence: zod.object({}).passthrough().optional(),
+    change_context: zod.array(zod.object({}).passthrough()).optional(),
   }),
 });
 

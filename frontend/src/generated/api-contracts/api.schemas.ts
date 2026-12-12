@@ -66607,6 +66607,49 @@ export const WhyExplanationRequestApiCompare = {
   before_marker: "before_marker",
 } as const;
 
+export type WhyExplanationRequestApiTopicFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof WhyExplanationRequestApiTopicFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof WhyExplanationRequestApiTopicFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const WhyExplanationRequestApiTopicFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export type WhyExplanationRequestApiTopicFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: WhyExplanationRequestApiTopicFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type WhyExplanationRequestApiTopicFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: WhyExplanationRequestApiTopicFiltersItemFilterConfig;
+};
+
 export type WhyExplanationMetricApiType =
   (typeof WhyExplanationMetricApiType)[keyof typeof WhyExplanationMetricApiType];
 
@@ -66675,6 +66718,7 @@ export interface WhyExplanationRequestApi {
   compare?: WhyExplanationRequestApiCompare;
   marker_id?: string;
   scope?: WhyScopeApi;
+  topic_filters?: WhyExplanationRequestApiTopicFiltersItem[];
   split_at?: string;
 }
 
@@ -66772,6 +66816,14 @@ export type WhyExplanationDetailApiRequest = { [key: string]: unknown };
 
 export type WhyExplanationDetailApiResult = { [key: string]: unknown };
 
+export type WhyExplanationDetailApiRecoveryEvidence = {
+  [key: string]: unknown;
+};
+
+export type WhyExplanationDetailApiChangeContextItem = {
+  [key: string]: unknown;
+};
+
 export interface WhyExplanationDetailApi {
   id: string;
   project_id: string;
@@ -66797,6 +66849,8 @@ export interface WhyExplanationDetailApi {
   error: string;
   error_code: string;
   marked_expected?: boolean;
+  recovery_evidence?: WhyExplanationDetailApiRecoveryEvidence;
+  change_context?: WhyExplanationDetailApiChangeContextItem[];
 }
 
 export interface WhyExplanationDetailResponseApi {

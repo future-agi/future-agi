@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { cohortCacheParams } from "../live/liveCohort";
 import { apiPath } from "src/api/contracts/api-surface";
 import { useTopicsRefetchInterval } from "../useTopicsRefetchInterval";
 import { invalidateTopics, topicsKeys } from "./topicsKeys";
@@ -90,7 +91,8 @@ export function useTopicSessions(pid, topicId, opts = {}) {
   const params = sessionsParams(pid, rest);
   delete params.project_id;
   return useQuery({
-    queryKey: topicsKeys.sessions(pid, topicId, params),
+    queryKey: topicsKeys.sessions(pid, topicId, cohortCacheParams(params, rest.filters)),
+    ...(rest.filters?.length ? { gcTime: 0 } : {}),
     queryFn: ({ signal }) => fetchTopicSessions(pid, topicId, rest, signal),
     enabled: Boolean(pid && topicId) && enabled !== false,
     refetchInterval,

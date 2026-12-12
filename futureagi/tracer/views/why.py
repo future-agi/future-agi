@@ -74,6 +74,7 @@ from tracer.models.why import (
     validate_marker_metadata,
     validate_marker_name,
 )
+from tracer.serializers.filters import SessionFilterListField
 from tracer.services.clickhouse.query_builders.eval_metrics import (
     CHOICES,
     PASS_FAIL,
@@ -98,6 +99,7 @@ from tracer.services.clickhouse.v2.query_builders.why_series import (
 )
 from tracer.services.why import (
     behaviour,
+    change_journey,
     change_points,
     compare,
     decompose,
@@ -1280,10 +1282,17 @@ def _detail(explanation: WhyExplanation) -> dict:
     progress = dict(explanation.progress or {})
     code = progress.pop("error_code", "")
     done = explanation.status == COMPLETED
+    asked = explanation.request or {}
+    scope = dict(asked.get("scope") or {})
+    filters = scope.pop("topic_filters", None)
+    if filters:
+        # The worker needs the exact selection for later checks. Project
+        # viewers only receive its size, never user-entered filter values.
+        asked = {**asked, "scope": {**scope, "filter_count": len(filters)}}
     return {
         **_summary(explanation),
         "progress": progress,
-        "request": explanation.request or {},
+        "request": asked,
         "result": _served(explanation.result or {}) if done else {},
         "error": explanation.error,
         "error_code": code,
@@ -1387,6 +1396,7 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
     marker_id = serializers.UUIDField(required=False)
     # Explain the change inside these filters only; system metrics only.
     scope = WhyScopeSerializer(required=False)
+    topic_filters = SessionFilterListField(required=False, allow_empty=False)
     # For an Ask answer only: when the Ask page saw its share step, inside
     # the window. The change is read across it rather than searched for.
     split_at = serializers.DateTimeField(required=False)
@@ -1397,6 +1407,26 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"scope": "Filters work with system metrics only."}
             )
+        if "topic_filters" in data:
+            if (
+                data["metric"]["type"] != topic_series.TYPE
+                or data["metric"].get("run_id")
+                or data.get("compare") != explanations.AUTO
+            ):
+                raise serializers.ValidationError(
+                    {"topic_filters": "Choose a live topic first."}
+                )
+            for item in data["topic_filters"]:
+                if item.get("column_id") in (
+                    "created_at",
+                    "start_time",
+                    "my_annotations",
+                ):
+                    raise serializers.ValidationError(
+                        {
+                            "topic_filters": "Use the topic window and shared filters only."
+                        }
+                    )
         if "split_at" in data:
             if data["metric"]["type"] != series.ASK_ANSWER:
                 raise serializers.ValidationError(
@@ -1485,6 +1515,12 @@ class WhyExplanationDetailSerializer(WhyExplanationSummarySerializer):
     # Whether the change the snapshot found is marked as expected. Only sent
     # while the explainer is on, for a completed explanation that names one.
     marked_expected = serializers.BooleanField(required=False)
+    # Fresh observations and currently visible release notes are not part of
+    # the frozen result. They can change independently of the saved snapshot.
+    recovery_evidence = serializers.JSONField(required=False)
+    change_context = serializers.ListField(
+        child=serializers.JSONField(), required=False
+    )
 
 
 class WhyExplanationDetailResponseSerializer(serializers.Serializer):
@@ -1619,6 +1655,15 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             filters,
             data.get("split_at"),
         )
+        if data.get("topic_filters"):
+            from tracer.services.topics.scope import bound_filters
+
+            bound = bound_filters(request, data["topic_filters"])
+            if not bound or bound != data["topic_filters"]:
+                return self._gm.bad_request(
+                    "Use shared filters for a saved explanation."
+                )
+            asked["scope"]["topic_filters"] = explanations.plain(bound)
         # A run older than any workflow lives is not joined: the lost-run
         # sweep fails it.
         recent = WhyExplanation.no_workspace_objects.filter(
@@ -1698,6 +1743,19 @@ class WhyExplanationDetailView(InsightsLicenseRequired, APIView):
         if _explains_ask_answer(explanation):
             _require_instant_eval(project)
         detail = _detail(explanation)
+        if explanation.status == COMPLETED and gate.why_enabled(request):
+            recorded = detail["result"].get("change_journey") or {}
+            transitions = (recorded.get("transitions") or [])[:2]
+            if explanation.recovery_evidence:
+                detail["recovery_evidence"] = explanation.recovery_evidence
+                transitions = (
+                    transitions[:1]
+                    + explanation.recovery_evidence.get("transitions", [])[:1]
+                )
+            if transitions:
+                detail["change_context"] = change_journey.context(
+                    explanation, transitions
+                )
         change = _expected_change(explanation)
         if change is not None and gate.why_enabled(request):
             detail["marked_expected"] = (

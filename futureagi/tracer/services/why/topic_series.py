@@ -10,13 +10,21 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from uuid import UUID
 
-from django.db.models import Count, Q
+from django.db.models import Avg, Case, Count, FloatField, Q, When
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import TruncDay, TruncHour
+from django.db.models.lookups import Range
 
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.insights import InsightRun, InsightUnit
 from tracer.models.topics import Topic, TopicConfigStatus, TopicStatus
-from tracer.services.topics import measures, store
+from tracer.models.why import RESCORE_CONFIG_KEY
+from tracer.services.clickhouse.query_builders.eval_metrics import (
+    PASS_FAIL,
+    SCORE,
+    normalize_eval_output_type,
+)
+from tracer.services.topics import measures, scope, store
 
 TYPE = "topic_measure"
 LENS = {"usage": "want", "failures": "short", "experience": "feel"}
@@ -37,12 +45,130 @@ DIMENSIONS = ("prompt_version", "model", "service_version")
 MAX_GROUPS = 4
 MIN_GROUP = 5
 MAX_REPORT = 1000
+MAX_FILTERED = 50_000
+
+
+def _resolve_eval(project, metric):
+    """Freeze the output semantics. A recheck cannot switch columns or direction."""
+    try:
+        code = measures.parse_id(metric["id"])
+    except ValueError:
+        return None
+    config = (
+        CustomEvalConfig.no_workspace_objects.filter(
+            pk=code.removeprefix(measures.EVAL_PREFIX),
+            project_id=project.pk,
+            deleted=False,
+            eval_template__deleted=False,
+        )
+        .exclude(config__has_key=RESCORE_CONFIG_KEY)
+        .select_related("eval_template")
+        .first()
+    )
+    if not config:
+        return None
+    template = config.eval_template
+    if template.organization_id not in (None, project.organization_id):
+        return None
+    if (
+        template.workspace_id is not None
+        and template.workspace_id != project.workspace_id
+    ):
+        return None
+    settings = template.config or {}
+    if not isinstance(settings, dict):
+        return None
+    # normalize_eval_output_type defaults unknown values to SCORE. Refuse
+    # untyped outputs rather than quietly plotting them as percentages.
+    raw = (
+        settings.get("output")
+        or template.output_type_normalized
+        or settings.get("type")
+    )
+    if not isinstance(raw, str):
+        return None
+    token = raw.strip().upper().replace("/", "_").replace("-", "_").replace(" ", "_")
+    if token not in {
+        "SCORE",
+        "FLOAT",
+        "PERCENTAGE",
+        "PASS_FAIL",
+        "PASSFAIL",
+        "BOOL",
+        "BOOLEAN",
+    }:
+        return None
+    output = normalize_eval_output_type(raw)
+    reversed_output = bool(settings.get("reverse_output"))
+    if metric.get("output") is not None and (
+        metric["output"] != output
+        or bool(metric.get("reverse_output")) != reversed_output
+    ):
+        return None
+    return {
+        "id": code,
+        "output": output,
+        **({"reverse_output": True} if reversed_output else {}),
+        "measure_label": f"Eval · {config.name}" if config.name else "Eval",
+        # A numeric score can be a loss. Match Why's conservative treatment
+        # of scores and reversed pass/fail checks.
+        "higher_is_better": True
+        if output == PASS_FAIL and not reversed_output
+        else None,
+    }
+
+
+def eval_reading(metric, evals):
+    """A single topic unit's normalized value, without a cross-type fallback."""
+    if not isinstance(evals, dict):
+        return None
+    entry = evals.get(metric["id"].removeprefix(measures.EVAL_PREFIX))
+    if not isinstance(entry, dict):
+        return None
+    if metric.get("output") == PASS_FAIL:
+        passed = entry.get("passed")
+        return float(passed) if isinstance(passed, bool) else None
+    score = entry.get("score")
+    if (
+        metric.get("output") == SCORE
+        and isinstance(score, (float, int))
+        and not isinstance(score, bool)
+        and 0 <= score <= 1
+    ):
+        return float(score)
+    return None
+
+
+def _aggregates(metric):
+    """The SQL counterpart of eval_reading, counting only scored observations."""
+    code = metric["id"]
+    if not code.startswith(measures.EVAL_PREFIX):
+        return measures.aggregates(code)
+    key = code.removeprefix(measures.EVAL_PREFIX)
+    if metric.get("output") == PASS_FAIL:
+        reading = measures._eval_passed(key, "")
+    elif metric.get("output") == SCORE:
+        score = measures._eval_score(key, "")
+        reading = Case(
+            When(Range(score, (0.0, 1.0)), then=score),
+            output_field=FloatField(),
+        )
+    else:
+        raise ValueError("Unsupported topic eval output")
+    return {"m_n": Count(reading), "eval_mean": Avg(reading)}
+
+
+def _value(code, row):
+    if code.startswith(measures.EVAL_PREFIX):
+        return row["eval_mean"]
+    return measures.from_aggregates(code, row)
 
 
 def resolve(project, metric):
     """Validate the subject and take its label and direction from owned data."""
     code = metric["id"]
-    if code not in measures.BUILTIN or code == "thumbs_down_rate":
+    is_eval = isinstance(code, str) and code.startswith(measures.EVAL_PREFIX)
+    if not is_eval and (code not in measures.BUILTIN or code == "thumbs_down_rate"):
         return None
     if metric.get("run_id"):
         if code not in REPORT_METRICS:
@@ -105,6 +231,17 @@ def resolve(project, metric):
         name, lens, unit = topic.name, topic.lens, config.unit
     if metric.get("lens") and metric["lens"] != lens:
         return None
+    if is_eval:
+        resolved = _resolve_eval(project, metric)
+        if not resolved:
+            return None
+        return {
+            **metric,
+            **resolved,
+            "lens": lens,
+            "name": name,
+            "unit": unit,
+        }
     descriptor = measures.BUILTIN[code]
     label = descriptor["label"].format(one=measures.unit_words(project, unit)["one"])
     return {
@@ -131,6 +268,17 @@ def _facts(project, metric, start, end):
     # Use the same topic expansion (including merged topics and subtopics)
     # as the topic page. Restrict facts separately, even for imported data.
     window = (start, end)
+    unit_ids = None
+    if metric.get("topic_filters"):
+        unit_ids = scope.matching_unit_ids(
+            str(project.pk),
+            metric["unit"],
+            metric["topic_filters"],
+            window,
+            limit=MAX_FILTERED + 1,
+        )
+        if unit_ids is None or len(unit_ids) > MAX_FILTERED:
+            raise ValueError("Cannot resolve the full filtered topic for this window.")
     assigned = store.assignments(
         project,
         metric["lens"],
@@ -139,7 +287,7 @@ def _facts(project, metric, start, end):
         include_other=False,
     )
     return (
-        store.facts(project, unit=metric["unit"], window=window)
+        store.facts(project, unit=metric["unit"], window=window, unit_ids=unit_ids)
         .filter(pk__in=assigned.order_by().values("fact_id"))
         .order_by()
     )
@@ -174,6 +322,8 @@ def _saved(project, metric, start, end):
             "time": time.astimezone(UTC),
             "outcome": facets.get("outcome"),
             "sentiment": facets.get("sentiment"),
+            "failure_present": facets.get("failure_present"),
+            "failure_mode": facets.get("failure_mode"),
             "attrs": facets.get("attributes") or {},
             "metrics": {
                 "cost_usd": numbers.get("cost", numbers.get("cost_usd")),
@@ -205,11 +355,11 @@ def build(project, metric, start, end, bucket):
         rows = (
             _facts(project, metric, start, end)
             .values(period=truncate("started_at", tzinfo=UTC))
-            .annotate(rows=Count("pk"), **measures.aggregates(code))
+            .annotate(rows=Count("pk"), **_aggregates(metric))
             .order_by("period")
         )
         for row in rows:
-            value = measures.from_aggregates(code, row)
+            value = _value(code, row)
             if value is not None:
                 points.append(
                     _point(metric, row["period"], row.get("m_n", row["rows"]), value)
@@ -234,14 +384,14 @@ def _groups(project, metric, start, end, key):
         _facts(project, metric, start, end)
         .filter(attrs__has_key=key)
         .values(dimension=KeyTextTransform(key, "attrs"))
-        .annotate(rows=Count("pk"), **measures.aggregates(code))
+        .annotate(rows=Count("pk"), **_aggregates(metric))
         .order_by("-rows", "dimension")[:MAX_GROUPS]
     )
     for row in rows:
         yield (
             row["dimension"],
             row.get("m_n", row["rows"]),
-            measures.from_aggregates(code, row),
+            _value(code, row),
         )
 
 

@@ -31,6 +31,7 @@ import { useTopicsConfig } from "../api/configApi";
 import { useTopicDetail, fetchTopicUnits } from "../api/topicApi";
 import { useTopicSessions, useTranscript } from "../api/topicSessionsApi";
 import { liveTopicPath, reportWindow } from "../live/liveModel";
+import { useLiveCohort } from "../live/liveCohort";
 import { metric, shortDay } from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
 import TopicTimeline from "../TopicTimeline";
@@ -220,6 +221,32 @@ Evidence.propTypes = {
 };
 
 export default function LiveTopicDetail() {
+  const { observeId: projectId, lens } = useParams();
+  const [params] = useSearchParams();
+  const cohort = params.get("cohort");
+  const { missing, filters } = useLiveCohort(projectId, cohort);
+  if (missing)
+    return (
+      <Alert severity="warning" sx={{ m: 3 }}>
+        This selection is unavailable.{" "}
+        <Link
+          component={RouterLink}
+          to={
+            hubPath(projectId, HUB_TABS.TOPICS) +
+            "?" +
+            new URLSearchParams({ lens })
+          }
+        >
+          Reapply filters in Topics
+        </Link>
+      </Alert>
+    );
+  return (
+    <ScopedTopic key={cohort ?? "all"} cohort={cohort} filters={filters} />
+  );
+}
+
+function ScopedTopic({ cohort, filters }) {
   const { observeId: projectId, topicId, lens } = useParams();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -227,6 +254,7 @@ export default function LiveTopicDetail() {
   const range = {
     start: params.get("start") || initial.start,
     end: params.get("end") || initial.end,
+    ...(cohort ? { cohort, filters } : {}),
   };
   const config = useTopicsConfig(projectId);
   const basic =
@@ -253,8 +281,11 @@ export default function LiveTopicDetail() {
   const denied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const active = useRef(null);
   useEffect(() => () => active.current?.abort(), []);
-  const back =
-    hubPath(projectId, HUB_TABS.TOPICS) + "?" + new URLSearchParams({ lens });
+  const backParams = new URLSearchParams({ lens, measure, compare });
+  if (cohort) backParams.set("cohort", cohort);
+  const days = (Date.parse(range.end) - Date.parse(range.start)) / 86400000;
+  if ([1, 7, 14, 30].includes(days)) backParams.set("days", String(days));
+  const back = hubPath(projectId, HUB_TABS.TOPICS) + "?" + backParams;
   if (query.isLoading)
     return <Skeleton variant="rounded" sx={{ m: 3 }} height={360} />;
   if (query.isError || !topic || topic.id !== topicId || topic.lens !== lens)
@@ -388,6 +419,8 @@ export default function LiveTopicDetail() {
         <Box sx={subtitle}>/ {data.lens.name}</Box>
         <Box sx={{ ...subtitle, ml: "auto" }}>
           {shortDay(range.start)} – {shortDay(range.end)} · Live
+          {cohort &&
+            ` · ${filters.length} active filter${filters.length === 1 ? "" : "s"}`}
         </Box>
       </Stack>
       <Stack {...row}>
@@ -502,7 +535,7 @@ export default function LiveTopicDetail() {
             askDenied={denied}
             onEval={() => handoff(true)}
           />
-          {topic.root_cause?.text && (
+          {!cohort && topic.root_cause?.text && (
             <Box sx={section}>
               <Typography component="h3" sx={titleStyle}>
                 Reported cause
@@ -603,3 +636,8 @@ export default function LiveTopicDetail() {
     </Stack>
   );
 }
+
+ScopedTopic.propTypes = {
+  cohort: PropTypes.string,
+  filters: PropTypes.array.isRequired,
+};

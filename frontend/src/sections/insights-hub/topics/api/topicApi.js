@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { cohortCacheParams } from "../live/liveCohort";
 import { apiPath } from "src/api/contracts/api-surface";
 import { useTopicsRefetchInterval } from "../useTopicsRefetchInterval";
 import { topicsKeys } from "./topicsKeys";
@@ -71,7 +72,8 @@ export function useTopicDetail(projectId, topicId, opts = {}) {
   const params = scopeOf(rest);
   const refetchInterval = useTopicsRefetchInterval(projectId);
   return useQuery({
-    queryKey: topicsKeys.topic(projectId, topicId, params),
+    queryKey: topicsKeys.topic(projectId, topicId, cohortCacheParams(params)),
+    ...(params.filters.length ? { gcTime: 0 } : {}),
     queryFn: ({ signal }) =>
       fetchTopicDetail(projectId, topicId, params, signal),
     enabled: Boolean(projectId && topicId) && enabled !== false,

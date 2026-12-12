@@ -92,14 +92,48 @@ function ManualForm({ projectId, canEdit }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [kind, setKind] = useState("release");
+  const [details, setDetails] = useState({});
+  const detailsField = (key, label, limit = 120) => (
+    <TextField
+      label={label}
+      size="small"
+      disabled={!canEdit || busy}
+      value={details[key] || ""}
+      onChange={(event) =>
+        setDetails({ ...details, [key]: event.target.value })
+      }
+      inputProps={{ maxLength: limit }}
+    />
+  );
+  const isDeployment = ["release", "code", "agent", "config"].includes(kind);
   const [when, setWhen] = useState(() => localInputValue(new Date()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [recorded, setRecorded] = useState("");
   const trimmed = name.trim();
   const at = isoOf(when);
+  const validURL = () => {
+    if (!details.url?.trim()) return true;
+    try {
+      const parsed = new URL(details.url.trim());
+      return (
+        parsed.protocol === "https:" &&
+        !parsed.username &&
+        !parsed.password &&
+        !parsed.search &&
+        !parsed.hash
+      );
+    } catch {
+      return false;
+    }
+  };
   const ready =
-    canEdit && !busy && Boolean(projectId) && Boolean(trimmed) && Boolean(at);
+    canEdit &&
+    !busy &&
+    Boolean(projectId) &&
+    Boolean(trimmed) &&
+    Boolean(at) &&
+    validURL();
 
   const submit = async (event) => {
     event.preventDefault();
@@ -108,14 +142,24 @@ function ManualForm({ projectId, canEdit }) {
     setError("");
     setRecorded("");
     try {
+      const metadata = Object.fromEntries(
+        Object.entries(details)
+          .map(([k, v]) => [k, v.trim()])
+          .filter(([, v]) => v),
+      );
+      if (Object.keys(metadata).length || (isDeployment && kind !== "release"))
+        metadata.component = kind;
       const marker = await recordMarker({
         projectId,
         name: trimmed,
         at,
-        ...(kind === "release" ? {} : { kind }),
+        ...(isDeployment ? {} : { kind }),
+        ...(Object.keys(metadata).length ? { metadata } : {}),
       });
       setRecorded(marker?.name || trimmed);
       setName("");
+      setDetails({});
+      queryClient.invalidateQueries({ queryKey: ["why", "explanation"] });
       // Every list of the project's releases reads again, so the charts on
       // the page draw the new one.
       queryClient.invalidateQueries({
@@ -156,6 +200,9 @@ function ManualForm({ projectId, canEdit }) {
       >
         {Object.entries({
           release: "Release",
+          code: "Code revision",
+          agent: "Agent version",
+          config: "Configuration",
           prompt: "Prompt",
           model: "Model",
           tool: "Tool",
@@ -172,7 +219,7 @@ function ManualForm({ projectId, canEdit }) {
       </TextField>
       <TextField
         size="small"
-        label={kind === "release" ? "Release name" : "Change name"}
+        label={isDeployment ? "Release name" : "Change name"}
         value={name}
         onChange={(event) => setName(event.target.value)}
         disabled={!canEdit}
@@ -187,6 +234,23 @@ function ManualForm({ projectId, canEdit }) {
         disabled={!canEdit}
         InputLabelProps={{ shrink: true }}
       />
+      <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
+        {detailsField(
+          "previous",
+          kind === "code" ? "Previous commit" : "Previous version",
+        )}
+        {detailsField(
+          "current",
+          kind === "code" ? "New commit" : "New version",
+        )}
+      </Stack>
+      {detailsField("summary", "What changed (optional)", 240)}
+      {detailsField("url", "Change link (HTTPS, optional)", 240)}
+      {!validURL() && (
+        <Typography variant="s1" color="error.main">
+          Use an HTTPS link without credentials, query parameters or fragments.
+        </Typography>
+      )}
       <Box>
         <Button
           type="submit"
@@ -195,7 +259,7 @@ function ManualForm({ projectId, canEdit }) {
           size="small"
           disabled={!ready}
         >
-          {kind === "release" ? "Add release" : "Add change"}
+          {isDeployment ? "Add release" : "Add change"}
         </Button>
       </Box>
       {recorded && (

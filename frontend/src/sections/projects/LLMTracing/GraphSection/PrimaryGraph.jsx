@@ -76,6 +76,10 @@ import {
 // ---------------------------------------------------------------------------
 // Map dashboard category → graph API type
 // ---------------------------------------------------------------------------
+const ObserveGraphWhy = React.lazy(
+  () => import("src/sections/insights-hub/why/ObserveGraphWhy"),
+);
+
 const CATEGORY_TO_TYPE = {
   system_metric: "SYSTEM_METRIC",
   systemMetric: "SYSTEM_METRIC",
@@ -1178,6 +1182,7 @@ const PrimaryGraph = ({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          flexWrap: "wrap",
           mb: 0,
         }}
       >
@@ -1464,7 +1469,25 @@ const PrimaryGraph = ({
         </Box>
 
         {/* Legend */}
-        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
+          {hasData &&
+            !graphStatusMessage &&
+            !splitEnabled &&
+            !observeType &&
+            observeId &&
+            observeId === effectiveObserveId &&
+            (metricDef.apiType === "EVAL" ||
+              (trafficLabel === "spans" && ["error_rate", "traffic"].includes(metricDef.id))) && (
+              <React.Suspense fallback={null}>
+                <ObserveGraphWhy
+                  projectId={effectiveObserveId}
+                  trafficLabel={trafficLabel}
+                  metric={metricDef}
+                  filters={combinedFilters}
+                  interval={selectedInterval}
+                />
+              </React.Suspense>
+            )}
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
             <Box
               sx={{

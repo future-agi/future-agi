@@ -288,4 +288,66 @@ test('Discover live topics from raw conversations and classify a later batch', a
       'SELECT count(*)::int AS n FROM tracer_insight_run WHERE project_id=$1',[project.id]);
     expect(row.n).toBe(0);
   });
+  await test.step('Keep one Observe session through a live topic and its explanation', async()=>{
+    await page.setViewportSize({width:1500,height:980});
+    await page.emulateMedia({colorScheme:'light'});
+    await choose('View','Session bars');
+    const [target] = await probe.pg<{unit_id:string; topic_id:string}>(`
+      SELECT a.unit_id, a.topic_id FROM tracer_topic_assignment a
+        JOIN tracer_project p ON p.id=a.project_id
+      WHERE a.project_id=$1 AND p.organization_id=$2 AND p.workspace_id=$3
+        AND a.lens='want' AND NOT a.deleted AND a.topic_id IS NOT NULL AND a.started_at < now()-interval '2 hours'
+      ORDER BY a.started_at ASC LIMIT 1`,[project.id,actor.organizationId,actor.workspaceId]);
+    const [catalog] = await probe.ch<{external_session_id:string}>(
+      'SELECT external_session_id FROM trace_sessions FINAL WHERE project_id={pid:UUID} AND trace_session_id={id:UUID} AND is_deleted=0',
+      {pid:project.id,id:target.unit_id});
+    expect(catalog.external_session_id).toBeTruthy();
+    await button('Filter').click();
+    await button('Property').click();
+    await page.getByPlaceholder('Search properties...').fill('Session ID');
+    await page.locator('[data-filter-property-option="session_id"]').click();
+    await page.locator('[data-filter-value-trigger="session_id"]').click();
+    await page.getByPlaceholder('Search values...').fill(catalog.external_session_id);
+    const choice=page.locator(`[data-filter-value-option="${target.unit_id}"][role="checkbox"]`);
+    await expect(choice).toBeVisible();
+    const scoped=page.waitForResponse(r=>{
+      const url = new URL(r.url());
+      return url.pathname==='/tracer/topics/overview/' && Boolean(url.searchParams.get('filters')?.includes(target.unit_id));
+    });
+    await choice.click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByPlaceholder('Search values...')).toBeHidden();
+    await page.keyboard.press('Escape');
+    const response=await scoped;
+    expect(response.status()).toBe(200);
+    expect((await response.json()).result.totals.matched_sessions).toBe(1);
+    const link=page.locator(`a[href*="${target.topic_id}"][href*="cohort="]`).first();
+    const selected=page.waitForResponse(r=>new URL(r.url()).pathname===`/tracer/topics/${target.topic_id}/`);
+    await link.click();
+    const detailResponse=await selected;
+    expect(detailResponse.status()).toBe(200);
+    expect((await detailResponse.json()).result.topic.sessions).toBe(1);
+    await expect(page.getByText(/1 active filter/).first()).toBeVisible();
+    expect(page.url()).not.toContain(target.unit_id);
+    await button('Explain change').click();
+    const dialog=page.getByRole('dialog',{name:'Explain this topic'});
+    const submit=page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/tracer/why/explanations/');
+    await dialog.getByRole('button',{name:'Start analysis'}).click();
+    const posted=await submit;
+    expect(posted.status()).toBe(200);
+    const id=(await posted.json()).result.id as string;
+    await expect(page.getByRole('region',{name:'Topic evidence'})).toBeVisible({timeout:120_000});
+    const {result: detail}=await actor.api.get<{result:{request:{scope:{filter_count:number}};result:{series:{points:{n:number}[]}}}}>(`/tracer/why/explanations/${id}/`);
+    expect(detail.request.scope.filter_count).toBe(1);
+    expect(JSON.stringify(detail)).not.toContain(target.unit_id);
+    expect(detail.result.series.points.reduce((s,p)=>s+p.n,0)).toBe(1);
+    const reopen=page.getByRole('link',{name:'Open topic',exact:true});
+    await expect(reopen).toHaveAttribute('href',/cohort=/);
+    await reopen.click();
+    await expect(page.getByText(/1 active filter/).first()).toBeVisible();
+    await snapshot('08-filtered-return');
+    await page.reload();
+    await expect(page.getByText(/This selection is unavailable/)).toBeVisible();
+    console.log('Scoped session verified across overview, topic, explanation, return and expired link');
+  });
 });

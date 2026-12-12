@@ -270,7 +270,7 @@ def _matches(explanation, query: dict, topic_ids: set[str]) -> bool:
     if str(metric.get("id") or "") != query["metric"]["id"]:
         return False
     scope = asked.get("scope") or {}
-    if scope.get("filters") or scope.get("run_id"):
+    if scope.get("filters") or scope.get("topic_filters") or scope.get("run_id"):
         return False
     scoped = _uuid(scope.get("topic_id")) or str(scope.get("topic_id") or "")
     if topic_ids:

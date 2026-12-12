@@ -627,15 +627,34 @@ ProjectTopics.propTypes = { observeId: PropTypes.string.isRequired };
 export default function TopicsOverview() {
   const { observeId } = useParams();
   const live = useTopicsLiveEnabled();
-  const [params] = useSearchParams();
-  const report = <ProjectTopics key={observeId} observeId={observeId} />;
-  if (!live || params.has("state")) return report;
+  const [params, setParams] = useSearchParams();
+  // A live selection has no equivalent in the sampled report. This also
+  // applies while rollout flags change or the project is turned off.
+  const fallback = params.has("cohort") ? (
+    <Alert
+      severity="warning"
+      sx={{ m: 3 }}
+      action={
+        <Button
+          color="inherit"
+          onClick={() => setParams({}, { replace: true })}
+        >
+          Clear filters
+        </Button>
+      }
+    >
+      These live filters cannot be applied to a saved report.
+    </Alert>
+  ) : (
+    <ProjectTopics key={observeId} observeId={observeId} />
+  );
+  if (!live || params.has("state")) return fallback;
   return (
     <Suspense
       fallback={<Skeleton variant="rounded" height={280} sx={{ m: 3 }} />}
     >
       <LiveBoundary projectId={observeId} key={observeId}>
-        {report}
+        {fallback}
       </LiveBoundary>
     </Suspense>
   );

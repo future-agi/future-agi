@@ -90,6 +90,7 @@ export function liveTopicPath(scope, topic, action, example) {
     compare: scope.compare,
   });
   if (scope.basic) query.set("basic", "1");
+  if (scope.cohort) query.set("cohort", scope.cohort);
   if (action) query.set("action", action);
   if (example) query.set("example", example);
   if (Number.isFinite(topic.goal)) query.set("goal", String(topic.goal));

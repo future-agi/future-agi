@@ -13,8 +13,10 @@ import { useGetProjectDetails } from "src/api/project/project-detail";
 import ResourceUnavailable from "src/sections/common/ResourceUnavailable/ResourceUnavailable";
 import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { paths } from "src/routes/paths";
 import HubFrame from "./HubFrame";
+import { createLiveCohorts } from "./topics/live/liveCohort";
 import { forgetProject, rememberProject } from "./hubContext";
 import { useTopicsTabEnabled } from "./topicsTabFlag";
 import {
@@ -54,6 +56,11 @@ export default function InsightsHubPage() {
   const subPage = isHubTab(segment) && below.length > 0;
   const preview = subPage ? null : searchParams.get("state");
   const { currentWorkspaceId } = useWorkspace();
+  const { user } = useSafeAuthContext();
+  const liveCohorts = React.useMemo(
+    () => createLiveCohorts(observeId, currentWorkspaceId, user?.id),
+    [observeId, currentWorkspaceId, user?.id],
+  );
   const {
     data: project,
     error,
@@ -147,7 +154,7 @@ export default function InsightsHubPage() {
       logMessage="Insights hub tab render failed"
     >
       {/* A page below a tab names the project from here. */}
-      <Outlet context={{ project }} />
+      <Outlet context={{ project, liveCohorts }} />
     </TabErrorBoundary>,
     true,
   );

@@ -352,6 +352,31 @@ describe("ForkChart", () => {
     },
   );
 
+  it("draws the return from the final incident point without colouring earlier data as recovery", () => {
+    const points = [0, 0, 100, 100, 0, 0].map((value, i) => ({
+      t: new Date(at(23 + i)).toISOString(),
+      value,
+    }));
+    renderChart({
+      series: { unit: "%", points },
+      change: {
+        onset: { t: points[2].t, delta: 100 },
+        segments: [{ mean: 0 }, { mean: 100 }],
+      },
+      change_journey: {
+        transitions: [{}, { at: points[4].t, kind: "recovery" }],
+      },
+    });
+    const { options, series } = state.apex.at(-1);
+    expect(series.map((line) => line.data.map((p) => p.y))).toEqual([
+      [0, 0, null, null, null, null],
+      [null, 0, 100, 100, null, null],
+      [null, null, null, 100, 0, 0],
+    ]);
+    expect(options.colors[2]).toBe(
+      themeFor("light").palette.status.success.solid,
+    );
+  });
   it("keeps the entire confidence interval in range when it passes 100%", () => {
     renderChart(withoutAt(99, 3));
     const { options } = state.apex.at(-1);

@@ -24,7 +24,7 @@ import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
 import { paths } from "src/routes/paths";
 import { enqueueSnackbar } from "notistack";
-import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
+import { useLiveCohort } from "./liveCohort";
 import {
   formatCount,
   formatPercent,
@@ -212,7 +212,32 @@ Status.propTypes = {
 // sorting, so only mount the data queries after the worker has committed.
 export default function LiveDashboard(props) {
   const { config, canWrite, onSettings, onReport, onRefresh } = props;
-  if (config.status !== "backfilling") return <ReadyDashboard {...props} />;
+  const [params, setParams] = useSearchParams();
+  const cohort = params.get("cohort");
+  const selection = useLiveCohort(props.projectId, cohort);
+  if (selection.missing)
+    return (
+      <Alert
+        severity="warning"
+        sx={{ m: 3 }}
+        action={
+          <Button
+            color="inherit"
+            onClick={() => {
+              const next = new URLSearchParams(params);
+              next.delete("cohort");
+              setParams(next, { replace: true });
+            }}
+          >
+            Clear filters
+          </Button>
+        }
+      >
+        This selection is unavailable. Reapply your filters in this tab.
+      </Alert>
+    );
+  if (config.status !== "backfilling")
+    return <ReadyDashboard {...props} cohort={cohort} selection={selection} />;
   return (
     <Stack gap={2} sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: 4, minWidth: 0 }}>
       <Status
@@ -239,6 +264,8 @@ export default function LiveDashboard(props) {
 
 function ReadyDashboard({
   projectId,
+  cohort,
+  selection,
   config,
   canWrite,
   onSettings,
@@ -252,7 +279,25 @@ function ReadyDashboard({
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [split, setSplit] = useState(null);
-  const [rows, setRows] = useState([]);
+  const { rows, filters } = selection;
+  const setRows = (nextRows) => {
+    try {
+      if (nextRows.length && !selection.save)
+        throw new Error("Missing project scope");
+      const key = nextRows.length ? selection.save(nextRows) : null;
+      const next = new URLSearchParams(params);
+      if (key) next.set("cohort", key);
+      else next.delete("cohort");
+      setParams(next);
+    } catch {
+      enqueueSnackbar(
+        "Could not apply these filters. Your selection is unchanged.",
+        {
+          variant: "error",
+        },
+      );
+    }
+  };
   const [applied, setApplied] = useState(rows);
   // Align each auto-refresh to a shared 30-second window. Different
   // viewers can reuse one overview while manual refresh remains immediate.
@@ -279,10 +324,6 @@ function ReadyDashboard({
     return () => clearTimeout(timer);
   }, [rows]);
   const filtering = rows !== applied;
-  const filters = useMemo(
-    () => applied.map(buildApiFilterFromPanelRow),
-    [applied],
-  );
   const basic = config.reading_mode === "basic";
   const lenses = liveLenses(config).filter((l) => !basic || l.id !== "feel");
   const lens = selected(lenses, params.get("lens"));
@@ -390,7 +431,8 @@ function ReadyDashboard({
     setFinding(false);
     top.current?.scrollIntoView?.({ block: "start" });
   };
-  const topicPath = (topic) => liveTopicPath({ ...scope, basic }, topic);
+  const topicPath = (topic) =>
+    liveTopicPath({ ...scope, basic, cohort }, topic);
   const open = (topic, action, example) => {
     if (action === "why" && topic.why?.explanation_id && !filters.length) {
       navigate(
@@ -398,13 +440,14 @@ function ReadyDashboard({
       );
       return;
     }
-    navigate(liveTopicPath({ ...scope, basic }, topic, action, example));
+    navigate(
+      liveTopicPath({ ...scope, basic, cohort }, topic, action, example),
+    );
   };
   const whyOn =
     canWrite &&
     why.on &&
     !measure.startsWith("attr:") &&
-    !measure.startsWith("eval:") &&
     measure !== "thumbs_down_rate";
   const handoffs = {
     live: true,
@@ -518,7 +561,7 @@ function ReadyDashboard({
         )}
         {filters.length > 0 && (
           <Typography variant="s1" color="text.secondary">
-            Topic links open the full topic for this period.
+            Topic details keep these filters in this tab.
           </Typography>
         )}
         <Results
@@ -667,4 +710,8 @@ LiveDashboard.propTypes = {
   onRefresh: PropTypes.func.isRequired,
 };
 
-ReadyDashboard.propTypes = LiveDashboard.propTypes;
+ReadyDashboard.propTypes = {
+  ...LiveDashboard.propTypes,
+  cohort: PropTypes.string,
+  selection: PropTypes.object.isRequired,
+};

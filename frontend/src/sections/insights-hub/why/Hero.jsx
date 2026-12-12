@@ -80,6 +80,11 @@ export default function Hero({
   // The same model the waterfall draws, so the cause's points match it.
   const model = useMemo(() => waterfallModel(saved), [saved]);
   const headline = headlineOf(result);
+  const journey = result?.change_journey?.transitions ?? [];
+  const annotated =
+    journey.length > 0 && journey.some((s) => s.changes?.length > 0);
+  const noAttribution =
+    annotated && ["unknown", "timing"].includes(verdict?.kind);
   // The cause's points as the bar and the row write them: in the ⓘ, or in
   // the headline itself when it is not split into a share and points.
   const points = causeHeadline(headline.points, model);
@@ -115,7 +120,7 @@ export default function Hero({
           component="h3"
           sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
         >
-          {title}
+          {noAttribution ? "Attribution checks" : title}
         </Typography>
         <Tooltip
           title={
@@ -139,6 +144,11 @@ export default function Hero({
         </Tooltip>
       </Stack>
       <Box sx={{ mt: 1 }} data-testid="why-strip">
+        {noAttribution && (
+          <Typography variant="s1" color="text.secondary">
+            Project events show timing. A controlled comparison is still needed.
+          </Typography>
+        )}
         <CheckedStrip
           sources={sources}
           worse={worse}

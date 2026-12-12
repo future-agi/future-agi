@@ -137,6 +137,8 @@ class WhyExplanation(BaseModel):
     # Null when recovered from before the earliest point the recheck read, so
     # the day is not known.
     recovered_at = models.DateTimeField(null=True, blank=True)
+    # A later return has its own measurements. Never rewrite the saved answer.
+    recovery_evidence = models.JSONField(null=True, blank=True)
     error = models.TextField(blank=True, default="")
 
     # django-stubs makes BaseModel's managers ClassVars; overriding them is intended.

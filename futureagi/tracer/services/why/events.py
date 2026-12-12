@@ -8,7 +8,7 @@ from tracer.models.why import RELEASE, SENT_KINDS, ChangeMarker
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.why import lanes
+from tracer.services.why import gate, lanes
 from tracer.services.why.collectors import agent, model, prompt, tool
 from tracer.services.why.collectors import eval as eval_lane
 
@@ -149,7 +149,14 @@ def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -
         events.extend(lane_events)
     if ran and not answered and error is not None:
         raise error
-    for marker in marked_changes(project, start, end, kinds):
+    # Manual notes share the explainer gate even when the selected collector is off.
+    if isinstance(project, Project) and project.organization_id:
+        from accounts.models.organization import Organization
+
+        enabled = gate.enabled_for(Organization(pk=project.organization_id))
+    else:
+        enabled = False
+    for marker in marked_changes(project, start, end, kinds) if enabled else []:
         events.append(marker)
         claimed.setdefault(marker["kind"], marker["origin"])
     events.sort(key=lambda event: event["at"])

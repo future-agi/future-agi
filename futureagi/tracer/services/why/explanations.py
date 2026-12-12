@@ -48,6 +48,7 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
 from tracer.services.why import (
+    change_journey,
     change_points,
     events,
     explain,
@@ -267,11 +268,18 @@ def scope_filters(asked: dict) -> list[dict]:
     return list(filters)
 
 
+def _topic_metric(explanation, metric):
+    filters = (explanation.request.get("scope") or {}).get("topic_filters")
+    return {**metric, "topic_filters": filters} if filters else metric
+
+
 def _series(explanation: WhyExplanation, metric, start, end, bucket, now) -> dict:
     """The metric's series over the explanation's scope. A whole-project
     question reads exactly as before scopes existed."""
     if metric["type"] == topic_series.TYPE:
-        return topic_series.build(explanation.project, metric, start, end, bucket)
+        return topic_series.build(
+            explanation.project, _topic_metric(explanation, metric), start, end, bucket
+        )
     filters = scope_filters(explanation.request)
     scoped: dict[str, Any] = {"filters": filters} if filters else {}
     found: dict = series.build(
@@ -705,7 +713,10 @@ def compare_candidates(explanation_id: str) -> None:
             compare_skipped={},
             compare_reason=SCOPE_NOT_SUPPORTED,
             topic_evidence=topic_series.evidence(
-                explanation.project, metric, start, min(end, as_of)
+                explanation.project,
+                _topic_metric(explanation, metric),
+                start,
+                min(end, as_of),
             ),
         )
         return
@@ -1043,11 +1054,16 @@ def save(explanation_id: str, now: datetime | None = None) -> None:
     truth, recovered_at = judge(
         explanation.result, bucket, points, now, min_rows=_back_rows(explanation)
     )
+    journey = change_journey.build(explanation, points, recovered_at)
+    snapshot = explanation.result
+    if journey:
+        snapshot = {**snapshot, "change_journey": plain(journey)}
     completed = (
         _open()
         .filter(id=explanation.id, stage=SAVE)
         .update(
             status=COMPLETED,
+            result=snapshot,
             stage=DONE,
             progress={"step": len(STAGES), "steps": len(STAGES)},
             snapshot_at=now,
@@ -1181,14 +1197,48 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
         cut=cut,
         min_rows=_back_rows(explanation),
     )
-    WhyExplanation.no_workspace_objects.filter(
-        id=explanation.id, status=COMPLETED
+    evidence = None
+    if status == RECOVERED and recovered_at and onset is not None:
+        # A return already in the original report has its own frozen evidence.
+        initial = (explanation.result.get("change_journey") or {}).get(
+            "transitions", []
+        )
+        already = len(initial) > 1 and _at(initial[-1]["at"]) == recovered_at
+        if not already:
+            if known == recovered_at and explanation.recovery_evidence:
+                evidence = explanation.recovery_evidence
+            else:
+                evidence = plain(
+                    change_journey.build(
+                        explanation,
+                        _closed(points, onset_at, now, bucket),
+                        recovered_at,
+                        follow_up=True,
+                    )
+                )
+    # A slower worker must not overwrite a newer status or its evidence.
+    updated = WhyExplanation.no_workspace_objects.filter(
+        Q(truth_checked_at__isnull=True) | Q(truth_checked_at__lte=now),
+        id=explanation.id,
+        status=COMPLETED,
     ).update(
+        recovery_evidence=evidence,
         truth_status=status,
         truth_checked_at=now,
         recovered_at=recovered_at,
         updated_at=now,
     )
+    if not updated:
+        explanation.refresh_from_db(
+            fields=[
+                "truth_status",
+                "truth_checked_at",
+                "recovered_at",
+                "recovery_evidence",
+            ]
+        )
+        return str(explanation.truth_status)
+    explanation.recovery_evidence = evidence
     explanation.truth_status = status
     explanation.truth_checked_at = now
     explanation.recovered_at = recovered_at

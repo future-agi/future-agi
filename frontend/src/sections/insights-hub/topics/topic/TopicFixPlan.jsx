@@ -79,6 +79,7 @@ export default function TopicFixPlan({
   const card = useRef(null);
   const simulator = useRef(null);
   const live = !run;
+  const filtered = live && Boolean(window?.filters?.length);
   const targetMeasure = basic ? "error_share" : "resolution_rate";
   const alarm = alert?.measure === targetMeasure ? alert : null;
   const [active, setActive] = useState(
@@ -181,7 +182,7 @@ export default function TopicFixPlan({
         enqueueSnackbar("Dataset created. Check row processing in Datasets.", {
           variant: "success",
         });
-      } else if (active === "watch") {
+      } else if (active === "watch" && !filtered) {
         const result = await saveAlert.mutateAsync({
           body: {
             project_id: projectId,
@@ -278,13 +279,20 @@ export default function TopicFixPlan({
           <StepTile
             n={4}
             title="Watch after release"
-            tip="Review the threshold and recipient before saving an alert."
+            unavailable={filtered}
+            tip={
+              filtered
+                ? "Alerts watch the whole topic. Clear filters to create one."
+                : "Review the threshold and recipient before saving an alert."
+            }
             meta={
-              alarm
-                ? "Manage alert"
-                : basic
-                  ? "Set an error alert"
-                  : "Set a resolution alert"
+              filtered
+                ? "Whole topic only"
+                : alarm
+                  ? "Manage alert"
+                  : basic
+                    ? "Set an error alert"
+                    : "Set a resolution alert"
             }
             onClick={() => setActive("watch")}
           />

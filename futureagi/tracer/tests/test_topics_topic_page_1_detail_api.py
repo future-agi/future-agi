@@ -235,6 +235,7 @@ def fake_scope(monkeypatch, found):
         return found
 
     module.ScopeUnavailable = ScopeUnavailable
+    module.bound_filters = lambda request, filters: filters
     module.matching_unit_ids = matching_unit_ids
     monkeypatch.setitem(sys.modules, module.__name__, module)
     return module
@@ -420,6 +421,26 @@ def test_filters_narrow_through_the_filters_reader(
     assert [item["column_id"] for item in filters] == ["status"]
     # The window reaches back over the compare window and the 14-day trend.
     assert window[1] - window[0] >= timedelta(days=14)
+
+
+@pytest.mark.parametrize("suffix", ["", "units/", "sessions/"])
+def test_missing_scope_never_falls_back_to_the_full_topic(
+    auth_client, observe_project, monkeypatch, suffix
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    sorted_into(observe_project, refunds, 2)
+    monkeypatch.setitem(sys.modules, "tracer.services.topics.scope", None)
+    response = get(
+        auth_client,
+        observe_project,
+        refunds.id,
+        suffix,
+        filters=json.dumps([ERRORED]),
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.json()["code"] == "filters_unreadable"
 
 
 def test_unreadable_filters_are_refused(auth_client, observe_project, monkeypatch):

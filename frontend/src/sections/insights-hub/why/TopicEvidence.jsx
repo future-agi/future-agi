@@ -1,7 +1,8 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
-import { Link as RouterLink } from "react-router-dom";
+import { Link as RouterLink, useLocation } from "react-router-dom";
+import { useLiveCohort } from "../topics/live/liveCohort";
 import { paths } from "src/routes/paths";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { formatValue, unitOf } from "./whyApi";
@@ -17,6 +18,18 @@ const DIMENSIONS = {
 
 export default function TopicEvidence({ explanation }) {
   const canRun = useCanStartRuns();
+  const { state } = useLocation();
+  const scoped = Boolean(explanation.request?.scope?.filter_count);
+  const cohort =
+    scoped && state?.scopeId === explanation.id ? state?.cohort : null;
+  const selection = useLiveCohort(explanation.project_id, cohort);
+  const mayOpen =
+    !scoped ||
+    Boolean(
+      cohort &&
+        !selection.missing &&
+        selection.filters.length === explanation.request.scope.filter_count,
+    );
   const metric = explanation.request?.metric;
   if (metric?.type !== "topic_measure") return null;
   const { topic_id: topicId, lens, run_id: runId } = metric;
@@ -30,7 +43,13 @@ export default function TopicEvidence({ explanation }) {
   );
   const params = runId
     ? { run: runId }
-    : { source: "live", measure: metric.id, start, end };
+    : {
+        source: "live",
+        measure: metric.id,
+        start,
+        end,
+        ...(cohort ? { cohort } : {}),
+      };
   const link = (action) =>
     base +
     "?" +
@@ -50,9 +69,21 @@ export default function TopicEvidence({ explanation }) {
         >
           Inside this topic
         </Typography>
-        <Button size="small" component={RouterLink} to={link()} color="inherit">
-          Open topic
-        </Button>
+        {mayOpen ? (
+          <Button
+            size="small"
+            component={RouterLink}
+            to={link()}
+            color="inherit"
+          >
+            Open topic
+          </Button>
+        ) : (
+          <Typography variant="s1" color="text.secondary">
+            Reapply the original filters in Topics to open the selected
+            conversations.
+          </Typography>
+        )}
         {(groups.length > 0 ||
           explanation.result?.series?.points?.length > 0) && (
           <Button
@@ -65,7 +96,7 @@ export default function TopicEvidence({ explanation }) {
             Export evidence
           </Button>
         )}
-        {canRun && (
+        {mayOpen && canRun && (
           <>
             <Button
               size="small"

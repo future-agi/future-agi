@@ -180,6 +180,15 @@ afterEach(() => {
 });
 
 describe("TopicsOverview", () => {
+  it("never silently replaces a filtered live selection with report data", () => {
+    renderAt("?cohort=expired&state=empty");
+    expect(
+      screen.getByText(/live filters cannot be applied to a saved report/),
+    ).toBeVisible();
+    expect(state.lenses).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(state.lenses.length).toBeGreaterThan(0);
+  });
   it("shows each topic with its sessions, labelled as a sample", () => {
     renderAt("?lens=short");
     expect(state.lenses).toContain("short");
@@ -207,10 +216,7 @@ describe("TopicsOverview", () => {
       screen.getByRole("link", {
         name: /^Unverified Claims and Fabricated Facts/,
       }),
-    ).toHaveAttribute(
-      "href",
-      `${HUB}/p1/topics/short/a55e9078defc`,
-    );
+    ).toHaveAttribute("href", `${HUB}/p1/topics/short/a55e9078defc`);
   });
 
   it("shows each topic's share and its trend from the daily counts", () => {
@@ -612,9 +618,7 @@ describe("TopicsOverview", () => {
       "href",
       `${HUB}/p1/reports?new=1&lens=usage`,
     );
-    expect(
-      screen.getByText("From report · no sample yet"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("From report · no sample yet")).toBeInTheDocument();
   });
 
   it.each([
@@ -643,9 +647,9 @@ describe("TopicsOverview", () => {
     state.query = withRun(latest);
     renderAt("?lens=short");
     expect(screen.getByText(title)).toBeInTheDocument();
-    expect(
-      screen.queryAllByRole("link", { name: "Run report" }),
-    ).toHaveLength(actions);
+    expect(screen.queryAllByRole("link", { name: "Run report" })).toHaveLength(
+      actions,
+    );
     expect(screen.getByText(label)).toBeInTheDocument();
   });
 
@@ -1530,9 +1534,7 @@ describe("TopicsOverview row menu", () => {
     fireEvent.click(
       screen.getByRole("menuitem", { name: "Explain in Reports" }),
     );
-    await waitFor(() =>
-      expect(landed().pathname).toBe(`${HUB}/p1/reports`),
-    );
+    await waitFor(() => expect(landed().pathname).toBe(`${HUB}/p1/reports`));
     expect(collectRunUnits).toHaveBeenCalledWith(
       run.id,
       { category_id: TOPIC_ID },
@@ -1593,7 +1595,9 @@ describe("TopicsOverview row menu", () => {
   it("marks nothing when Instant eval is allowed", () => {
     renderWithMenu();
     openMenu();
-    expect(screen.queryByRole("img", { name: "Enterprise feature" })).toBeNull();
+    expect(
+      screen.queryByRole("img", { name: "Enterprise feature" }),
+    ).toBeNull();
   });
 
   it("shows a failed collect as a dismissable error and stays", async () => {

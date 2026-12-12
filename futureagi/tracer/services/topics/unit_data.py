@@ -16,6 +16,8 @@ from datetime import datetime
 
 import structlog
 
+from tracer.services.topics import change_dimensions as versions
+
 logger = structlog.get_logger(__name__)
 
 BATCH = 500
@@ -41,6 +43,14 @@ SYSTEM_DIMS = (
     "user_id",
     "tool_name",
     "session_id",
+    "code_sha",
+    "agent_version",
+    "project_version",
+    "tool_version",
+    "kb_version",
+    "gateway_route",
+    "evaluator_version",
+    "config_version",
 )
 ANNOTATION_PREFIX = "annotation."
 # Attributes that carry the conversation, never a value to split by.
@@ -104,6 +114,8 @@ def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list
             spans = reader.roots_by_session_ids(ids, project_id=str(project_id))
     grouped: dict[str, list] = defaultdict(list)
     for span in spans or []:
+        if str(getattr(span, "project_id", project_id)) != str(project_id):
+            continue
         if not _in_window(span, window):
             continue
         key = span.trace_id if unit == TRACES else span.trace_session_id
@@ -114,9 +126,11 @@ def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list
     return grouped
 
 
-def roots_for_units(project_id: str, unit: str, unit_ids, window) -> dict[str, list]:
+def roots_for_units(
+    project_id: str, unit: str, unit_ids, window, *, deadline=None
+) -> dict[str, list]:
     """Every batch's roots, until the deadline."""
-    deadline = _deadline()
+    deadline = deadline or _deadline()
     found: dict[str, list] = {}
     for batch in _batches(unit_ids):
         if _expired(deadline):
@@ -266,14 +280,61 @@ def capped(dims: dict, annotations: dict, attrs: dict) -> dict:
     return dict(list(kept.items())[:MAX_ATTRS])
 
 
+def _version_attrs(project_id, roots, window, deadline):
+    # Only follow trace ids returned by the scoped reader. Preserve the exact
+    # ClickHouse trace id spelling, including compact UUIDs.
+    ids = {
+        str(span.trace_id)
+        for members in roots.values()
+        for span in members
+        if getattr(span, "trace_id", None)
+        and str(getattr(span, "project_id", "")) == str(project_id)
+    }
+    if not ids or not window:
+        return {}
+    result = {}
+    for batch in _batches(sorted(ids)):
+        if _expired(deadline):
+            return {}
+        try:
+            rows = versions.trace_batch(project_id, batch, window, deadline)
+        except Exception:  # noqa: BLE001 - optional enrichment, keep root attributes
+            logger.warning(
+                "topics_change_dimensions_unavailable", project_id=str(project_id)
+            )
+            return {}
+        if rows is None:
+            return {}
+        result.update(rows)
+    return result
+
+
+def _version_root(span):
+    return versions.span_dimensions(
+        {
+            "strings": getattr(span, "attrs_string", None),
+            "numbers": getattr(span, "attrs_number", None),
+            "resources": _json(getattr(span, "resource_attrs", None)),
+            "model_name": getattr(span, "llm_response_model", "")
+            or getattr(span, "model", "")
+            or getattr(span, "llm_request_model", ""),
+            "vendor": getattr(span, "provider", ""),
+            "prompt_id": getattr(span, "prompt_version_id", None),
+            "project_version_id": getattr(span, "project_version_id", None),
+        }
+    )
+
+
 def attrs_for_units(
     project_id: str, unit: str, unit_ids: list[str], window
 ) -> dict[str, dict]:
     """{unit id: attrs}: the last root's scalar attributes, the system dims
     and the annotations, at most MAX_ATTRS keys."""
-    roots = roots_for_units(project_id, unit, unit_ids, window)
+    deadline = _deadline()
+    roots = roots_for_units(project_id, unit, unit_ids, window, deadline=deadline)
     if not roots:
         return {}
+    by_trace = _version_attrs(project_id, roots, window, deadline)
     last_roots = {unit_id: spans[-1] for unit_id, spans in roots.items() if spans}
     labels = _user_labels(
         {getattr(s, "end_user_id", None) for spans in roots.values() for s in spans}
@@ -291,11 +352,23 @@ def attrs_for_units(
             ),
             "",
         )
-        found[unit_id] = capped(
-            system_dims(span, user_label=user, unit=unit),
-            annotations.get(unit_id, {}),
-            scalar_attrs(span),
+        dims = system_dims(span, user_label=user, unit=unit)
+        for key in versions.CHANGE_KEYS:
+            dims.pop(key, None)
+        dims.update(
+            versions.combine(
+                (_version_root(s) for s in roots[unit_id]),
+                (by_trace.get(str(s.trace_id), {}) for s in roots[unit_id]),
+            )
         )
+        # Keep unrelated customer split fields as before. A raw alias cannot
+        # reintroduce an ambiguous or invalid version into a later comparison.
+        attributes = scalar_attrs(span)
+        for key in versions.ATTRIBUTE_KEYS.intersection(attributes):
+            canonical = versions.canonical_dimensions({key: attributes[key]})
+            if not canonical or not canonical.items() <= dims.items():
+                attributes.pop(key)
+        found[unit_id] = capped(dims, annotations.get(unit_id, {}), attributes)
     return found
 
 

@@ -12,6 +12,7 @@ import {
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { useErrorFeedTrends } from "src/api/errorFeed/error-feed";
+import ProjectChangesLink from "src/sections/insights-hub/why/ProjectChangesLink";
 import { useSharedIssue } from "../sharedIssueContext";
 import { LoadingScreen } from "src/components/loading-screen";
 
@@ -601,9 +602,14 @@ export default function TrendsTab({ error }) {
 
   return (
     <Stack gap={2}>
-      <Typography fontSize="12px" color="text.disabled">
-        Last {TRENDS_WINDOW_DAYS} days
-      </Typography>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap">
+        <Typography fontSize="12px" color="text.disabled">
+          Last {TRENDS_WINDOW_DAYS} days
+        </Typography>
+        {!shared && error?.project_id && (
+          <ProjectChangesLink projectId={error.project_id} origin="error-feed" />
+        )}
+      </Stack>
 
       {/* Top metrics */}
       {data.metrics?.length > 0 && <MetricCards metrics={data.metrics} />}

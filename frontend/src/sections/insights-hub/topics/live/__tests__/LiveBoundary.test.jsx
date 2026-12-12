@@ -41,14 +41,14 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 const theme = createTheme({ palette: palette("light"), typography });
 const ok = (result) => Promise.resolve({ data: { status: true, result } });
-const setup = () => {
+const setup = (entry = "/") => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, retryDelay: 0 } },
   });
   return render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[entry]}>
           <LiveBoundary projectId="one">
             <div>Saved report data</div>
           </LiveBoundary>
@@ -84,6 +84,14 @@ beforeEach(() => {
     .mockImplementation((url, body) => ok({ ...state.config, ...body }));
 });
 describe("Topics first visit", () => {
+  it("requires an explicit switch if live processing was disabled after filtering", async () => {
+    state.reports = [{ unit: "sessions", lens: "usage" }];
+    setup("/?cohort=expired");
+    expect(await screen.findByText(/Live selection unavailable/)).toBeVisible();
+    expect(screen.queryByText("Saved report data")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open saved reports" }));
+    expect(await screen.findByText("Saved report data")).toBeVisible();
+  });
   it("does not start a workflow when opening settings, then confirms Basic before enabling", async () => {
     setup();
     fireEvent.click(

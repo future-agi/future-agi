@@ -18,9 +18,6 @@ Viewers may call them. A topic of another project, or an unknown one, is
 days the trend draws.
 """
 
-import importlib
-
-import structlog
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -40,9 +37,13 @@ from tracer.serializers.topics_topic import (
 from tracer.services.topics import topic_detail
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
-from tracer.views.topics._common import ERROR_RESPONSES, scoped_project, topics_off
-
-logger = structlog.get_logger(__name__)
+from tracer.views.topics._common import (
+    ERROR_RESPONSES,
+    TopicFilterError,
+    filtered_unit_ids,
+    scoped_project,
+    topics_off,
+)
 
 UNKNOWN_MEASURE = "Unknown measure."
 RESPONSES_409 = {409: ApiErrorResponseSerializer, 503: ApiErrorResponseSerializer}
@@ -87,35 +88,11 @@ class _TopicReadView(TopicsLicenseRequired, APIView):
         return measure_id
 
     def _unit_ids(self, request, project, config, filters, window):
-        """The units the hub filters keep over ``window``, or None when no
-        filter narrows (or the filters' reader is not installed)."""
-        if not filters:
-            return None
-        try:
-            scope = importlib.import_module("tracer.services.topics.scope")
-        except ImportError:
-            scope = None
-        if scope is None:
-            logger.warning("topic_page_scope_missing", project_id=str(project.id))
-            return None
         unit = getattr(config, "unit", "") or "sessions"
-        bind = getattr(scope, "bound_filters", None)
-        unreadable = tuple(
-            error for error in (getattr(scope, "ScopeUnavailable", None),) if error
-        )
         try:
-            bound = bind(request, filters) if bind else filters
-            found = scope.matching_unit_ids(str(project.id), unit, bound, window)
-        except unreadable as exc:
-            respond = getattr(scope, "unavailable_response", None)
-            response = (
-                respond(self._gm, exc)
-                if respond
-                else self._gm.custom_error_response(
-                    status.HTTP_400_BAD_REQUEST, str(exc), code="filters_unreadable"
-                )
-            )
-            raise _Refused(response) from exc
+            found = filtered_unit_ids(request, project, unit, filters, window)
+        except TopicFilterError as exc:
+            raise _Refused(exc.response(self._gm)) from exc
         return None if found is None else set(found)
 
 

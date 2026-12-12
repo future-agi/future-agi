@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { cohortCacheParams } from "./liveCohort";
 import { apiPath } from "src/api/contracts/api-surface";
 import { topicsKeys } from "../api/topicsKeys";
 import { errorStatus } from "../api/configApi";
@@ -47,7 +48,7 @@ export function useLiveRead(kind, params, enabled = true) {
   // The dashboard clock already advances active windows. Poll only while the server computes a map for this exact scope.
   const staticRead = ["measures", "pricing"].includes(kind);
   return useQuery({
-    queryKey: [...topicsKeys.all, project, kind, params],
+    queryKey: [...topicsKeys.all, project, kind, cohortCacheParams(params)],
     queryFn: ({ signal }) => readLiveTopics(kind, params, signal),
     enabled: Boolean(enabled && project),
     staleTime: staticRead ? 60_000 : 15_000,

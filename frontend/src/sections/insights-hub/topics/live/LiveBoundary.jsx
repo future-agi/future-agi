@@ -140,14 +140,37 @@ export default function LiveBoundary({ projectId, children }) {
     item?.status,
   );
   const showReport = params.get("source") === "report";
+  const filtered = params.has("cohort");
   const checkReports = Boolean(
-    item && !active && !showReport && !params.has("lens") && !config.isError,
+    item &&
+      !filtered &&
+      !active &&
+      !showReport &&
+      !params.has("lens") &&
+      !config.isError,
   );
   const reports = useInsightsConfigs(checkReports ? projectId : null);
   const firstUse =
     checkReports && reports.isSuccess && !reports.data?.some(isTopicSource);
   const toSource = (source) => setParams(source ? { source } : {});
   if (config.isLoading || (checkReports && reports.isLoading)) return pending;
+  if (
+    filtered &&
+    (!active || showReport || config.isError || item?.project_id !== projectId)
+  )
+    return (
+      <Alert
+        severity="warning"
+        sx={{ m: 3 }}
+        action={
+          <Button color="inherit" onClick={() => toSource("report")}>
+            Open saved reports
+          </Button>
+        }
+      >
+        Live selection unavailable. Saved reports use their own sample.
+      </Alert>
+    );
   if (config.isError || item?.project_id !== projectId) {
     if (showReport) return children;
     // Off on this server. Suppress live data and never reuse a previous

@@ -3,6 +3,8 @@ import PropTypes from "prop-types";
 import {
   Link as RouterLink,
   Navigate,
+  useLocation,
+  useNavigate,
   useParams,
   useSearchParams,
 } from "react-router-dom";
@@ -146,19 +148,34 @@ SaveButton.propTypes = {
 };
 
 function Frame({ observeId, line, action, children }) {
+  const { state } = useLocation();
+  const navigate = useNavigate();
+  // Only a direct internal handoff has an origin. Pop history rather than
+  // copying the source URL, which can contain private Observe filter text.
+  const source = state?.sourceProjectId === observeId ? state?.from : null;
+  const origin =
+    source === "observe" ? "Observe" : source === "error-feed" ? "issue" : null;
   return (
     <Box sx={{ px: { xs: 2, md: 3 }, pt: 2, pb: 5, maxWidth: 1240 }}>
       <Button
-        component={RouterLink}
-        to={hubPath(observeId, HUB_TABS.REPORTS)}
+        {...(origin
+          ? { onClick: () => navigate(-1) }
+          : { component: RouterLink, to: hubPath(observeId, HUB_TABS.REPORTS) })}
         size="small"
-        aria-label="Back to Reports"
+        aria-label={`Back to ${origin || "Reports"}`}
         color="inherit"
         startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
         sx={{ px: 0, color: "text.secondary" }}
       >
-        Reports
+        {origin || "Reports"}
       </Button>
+      {origin && (
+        <Typography component="span" variant="s1" color="text.secondary" sx={{ ml: 1.5 }}>
+          {source === "error-feed"
+            ? "Whole project · Issue filters do not apply"
+            : "Whole project · Observe filters do not apply"}
+        </Typography>
+      )}
       <Stack
         direction="row"
         alignItems="center"
