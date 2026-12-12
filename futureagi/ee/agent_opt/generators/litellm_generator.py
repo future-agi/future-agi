@@ -6,6 +6,7 @@ from ..base.base_generator import BaseGenerator
 
 import structlog
 
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from simulate.utils.llm import litellm_credential_kwargs
 
 logger = structlog.get_logger(__name__)
@@ -77,11 +78,15 @@ class LiteLLMGenerator(BaseGenerator):
             request = {**litellm_kwargs, "model": self.model, "api_key": None}
 
         try:
-            response = litellm.completion(
-                messages=messages_for_litellm,
-                drop_params=True,
-                **request,
-            )
+            with guarded_litellm_client(
+                request, provider=api_key_provider
+            ) as client_kwargs:
+                response = litellm.completion(
+                    messages=messages_for_litellm,
+                    drop_params=True,
+                    **request,
+                    **client_kwargs,
+                )
             return response.choices[0].message.content
         except Exception as e:
             if user_provided_api_key:

@@ -21,8 +21,12 @@ Three layers use the helpers here:
 
 import json
 from collections.abc import Mapping
+from urllib.parse import urlsplit
 
 import structlog
+
+from tfc.utils.ssrf_guard import SsrfBlocked
+from tfc.utils.ssrf_httpx import check_outbound_url
 
 logger = structlog.get_logger(__name__)
 
@@ -61,6 +65,10 @@ PROVIDER_UNKNOWN = (
 )
 VERTEX_AUDIO_NOT_SUPPORTED = (
     "Vertex AI speech and transcription can't use saved Vertex AI credentials yet."
+)
+API_BASE_NOT_ALLOWED = "API base URL must be a valid public http(s) address."
+MODEL_VALIDATION_FAILED = (
+    "Model validation failed. Please verify your model configuration and credentials."
 )
 
 _AWS_PROVIDERS = ("bedrock", "sagemaker")
@@ -103,13 +111,15 @@ _SAVED_CONFIG_DENIED = (
     *_AWS_ROLE_FIELDS,
 )
 _PAYLOAD_DENIED = (*_ROUTING_FIELDS, *_AMBIENT_AWS_FIELDS, *_AWS_ROLE_FIELDS)
-_ENDPOINT_FIELDS = ("api_base", "azure_endpoint")
+_ENDPOINT_FIELDS = ("api_base", "apiBase", "azure_endpoint")
+_CONFIG_ENDPOINT_FIELDS = ("api_base", "apiBase", "azure_endpoint")
 _VERTEX_NON_CREDENTIAL_KEYS = ("key", "api_key", "api_base")
 _SECRET_REFERENCES = ("os.environ/", "oidc/")
 # Payload fields that carry a credential or where to send it.
 _PAYLOAD_CREDENTIAL_FIELDS = (
     "api_key",
     "api_base",
+    "apiBase",
     "api_version",
     "azure_ad_token",
     "azure_endpoint",
@@ -125,6 +135,58 @@ class CustomModelCredentialError(ValueError):
 def is_filled_secret(value):
     """True for a string with at least one non-whitespace character."""
     return isinstance(value, str) and bool(value.strip())
+
+
+def api_base_url_error(url: object, *, allow_unresolvable: bool = True) -> str | None:
+    """The message when ``url`` is not a permitted public http(s) base URL.
+
+    Checks scheme, host, port, credentials, fragments, control/whitespace
+    characters, internal names, non-public IP literals, and DNS answers via
+    ``check_outbound_url``.
+    """
+    if not isinstance(url, str):
+        return API_BASE_NOT_ALLOWED
+    stripped = url.strip()
+    if not stripped or any(ord(char) < 33 or ord(char) == 127 for char in stripped):
+        return API_BASE_NOT_ALLOWED
+    try:
+        parsed = urlsplit(stripped)
+    except ValueError:
+        return API_BASE_NOT_ALLOWED
+    if parsed.fragment:
+        return API_BASE_NOT_ALLOWED
+    try:
+        check_outbound_url(
+            stripped, allow_private=False, allow_unresolvable=allow_unresolvable
+        )
+    except SsrfBlocked:
+        return API_BASE_NOT_ALLOWED
+    return None
+
+
+def _config_endpoint_url_error(config) -> str | None:
+    for layer in _credential_layers(config):
+        for field in _CONFIG_ENDPOINT_FIELDS:
+            endpoint = layer.get(field)
+            if endpoint in (None, ""):
+                continue
+            if is_secret_reference(endpoint):
+                continue
+            error = api_base_url_error(endpoint, allow_unresolvable=True)
+            if error:
+                return error
+    return None
+
+
+def _payload_endpoint_url_error(payload) -> str | None:
+    for field in _ENDPOINT_FIELDS:
+        endpoint = payload.get(field)
+        if endpoint in (None, ""):
+            continue
+        error = api_base_url_error(endpoint, allow_unresolvable=False)
+        if error:
+            return error
+    return None
 
 
 def has_aws_credentials(config):
@@ -433,14 +495,18 @@ def custom_model_credential_error(provider, config):
         api_key = config.get("api_key") or config.get("apiKey") or config.get("key")
         api_base = config.get("api_base") or config.get("apiBase")
         if is_filled_secret(api_key) and is_filled_secret(api_base):
-            return None
+            return _config_endpoint_url_error(config)
         return AZURE_CREDENTIALS_REQUIRED
 
     if "key" in config:
-        return None if is_filled_secret(config["key"]) else API_KEY_REQUIRED
+        if not is_filled_secret(config["key"]):
+            return API_KEY_REQUIRED
+        return _config_endpoint_url_error(config)
 
     # OpenAI, OpenAI-compatible servers and every other LiteLLM provider.
-    return None if is_filled_secret(config.get("api_key")) else API_KEY_REQUIRED
+    if not is_filled_secret(config.get("api_key")):
+        return API_KEY_REQUIRED
+    return _config_endpoint_url_error(config)
 
 
 def _payload_credential_error(payload, effective):
@@ -506,12 +572,16 @@ def check_litellm_payload_credentials(
 
     # A user-supplied endpoint never goes out without its own API key; AWS
     # providers sign with their own access keys, which count as that key.
+    # Re-validate the endpoint URL (including DNS answers) before each call.
     if any(payload.get(field) for field in _ENDPOINT_FIELDS):
-        if is_filled_secret(payload.get("api_key")):
-            return
-        if effective in _AWS_PROVIDERS and has_aws_credentials(payload):
-            return
-        raise CustomModelCredentialError(API_KEY_REQUIRED)
+        if not (
+            is_filled_secret(payload.get("api_key"))
+            or (effective in _AWS_PROVIDERS and has_aws_credentials(payload))
+        ):
+            raise CustomModelCredentialError(API_KEY_REQUIRED)
+        endpoint_error = _payload_endpoint_url_error(payload)
+        if endpoint_error:
+            raise CustomModelCredentialError(endpoint_error)
 
 
 def audio_api_key(api_key, provider, model):
