@@ -17191,30 +17191,44 @@ class ExistingKnowledgeBaseView(APIView):
                 if error is not None:
                     table_rows[-1]["error"] = error
 
+            kb_obj = kb.first()
+            active_kb_files = kb_obj.files.filter(deleted=False)
+            processing_files = active_kb_files.filter(
+                status=StatusType.PROCESSING.value
+            ).count()
+            deleting_files = active_kb_files.filter(
+                status=StatusType.DELETING.value
+            ).count()
+            failed_files = active_kb_files.filter(
+                status__in=[StatusType.FAILED.value, StatusType.ERROR.value]
+            ).count()
+            completed_files = active_kb_files.filter(
+                status=StatusType.COMPLETED.value
+            ).count()
+
             count = 0
-            kb_status = StatusType.COMPLETED.value
-            processing_files = (
-                kb.first()
-                .files.filter(status=StatusType.PROCESSING.value, deleted=False)
-                .all()
-                .count()
-            )
-            deleting_files = (
-                kb.first()
-                .files.filter(status=StatusType.DELETING.value, deleted=False)
-                .all()
-                .count()
-            )
-            if processing_files > 0:
-                count = processing_files
-                kb_status = StatusType.PROCESSING.value
             if deleting_files > 0:
                 count = deleting_files
                 kb_status = StatusType.DELETING.value
+            elif processing_files > 0:
+                count = processing_files
+                kb_status = StatusType.PROCESSING.value
+            elif failed_files > 0 and completed_files == 0:
+                count = failed_files
+                kb_status = StatusType.FAILED.value
+            elif failed_files > 0 and completed_files > 0:
+                count = failed_files
+                kb_status = StatusType.PARTIAL_COMPLETED.value
+            elif completed_files > 0:
+                kb_status = StatusType.COMPLETED.value
+            else:
+                kb_status = (
+                    kb_obj.status if kb_obj is not None else None
+                ) or StatusType.NOT_STARTED.value
 
             response = {
                 "table_data": table_rows,
-                "last_updated": kb.first().updated_at,
+                "last_updated": kb_obj.updated_at,
                 "status": kb_status,
                 "status_count": count,
                 "total_rows": len(data),

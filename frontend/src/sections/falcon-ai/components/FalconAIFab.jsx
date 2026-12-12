@@ -68,8 +68,8 @@ export default function FalconAIFab() {
         size="medium"
         sx={{
           position: "fixed",
-          bottom: 72,
-          right: 12,
+          bottom: 16,
+          right: 16,
           zIndex: 1200,
           bgcolor: "primary.main",
           color: "primary.contrastText",
