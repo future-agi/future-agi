@@ -97,21 +97,14 @@ func TestGuardrailErrorLogOmitsRequestOrgSecret(t *testing.T) {
 		stage:  StagePre,
 		result: &CheckResult{Err: errors.New("upstream rejected org key " + orgKey)},
 	}
-	reg := NewRegistry()
-	reg.Register(failing)
-	engine := NewEngine(config.GuardrailsConfig{
-		Enabled: true,
-		Guardrails: []config.GuardrailRuleConfig{{
-			Name:      "remote-check",
-			Enabled:   true,
-			Stage:     "pre",
-			Action:    "block",
-			Threshold: 0.5,
-			TimeoutMs: 5000,
-		}},
-	}, reg)
+	input := &CheckInput{Request: &models.ChatCompletionRequest{Model: "gpt-4o"}, Metadata: map[string]string{}}
 
-	input := &CheckInput{Text: "hello", Stage: StagePre}
+	engine := NewEngine(config.GuardrailsConfig{
+		Enabled:        true,
+		FailOpen:       true,
+		DefaultTimeout: 5 * time.Second,
+		Rules:          []config.GuardrailRuleConfig{{Name: "remote-check", Stage: "pre", Mode: "sync", Action: "block"}},
+	}, map[string]Guardrail{"remote-check": failing})
 	engine.RunPre(ctx, input, nil, policy.RequestPolicyNone)
 	(&GuardrailPlugin{}).runGuardrailSafe(ctx, failing, input, 5*time.Second, true)
 
