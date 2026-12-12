@@ -1,0 +1,3073 @@
+from __future__ import annotations
+
+import io
+import json
+import os
+import posixpath
+import re
+import stat
+import struct
+import tarfile
+import tempfile
+import time
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path, PurePosixPath
+from typing import Any
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
+from zlib import error as CompressionError
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError:
+        tomllib = None
+
+try:
+    import yaml
+except ModuleNotFoundError:
+    yaml = None
+
+PREBUILD_MAX_FILES = 20_000
+PREBUILD_MAX_BYTES = 256 * 1024 * 1024
+PREBUILD_MAX_FILE_BYTES = 2 * 1024 * 1024
+PREBUILD_ESTIMATED_SANDBOX_SECONDS = 45.0
+PREBUILD_ESTIMATED_CREDITS_SAVED = 0.05
+
+PREBUILD_SKIP_DIRS = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".next",
+        ".nuxt",
+        "dist",
+        "build",
+        "target",
+        ".tox",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "__MACOSX",
+        "site-packages",
+    }
+)
+
+_ENV_TEMPLATE_NAMES = frozenset(
+    {".env.example", ".env.sample", ".env.template", ".env.dist"}
+)
+
+_CODE_AND_CONFIG_SUFFIXES = frozenset(
+    {
+        ".py",
+        ".pyi",
+        ".js",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".mts",
+        ".cts",
+        ".json",
+        ".jsonc",
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".cfg",
+        ".ini",
+        ".sh",
+        ".bash",
+        ".zsh",
+        ".go",
+        ".rs",
+        ".java",
+        ".kt",
+        ".kts",
+        ".rb",
+        ".php",
+        ".cs",
+        ".swift",
+        ".c",
+        ".cc",
+        ".cpp",
+        ".h",
+        ".hpp",
+        ".tf",
+        ".hcl",
+        ".sql",
+        ".ipynb",
+        ".txt",
+        ".j2",
+    }
+)
+
+_CODE_AND_CONFIG_NAMES = frozenset(
+    {
+        "dockerfile",
+        "makefile",
+        "justfile",
+        "procfile",
+        "pipfile",
+        "gemfile",
+        "rakefile",
+        "cmakelists.txt",
+        "cargo.toml",
+        "go.mod",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "composer.json",
+        ".env.example",
+        ".env.sample",
+        ".env.template",
+        ".env.dist",
+    }
+)
+
+_PY_MANIFEST_NAMES = frozenset(
+    {
+        "pyproject.toml",
+        "pipfile",
+        "setup.py",
+        "setup.cfg",
+        "environment.yml",
+        "environment.yaml",
+    }
+)
+_JS_MANIFEST_NAMES = frozenset({"package.json"})
+_PY_LOCKFILES = frozenset({"uv.lock", "poetry.lock", "pipfile.lock"})
+_JS_LOCKFILES = frozenset(
+    {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"}
+)
+_ALL_LOCKFILES = _PY_LOCKFILES | _JS_LOCKFILES
+
+_COMPOSE_EXTERNAL_IMAGE_RE = re.compile(
+    r"(?:postgres|pgvector|postgis|redis|valkey|mongo|mongodb|mysql|mariadb|"
+    r"qdrant|milvus|weaviate|neo4j|falkordb|chroma|chromadb|elasticsearch|"
+    r"opensearch|rabbitmq|kafka|redpanda|temporal|minio|clickhouse|supabase|"
+    r"ollama|vllm|localstack|milvusdb|etcd)",
+    re.IGNORECASE,
+)
+
+_COMPOSE_PROXY_RE = re.compile(
+    r"(?:^|[\s/:_-])(?:caddy|nginx|traefik|haproxy|envoy|alloy|prometheus|grafana)(?:$|[\s/:_-])",
+    re.IGNORECASE,
+)
+
+_DOCKERFILE_HEAVY_APT_RE = re.compile(
+    r"apt-get\s+install[^\n]*(?:chromium|playwright|xvfb|x11vnc|xdotool|"
+    r"tesseract|libreoffice|cuda|nvidia)",
+    re.IGNORECASE,
+)
+
+_DOCKERFILE_BROWSER_RE = re.compile(
+    r"(?:playwright|puppeteer|chromium|browser-use|patchright|xvfb|xdotool|x11vnc)",
+    re.IGNORECASE,
+)
+
+_EXTERNAL_DB_PACKAGES = frozenset(
+    {
+        "psycopg",
+        "psycopg2",
+        "psycopg2-binary",
+        "asyncpg",
+        "pg",
+        "@mastra/pg",
+        "@prisma/client",
+        "prisma",
+        "pymongo",
+        "motor",
+        "mongoose",
+        "mongodb",
+        "neo4j",
+        "qdrant-client",
+        "@qdrant/js-client-rest",
+        "pymilvus",
+        "weaviate-client",
+        "weaviate-ts-client",
+        "falkordb",
+        "temporalio",
+        "pgvector",
+        "celery",
+        "arq",
+        "mysqlclient",
+        "pymysql",
+        "aiomysql",
+        "elasticsearch",
+        "@elastic/elasticsearch",
+        "pinecone",
+        "pinecone-client",
+        "@pinecone-database/pinecone",
+    }
+)
+
+_EXTERNAL_DB_REQUIRED_ENVS = frozenset(
+    {
+        "DATABASE_URL",
+        "POSTGRES_URL",
+        "POSTGRES_URI",
+        "POSTGRES_HOST",
+        "MONGODB_URI",
+        "MONGO_URL",
+        "QDRANT_URL",
+        "NEO4J_URI",
+        "FALKORDB_HOST",
+        "ELASTICSEARCH_URL",
+        "PINECONE_API_KEY",
+        "TEMPORAL_ADDRESS",
+    }
+)
+
+_BROWSER_DESKTOP_PACKAGES = frozenset(
+    {
+        "playwright",
+        "playwright-core",
+        "puppeteer",
+        "puppeteer-core",
+        "selenium",
+        "browser-use",
+        "patchright",
+        "electron",
+        "pyautogui",
+        "pynput",
+        "computer-use",
+        "stagehand",
+        "@browserbasehq/stagehand",
+        "browserbase",
+        "@browserbasehq/sdk",
+    }
+)
+
+_HEAVY_GPU_PACKAGES = frozenset(
+    {
+        "torch",
+        "torchvision",
+        "torchaudio",
+        "tensorflow",
+        "vllm",
+        "llama-cpp-python",
+        "flash-attn",
+        "bitsandbytes",
+        "deepspeed",
+        "triton",
+        "onnxruntime-gpu",
+        "faiss-gpu",
+        "xformers",
+        "sglang",
+        "mlx",
+        "mlx-lm",
+    }
+)
+
+_SERVERLESS_EDGE_PACKAGES = frozenset({"modal"})
+_ELECTRON_DEV_PACKAGES = frozenset(
+    {"electron", "electron-builder", "electron-forge", "@electron-forge/cli"}
+)
+_SQLITE_PACKAGES = frozenset(
+    {"better-sqlite3", "sqlite3", "libsql", "@libsql/client", "aiosqlite"}
+)
+_OAUTH_FILE_PACKAGES = frozenset({"google-auth-oauthlib"})
+
+_LLM_AGENT_SDK_PACKAGES = frozenset(
+    {
+        "openai",
+        "anthropic",
+        "google-genai",
+        "google-generativeai",
+        "@google/genai",
+        "@google/generative-ai",
+        "@anthropic-ai/sdk",
+        "@anthropic-ai/claude-agent-sdk",
+        "@anthropic-ai/claude-code",
+        "claude-agent-sdk",
+        "claude-code-sdk",
+        "litellm",
+        "langchain",
+        "langchain-core",
+        "langchain-openai",
+        "langchain-anthropic",
+        "langgraph",
+        "@langchain/core",
+        "@langchain/langgraph",
+        "@langchain/openai",
+        "@langchain/anthropic",
+        "llama-index",
+        "llama-index-core",
+        "llamaindex",
+        "autogen",
+        "pyautogen",
+        "ag2",
+        "autogen-agentchat",
+        "crewai",
+        "mastra",
+        "@mastra/core",
+        "ai",
+        "@ai-sdk/openai",
+        "@ai-sdk/anthropic",
+        "@ai-sdk/google",
+        "vapi-server-sdk",
+        "@vapi-ai/web",
+        "@vapi-ai/server-sdk",
+        "retell-sdk",
+        "livekit-agents",
+        "@livekit/agents",
+        "pipecat-ai",
+        "pydantic-ai",
+        "smolagents",
+        "agno",
+        "phidata",
+        "strands-agents",
+        "openai-agents",
+        "@openai/agents",
+        "groq",
+        "groq-sdk",
+        "cohere",
+        "mistralai",
+        "google-adk",
+        "browser-use",
+        "dspy",
+        "dspy-ai",
+        "semantic-kernel",
+        "haystack-ai",
+        "mem0ai",
+        "vllm",
+        "transformers",
+        "trl",
+        "ray",
+        "ollama",
+        "together",
+        "fireworks-ai",
+        "langchain-aws",
+        "langchain-ollama",
+        "langchain-groq",
+        "langchain-mistralai",
+        "langchain-cohere",
+        "langchain-together",
+        "langchain-fireworks",
+        "@ai-sdk/bedrock",
+        "@ai-sdk/mistral",
+        "@ai-sdk/groq",
+        "@ai-sdk/cohere",
+        "@ai-sdk/togetherai",
+        "@ai-sdk/fireworks",
+    }
+)
+
+_CODE_LOCAL_SVC_RE = re.compile(
+    r"(?:localhost|127\.0\.0\.1):(?:6333|7474|7687|27017|5432|9200)|"
+    r"\bfalkordb\b|\bQdrantClient\b|bolt://",
+    re.IGNORECASE,
+)
+
+_CODE_BROWSER_RE = re.compile(
+    r"(?:from\s+playwright|import\s+playwright|from\s+browser_use|import\s+browser_use|"
+    r"@browserbasehq/stagehand|new\s+Stagehand\b|--remote-debugging-port|"
+    r"chromium\.launch|puppeteer\.launch|@playwright/mcp)",
+    re.IGNORECASE,
+)
+
+_CODE_OAUTH_RE = re.compile(
+    r"(?:InstalledAppFlow|google_auth_oauthlib)",
+)
+
+_CODE_MODAL_RE = re.compile(
+    r"(?:^\s*(?:import\s+modal\b|from\s+modal\s+import)|modal\.App\()",
+    re.MULTILINE,
+)
+
+_CODE_LLM_IMPORT_RE = re.compile(
+    r"(?:^\s*(?:from|import)\s+(?:openai|anthropic|google\.genai|google\.generativeai|"
+    r"litellm|langchain|langgraph|llama_index|autogen|crewai|pydantic_ai|smolagents|"
+    r"agno|strands|pipecat|livekit|groq|mistralai|cohere|agents|claude_agent_sdk|"
+    r"claude_code_sdk|browser_use|dspy|vllm|transformers|ray|ollama|together|fireworks)\b|"
+    r"(?:from|require\()\s*['\"](?:openai|@anthropic-ai/|@openai/agents|@langchain/|"
+    r"@mastra/|@google/genai|ai|@ai-sdk/|@livekit/|@vapi-ai/|retell-sdk|llamaindex|"
+    r"groq-sdk|ollama|together-ai)[^'\"]*['\"]|"
+    r"beta\.agents\.sessions|claude\s+(?:-p|--print|--output-format)|RealtimeClient|"
+    r"bedrock-runtime|bedrock-agent|\[\"claude\"|spawn\(['\"]claude['\"])",
+    re.MULTILINE,
+)
+
+_GIT_URL_DEP_RE = re.compile(r"(?:git\+https?://|git\+ssh://|@\s*git\+)", re.IGNORECASE)
+_REQ_PKG_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+_WORKSPACE_PARENT_DIRS = frozenset(
+    {"apps", "packages", "services", "agents", "libs", "workers"}
+)
+_TEST_SKIP_NAMES = frozenset(
+    {
+        "tests",
+        "test",
+        "__tests__",
+        "spec",
+        "specs",
+        "docs",
+        "doc",
+        "scripts",
+        "assets",
+        "e2e",
+        "benchmarks",
+        "evals",
+        "fixtures",
+        "samples",
+    }
+)
+
+_STRUCTURAL_NEGATIVE_MESSAGES = {
+    "published_library_sdk": (
+        "Repository is a published library or SDK rather than a standalone runnable agent.",
+        "Point to an agent application repository or a runnable example subfolder.",
+    ),
+    "library_sdk": (
+        "Repository is a published library or SDK rather than a standalone runnable agent.",
+        "Point to an agent application repository or a runnable example subfolder.",
+    ),
+    "pure_mcp_server": (
+        "Repository is a standalone MCP tool server with no AI agent or LLM loop.",
+        "Connect this MCP server to an agent instead of scanning it as an agent itself.",
+    ),
+    "docs_or_collection_root": (
+        "Repository root is documentation or a multi-project collection without a single agent.",
+        "Select a specific agent subfolder or point to a standalone agent repository.",
+    ),
+    "docs_or_collection": (
+        "Repository root is documentation or a multi-project collection without a single agent.",
+        "Select a specific agent subfolder or point to a standalone agent repository.",
+    ),
+    "tutorial_or_course": (
+        "Repository is a tutorial or course collection rather than a single runnable agent.",
+        "Select a specific runnable example subfolder or point to a standalone agent repository.",
+    ),
+    "web_app_no_agent": (
+        "Repository is a web application or utility without a runnable AI agent.",
+        "Point to a repository or subfolder containing a runnable AI agent.",
+    ),
+    "mock_or_test_only": (
+        "Repository only contains test, benchmark, or mock scaffolding with no runnable agent.",
+        "Point to a repository or subfolder containing a runnable AI agent.",
+    ),
+    "mock_or_test": (
+        "Repository only contains test, benchmark, or mock scaffolding with no runnable agent.",
+        "Point to a repository or subfolder containing a runnable AI agent.",
+    ),
+    "single_shot_llm_utility": (
+        "Repository is a single-shot utility or frontend rather than an agentic application.",
+        "Point to a repository or subfolder containing a runnable AI agent.",
+    ),
+    "single_shot_utility": (
+        "Repository is a single-shot utility or frontend rather than an agentic application.",
+        "Point to a repository or subfolder containing a runnable AI agent.",
+    ),
+    "non_ai": (
+        "Repository contains no AI agent or LLM workflow.",
+        "Point to a repository or subfolder containing a runnable AI agent.",
+    ),
+}
+
+_EXPLICIT_LLM_NEGATIVE_REASONS = frozenset(_STRUCTURAL_NEGATIVE_MESSAGES.keys())
+
+_INFRA_DIR_NAMES = frozenset(
+    {"helm", "terraform", "k8s", "kubernetes", "pulumi", "infra"}
+)
+_FRONTEND_DIR_NAMES = frozenset({"frontend", "client", "web", "ui"})
+_BACKEND_DIR_NAMES = frozenset({"backend", "server", "api"})
+_MAX_INSPECT_FILE_BYTES = 512 * 1024
+_DEFAULT_ESTIMATED_SAVED = {
+    "sandbox_skipped": False,
+    "sandbox_seconds": 0.0,
+    "estimated_credits": 0.0,
+}
+
+
+def _normalize_subfolder(subfolder: str | None) -> tuple[str, bool]:
+    raw = str(subfolder or "").strip().replace("\\", "/")
+    if not raw or raw == ".":
+        return "", True
+    if raw.startswith("/") or "\x00" in raw or ":" in raw.split("/", 1)[0]:
+        return "", False
+    cleaned = raw.removeprefix("./").strip("/")
+    if not cleaned:
+        return "", True
+    parts = cleaned.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return "", False
+    return "/".join(parts), True
+
+
+def _is_ignored_parts(parts: Sequence[str]) -> bool:
+    return any(part in PREBUILD_SKIP_DIRS for part in parts)
+
+
+def _is_raw_env_file(filename: str) -> bool:
+    low = filename.lower()
+    return (low == ".env" or low.startswith(".env.")) and low not in _ENV_TEMPLATE_NAMES
+
+
+def _is_code_or_config(filename: str) -> bool:
+    low = filename.lower()
+    if low in _CODE_AND_CONFIG_NAMES or low.startswith(
+        ("dockerfile.", "docker-compose", "compose.")
+    ):
+        return True
+    if low.startswith("requirements") and low.endswith(".txt"):
+        return True
+    return PurePosixPath(low).suffix in _CODE_AND_CONFIG_SUFFIXES
+
+
+def _make_issue(
+    code: str,
+    message: str,
+    fix_suggestion: str,
+    evidence: Sequence[Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        "code": str(code),
+        "message": str(message),
+        "fix_suggestion": str(fix_suggestion),
+        "evidence": list(evidence or []),
+    }
+
+
+def _compute_saved(blocked: bool) -> dict[str, Any]:
+    if not blocked:
+        return dict(_DEFAULT_ESTIMATED_SAVED)
+    return {
+        "sandbox_skipped": True,
+        "sandbox_seconds": PREBUILD_ESTIMATED_SANDBOX_SECONDS,
+        "estimated_credits": PREBUILD_ESTIMATED_CREDITS_SAVED,
+    }
+
+
+def _blocked_result(
+    code: str,
+    message: str,
+    fix_suggestion: str,
+    *,
+    t0: float,
+    subfolder: str = "",
+    archive_inspected: bool = True,
+    evidence: Sequence[Any] | None = None,
+    source_stats: Mapping[str, Any] | None = None,
+    suggested_subfolders: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    block = _make_issue(code, message, fix_suggestion, evidence)
+    return {
+        "verdict": "block",
+        "should_start_sandbox": False,
+        "archive_inspected": archive_inspected,
+        "agent_found": False,
+        "entrypoints": [],
+        "framework": "none",
+        "framework_version": None,
+        "secondary_frameworks": [],
+        "tools": [],
+        "tool_names": [],
+        "prompt": {
+            "has_prompt": False,
+            "text": "",
+            "prompt_text": "",
+            "files": [],
+            "prompt_files": [],
+            "prompt_source": "",
+            "evidence": [],
+            "confidence": "high",
+        },
+        "env_vars": {
+            "required": [],
+            "optional": [],
+            "either_or_groups": [],
+            "all_names": [],
+            "evidence": {},
+            "confidence": "high",
+        },
+        "run_mode": "none",
+        "install_command": "",
+        "install_family": "none",
+        "start_command": "",
+        "run_mode_details": {
+            "mode": "none",
+            "install_command": "",
+            "install_family": "none",
+            "start_command": "",
+            "language": "unknown",
+            "runtime_version": None,
+            "port": None,
+            "has_dockerfile": False,
+            "has_compose": False,
+            "runtime_supported": False,
+            "runtime_warnings": [],
+            "runtime_blocks": [block],
+            "confidence": "high",
+        },
+        "warnings": [],
+        "blocks": [block],
+        "info_notes": [],
+        "missing_env_prompt": {
+            "required": [],
+            "either_or_groups": [],
+            "optional": [],
+            "missing_required": [],
+            "unsatisfied_groups": [],
+        },
+        "confidence": {"overall": "high"},
+        "evidence": list(evidence or []),
+        "agents": [],
+        "suggested_subfolders": list(suggested_subfolders or []),
+        "truncated": False,
+        "source_stats": dict(
+            source_stats
+            or {
+                "total_files": 0,
+                "total_bytes": 0,
+                "code_or_config_files": 0,
+                "skipped_oversized_files": 0,
+                "subfolder": subfolder,
+            }
+        ),
+        "estimated_compute_saved": _compute_saved(True),
+        "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
+        "llm_usage": None,
+    }
+
+
+def _unreadable_archive_result(*, t0: float, subfolder: str = "") -> dict[str, Any]:
+    warning = _make_issue(
+        "archive_not_inspected",
+        "Source archive format could not be unpacked for in-process pre-build inspection.",
+        "Continue with sandbox scan or re-upload a standard tar.gz or zip archive.",
+    )
+    return {
+        "verdict": "warn",
+        "should_start_sandbox": True,
+        "archive_inspected": False,
+        "agent_found": False,
+        "entrypoints": [],
+        "framework": "unknown",
+        "framework_version": None,
+        "secondary_frameworks": [],
+        "tools": [],
+        "tool_names": [],
+        "prompt": {
+            "has_prompt": False,
+            "text": "",
+            "prompt_text": "",
+            "files": [],
+            "prompt_files": [],
+            "prompt_source": "",
+            "evidence": [],
+            "confidence": "low",
+        },
+        "env_vars": {
+            "required": [],
+            "optional": [],
+            "either_or_groups": [],
+            "all_names": [],
+            "evidence": {},
+            "confidence": "low",
+        },
+        "run_mode": "",
+        "install_command": "",
+        "install_family": "none",
+        "start_command": "",
+        "run_mode_details": {
+            "mode": "",
+            "install_command": "",
+            "install_family": "none",
+            "start_command": "",
+            "language": "unknown",
+            "runtime_version": None,
+            "port": None,
+            "has_dockerfile": False,
+            "has_compose": False,
+            "runtime_supported": True,
+            "runtime_warnings": [warning],
+            "runtime_blocks": [],
+            "confidence": "low",
+        },
+        "warnings": [warning],
+        "blocks": [],
+        "info_notes": [],
+        "missing_env_prompt": {
+            "required": [],
+            "either_or_groups": [],
+            "optional": [],
+            "missing_required": [],
+            "unsatisfied_groups": [],
+        },
+        "confidence": {"overall": "low"},
+        "evidence": [],
+        "agents": [],
+        "suggested_subfolders": [],
+        "truncated": False,
+        "source_stats": {
+            "total_files": 0,
+            "total_bytes": 0,
+            "code_or_config_files": 0,
+            "skipped_oversized_files": 0,
+            "subfolder": subfolder,
+        },
+        "estimated_compute_saved": _compute_saved(False),
+        "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
+        "llm_usage": None,
+    }
+
+
+def _is_zip_bytes(data: bytes) -> bool:
+    return data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
+
+
+def _is_gzip_or_tar_bytes(data: bytes) -> bool:
+    if data.startswith(b"\x1f\x8b"):
+        return True
+    return len(data) >= 265 and data[257:262] == b"ustar"
+
+
+def _check_zip_eocd(data: bytes) -> tuple[bool, str]:
+    trailer = struct.Struct("<4s4H2IH")
+    tail_start = max(0, len(data) - 65535 - trailer.size - 20)
+    tail = data[tail_start:]
+    offset = tail.rfind(b"PK\x05\x06")
+    if offset < 0 or len(tail) - offset < trailer.size:
+        return False, "Missing or invalid ZIP end-of-central-directory record."
+    _, disk, start_disk, _, count, size, _, comment = trailer.unpack_from(tail, offset)
+    zip64 = offset >= 20 and tail[offset - 20 : offset - 16] == b"PK\x06\x07"
+    if zip64 or count == 0xFFFF or size == 0xFFFFFFFF:
+        return False, "ZIP64 archives are not supported."
+    if disk or start_disk or offset + trailer.size + comment != len(tail):
+        return False, "Unsupported multi-disk or malformed ZIP archive."
+    if count > PREBUILD_MAX_FILES * 4 or size > 32 * 1024 * 1024:
+        return False, "ZIP directory exceeds allowed entry limits."
+    return True, ""
+
+
+def _safe_rel_parts(raw_name: str) -> tuple[tuple[str, ...] | None, bool]:
+    if not raw_name or "\x00" in raw_name or "\\" in raw_name:
+        return None, False
+    cleaned = raw_name.rstrip("/")
+    if cleaned.startswith("/"):
+        return None, False
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    if not cleaned or cleaned == ".":
+        return (), True
+    parts = tuple(p for p in cleaned.split("/") if p != "")
+    if not parts:
+        return (), True
+    if ":" in parts[0] or any(p in (".", "..") for p in parts):
+        return None, False
+    return parts, True
+
+
+def _extract_zip_to_dir(
+    data: bytes,
+    dest_dir: Path,
+    subfolder: str,
+) -> tuple[dict[str, Any] | None, tuple[str, str, str] | None]:
+    if len(data) > PREBUILD_MAX_BYTES:
+        return None, (
+            "source_too_large",
+            f"Archive exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB size limit.",
+            "Remove large assets, dependencies, or build artifacts and retry.",
+        )
+    ok, err_msg = _check_zip_eocd(data)
+    if not ok:
+        code = "source_too_large" if "limits" in err_msg else "security_violation"
+        return None, (
+            code,
+            err_msg,
+            "Re-pack the repository as a standard unencrypted ZIP or tar.gz archive.",
+        )
+    try:
+        with ZipFile(io.BytesIO(data)) as zf:
+            infos = zf.infolist()
+            parsed: list[tuple[Any, tuple[str, ...]]] = []
+            for info in infos:
+                parts, valid = _safe_rel_parts(info.orig_filename)
+                if not valid or parts is None:
+                    return None, (
+                        "security_violation",
+                        f"Archive contains unsafe path: {info.orig_filename!r}.",
+                        "Remove parent-directory or absolute paths from the archive.",
+                    )
+                if not parts:
+                    continue
+                if info.is_dir():
+                    continue
+                if info.flag_bits & 1 or info.compress_type not in (
+                    ZIP_STORED,
+                    ZIP_DEFLATED,
+                ):
+                    return None, (
+                        "security_violation",
+                        "Archive contains encrypted or unsupported compressed entries.",
+                        "Create a standard unencrypted ZIP archive.",
+                    )
+                mode = stat.S_IFMT(info.external_attr >> 16)
+                if mode not in (0, stat.S_IFREG):
+                    return None, (
+                        "security_violation",
+                        f"Archive contains non-regular file or symlink: {info.orig_filename!r}.",
+                        "Replace symlinks with regular files before uploading.",
+                    )
+                if (
+                    _is_ignored_parts(parts)
+                    or _is_raw_env_file(parts[-1])
+                    or parts[-1].lower() == ".ds_store"
+                ):
+                    continue
+                parsed.append((info, parts))
+
+            strip_source = bool(parsed) and all(
+                parts[0] == "source" and len(parts) > 1 for _, parts in parsed
+            )
+            if strip_source:
+                parsed = [(info, parts[1:]) for info, parts in parsed]
+
+            sub_parts = tuple(subfolder.split("/")) if subfolder else ()
+            total_files = 0
+            total_bytes = 0
+            code_files = 0
+            skipped_oversized = 0
+            extracted_root = dest_dir.resolve()
+
+            for info, parts in parsed:
+                in_scope = not sub_parts or parts[: len(sub_parts)] == sub_parts
+                is_ancestor_file = (
+                    bool(sub_parts)
+                    and len(parts) <= len(sub_parts)
+                    and parts[:-1] == sub_parts[: len(parts) - 1]
+                )
+                if in_scope:
+                    total_files += 1
+                    total_bytes += int(info.file_size or 0)
+                    if total_files > PREBUILD_MAX_FILES:
+                        return None, (
+                            "source_too_large",
+                            f"Source contains more than {PREBUILD_MAX_FILES:,} non-ignored files.",
+                            "Trim generated files or select a narrower subfolder.",
+                        )
+                    if total_bytes > PREBUILD_MAX_BYTES:
+                        return None, (
+                            "source_too_large",
+                            f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                            "Remove large assets or binaries and retry.",
+                        )
+                    if _is_code_or_config(parts[-1]):
+                        code_files += 1
+                if not (in_scope or is_ancestor_file):
+                    continue
+                if int(info.file_size or 0) > PREBUILD_MAX_FILE_BYTES:
+                    if in_scope:
+                        skipped_oversized += 1
+                    continue
+                target_path = (dest_dir / Path(*parts)).resolve()
+                if not target_path.is_relative_to(extracted_root):
+                    return None, (
+                        "security_violation",
+                        "Archive entry resolves outside the destination directory.",
+                        "Remove escaping paths from the archive.",
+                    )
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, "r") as src, target_path.open("wb") as dst:
+                    chunk = src.read(PREBUILD_MAX_FILE_BYTES + 1)
+                    if len(chunk) > PREBUILD_MAX_FILE_BYTES:
+                        if in_scope:
+                            skipped_oversized += 1
+                        continue
+                    dst.write(chunk)
+    except (BadZipFile, EOFError, NotImplementedError, CompressionError, OSError):
+        return None, None
+    return (
+        {
+            "total_files": total_files,
+            "total_bytes": total_bytes,
+            "code_or_config_files": code_files,
+            "skipped_oversized_files": skipped_oversized,
+            "subfolder": subfolder,
+        },
+        None,
+    )
+
+
+def _extract_tar_to_dir(
+    data: bytes,
+    dest_dir: Path,
+    subfolder: str,
+) -> tuple[dict[str, Any] | None, tuple[str, str, str] | None]:
+    if len(data) > PREBUILD_MAX_BYTES:
+        return None, (
+            "source_too_large",
+            f"Archive exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB size limit.",
+            "Remove large assets, dependencies, or build artifacts and retry.",
+        )
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tf:
+            members = tf.getmembers()
+            parsed: list[tuple[tarfile.TarInfo, tuple[str, ...]]] = []
+            for member in members:
+                parts, valid = _safe_rel_parts(member.name)
+                if not valid or parts is None:
+                    return None, (
+                        "security_violation",
+                        f"Archive contains unsafe path: {member.name!r}.",
+                        "Remove parent-directory or absolute paths from the archive.",
+                    )
+                if not parts:
+                    continue
+                if _is_ignored_parts(parts):
+                    continue
+                if member.issym() or member.islnk():
+                    linkname = str(member.linkname or "").replace("\\", "/")
+                    if linkname.startswith("/") or "\x00" in linkname:
+                        return None, (
+                            "security_violation",
+                            f"Archive contains escaping symlink: {member.name!r}.",
+                            "Remove symlinks pointing outside the repository root.",
+                        )
+                    base_dir = "/".join(parts[:-1]) if member.issym() else ""
+                    joined = (
+                        posixpath.normpath(posixpath.join(base_dir, linkname))
+                        if base_dir
+                        else posixpath.normpath(linkname)
+                    )
+                    if joined == ".." or joined.startswith("../"):
+                        return None, (
+                            "security_violation",
+                            f"Archive contains symlink escaping repository root: {member.name!r}.",
+                            "Remove symlinks pointing outside the repository root.",
+                        )
+                    continue
+                if not member.isfile():
+                    continue
+                if _is_raw_env_file(parts[-1]) or parts[-1].lower() == ".ds_store":
+                    continue
+                parsed.append((member, parts))
+
+            strip_source = bool(parsed) and all(
+                parts[0] == "source" and len(parts) > 1 for _, parts in parsed
+            )
+            if strip_source:
+                parsed = [(member, parts[1:]) for member, parts in parsed]
+
+            sub_parts = tuple(subfolder.split("/")) if subfolder else ()
+            total_files = 0
+            total_bytes = 0
+            code_files = 0
+            skipped_oversized = 0
+            extracted_root = dest_dir.resolve()
+
+            for member, parts in parsed:
+                in_scope = not sub_parts or parts[: len(sub_parts)] == sub_parts
+                is_ancestor_file = (
+                    bool(sub_parts)
+                    and len(parts) <= len(sub_parts)
+                    and parts[:-1] == sub_parts[: len(parts) - 1]
+                )
+                if in_scope:
+                    total_files += 1
+                    total_bytes += int(member.size or 0)
+                    if total_files > PREBUILD_MAX_FILES:
+                        return None, (
+                            "source_too_large",
+                            f"Source contains more than {PREBUILD_MAX_FILES:,} non-ignored files.",
+                            "Trim generated files or select a narrower subfolder.",
+                        )
+                    if total_bytes > PREBUILD_MAX_BYTES:
+                        return None, (
+                            "source_too_large",
+                            f"Unpacked source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB limit.",
+                            "Remove large assets or binaries and retry.",
+                        )
+                    if _is_code_or_config(parts[-1]):
+                        code_files += 1
+                if not (in_scope or is_ancestor_file):
+                    continue
+                if int(member.size or 0) > PREBUILD_MAX_FILE_BYTES:
+                    if in_scope:
+                        skipped_oversized += 1
+                    continue
+                handle = tf.extractfile(member)
+                if handle is None:
+                    continue
+                target_path = (dest_dir / Path(*parts)).resolve()
+                if not target_path.is_relative_to(extracted_root):
+                    return None, (
+                        "security_violation",
+                        "Archive entry resolves outside the destination directory.",
+                        "Remove escaping paths from the archive.",
+                    )
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                target_path.write_bytes(handle.read(PREBUILD_MAX_FILE_BYTES))
+    except (tarfile.TarError, EOFError, OSError, ValueError):
+        return None, None
+    return (
+        {
+            "total_files": total_files,
+            "total_bytes": total_bytes,
+            "code_or_config_files": code_files,
+            "skipped_oversized_files": skipped_oversized,
+            "subfolder": subfolder,
+        },
+        None,
+    )
+
+
+def _inventory_directory(
+    target_dir: Path,
+    subfolder: str,
+) -> tuple[dict[str, Any], tuple[str, str, str] | None]:
+    total_files = 0
+    total_bytes = 0
+    code_files = 0
+    skipped_oversized = 0
+    for dirpath, dirs, files in os.walk(target_dir, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in PREBUILD_SKIP_DIRS)
+        for fname in files:
+            if fname.lower() == ".ds_store" or _is_raw_env_file(fname):
+                continue
+            fpath = Path(dirpath) / fname
+            try:
+                st = fpath.lstat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            total_files += 1
+            total_bytes += st.st_size
+            if total_files > PREBUILD_MAX_FILES:
+                return (
+                    {
+                        "total_files": total_files,
+                        "total_bytes": total_bytes,
+                        "code_or_config_files": code_files,
+                        "skipped_oversized_files": skipped_oversized,
+                        "subfolder": subfolder,
+                    },
+                    (
+                        "source_too_large",
+                        f"Source contains more than {PREBUILD_MAX_FILES:,} non-ignored files.",
+                        "Trim generated files or select a narrower subfolder.",
+                    ),
+                )
+            if total_bytes > PREBUILD_MAX_BYTES:
+                return (
+                    {
+                        "total_files": total_files,
+                        "total_bytes": total_bytes,
+                        "code_or_config_files": code_files,
+                        "skipped_oversized_files": skipped_oversized,
+                        "subfolder": subfolder,
+                    },
+                    (
+                        "source_too_large",
+                        f"Source exceeds the {PREBUILD_MAX_BYTES // (1024 * 1024)} MiB size limit.",
+                        "Remove large assets or binaries and select a narrower subfolder.",
+                    ),
+                )
+            if st.st_size > PREBUILD_MAX_FILE_BYTES:
+                skipped_oversized += 1
+            if _is_code_or_config(fname):
+                code_files += 1
+    return (
+        {
+            "total_files": total_files,
+            "total_bytes": total_bytes,
+            "code_or_config_files": code_files,
+            "skipped_oversized_files": skipped_oversized,
+            "subfolder": subfolder,
+        },
+        None,
+    )
+
+
+def _list_candidate_subfolders(repo_root: Path, limit: int = 5) -> list[str]:
+    found: list[str] = []
+    if not repo_root.is_dir():
+        return found
+    try:
+        entries = sorted(repo_root.iterdir(), key=lambda p: p.name.lower())
+    except OSError:
+        return found
+    for child in entries:
+        if (
+            not child.is_dir()
+            or child.name in PREBUILD_SKIP_DIRS
+            or child.name.startswith(".")
+        ):
+            continue
+        if any(
+            (child / marker).is_file()
+            for marker in (
+                "pyproject.toml",
+                "requirements.txt",
+                "package.json",
+                "langgraph.json",
+            )
+        ):
+            found.append(child.name)
+            if len(found) >= limit:
+                return found
+    return found
+
+
+def _read_small_text(path: Path) -> str:
+    try:
+        if not path.is_file() or path.stat().st_size > _MAX_INSPECT_FILE_BYTES:
+            return ""
+        return path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+
+
+def _has_manifest_in_dir(directory: Path) -> tuple[bool, bool, list[str]]:
+    if not directory.is_dir():
+        return False, False, []
+    has_manifest = False
+    has_docker = False
+    lockfiles: list[str] = []
+    try:
+        names = [p.name for p in directory.iterdir() if p.is_file()]
+    except OSError:
+        return False, False, []
+    for name in names:
+        low = name.lower()
+        if (
+            low in _PY_MANIFEST_NAMES
+            or low in _JS_MANIFEST_NAMES
+            or (low.startswith("requirements") and low.endswith(".txt"))
+        ):
+            has_manifest = True
+        if low == "dockerfile" or low.startswith("dockerfile."):
+            has_docker = True
+        if low in _ALL_LOCKFILES:
+            lockfiles.append(low)
+    return has_manifest, has_docker, sorted(lockfiles)
+
+
+def _has_ancestor_lockfile(target_dir: Path, repo_root: Path) -> tuple[bool, str]:
+    try:
+        cur = target_dir.resolve().parent
+        root = repo_root.resolve()
+    except OSError:
+        return False, ""
+    while True:
+        if not cur.is_relative_to(root):
+            return False, ""
+        _, _, locks = _has_manifest_in_dir(cur)
+        if locks:
+            rel = cur.relative_to(root).as_posix()
+            loc = locks[0] if rel == "." else f"{rel}/{locks[0]}"
+            return True, loc
+        if cur == root:
+            return False, ""
+        cur = cur.parent
+
+
+def _normalize_dep_name(raw: str) -> str:
+    cleaned = raw.strip().lower()
+    if cleaned.startswith("@"):
+        return cleaned
+    return cleaned.replace("_", "-")
+
+
+def _strip_dockerfile_comments(text: str) -> str:
+    return "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+
+
+def _extract_runtime_deps(rel_name: str, text: str) -> tuple[set[str], bool]:
+    low = PurePosixPath(rel_name.lower()).name
+    deps: set[str] = set()
+    has_git_dep = False
+    if low == "package.json":
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return deps, False
+        if not isinstance(data, Mapping):
+            return deps, False
+        raw_deps = data.get("dependencies")
+        if isinstance(raw_deps, Mapping):
+            for k, v in raw_deps.items():
+                deps.add(_normalize_dep_name(str(k)))
+                if _GIT_URL_DEP_RE.search(str(v or "")):
+                    has_git_dep = True
+        return deps, has_git_dep
+    if low == "pyproject.toml":
+        if tomllib is not None:
+            try:
+                data = tomllib.loads(text)
+            except Exception:
+                data = None
+            if isinstance(data, Mapping):
+                proj = data.get("project")
+                if isinstance(proj, Mapping):
+                    for item in proj.get("dependencies") or []:
+                        s = str(item or "")
+                        if _GIT_URL_DEP_RE.search(s):
+                            has_git_dep = True
+                        m = _REQ_PKG_NAME_RE.match(s)
+                        if m:
+                            deps.add(_normalize_dep_name(m.group(1)))
+                tool = data.get("tool")
+                if isinstance(tool, Mapping):
+                    poetry = tool.get("poetry")
+                    if isinstance(poetry, Mapping):
+                        pdeps = poetry.get("dependencies")
+                        if isinstance(pdeps, Mapping):
+                            for k, v in pdeps.items():
+                                name = _normalize_dep_name(str(k))
+                                if name == "python":
+                                    continue
+                                if isinstance(v, Mapping) and v.get("optional"):
+                                    continue
+                                deps.add(name)
+                                if isinstance(v, Mapping) and v.get("git"):
+                                    has_git_dep = True
+                return deps, has_git_dep
+        in_deps = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("["):
+                in_deps = stripped in ("[project]", "[tool.poetry.dependencies]")
+                continue
+            if not in_deps or stripped.startswith("#"):
+                continue
+            if _GIT_URL_DEP_RE.search(stripped):
+                has_git_dep = True
+            m = re.match(r'^["\']([A-Za-z0-9][A-Za-z0-9._-]*)', stripped)
+            if m:
+                deps.add(_normalize_dep_name(m.group(1)))
+        return deps, has_git_dep
+    if low.startswith("requirements") and low.endswith(".txt"):
+        if "dev" in low or "test" in low or "lint" in low or "docs" in low:
+            return deps, False
+        for line in text.splitlines():
+            stripped = line.split("#", 1)[0].strip()
+            if not stripped or stripped.startswith(("-", "--")):
+                continue
+            if _GIT_URL_DEP_RE.search(stripped):
+                has_git_dep = True
+            m = _REQ_PKG_NAME_RE.match(stripped)
+            if m:
+                deps.add(_normalize_dep_name(m.group(1)))
+        return deps, has_git_dep
+    if low == "pipfile":
+        in_pkg = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("["):
+                in_pkg = stripped.lower() == "[packages]"
+                continue
+            if not in_pkg or not stripped or stripped.startswith("#"):
+                continue
+            if "=" in stripped:
+                key, val = stripped.split("=", 1)
+                deps.add(_normalize_dep_name(key.strip().strip("\"'")))
+                if "git" in val.lower() and (
+                    "http" in val.lower() or "ssh" in val.lower()
+                ):
+                    has_git_dep = True
+        return deps, has_git_dep
+    return deps, False
+
+
+def _is_heavy_gpu_pkg(name: str) -> bool:
+    if name in _HEAVY_GPU_PACKAGES:
+        return True
+    return name.startswith(("cuda-", "nvidia-", "cupy"))
+
+
+def _inspect_code_risk_signals(target_dir: Path) -> dict[str, Any]:
+    local_svc_hits: list[str] = []
+    browser_code_hits: list[str] = []
+    oauth_code_hits: list[str] = []
+    modal_code_hits: list[str] = []
+    llm_code_hits: list[str] = []
+    inspected = 0
+    max_files = 30
+    code_exts = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+    try:
+        for dirpath, dirnames, filenames in os.walk(target_dir):
+            dirnames[:] = sorted(
+                d
+                for d in dirnames
+                if d not in PREBUILD_SKIP_DIRS
+                and not d.startswith(".")
+                and d.lower() not in _TEST_SKIP_NAMES
+            )
+            for fname in sorted(filenames):
+                if inspected >= max_files:
+                    break
+                ext = PurePosixPath(fname.lower()).suffix
+                if ext not in code_exts:
+                    continue
+                low = fname.lower()
+                if low.startswith("test_") or low.endswith(
+                    ("_test.py", ".test.ts", ".test.js", ".spec.ts", ".spec.js")
+                ):
+                    continue
+                fpath = Path(dirpath) / fname
+                text = _read_small_text(fpath)
+                if not text:
+                    continue
+                inspected += 1
+                try:
+                    rel = fpath.relative_to(target_dir).as_posix()
+                except ValueError:
+                    rel = fname
+                if _CODE_LOCAL_SVC_RE.search(text):
+                    local_svc_hits.append(rel)
+                if _CODE_BROWSER_RE.search(text):
+                    browser_code_hits.append(rel)
+                if _CODE_OAUTH_RE.search(text):
+                    oauth_code_hits.append(rel)
+                if ext == ".py" and _CODE_MODAL_RE.search(text):
+                    modal_code_hits.append(rel)
+                if _CODE_LLM_IMPORT_RE.search(text):
+                    llm_code_hits.append(rel)
+            if inspected >= max_files:
+                break
+    except OSError:
+        pass
+    return {
+        "local_svc_hits": sorted(set(local_svc_hits))[:5],
+        "browser_code_hits": sorted(set(browser_code_hits))[:5],
+        "oauth_code_hits": sorted(set(oauth_code_hits))[:5],
+        "modal_code_hits": sorted(set(modal_code_hits))[:5],
+        "llm_code_hits": sorted(set(llm_code_hits))[:5],
+    }
+
+
+def _inspect_compose_services(
+    target_dir: Path,
+    repo_root: Path | None = None,
+    subfolder: str = "",
+) -> tuple[bool, list[str], str]:
+    compose_names = (
+        "docker-compose.yml",
+        "docker-compose.yaml",
+        "compose.yml",
+        "compose.yaml",
+    )
+    search_dirs: list[tuple[Path, str]] = [
+        (target_dir, ""),
+        (target_dir / "docker", "docker/"),
+        (target_dir / "deploy", "deploy/"),
+    ]
+    if subfolder and repo_root is not None and repo_root != target_dir:
+        search_dirs.append((repo_root, "../"))
+    for sdir, prefix in search_dirs:
+        if not sdir.is_dir():
+            continue
+        for cname in compose_names:
+            cpath = sdir / cname
+            if not cpath.is_file():
+                continue
+            text = _read_small_text(cpath)
+            if not text:
+                continue
+            if yaml is None:
+                if _COMPOSE_EXTERNAL_IMAGE_RE.search(text):
+                    return True, ["external-service"], f"{prefix}{cname}"
+                continue
+            try:
+                parsed = yaml.safe_load(text)
+            except yaml.YAMLError:
+                parsed = None
+            if not isinstance(parsed, Mapping):
+                continue
+            services = parsed.get("services")
+            if not isinstance(services, Mapping) or not services:
+                continue
+            active_non_proxy: list[str] = []
+            external: list[str] = []
+            for svc_name, svc_cfg in services.items():
+                svc_key = str(svc_name)
+                cfg = svc_cfg if isinstance(svc_cfg, Mapping) else {}
+                if cfg.get("profiles"):
+                    continue
+                image = str(cfg.get("image") or "")
+                if _COMPOSE_PROXY_RE.search(svc_key) or _COMPOSE_PROXY_RE.search(image):
+                    continue
+                active_non_proxy.append(svc_key)
+                if _COMPOSE_EXTERNAL_IMAGE_RE.search(
+                    svc_key
+                ) or _COMPOSE_EXTERNAL_IMAGE_RE.search(image):
+                    external.append(svc_key)
+            if external or len(active_non_proxy) >= 3:
+                return True, sorted(external or active_non_proxy), f"{prefix}{cname}"
+    return False, [], ""
+
+
+def _inspect_packaging_signals(
+    target_dir: Path,
+    repo_root: Path,
+    subfolder: str,
+) -> dict[str, Any]:
+    has_local_manifest, has_local_docker, local_locks = _has_manifest_in_dir(target_dir)
+    has_parent_lock, parent_lock_path = (
+        _has_ancestor_lockfile(target_dir, repo_root) if subfolder else (False, "")
+    )
+    has_parent_manifest = False
+    if subfolder and not has_local_manifest:
+        try:
+            cur = target_dir.resolve().parent
+            root = repo_root.resolve()
+            while cur.is_relative_to(root):
+                pm, _, _ = _has_manifest_in_dir(cur)
+                if pm:
+                    has_parent_manifest = True
+                    break
+                if cur == root:
+                    break
+                cur = cur.parent
+        except OSError:
+            pass
+
+    js_locks = [lk for lk in local_locks if lk in _JS_LOCKFILES]
+    py_locks = [lk for lk in local_locks if lk in _PY_LOCKFILES]
+    conflicting_locks = (
+        js_locks if len(js_locks) >= 2 else (py_locks if len(py_locks) >= 2 else [])
+    )
+
+    compose_multi, compose_services, compose_file = _inspect_compose_services(
+        target_dir, repo_root=repo_root, subfolder=subfolder
+    )
+
+    try:
+        top_dirs = sorted(
+            (
+                p
+                for p in target_dir.iterdir()
+                if p.is_dir()
+                and p.name not in PREBUILD_SKIP_DIRS
+                and not p.name.startswith(".")
+            ),
+            key=lambda p: p.name.lower(),
+        )
+    except OSError:
+        top_dirs = []
+
+    dep_texts: list[tuple[str, str]] = []
+    manifest_candidates = [
+        "pyproject.toml",
+        "requirements.txt",
+        "package.json",
+        "Pipfile",
+        "environment.yml",
+        "environment.yaml",
+        "Dockerfile",
+    ]
+    for mname in manifest_candidates:
+        mpath = target_dir / mname
+        if mpath.is_file():
+            dep_texts.append((mname, _read_small_text(mpath)))
+
+    for child in top_dirs[:15]:
+        for mname in (
+            "pyproject.toml",
+            "requirements.txt",
+            "package.json",
+            "Dockerfile",
+        ):
+            mpath = child / mname
+            if mpath.is_file():
+                dep_texts.append((f"{child.name}/{mname}", _read_small_text(mpath)))
+
+    external_db_hits: list[str] = []
+    browser_hits: list[str] = []
+    heavy_gpu_hits: list[str] = []
+    dockerfile_apt_hits: list[str] = []
+    serverless_hits: list[str] = []
+    oauth_hits: list[str] = []
+    git_dep_hits: list[str] = []
+    all_runtime_deps: set[str] = set()
+    has_conda_only = (
+        (target_dir / "environment.yml").is_file()
+        or (target_dir / "environment.yaml").is_file()
+    ) and not any(
+        (target_dir / f).is_file()
+        for f in (
+            "pyproject.toml",
+            "requirements.txt",
+            "uv.lock",
+            "poetry.lock",
+            "package.json",
+        )
+    )
+
+    for rel_name, text in dep_texts:
+        if not text:
+            continue
+        low = rel_name.lower()
+        if low.endswith("dockerfile") or "dockerfile." in low:
+            cleaned_docker = _strip_dockerfile_comments(text)
+            if _DOCKERFILE_HEAVY_APT_RE.search(cleaned_docker):
+                dockerfile_apt_hits.append(rel_name)
+            if _DOCKERFILE_BROWSER_RE.search(cleaned_docker):
+                browser_hits.append(rel_name)
+            if "/var/run/docker.sock" in cleaned_docker:
+                external_db_hits.append(rel_name)
+            continue
+        is_js_manifest = PurePosixPath(low).name == "package.json"
+        if is_js_manifest:
+            try:
+                pkg_json = json.loads(text)
+            except ValueError:
+                pkg_json = None
+            if isinstance(pkg_json, Mapping):
+                dev_deps = pkg_json.get("devDependencies")
+                if isinstance(dev_deps, Mapping):
+                    dev_names = {_normalize_dep_name(str(k)) for k in dev_deps}
+                    if dev_names & _ELECTRON_DEV_PACKAGES:
+                        browser_hits.append(rel_name)
+                engines = pkg_json.get("engines")
+                if isinstance(engines, Mapping) and "vscode" in engines:
+                    serverless_hits.append(rel_name)
+        rdeps, has_git_dep = _extract_runtime_deps(rel_name, text)
+        all_runtime_deps |= rdeps
+        if has_git_dep:
+            git_dep_hits.append(rel_name)
+        if rdeps & _EXTERNAL_DB_PACKAGES:
+            external_db_hits.append(rel_name)
+        if rdeps & _BROWSER_DESKTOP_PACKAGES:
+            browser_hits.append(rel_name)
+        if any(_is_heavy_gpu_pkg(pkg_name) for pkg_name in rdeps):
+            heavy_gpu_hits.append(rel_name)
+        if not is_js_manifest and (rdeps & _SERVERLESS_EDGE_PACKAGES):
+            serverless_hits.append(rel_name)
+        if rdeps & _OAUTH_FILE_PACKAGES:
+            oauth_hits.append(rel_name)
+
+    for wname in ("wrangler.toml", "wrangler.json", "wrangler.jsonc"):
+        wpath = target_dir / wname
+        if wpath.is_file():
+            wtext = _read_small_text(wpath)
+            if "durable_objects" in wtext or "containers" in wtext:
+                serverless_hits.append(wname)
+
+    code_risks = _inspect_code_risk_signals(target_dir)
+    if code_risks["local_svc_hits"]:
+        external_db_hits.extend(code_risks["local_svc_hits"])
+    if code_risks["browser_code_hits"]:
+        browser_hits.extend(code_risks["browser_code_hits"])
+    if code_risks["oauth_code_hits"]:
+        oauth_hits.extend(code_risks["oauth_code_hits"])
+    if code_risks["modal_code_hits"]:
+        serverless_hits.extend(code_risks["modal_code_hits"])
+
+    has_infra_dirs: list[str] = []
+    has_frontend_dir = False
+    has_backend_dir = False
+    subproject_dirs: list[str] = []
+    workspace_packages: list[str] = []
+    root_has_py = any(
+        (target_dir / m).is_file()
+        for m in ("pyproject.toml", "requirements.txt", "Pipfile", "setup.py")
+    )
+    root_has_js = (target_dir / "package.json").is_file()
+    child_has_py = False
+    child_has_js = False
+
+    for child in top_dirs:
+        low = child.name.lower()
+        if low in _INFRA_DIR_NAMES:
+            has_infra_dirs.append(child.name)
+        cpy = any(
+            (child / m).is_file()
+            for m in ("pyproject.toml", "requirements.txt", "Pipfile", "setup.py")
+        )
+        cjs = (child / "package.json").is_file()
+        if cpy:
+            child_has_py = True
+        if cjs:
+            child_has_js = True
+        if low in _FRONTEND_DIR_NAMES and cjs:
+            has_frontend_dir = True
+        if low in _BACKEND_DIR_NAMES and (cpy or cjs):
+            has_backend_dir = True
+        if cpy or cjs or (child / "langgraph.json").is_file():
+            subproject_dirs.append(child.name)
+            workspace_packages.append(child.name)
+        if low in _WORKSPACE_PARENT_DIRS:
+            try:
+                for sub in sorted(child.iterdir(), key=lambda p: p.name.lower())[:20]:
+                    if (
+                        not sub.is_dir()
+                        or sub.name in PREBUILD_SKIP_DIRS
+                        or sub.name.startswith(".")
+                    ):
+                        continue
+                    if any(
+                        (sub / m).is_file()
+                        for m in (
+                            "package.json",
+                            "pyproject.toml",
+                            "requirements.txt",
+                            "langgraph.json",
+                            "Cargo.toml",
+                            "go.mod",
+                        )
+                    ):
+                        workspace_packages.append(f"{child.name}/{sub.name}")
+            except OSError:
+                pass
+
+    has_terraform_root = any(
+        p.is_file() and (p.suffix.lower() == ".tf" or p.name.lower() == "pulumi.yaml")
+        for p in (target_dir.iterdir() if target_dir.is_dir() else [])
+    )
+    if has_terraform_root:
+        has_infra_dirs.append("terraform")
+
+    is_workspace_root = (
+        (target_dir / "pnpm-workspace.yaml").is_file()
+        or (target_dir / "lerna.json").is_file()
+        or (target_dir / "nx.json").is_file()
+        or (target_dir / "turbo.json").is_file()
+        or _pyproject_has_workspace(target_dir / "pyproject.toml")
+        or _package_json_has_workspaces(target_dir / "package.json")
+    )
+
+    has_llm_sdk_signals = bool(all_runtime_deps & _LLM_AGENT_SDK_PACKAGES) or bool(
+        code_risks["llm_code_hits"]
+    )
+
+    return {
+        "has_local_manifest": has_local_manifest,
+        "has_local_docker": has_local_docker,
+        "has_child_manifest": bool(subproject_dirs),
+        "local_locks": local_locks,
+        "has_parent_manifest": has_parent_manifest,
+        "has_parent_lock": has_parent_lock,
+        "parent_lock_path": parent_lock_path,
+        "conflicting_locks": conflicting_locks,
+        "compose_multi": compose_multi,
+        "compose_services": compose_services,
+        "compose_file": compose_file,
+        "external_db_hits": sorted(set(external_db_hits)),
+        "browser_hits": sorted(set(browser_hits)),
+        "heavy_gpu_hits": sorted(set(heavy_gpu_hits)),
+        "dockerfile_apt_hits": sorted(set(dockerfile_apt_hits)),
+        "serverless_hits": sorted(set(serverless_hits)),
+        "oauth_hits": sorted(set(oauth_hits)),
+        "git_dep_hits": sorted(set(git_dep_hits)),
+        "has_conda_only": has_conda_only,
+        "has_infra_dirs": sorted(set(has_infra_dirs)),
+        "dual_stack": (
+            (has_frontend_dir and has_backend_dir)
+            or (root_has_py and child_has_js and has_frontend_dir)
+            or (root_has_js and child_has_py and has_backend_dir)
+            or (child_has_py and child_has_js and not has_local_manifest)
+        ),
+        "subproject_dirs": subproject_dirs,
+        "workspace_packages": sorted(set(workspace_packages)),
+        "is_workspace_root": is_workspace_root,
+        "uses_sqlite": bool(all_runtime_deps & _SQLITE_PACKAGES),
+        "has_llm_sdk_signals": has_llm_sdk_signals,
+    }
+
+
+def _pyproject_has_workspace(path: Path) -> bool:
+    text = _read_small_text(path)
+    if not text:
+        return False
+    if tomllib is None:
+        return "[tool.uv.workspace]" in text and "members" in text
+    try:
+        data = tomllib.loads(text)
+    except Exception:
+        return False
+    tool = data.get("tool")
+    if not isinstance(tool, Mapping):
+        return False
+    uv = tool.get("uv")
+    if not isinstance(uv, Mapping):
+        return False
+    ws = uv.get("workspace")
+    return isinstance(ws, Mapping) and bool(ws.get("members"))
+
+
+def _package_json_has_workspaces(path: Path) -> bool:
+    text = _read_small_text(path)
+    if not text:
+        return False
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    if not isinstance(data, Mapping):
+        return False
+    ws = data.get("workspaces")
+    if isinstance(ws, list):
+        return len(ws) > 0
+    if isinstance(ws, Mapping):
+        return bool(ws.get("packages"))
+    return False
+
+
+def _run_alk_static_analysis(
+    target_dir: Path,
+    *,
+    repo_root: Path,
+    subfolder: str,
+    use_llm_fallback: bool,
+    llm_model: str | None = None,
+) -> dict[str, Any]:
+    try:
+        from fi.alk.harness.static_analyzer import analyze_target
+
+        raw = analyze_target(
+            target_dir,
+            repo_root=repo_root,
+            subfolder=subfolder,
+            use_llm_fallback=use_llm_fallback,
+            llm_model=llm_model,
+        )
+        if isinstance(raw, Mapping):
+            return dict(raw)
+    except ImportError:
+        pass
+
+    try:
+        from fi.alk.harness.framework_detection import detect_framework
+        from fi.alk.harness.scan_document import Row, finish
+        from fi.alk.harness.scan_folders import _framework, _unknown
+        from fi.alk.harness.scan_walk import walk_repo
+
+        deadline = time.monotonic() + 15.0
+        walk = walk_repo(
+            target_dir,
+            deadline=deadline,
+            upload=False,
+            clock=time.monotonic,
+            hazards={},
+        )
+        rows: list[Row] = []
+        for cand in walk.agents:
+            try:
+                fw_raw = detect_framework(
+                    target_dir / cand.subfolder if cand.subfolder else target_dir,
+                    repo_root=repo_root,
+                    package_dir=None,
+                    raise_faults=True,
+                )
+                fw = _framework(fw_raw)
+                finished = True
+            except Exception:
+                fw = _unknown()
+                finished = False
+            rows.append(Row(cand, fw, finished, False))
+        body, _ = finish(
+            rows=rows,
+            root_name=target_dir.name,
+            commit_sha=None,
+            truncated=bool(
+                walk.more_than_fifty or walk.stopped or walk.paths_left_out > 0
+            ),
+            error=None,
+            models_first=False,
+        )
+        doc = json.loads(body.decode("utf-8"))
+        agents = doc.get("agents") or []
+        first = agents[0] if agents else {}
+        fw_obj = first.get("framework") if isinstance(first, Mapping) else {}
+        fw_name = (
+            str(fw_obj.get("label") or fw_obj.get("name") or "none")
+            if isinstance(fw_obj, Mapping)
+            else "none"
+        )
+        if not agents:
+            fw_name = "none"
+        return {
+            "agent_found": bool(agents),
+            "entrypoints": [
+                str(a.get("entry") or "")
+                for a in agents
+                if isinstance(a, Mapping) and a.get("entry")
+            ],
+            "framework": fw_name,
+            "framework_version": fw_obj.get("version")
+            if isinstance(fw_obj, Mapping)
+            else None,
+            "secondary_frameworks": [],
+            "tools": [],
+            "tool_names": [],
+            "prompt": {
+                "has_prompt": False,
+                "prompt_text": "",
+                "prompt_files": [],
+                "prompt_source": "",
+                "evidence": [],
+                "confidence": "low" if agents else "high",
+            },
+            "env_vars": {
+                "required": list(first.get("required_env_names") or [])
+                if agents
+                else [],
+                "optional": [
+                    name
+                    for name in (first.get("env_names") or [])
+                    if name not in set(first.get("required_env_names") or [])
+                ]
+                if agents
+                else [],
+                "either_or_groups": list(first.get("required_env_choices") or [])
+                if agents
+                else [],
+                "all_names": list(first.get("env_names") or []) if agents else [],
+                "evidence": {},
+                "confidence": "medium" if agents else "high",
+            },
+            "run_mode": {
+                "mode": "" if agents else "none",
+                "install_command": "",
+                "install_family": "none",
+                "start_command": "",
+                "language": "unknown",
+                "runtime_version": None,
+                "port": None,
+                "has_dockerfile": False,
+                "has_compose": False,
+                "runtime_supported": True,
+                "runtime_warnings": [],
+                "runtime_blocks": [],
+                "confidence": "low" if agents else "high",
+            },
+            "agents": agents,
+            "truncated": bool(doc.get("truncated")),
+            "confidence": {
+                "overall": str(
+                    first.get("confidence") or ("medium" if agents else "high")
+                )
+            },
+            "evidence": list(first.get("evidence") or []) if agents else [],
+        }
+    except ImportError:
+        return {
+            "agent_found": False,
+            "entrypoints": [],
+            "framework": "none",
+            "framework_version": None,
+            "secondary_frameworks": [],
+            "tools": [],
+            "tool_names": [],
+            "prompt": {
+                "has_prompt": False,
+                "prompt_text": "",
+                "prompt_files": [],
+                "prompt_source": "",
+                "evidence": [],
+                "confidence": "low",
+            },
+            "env_vars": {
+                "required": [],
+                "optional": [],
+                "either_or_groups": [],
+                "all_names": [],
+                "evidence": {},
+                "confidence": "low",
+            },
+            "run_mode": {
+                "mode": "none",
+                "install_command": "",
+                "install_family": "none",
+                "start_command": "",
+                "language": "unknown",
+                "runtime_version": None,
+                "port": None,
+                "has_dockerfile": False,
+                "has_compose": False,
+                "runtime_supported": True,
+                "runtime_warnings": [],
+                "runtime_blocks": [],
+                "confidence": "low",
+            },
+            "agents": [],
+            "truncated": False,
+            "confidence": {"overall": "low"},
+            "evidence": [],
+            "_analyzer_unavailable": True,
+        }
+
+
+def _normalize_analysis(
+    raw: Mapping[str, Any],
+    overrides: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    ov = dict(overrides or {})
+    agents = [a for a in (raw.get("agents") or []) if isinstance(a, Mapping)]
+    raw_entries = raw.get("entrypoints")
+    if raw_entries is None:
+        raw_entries = [a.get("entry") for a in agents if a.get("entry")]
+    entrypoints = list(
+        dict.fromkeys(
+            str(ep).strip() for ep in (raw_entries or []) if str(ep or "").strip()
+        )
+    )
+    ov_entry = str(
+        ov.get("entrypoint") or ov.get("entry") or ov.get("agent_entry") or ""
+    ).strip()
+    if ov_entry:
+        entrypoints = [ov_entry, *[ep for ep in entrypoints if ep != ov_entry]]
+
+    agent_found = (
+        bool(raw.get("agent_found"))
+        if "agent_found" in raw
+        else bool(entrypoints or agents)
+    )
+    if ov_entry:
+        agent_found = True
+
+    fw_raw = raw.get("framework")
+    fw_version = raw.get("framework_version")
+    if isinstance(fw_raw, Mapping):
+        framework = (
+            str(fw_raw.get("primary") or fw_raw.get("name") or "none").strip().lower()
+        )
+        if framework == "other" and fw_raw.get("label"):
+            framework = str(fw_raw.get("label")).strip().lower()
+        if not fw_version:
+            fw_version = fw_raw.get("version")
+    else:
+        framework = (
+            str(fw_raw or ("unknown" if agent_found else "none")).strip().lower()
+        )
+
+    ov_fw = str(ov.get("framework") or ov.get("agent_framework") or "").strip().lower()
+    if ov_fw:
+        framework = ov_fw
+        if framework not in ("none", ""):
+            agent_found = True
+
+    if not agent_found and framework in ("", "unknown"):
+        framework = "none"
+
+    secondary_frameworks = [
+        str(x).strip().lower()
+        for x in (raw.get("secondary_frameworks") or [])
+        if str(x or "").strip() and str(x).strip().lower() != framework
+    ]
+
+    raw_tools = raw.get("tools") or []
+    tools_list: list[dict[str, Any]] = []
+    tool_names: list[str] = []
+    seen_tools: set[str] = set()
+    for item in raw_tools:
+        if isinstance(item, Mapping):
+            name = str(item.get("name") or item.get("id") or "").strip()
+            if name:
+                tools_list.append(dict(item))
+                if name.lower() not in seen_tools:
+                    seen_tools.add(name.lower())
+                    tool_names.append(name)
+        elif isinstance(item, str) and item.strip():
+            name = item.strip()
+            tools_list.append({"name": name})
+            if name.lower() not in seen_tools:
+                seen_tools.add(name.lower())
+                tool_names.append(name)
+    for extra_name in raw.get("tool_names") or []:
+        name = str(extra_name or "").strip()
+        if name and name.lower() not in seen_tools:
+            seen_tools.add(name.lower())
+            tool_names.append(name)
+
+    raw_prompt = raw.get("prompt")
+    if isinstance(raw_prompt, Mapping):
+        p_text = str(raw_prompt.get("prompt_text") or raw_prompt.get("text") or "")
+        p_files = [
+            str(f).strip()
+            for f in (raw_prompt.get("prompt_files") or raw_prompt.get("files") or [])
+            if str(f or "").strip()
+        ]
+        p_has = bool(
+            raw_prompt["has_prompt"]
+            if "has_prompt" in raw_prompt
+            else (p_text.strip() or p_files)
+        )
+        prompt = {
+            "has_prompt": p_has,
+            "text": p_text,
+            "prompt_text": p_text,
+            "files": p_files,
+            "prompt_files": p_files,
+            "prompt_source": str(raw_prompt.get("prompt_source") or ""),
+            "evidence": list(raw_prompt.get("evidence") or []),
+            "confidence": str(
+                raw_prompt.get("confidence") or ("high" if p_has else "medium")
+            ),
+        }
+    else:
+        p_text = str(raw_prompt or "")
+        prompt = {
+            "has_prompt": bool(p_text.strip()),
+            "text": p_text,
+            "prompt_text": p_text,
+            "files": [],
+            "prompt_files": [],
+            "prompt_source": "",
+            "evidence": [],
+            "confidence": "high" if p_text.strip() else "medium",
+        }
+
+    raw_env = raw.get("env_vars") if isinstance(raw.get("env_vars"), Mapping) else {}
+    req_env = sorted(
+        {
+            str(x).strip().upper()
+            for x in (raw_env.get("required") or [])
+            if str(x or "").strip()
+        }
+    )
+    opt_env = sorted(
+        {
+            str(x).strip().upper()
+            for x in (raw_env.get("optional") or [])
+            if str(x or "").strip()
+        }
+        - set(req_env)
+    )
+    groups: list[list[str]] = []
+    seen_groups: set[tuple[str, ...]] = set()
+    for grp in raw_env.get("either_or_groups") or []:
+        cleaned_grp = sorted(
+            {str(x).strip().upper() for x in (grp or []) if str(x or "").strip()}
+        )
+        if len(cleaned_grp) >= 2 and tuple(cleaned_grp) not in seen_groups:
+            seen_groups.add(tuple(cleaned_grp))
+            groups.append(cleaned_grp)
+    all_env = sorted(
+        set(req_env)
+        | set(opt_env)
+        | {k for grp in groups for k in grp}
+        | {
+            str(x).strip().upper()
+            for x in (raw_env.get("all_names") or [])
+            if str(x or "").strip()
+        }
+    )
+    env_vars = {
+        "required": req_env,
+        "optional": opt_env,
+        "either_or_groups": groups,
+        "all_names": all_env,
+        "evidence": dict(raw_env.get("evidence") or {}),
+        "confidence": str(raw_env.get("confidence") or "medium"),
+    }
+
+    raw_rm = raw.get("run_mode")
+    if isinstance(raw_rm, Mapping):
+        rm_details = dict(raw_rm)
+    else:
+        rm_details = {
+            "mode": str(raw_rm or ("none" if not agent_found else "")).strip().lower(),
+            "install_command": str(
+                raw.get("install_command") or raw.get("install_cmd") or ""
+            ),
+            "install_family": str(raw.get("install_family") or "none").strip().lower(),
+            "start_command": str(
+                raw.get("start_command") or raw.get("start_cmd") or ""
+            ),
+            "language": str(raw.get("language") or "unknown"),
+            "runtime_version": raw.get("runtime_version"),
+            "port": raw.get("port"),
+            "has_dockerfile": bool(raw.get("has_dockerfile")),
+            "has_compose": bool(raw.get("has_compose")),
+            "runtime_supported": bool(raw.get("runtime_supported", True)),
+            "runtime_warnings": list(raw.get("runtime_warnings") or []),
+            "runtime_blocks": list(raw.get("runtime_blocks") or []),
+            "confidence": str(raw.get("run_mode_confidence") or "medium"),
+        }
+
+    mode = (
+        str(rm_details.get("mode") or ("none" if not agent_found else ""))
+        .strip()
+        .lower()
+    )
+    install_command = str(
+        ov.get("install_command")
+        or ov.get("installCommand")
+        or rm_details.get("install_command")
+        or rm_details.get("install_cmd")
+        or raw.get("install_command")
+        or ""
+    ).strip()
+    install_family = (
+        str(rm_details.get("install_family") or raw.get("install_family") or "none")
+        .strip()
+        .lower()
+    )
+    start_command = str(
+        ov.get("start_command")
+        or ov.get("startCommand")
+        or rm_details.get("start_command")
+        or rm_details.get("start_cmd")
+        or raw.get("start_command")
+        or ""
+    ).strip()
+    rm_details["mode"] = mode
+    rm_details["install_command"] = install_command
+    rm_details["install_family"] = install_family
+    rm_details["start_command"] = start_command
+
+    raw_conf = raw.get("confidence")
+    if isinstance(raw_conf, Mapping):
+        confidence = dict(raw_conf)
+    elif isinstance(raw_conf, str) and raw_conf:
+        confidence = {"overall": raw_conf}
+    else:
+        confidence = {
+            "overall": "high"
+            if agent_found and framework not in ("none", "unknown")
+            else "medium"
+        }
+    confidence.setdefault(
+        "framework",
+        str(
+            raw.get("framework_confidence")
+            or ("high" if framework not in ("none", "unknown") else "medium")
+        ),
+    )
+    confidence.setdefault(
+        "tools",
+        str(raw.get("tools_confidence") or ("high" if tool_names else "medium")),
+    )
+    confidence.setdefault("prompt", prompt["confidence"])
+    confidence.setdefault("env_vars", env_vars["confidence"])
+    confidence.setdefault("run_mode", str(rm_details.get("confidence") or "medium"))
+
+    llm_fallback = raw.get("llm_fallback")
+    llm_usage = raw.get("llm_usage") or llm_fallback
+    agent_confidence = (
+        str(raw.get("agent_confidence") or confidence.get("overall") or "medium")
+        .strip()
+        .lower()
+    )
+    raw_llm_signals = raw.get("has_llm_or_agent_signals")
+    has_llm_or_agent_signals = (
+        bool(raw_llm_signals) if raw_llm_signals is not None else None
+    )
+    structural_negative_reason = (
+        str(raw.get("structural_negative_reason") or "").strip().lower()
+    )
+    llm_meta_raw = llm_fallback if isinstance(llm_fallback, Mapping) else {}
+    llm_negative_reason = (
+        str(
+            raw.get("non_agent_reason")
+            or raw.get("llm_negative_reason")
+            or raw.get("negative_reason")
+            or llm_meta_raw.get("non_agent_reason")
+            or llm_meta_raw.get("llm_negative_reason")
+            or llm_meta_raw.get("negative_reason")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+    if "static_agent_found" in raw:
+        static_agent_found: bool | None = bool(raw.get("static_agent_found"))
+    elif "static_agent_found" in llm_meta_raw:
+        static_agent_found = bool(llm_meta_raw.get("static_agent_found"))
+    else:
+        static_agent_found = None
+    borderline_agent = bool(raw.get("borderline_agent"))
+    raw_suggested_subfolders = [
+        str(s).strip("/")
+        for s in (raw.get("suggested_subfolders") or [])
+        if str(s or "").strip("/")
+    ]
+
+    return {
+        "agent_found": agent_found,
+        "agent_confidence": agent_confidence,
+        "has_llm_or_agent_signals": has_llm_or_agent_signals,
+        "structural_negative_reason": structural_negative_reason,
+        "llm_negative_reason": llm_negative_reason,
+        "static_agent_found": static_agent_found,
+        "borderline_agent": borderline_agent,
+        "raw_suggested_subfolders": raw_suggested_subfolders,
+        "entrypoints": entrypoints,
+        "candidate_entrypoints": [
+            str(ep).strip()
+            for ep in (raw.get("candidate_entrypoints") or [])
+            if str(ep or "").strip()
+        ],
+        "framework": framework,
+        "framework_version": str(fw_version) if fw_version else None,
+        "secondary_frameworks": secondary_frameworks,
+        "tools": tools_list,
+        "tool_names": tool_names,
+        "prompt": prompt,
+        "env_vars": env_vars,
+        "run_mode": mode,
+        "install_command": install_command,
+        "install_family": install_family,
+        "start_command": start_command,
+        "run_mode_details": rm_details,
+        "agents": agents,
+        "truncated": bool(raw.get("truncated")),
+        "confidence": confidence,
+        "evidence": raw.get("evidence") or [],
+        "llm_fallback": llm_fallback,
+        "llm_usage": llm_usage,
+        "analyzer_unavailable": bool(raw.get("_analyzer_unavailable")),
+    }
+
+
+def _build_missing_env_prompt(
+    env_vars: Mapping[str, Any],
+    provided_env_names: Iterable[str],
+) -> dict[str, Any]:
+    provided = {
+        str(n).strip().upper() for n in provided_env_names if str(n or "").strip()
+    }
+    required = list(env_vars.get("required") or [])
+    optional = list(env_vars.get("optional") or [])
+    groups = [list(g) for g in (env_vars.get("either_or_groups") or []) if len(g) >= 2]
+    missing_required = [name for name in required if name not in provided]
+    unsatisfied_groups = [
+        grp for grp in groups if not any(name in provided for name in grp)
+    ]
+    return {
+        "required": required,
+        "either_or_groups": groups,
+        "optional": optional,
+        "missing_required": missing_required,
+        "unsatisfied_groups": unsatisfied_groups,
+    }
+
+
+def _dedupe_issues(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for item in items:
+        code = str(item.get("code") or "warning")
+        if code in seen:
+            continue
+        seen.add(code)
+        msg = str(item.get("message") or code)
+        fix = str(
+            item.get("fix_suggestion")
+            or item.get("fix")
+            or "Review detected configuration before building."
+        )
+        ev = item.get("evidence")
+        ev_list = list(ev) if isinstance(ev, (list, tuple)) else ([ev] if ev else [])
+        out.append(_make_issue(code, msg, fix, ev_list))
+    return out
+
+
+def _evaluate_directory(
+    target_dir: Path,
+    *,
+    repo_root: Path,
+    subfolder: str,
+    source_stats: Mapping[str, Any],
+    use_llm_fallback: bool,
+    llm_model: str | None,
+    probe_results: Sequence[Mapping[str, Any]],
+    browser_disabled: bool,
+    provided_env_names: Iterable[str],
+    overrides: Mapping[str, Any] | None,
+    t0: float,
+    archive_inspected: bool,
+) -> dict[str, Any]:
+    if int(source_stats.get("code_or_config_files") or 0) == 0:
+        return _blocked_result(
+            "empty_source",
+            "No code or configuration files were found in the selected source.",
+            "Upload or point to a folder containing the agent's source code.",
+            t0=t0,
+            subfolder=subfolder,
+            archive_inspected=archive_inspected,
+            source_stats=source_stats,
+        )
+
+    raw_analysis = _run_alk_static_analysis(
+        target_dir,
+        repo_root=repo_root,
+        subfolder=subfolder,
+        use_llm_fallback=use_llm_fallback,
+        llm_model=llm_model,
+    )
+    norm = _normalize_analysis(raw_analysis, overrides)
+    pkg = _inspect_packaging_signals(target_dir, repo_root, subfolder)
+
+    blocks: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    info_notes: list[dict[str, Any]] = []
+
+    rejected_aliases = sorted(
+        {
+            str(alias)
+            for item in probe_results
+            if isinstance(item, Mapping) and item.get("rejected") is True
+            for alias in (item.get("aliases") or [])
+        }
+    )
+    if rejected_aliases:
+        blocks.append(
+            _make_issue(
+                "credentials_rejected",
+                f"Provider rejected credentials: {', '.join(rejected_aliases)}.",
+                "Replace the rejected API key(s) with valid credentials and run preflight again.",
+                rejected_aliases,
+            )
+        )
+
+    rm_details = norm["run_mode_details"]
+    runtime_blocks = [
+        item
+        for item in (rm_details.get("runtime_blocks") or [])
+        if isinstance(item, Mapping)
+    ]
+    llm_signals = bool(norm["has_llm_or_agent_signals"]) or pkg["has_llm_sdk_signals"]
+    llm_meta = norm["llm_fallback"] if isinstance(norm["llm_fallback"], Mapping) else {}
+    refined_fields = [str(f) for f in (llm_meta.get("fields_refined") or [])]
+    static_had_agent = (
+        norm["static_agent_found"]
+        if norm["static_agent_found"] is not None
+        else ("agent_found" in refined_fields)
+    )
+    llm_neg_reason = norm["llm_negative_reason"]
+    llm_confirmed_negative = (
+        bool(llm_meta.get("triggered"))
+        and not llm_meta.get("error")
+        and not static_had_agent
+        and norm["agent_confidence"] == "high"
+        and llm_neg_reason in _EXPLICIT_LLM_NEGATIVE_REASONS
+    )
+    structural_neg = norm["structural_negative_reason"]
+
+    if (
+        not norm["analyzer_unavailable"]
+        and not norm["agent_found"]
+        and norm["framework"] in ("none", "", "unknown")
+        and not norm["entrypoints"]
+    ):
+        candidate_subs = norm["raw_suggested_subfolders"] or _list_candidate_subfolders(
+            repo_root
+        )
+        if runtime_blocks:
+            first_rb = runtime_blocks[0]
+            blocks.append(
+                _make_issue(
+                    str(first_rb.get("code") or "no_agent"),
+                    str(
+                        first_rb.get("message")
+                        or "No runnable AI agent was detected in this repository."
+                    ),
+                    str(
+                        first_rb.get("fix_suggestion")
+                        or first_rb.get("fix")
+                        or "Select a repository or subfolder that contains a Python or JS/TS AI agent."
+                    ),
+                    first_rb.get("evidence") or [],
+                )
+            )
+        elif structural_neg:
+            neg_msg, neg_fix = _STRUCTURAL_NEGATIVE_MESSAGES.get(
+                structural_neg,
+                (
+                    "No runnable AI agent entrypoint or agent framework was detected in this source.",
+                    "Point to a repository or subfolder containing a runnable AI agent.",
+                ),
+            )
+            if candidate_subs:
+                neg_fix = f"Select an agent subfolder such as `{candidate_subs[0]}` or point to a runnable agent repository."
+            blocks.append(
+                _make_issue(
+                    "no_agent",
+                    neg_msg,
+                    neg_fix,
+                    candidate_subs[:5],
+                )
+            )
+        elif not llm_signals:
+            fix = (
+                f"Select an agent subfolder such as `{candidate_subs[0]}` or point to a runnable agent repository."
+                if candidate_subs
+                else "Point to a repository or subfolder containing a runnable AI agent."
+            )
+            blocks.append(
+                _make_issue(
+                    "no_agent",
+                    "No runnable AI agent entrypoint or agent framework was detected in this source.",
+                    fix,
+                    candidate_subs[:5],
+                )
+            )
+        elif llm_confirmed_negative:
+            neg_msg, neg_fix = _STRUCTURAL_NEGATIVE_MESSAGES.get(
+                llm_neg_reason,
+                (
+                    "No runnable AI agent entrypoint or agent framework was detected in this source.",
+                    "Point to a repository or subfolder containing a runnable AI agent.",
+                ),
+            )
+            if candidate_subs:
+                neg_fix = f"Select an agent subfolder such as `{candidate_subs[0]}` or point to a runnable agent repository."
+            blocks.append(
+                _make_issue(
+                    "no_agent",
+                    neg_msg,
+                    neg_fix,
+                    candidate_subs[:5],
+                )
+            )
+        else:
+            fix = (
+                f"Specify the agent entrypoint or select a subfolder such as `{candidate_subs[0]}` before building."
+                if candidate_subs
+                else "AI/LLM code was detected without a confirmed entrypoint; specify the entrypoint or subfolder before building."
+            )
+            warnings.append(
+                _make_issue(
+                    "uncertain_agent_entrypoint",
+                    "AI/LLM code was detected, but no runnable agent entrypoint could be confirmed statically.",
+                    fix,
+                    candidate_subs[:5],
+                )
+            )
+
+    if browser_disabled and pkg["browser_hits"] and norm["agent_found"]:
+        blocks.append(
+            _make_issue(
+                "browser_runtime_disabled",
+                "This agent requires browser or desktop automation, which is disabled for this run.",
+                "Enable browser or desktop surface support in environment settings before building.",
+                pkg["browser_hits"],
+            )
+        )
+
+    agent_subfolders = sorted(
+        {
+            str(a.get("subfolder") or "").strip("/")
+            for a in norm["agents"]
+            if str(a.get("subfolder") or "").strip("/")
+        }
+    )
+    suggested_subfolders = (
+        norm["raw_suggested_subfolders"]
+        or agent_subfolders
+        or pkg["workspace_packages"][:5]
+        or pkg["subproject_dirs"][:5]
+    )
+
+    if norm["agent_found"]:
+        if (
+            not pkg["has_local_manifest"]
+            and not pkg["has_local_docker"]
+            and not pkg["has_parent_manifest"]
+            and not pkg["has_child_manifest"]
+        ):
+            warnings.append(
+                _make_issue(
+                    "missing_manifest",
+                    "No dependency manifest (pyproject.toml, requirements.txt, or package.json) was found.",
+                    "Add a dependency manifest or specify an install command before building.",
+                )
+            )
+
+        if subfolder and not pkg["has_local_manifest"] and pkg["has_parent_lock"]:
+            info_notes.append(
+                _make_issue(
+                    "shared_parent_lockfile",
+                    f"Subfolder relies on parent workspace lockfile ({pkg['parent_lock_path']}).",
+                    "Pin dependencies with a lockfile or point at the workspace root.",
+                    [pkg["parent_lock_path"]],
+                )
+            )
+
+        if pkg["conflicting_locks"]:
+            info_notes.append(
+                _make_issue(
+                    "conflicting_lockfiles",
+                    f"Multiple lockfiles detected ({', '.join(pkg['conflicting_locks'])}).",
+                    "Keep a single lockfile so dependency installation is deterministic.",
+                    pkg["conflicting_locks"],
+                )
+            )
+
+        if len(pkg["subproject_dirs"]) >= 3:
+            warnings.append(
+                _make_issue(
+                    "monorepo_multiple_subprojects",
+                    f"Multiple subprojects detected ({', '.join(pkg['subproject_dirs'][:4])}).",
+                    f"Select a subfolder such as `{pkg['subproject_dirs'][0]}` to target one agent.",
+                    pkg["subproject_dirs"][:5],
+                )
+            )
+        elif not subfolder:
+            if len(agent_subfolders) >= 2:
+                warnings.append(
+                    _make_issue(
+                        "monorepo_multiple_agents",
+                        f"Multiple agent folders detected at repository root ({', '.join(agent_subfolders[:3])}).",
+                        f"Select a subfolder such as `{agent_subfolders[0]}` to target one agent.",
+                        agent_subfolders[:5],
+                    )
+                )
+            elif pkg["is_workspace_root"] and len(pkg["workspace_packages"]) >= 14:
+                warnings.append(
+                    _make_issue(
+                        "monorepo_workspace_root",
+                        f"Multi-package workspace detected ({', '.join(pkg['workspace_packages'][:4])}).",
+                        f"Select a subfolder such as `{pkg['workspace_packages'][0]}` to target one agent.",
+                        pkg["workspace_packages"][:5],
+                    )
+                )
+            elif pkg["dual_stack"]:
+                example_sub = next(
+                    (
+                        d
+                        for d in pkg["subproject_dirs"]
+                        if d.lower() in _BACKEND_DIR_NAMES
+                    ),
+                    pkg["subproject_dirs"][0] if pkg["subproject_dirs"] else "backend",
+                )
+                info_notes.append(
+                    _make_issue(
+                        "dual_stack_monorepo",
+                        "Repository contains separate frontend and backend project directories.",
+                        f"Select a subfolder such as `{example_sub}` if you want to target only the backend.",
+                        pkg["subproject_dirs"][:4],
+                    )
+                )
+
+        if norm["run_mode"] == "library":
+            warnings.append(
+                _make_issue(
+                    "library_run_mode",
+                    "Agent is structured as an importable library with no HTTP or CLI entrypoint.",
+                    "Confirm the exported callable or add a start command.",
+                    norm["entrypoints"][:2],
+                )
+            )
+
+        req_db_envs = sorted(
+            env_name
+            for env_name in (
+                set(norm["env_vars"]["required"]) & _EXTERNAL_DB_REQUIRED_ENVS
+            )
+            if not (env_name == "DATABASE_URL" and pkg["uses_sqlite"])
+        )
+        db_evidence = sorted(set(pkg["external_db_hits"]) | set(req_db_envs))
+        if norm["run_mode"] == "compose" or pkg["compose_multi"]:
+            svc_label = (
+                ", ".join(pkg["compose_services"][:4])
+                if pkg["compose_services"]
+                else "multiple services"
+            )
+            ev = [pkg["compose_file"]] if pkg["compose_file"] else []
+            warnings.append(
+                _make_issue(
+                    "compose_external_services",
+                    f"Multi-service docker-compose stack detected ({svc_label}).",
+                    "Configure external service connection env vars or verify compose services before building.",
+                    ev,
+                )
+            )
+        elif db_evidence:
+            warnings.append(
+                _make_issue(
+                    "external_database_dependency",
+                    f"External database or vector service dependency detected ({', '.join(db_evidence[:2])}).",
+                    "Provide connection env vars for required external databases or services before building.",
+                    db_evidence[:3],
+                )
+            )
+
+        if pkg["browser_hits"] and not browser_disabled:
+            warnings.append(
+                _make_issue(
+                    "browser_or_desktop_automation",
+                    f"Browser or desktop automation dependency detected ({', '.join(pkg['browser_hits'][:2])}).",
+                    "Enable browser or desktop surface settings and verify Chromium/Playwright availability.",
+                    pkg["browser_hits"][:3],
+                )
+            )
+
+        if pkg["heavy_gpu_hits"] or pkg["has_conda_only"] or pkg["dockerfile_apt_hits"]:
+            ev = [*pkg["heavy_gpu_hits"], *pkg["dockerfile_apt_hits"]][:3]
+            if pkg["has_conda_only"]:
+                ev.append("environment.yml")
+            warnings.append(
+                _make_issue(
+                    "heavy_runtime_or_gpu",
+                    "Heavy native, GPU/ML, Conda, or system-package installation detected.",
+                    "Confirm the hosted container runtime supports these native or GPU dependencies.",
+                    ev,
+                )
+            )
+
+        if pkg["serverless_hits"]:
+            warnings.append(
+                _make_issue(
+                    "edge_or_serverless_runtime",
+                    f"Serverless or edge deployment target detected ({', '.join(pkg['serverless_hits'][:2])}).",
+                    "Confirm the agent can run standalone outside its edge or serverless platform.",
+                    pkg["serverless_hits"][:3],
+                )
+            )
+
+        if pkg["oauth_hits"]:
+            info_notes.append(
+                _make_issue(
+                    "local_oauth_credentials",
+                    f"OAuth credential flow detected ({', '.join(pkg['oauth_hits'][:2])}).",
+                    "Provide OAuth credentials or service account configuration before building.",
+                    pkg["oauth_hits"][:3],
+                )
+            )
+
+        if pkg["git_dep_hits"]:
+            warnings.append(
+                _make_issue(
+                    "git_url_dependency",
+                    f"Direct git URL dependency detected in {', '.join(pkg['git_dep_hits'][:2])}.",
+                    "Ensure git dependencies are publicly accessible or pin released package versions.",
+                    pkg["git_dep_hits"][:3],
+                )
+            )
+
+        if pkg["has_infra_dirs"]:
+            warnings.append(
+                _make_issue(
+                    "cluster_or_sandbox_infra",
+                    f"Infrastructure orchestration files detected ({', '.join(pkg['has_infra_dirs'][:3])}).",
+                    "Confirm whether the agent can run standalone without external cluster infrastructure.",
+                    pkg["has_infra_dirs"][:3],
+                )
+            )
+
+        if norm["framework"] == "unknown":
+            warnings.append(
+                _make_issue(
+                    "unknown_framework",
+                    "Agent framework could not be matched to a standard preset.",
+                    "Review detected entrypoint and start command before building.",
+                    norm["entrypoints"][:2],
+                )
+            )
+
+        if norm["truncated"]:
+            warnings.append(
+                _make_issue(
+                    "scan_truncated",
+                    "Repository scan reached its traversal budget before inspecting every file.",
+                    "Select a narrower subfolder so the full agent tree can be scanned.",
+                )
+            )
+
+        if (
+            norm["confidence"].get("framework") == "low"
+            and norm["confidence"].get("run_mode") == "low"
+        ):
+            warnings.append(
+                _make_issue(
+                    "low_confidence_detection",
+                    "Static detection has low confidence on the framework and start command.",
+                    "Review detected entrypoint and start command before building.",
+                )
+            )
+
+        for rw in rm_details.get("runtime_warnings") or []:
+            if isinstance(rw, Mapping):
+                rw_code = str(rw.get("code") or "runtime_warning")
+                if rw_code in {
+                    "missing_lockfile",
+                    "no_lockfile",
+                    "shared_parent_lockfile",
+                }:
+                    info_notes.append(
+                        _make_issue(
+                            rw_code,
+                            str(
+                                rw.get("message")
+                                or "No lockfile detected beside dependency manifest."
+                            ),
+                            "Pin dependencies with a lockfile or point at the workspace root.",
+                            rw.get("evidence") or [],
+                        )
+                    )
+                elif rw_code == "root_apt_get" and not pkg["dockerfile_apt_hits"]:
+                    info_notes.append(
+                        _make_issue(
+                            rw_code,
+                            str(
+                                rw.get("message")
+                                or "Dockerfile installs OS packages via apt-get."
+                            ),
+                            str(
+                                rw.get("fix_suggestion")
+                                or "Verify required base packages are available in the hosted runtime."
+                            ),
+                            rw.get("evidence") or [],
+                        )
+                    )
+                elif (
+                    rw_code == "gpu_cuda_required"
+                    and subfolder
+                    and not pkg["heavy_gpu_hits"]
+                ):
+                    info_notes.append(
+                        _make_issue(
+                            rw_code,
+                            str(
+                                rw.get("message")
+                                or "Parent repository declares optional GPU/CUDA dependencies."
+                            ),
+                            str(
+                                rw.get("fix_suggestion")
+                                or "Confirm whether this subfolder requires GPU acceleration."
+                            ),
+                            rw.get("evidence") or [],
+                        )
+                    )
+                elif (
+                    rw_code == "unsupported_compose_service"
+                    and not pkg["compose_multi"]
+                ):
+                    info_notes.append(
+                        _make_issue(
+                            rw_code,
+                            str(
+                                rw.get("message")
+                                or "Optional compose profile references an external service."
+                            ),
+                            str(
+                                rw.get("fix_suggestion")
+                                or "Verify whether optional compose profiles are required."
+                            ),
+                            rw.get("evidence") or [],
+                        )
+                    )
+                elif rw_code == "runtime_version_mismatch":
+                    info_notes.append(
+                        _make_issue(
+                            rw_code,
+                            str(
+                                rw.get("message")
+                                or "Declared runtime version differs from default hosted catalog."
+                            ),
+                            str(
+                                rw.get("fix_suggestion")
+                                or "Verify compatibility with Python 3.11-3.13 or Node 20/22."
+                            ),
+                            rw.get("evidence") or [],
+                        )
+                    )
+                elif rw_code == "library_mode":
+                    warnings.append(
+                        _make_issue(
+                            "library_run_mode",
+                            str(
+                                rw.get("message")
+                                or "Agent is structured as an importable library with no HTTP or CLI entrypoint."
+                            ),
+                            str(
+                                rw.get("fix_suggestion")
+                                or "Confirm the exported callable or add a start command."
+                            ),
+                            rw.get("evidence") or [],
+                        )
+                    )
+                else:
+                    warnings.append(
+                        _make_issue(
+                            rw_code,
+                            str(
+                                rw.get("message") or "Runtime packaging risk detected."
+                            ),
+                            str(
+                                rw.get("fix_suggestion")
+                                or rw.get("fix")
+                                or "Review install and start commands before building."
+                            ),
+                            rw.get("evidence") or [],
+                        )
+                    )
+
+    if norm["analyzer_unavailable"] and not blocks:
+        warnings.append(
+            _make_issue(
+                "static_analyzer_unavailable",
+                "In-process static analyzer is unavailable; full analysis will run in the sandbox.",
+                "Continue to run full agent discovery in the hosted sandbox.",
+            )
+        )
+
+    missing_env_prompt = _build_missing_env_prompt(norm["env_vars"], provided_env_names)
+    if norm["agent_found"] and (
+        missing_env_prompt["missing_required"]
+        or missing_env_prompt["unsatisfied_groups"]
+    ):
+        missing_summary_parts = list(missing_env_prompt["missing_required"][:4])
+        for grp in missing_env_prompt["unsatisfied_groups"][:2]:
+            missing_summary_parts.append(" or ".join(grp))
+        info_notes.append(
+            _make_issue(
+                "missing_env_values",
+                f"Environment values needed before running: {', '.join(missing_summary_parts)}.",
+                "Add the required environment variable values (or paste a .env block) before starting a build.",
+                missing_summary_parts,
+            )
+        )
+
+    if norm["agent_found"] and (
+        not norm["tool_names"] or not norm["prompt"]["has_prompt"]
+    ):
+        info_notes.append(
+            _make_issue(
+                "dynamic_tools_or_prompt",
+                "Some tools or system prompt text were not found statically.",
+                "Tools or prompts may be loaded dynamically; edit them below if needed.",
+            )
+        )
+
+    blocks = _dedupe_issues(blocks)
+    warnings = _dedupe_issues(warnings)
+    info_notes = _dedupe_issues(info_notes)
+
+    if blocks:
+        verdict = "block"
+    elif warnings:
+        verdict = "warn"
+    else:
+        verdict = "pass"
+
+    return {
+        "verdict": verdict,
+        "should_start_sandbox": verdict != "block",
+        "archive_inspected": archive_inspected,
+        "agent_found": norm["agent_found"],
+        "agent_confidence": norm["agent_confidence"],
+        "has_llm_or_agent_signals": llm_signals,
+        "structural_negative_reason": structural_neg,
+        "borderline_agent": norm["borderline_agent"],
+        "entrypoints": norm["entrypoints"],
+        "framework": norm["framework"],
+        "framework_version": norm["framework_version"],
+        "secondary_frameworks": norm["secondary_frameworks"],
+        "tools": norm["tools"],
+        "tool_names": norm["tool_names"],
+        "prompt": norm["prompt"],
+        "env_vars": norm["env_vars"],
+        "run_mode": norm["run_mode"],
+        "install_command": norm["install_command"],
+        "install_family": norm["install_family"],
+        "start_command": norm["start_command"],
+        "run_mode_details": rm_details,
+        "warnings": warnings,
+        "blocks": blocks,
+        "info_notes": info_notes,
+        "missing_env_prompt": missing_env_prompt,
+        "confidence": norm["confidence"],
+        "evidence": norm["evidence"],
+        "agents": norm["agents"],
+        "suggested_subfolders": suggested_subfolders,
+        "truncated": norm["truncated"],
+        "source_stats": dict(source_stats),
+        "estimated_compute_saved": _compute_saved(verdict == "block"),
+        "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
+        "llm_fallback": norm["llm_fallback"],
+        "llm_usage": norm["llm_usage"],
+    }
+
+
+def evaluate_prebuild_gate(
+    source: Path | str | bytes,
+    *,
+    repo_root: Path | None = None,
+    subfolder: str = "",
+    use_llm_fallback: bool = False,
+    llm_model: str | None = None,
+    probe_results: Sequence[Mapping[str, Any]] = (),
+    browser_disabled: bool = False,
+    provided_env_names: Iterable[str] = (),
+    overrides: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    clean_subfolder, sub_valid = _normalize_subfolder(subfolder)
+    if not sub_valid:
+        return _blocked_result(
+            "security_violation",
+            f"Invalid subfolder path: {subfolder!r}.",
+            "Use a relative repository subfolder without '..' or leading slashes.",
+            t0=t0,
+            subfolder=str(subfolder or ""),
+        )
+
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        raw_bytes = bytes(source)
+        if not raw_bytes:
+            return _blocked_result(
+                "empty_source",
+                "Source archive is empty.",
+                "Upload a non-empty repository archive or choose a valid GitHub repository.",
+                t0=t0,
+                subfolder=clean_subfolder,
+            )
+        is_zip = _is_zip_bytes(raw_bytes)
+        is_tar = _is_gzip_or_tar_bytes(raw_bytes)
+        if not is_zip and not is_tar:
+            return _unreadable_archive_result(t0=t0, subfolder=clean_subfolder)
+
+        with tempfile.TemporaryDirectory(prefix="fa-prebuild-") as tmp_str:
+            tmp_root = Path(tmp_str)
+            if is_zip:
+                stats, err = _extract_zip_to_dir(raw_bytes, tmp_root, clean_subfolder)
+            else:
+                stats, err = _extract_tar_to_dir(raw_bytes, tmp_root, clean_subfolder)
+            if err is not None:
+                return _blocked_result(
+                    err[0],
+                    err[1],
+                    err[2],
+                    t0=t0,
+                    subfolder=clean_subfolder,
+                )
+            if stats is None:
+                return _unreadable_archive_result(t0=t0, subfolder=clean_subfolder)
+
+            target_dir = tmp_root / clean_subfolder if clean_subfolder else tmp_root
+            if clean_subfolder and not target_dir.is_dir():
+                suggestions = _list_candidate_subfolders(tmp_root)
+                fix = (
+                    f"Choose an existing subfolder such as `{suggestions[0]}`."
+                    if suggestions
+                    else "Check the subfolder path matches a directory in the repository."
+                )
+                return _blocked_result(
+                    "subfolder_not_found",
+                    f"Subfolder `{clean_subfolder}` was not found in the repository.",
+                    fix,
+                    t0=t0,
+                    subfolder=clean_subfolder,
+                    source_stats=stats,
+                    suggested_subfolders=suggestions,
+                )
+            return _evaluate_directory(
+                target_dir,
+                repo_root=tmp_root,
+                subfolder=clean_subfolder,
+                source_stats=stats,
+                use_llm_fallback=use_llm_fallback,
+                llm_model=llm_model,
+                probe_results=probe_results,
+                browser_disabled=browser_disabled,
+                provided_env_names=provided_env_names,
+                overrides=overrides,
+                t0=t0,
+                archive_inspected=True,
+            )
+
+    source_path = Path(source)
+    if not source_path.exists() or not source_path.is_dir():
+        return _blocked_result(
+            "source_inaccessible",
+            f"Source directory is missing or inaccessible: {source_path}.",
+            "Check that the repository path exists and is readable.",
+            t0=t0,
+            subfolder=clean_subfolder,
+        )
+
+    resolved_root = (
+        Path(repo_root).resolve() if repo_root is not None else source_path.resolve()
+    )
+    resolved_source = source_path.resolve()
+    if clean_subfolder:
+        if repo_root is not None:
+            if resolved_source == resolved_root:
+                target_dir = (resolved_root / clean_subfolder).resolve()
+            else:
+                target_dir = resolved_source
+        elif (
+            resolved_source.as_posix().endswith("/" + clean_subfolder)
+            and not (resolved_source / clean_subfolder).exists()
+        ):
+            target_dir = resolved_source
+        else:
+            target_dir = (resolved_root / clean_subfolder).resolve()
+    else:
+        target_dir = resolved_source
+
+    if not target_dir.is_relative_to(resolved_root):
+        return _blocked_result(
+            "security_violation",
+            "Target subfolder escapes repository root.",
+            "Choose a subfolder located inside the repository.",
+            t0=t0,
+            subfolder=clean_subfolder,
+        )
+
+    if not target_dir.is_dir():
+        suggestions = _list_candidate_subfolders(resolved_root)
+        fix = (
+            f"Choose an existing subfolder such as `{suggestions[0]}`."
+            if suggestions
+            else "Check the subfolder path matches a directory in the repository."
+        )
+        return _blocked_result(
+            "subfolder_not_found",
+            f"Subfolder `{clean_subfolder}` was not found in the repository.",
+            fix,
+            t0=t0,
+            subfolder=clean_subfolder,
+            suggested_subfolders=suggestions,
+        )
+
+    stats, err = _inventory_directory(target_dir, clean_subfolder)
+    if err is not None:
+        return _blocked_result(
+            err[0],
+            err[1],
+            err[2],
+            t0=t0,
+            subfolder=clean_subfolder,
+            source_stats=stats,
+        )
+
+    return _evaluate_directory(
+        target_dir,
+        repo_root=resolved_root,
+        subfolder=clean_subfolder,
+        source_stats=stats,
+        use_llm_fallback=use_llm_fallback,
+        llm_model=llm_model,
+        probe_results=probe_results,
+        browser_disabled=browser_disabled,
+        provided_env_names=provided_env_names,
+        overrides=overrides,
+        t0=t0,
+        archive_inspected=True,
+    )
+
+
+def evaluate_prebuild_gate_from_archive(
+    archive: bytes,
+    *,
+    subfolder: str = "",
+    use_llm_fallback: bool = False,
+    llm_model: str | None = None,
+    probe_results: Sequence[Mapping[str, Any]] = (),
+    browser_disabled: bool = False,
+    provided_env_names: Iterable[str] = (),
+    overrides: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    return evaluate_prebuild_gate(
+        archive,
+        subfolder=subfolder,
+        use_llm_fallback=use_llm_fallback,
+        llm_model=llm_model,
+        probe_results=probe_results,
+        browser_disabled=browser_disabled,
+        provided_env_names=provided_env_names,
+        overrides=overrides,
+    )
