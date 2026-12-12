@@ -1391,6 +1391,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-jobs/sources/": ["post"],
       "/simulate/api/harness-jobs/{id}/": ["get"],
       "/simulate/api/harness-jobs/{id}/adjust/": ["post"],
+      "/simulate/api/harness-jobs/{id}/build-questions/{question_id}/secret/": [
+        "post",
+      ],
       "/simulate/api/harness-jobs/{id}/cancel/": ["post"],
       "/simulate/api/harness-jobs/{id}/conversation/history/": ["get"],
       "/simulate/api/harness-jobs/{id}/conversation/messages/": ["post"],
@@ -3270,6 +3273,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-jobs/sources/": ["post"],
   "/simulate/api/harness-jobs/{id}/": ["get"],
   "/simulate/api/harness-jobs/{id}/adjust/": ["post"],
+  "/simulate/api/harness-jobs/{id}/build-questions/{question_id}/secret/": [
+    "post",
+  ],
   "/simulate/api/harness-jobs/{id}/cancel/": ["post"],
   "/simulate/api/harness-jobs/{id}/conversation/history/": ["get"],
   "/simulate/api/harness-jobs/{id}/conversation/messages/": ["post"],
