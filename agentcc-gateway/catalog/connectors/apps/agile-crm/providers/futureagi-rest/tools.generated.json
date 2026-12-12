@@ -1,0 +1,696 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://github.com/agilecrm/rest-api",
+    "sha256": "97707e68b759afc60ff51c38c4a14e55ecea5463f66fe40e70b7e8402e11fefb"
+  },
+  "tools": [
+    {
+      "name": "list_agile_contacts",
+      "title": "List Agile CRM agile contacts",
+      "description": "Retrieve a paginated list of agile contacts from Agile CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dev/api/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agile contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agile_contact",
+      "title": "Get Agile CRM agile contact",
+      "description": "Fetch full details for one Agile CRM agile contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dev/api/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Agile CRM agile contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agile_contact",
+      "title": "Create Agile CRM agile contact",
+      "description": "Create a new agile contact record in Agile CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dev/api/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Primary email"
+          },
+          "lead_score": {
+            "type": "integer",
+            "description": "Numeric lead score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "first_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_agile_contact",
+      "title": "Update Agile CRM agile contact",
+      "description": "Update fields on an existing Agile CRM agile contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dev/api/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Agile CRM agile contact identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Primary email"
+          },
+          "lead_score": {
+            "type": "integer",
+            "description": "Numeric lead score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_agile_contact",
+      "title": "Delete Agile CRM agile contact",
+      "description": "Permanently delete a agile contact from Agile CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dev/api/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Agile CRM agile contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deal_tracks",
+      "title": "List Agile CRM deal tracks",
+      "description": "Retrieve a paginated list of deal tracks from Agile CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dev/api/opportunity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deal tracks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deal_track",
+      "title": "Get Agile CRM deal track",
+      "description": "Fetch full details for one Agile CRM deal track by opportunity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dev/api/opportunity/{opportunity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "Agile CRM deal track identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "opportunity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deal_track",
+      "title": "Create Agile CRM deal track",
+      "description": "Create a new deal track record in Agile CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dev/api/opportunity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Deal title"
+          },
+          "expected_value": {
+            "type": "number",
+            "description": "Deal value"
+          },
+          "milestone": {
+            "type": "string",
+            "description": "Current milestone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "name",
+          "expected_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_deal_track",
+      "title": "Update Agile CRM deal track",
+      "description": "Update fields on an existing Agile CRM deal track.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dev/api/opportunity/{opportunity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "Agile CRM deal track identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deal title"
+          },
+          "expected_value": {
+            "type": "number",
+            "description": "Deal value"
+          },
+          "milestone": {
+            "type": "string",
+            "description": "Current milestone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "opportunity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agile_milestones",
+      "title": "List Agile CRM agile milestones",
+      "description": "Retrieve a paginated list of agile milestones from Agile CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dev/api/milestone/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agile milestones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agile_milestone",
+      "title": "Get Agile CRM agile milestone",
+      "description": "Fetch full details for one Agile CRM agile milestone by pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dev/api/milestone/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Agile CRM agile milestone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agile_milestone",
+      "title": "Create Agile CRM agile milestone",
+      "description": "Create a new agile milestone record in Agile CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dev/api/milestone/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Track name"
+          },
+          "milestones": {
+            "type": "string",
+            "description": "Comma-separated stages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "name",
+          "milestones"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_agile_milestone",
+      "title": "Update Agile CRM agile milestone",
+      "description": "Update fields on an existing Agile CRM agile milestone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dev/api/milestone/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Agile CRM agile milestone identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Track name"
+          },
+          "milestones": {
+            "type": "string",
+            "description": "Comma-separated stages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agile_campaigns",
+      "title": "List Agile CRM agile campaigns",
+      "description": "Retrieve a paginated list of agile campaigns from Agile CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dev/api/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agile campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agile_campaign",
+      "title": "Get Agile CRM agile campaign",
+      "description": "Fetch full details for one Agile CRM agile campaign by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dev/api/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Agile CRM agile campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agile_campaign",
+      "title": "Create Agile CRM agile campaign",
+      "description": "Create a new agile campaign record in Agile CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dev/api/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sales campaign name"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Campaign active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_agile_campaign",
+      "title": "Delete Agile CRM agile campaign",
+      "description": "Permanently delete a agile campaign from Agile CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dev/api/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Agile CRM agile campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_agile_lead_score",
+      "title": "Update Agile CRM lead score",
+      "description": "Adjust the numeric lead score of an Agile CRM contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/dev/api/contacts/edit/lead-score"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Contact ID"
+          },
+          "lead_score": {
+            "type": "integer",
+            "description": "New lead score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "id",
+          "lead_score"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_agile_by_email",
+      "title": "Search Agile contact by email",
+      "description": "Look up an Agile CRM contact profile using its email address.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dev/api/contacts/search/email/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Contact email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agilecrm.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -63,7 +63,7 @@ func (b *redisSessionBackend) do(op string, fn func(rdb redis.UniversalClient) e
 	return nil
 }
 
-type storedSession struct {
+type redisStoredSession struct {
 	ID            string             `json:"id"`
 	ClientInfo    Implementation     `json:"client_info"`
 	Capabilities  ClientCapabilities `json:"capabilities"`
@@ -94,7 +94,7 @@ return 1
 )
 
 func (b *redisSessionBackend) create(s *Session) error {
-	payload, err := json.Marshal(storedSession{
+	payload, err := json.Marshal(redisStoredSession{
 		ID:            s.ID,
 		ClientInfo:    s.ClientInfo,
 		Capabilities:  s.Capabilities,
@@ -140,7 +140,7 @@ func (b *redisSessionBackend) get(id string) (*Session, error) {
 		return nil, nil
 	}
 
-	var rec storedSession
+	var rec redisStoredSession
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
 		return nil, &StoreError{Op: "get_decode"}
 	}
@@ -222,4 +222,52 @@ func (b *redisSessionBackend) count() (int, error) {
 		return 0, err
 	}
 	return count, nil
+}
+
+// Save implements SessionStore so Streamable HTTP sealed session records
+// persist in Redis across replicas.
+func (b *redisSessionBackend) Save(ctx context.Context, id string, data []byte, ttl time.Duration) error {
+	if ttl <= 0 {
+		ttl = b.ttl
+	}
+	opCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultRedisOpTimeout)
+	defer cancel()
+	if err := b.do("save", func(rdb redis.UniversalClient) error {
+		return rdb.Set(opCtx, b.sessionKey(id), data, ttl).Err()
+	}); err != nil {
+		return err
+	}
+	expiresAtMs := float64(time.Now().Add(ttl).UnixMilli())
+	_ = b.do("save_index", func(rdb redis.UniversalClient) error {
+		return rdb.ZAdd(opCtx, b.indexKey(), redis.Z{Score: expiresAtMs, Member: id}).Err()
+	})
+	return nil
+}
+
+// Load implements SessionStore.
+func (b *redisSessionBackend) Load(ctx context.Context, id string) ([]byte, bool, error) {
+	opCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultRedisOpTimeout)
+	defer cancel()
+	var raw []byte
+	var found bool
+	if err := b.do("load", func(rdb redis.UniversalClient) error {
+		val, err := rdb.Get(opCtx, b.sessionKey(id)).Bytes()
+		if errors.Is(err, redis.Nil) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		raw = val
+		found = true
+		return nil
+	}); err != nil {
+		return nil, false, err
+	}
+	return raw, found, nil
+}
+
+// Delete implements SessionStore.
+func (b *redisSessionBackend) Delete(ctx context.Context, id string) error {
+	return b.delete(id)
 }

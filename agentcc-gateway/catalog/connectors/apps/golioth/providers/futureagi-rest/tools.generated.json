@@ -1,0 +1,827 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.golioth.io/reference/cloud-api/",
+    "sha256": "34925bf10faa4f58253fc0b024f541d7e6ba6d74bbe6a6e01486612de1cec3ab"
+  },
+  "tools": [
+    {
+      "name": "list_golioth_devices",
+      "title": "List Golioth golioth devices",
+      "description": "Retrieve a paginated list of golioth devices from Golioth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum golioth devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_golioth_device",
+      "title": "Get Golioth golioth device",
+      "description": "Fetch full details for one Golioth golioth device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Golioth golioth device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_golioth_device",
+      "title": "Create Golioth golioth device",
+      "description": "Create a new golioth device record in Golioth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Zephyr MCU device label"
+          },
+          "hardware_ids": {
+            "type": "array",
+            "description": "Hardware serial identifiers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "name",
+          "hardware_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_golioth_device",
+      "title": "Delete Golioth golioth device",
+      "description": "Permanently delete a golioth device from Golioth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Golioth golioth device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mcu_blueprints",
+      "title": "List Golioth mcu blueprints",
+      "description": "Retrieve a paginated list of mcu blueprints from Golioth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/blueprints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mcu blueprints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mcu_blueprint",
+      "title": "Get Golioth mcu blueprint",
+      "description": "Fetch full details for one Golioth mcu blueprint by blueprint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/blueprints/{blueprint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "blueprint_id": {
+            "type": "string",
+            "description": "Golioth mcu blueprint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "blueprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mcu_blueprint",
+      "title": "Create Golioth mcu blueprint",
+      "description": "Create a new mcu blueprint record in Golioth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/blueprints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Hardware PCB revision blueprint name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mcu_blueprint",
+      "title": "Update Golioth mcu blueprint",
+      "description": "Update fields on an existing Golioth mcu blueprint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/blueprints/{blueprint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "blueprint_id": {
+            "type": "string",
+            "description": "Golioth mcu blueprint identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Hardware PCB revision blueprint name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "blueprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mcu_blueprint",
+      "title": "Delete Golioth mcu blueprint",
+      "description": "Permanently delete a mcu blueprint from Golioth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/blueprints/{blueprint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "blueprint_id": {
+            "type": "string",
+            "description": "Golioth mcu blueprint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "blueprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fw_releases",
+      "title": "List Golioth fw releases",
+      "description": "Retrieve a paginated list of fw releases from Golioth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fw releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fw_release",
+      "title": "Get Golioth fw release",
+      "description": "Fetch full details for one Golioth fw release by release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Golioth fw release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fw_release",
+      "title": "Create Golioth fw release",
+      "description": "Create a new fw release record in Golioth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "release_tags": {
+            "type": "array",
+            "description": "Semver firmware tags",
+            "items": {
+              "type": "string"
+            }
+          },
+          "artifact_ids": {
+            "type": "array",
+            "description": "Signed MCU binary IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "release_tags",
+          "artifact_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fw_release",
+      "title": "Update Golioth fw release",
+      "description": "Update fields on an existing Golioth fw release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Golioth fw release identifier"
+          },
+          "release_tags": {
+            "type": "array",
+            "description": "Semver firmware tags",
+            "items": {
+              "type": "string"
+            }
+          },
+          "artifact_ids": {
+            "type": "array",
+            "description": "Signed MCU binary IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fw_release",
+      "title": "Delete Golioth fw release",
+      "description": "Permanently delete a fw release from Golioth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Golioth fw release identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_device_psks",
+      "title": "List Golioth device psks",
+      "description": "Retrieve a paginated list of device psks from Golioth.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum device psks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_device_psk",
+      "title": "Get Golioth device psk",
+      "description": "Fetch full details for one Golioth device psk by cred_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/credentials/{cred_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "cred_id": {
+            "type": "string",
+            "description": "Golioth device psk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "cred_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_device_psk",
+      "title": "Create Golioth device psk",
+      "description": "Create a new device psk record in Golioth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "identity": {
+            "type": "string",
+            "description": "DTLS PSK-ID string"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Target device UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "identity",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_device_psk",
+      "title": "Delete Golioth device psk",
+      "description": "Permanently delete a device psk from Golioth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/credentials/{cred_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Golioth project slug"
+          },
+          "cred_id": {
+            "type": "string",
+            "description": "Golioth device psk identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "cred_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "read_lightdb_state",
+      "title": "Read Golioth LightDB State",
+      "description": "Inspect real-time synchronized JSON state tree for a microcontroller.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/devices/{device_id}/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Device UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_golioth_rpc",
+      "title": "Call Golioth device RPC",
+      "description": "Execute a low-latency CoAP/DTLS remote procedure call on an MCU.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/devices/{device_id}/rpc"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Device UUID"
+          },
+          "method": {
+            "type": "string",
+            "description": "Registered firmware RPC method"
+          },
+          "params": {
+            "type": "array",
+            "description": "Ordered RPC arguments",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.golioth.io",
+        "required": [
+          "project_id",
+          "device_id",
+          "method"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

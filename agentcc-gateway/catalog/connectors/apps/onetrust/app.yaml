@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "onetrust"
+version: "1.0.0"
+name: "OneTrust"
+description: "Enterprise Trust Intelligence platform managing DSARs, cookie consent, PIAs, and AI governance."
+vendor:
+  name: "OneTrust"
+  domains:
+    - "onetrust.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "privacy"
+  - "grc"
+  - "compliance"
+tags:
+  - "onetrust"
+  - "dsar"
+  - "gdpr"
+  - "ccpa"
+  - "consent"
+docsUrl: "https://developer.onetrust.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.onetrust.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

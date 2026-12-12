@@ -36,26 +36,34 @@ func usesSelectedTextView(g Guardrail) bool {
 }
 
 // selectedTextJoin is how a check's selected text view joins a message's text
-// parts. Validation keeps its legacy contract (non-empty parts joined with a
-// space, as validation.extractContentText does) so patterns and lengths match
-// the org rule; the selected view only adds one text value for a message whose
-// parts are all empty. The other text checks join every part with a newline.
+// parts. All built-in text checks now share the canonical ContentText contract
+// (non-empty text parts joined with a single space) across static, organization
+// and selected-policy execution.
 type selectedTextJoin struct {
 	sep       string
 	skipEmpty bool
 }
 
 var (
-	selectedTextNewline    = selectedTextJoin{sep: "\n"}
-	selectedTextValidation = selectedTextJoin{sep: " ", skipEmpty: true}
+	selectedTextSpace = selectedTextJoin{sep: " ", skipEmpty: true}
 )
 
 func selectedTextJoinFor(g Guardrail) selectedTextJoin {
-	typ := reflect.TypeOf(g)
-	if typ != nil && typ.Kind() == reflect.Pointer && typ.Elem().PkgPath()+"."+typ.Elem().Name() == "github.com/futureagi/agentcc-gateway/internal/guardrails/validation.ValidationGuardrail" {
-		return selectedTextValidation
+	return selectedTextSpace
+}
+
+func checkInput(rc *models.RequestContext, withResponse bool) *CheckInput {
+	input := &CheckInput{Request: rc.Request, Metadata: checkMetadata(rc)}
+	if input.Request == nil {
+		input.Request = rc.GuardrailRequest
 	}
-	return selectedTextNewline
+	if withResponse {
+		input.Response = rc.Response
+		if rc.GuardrailResponse != nil {
+			input.Response = rc.GuardrailResponse
+		}
+	}
+	return input
 }
 
 // Selected inspection projections must not change the legacy view consumed by
@@ -203,7 +211,7 @@ func selectedTextPolicyRevision(resolved *resolvedKeyPolicies, rc *models.Reques
 		return false
 	}
 	var joins []selectedTextJoin
-	for _, join := range []selectedTextJoin{selectedTextNewline, selectedTextValidation} {
+	for _, join := range []selectedTextJoin{selectedTextSpace} {
 		if uses(join) {
 			joins = append(joins, join)
 		}

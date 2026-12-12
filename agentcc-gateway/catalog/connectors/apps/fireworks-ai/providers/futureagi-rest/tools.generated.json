@@ -1,0 +1,755 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.fireworks.ai",
+    "sha256": "af18f52cb259eb551b37dc4352420cfc172d63b18179abae4eb654e1fbd6530e"
+  },
+  "tools": [
+    {
+      "name": "list_fw_deployments",
+      "title": "List Fireworks AI fw deployments",
+      "description": "Retrieve a paginated list of fw deployments from Fireworks AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fw deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fw_deployment",
+      "title": "Get Fireworks AI fw deployment",
+      "description": "Fetch full details for one Fireworks AI fw deployment by fw_deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/deployments/{fw_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "fw_deployment_id": {
+            "type": "string",
+            "description": "Fireworks AI fw deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "fw_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fw_deployment",
+      "title": "Create Fireworks AI fw deployment",
+      "description": "Create a new fw deployment record in Fireworks AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "base_model": {
+            "type": "string",
+            "description": "Model resource name"
+          },
+          "accelerator_type": {
+            "type": "string",
+            "description": "NVIDIA_H100_80GB or A100"
+          },
+          "min_replica_count": {
+            "type": "integer",
+            "description": "Minimum replicas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "base_model",
+          "accelerator_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fw_deployment",
+      "title": "Update Fireworks AI fw deployment",
+      "description": "Update fields on an existing Fireworks AI fw deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{account_id}/deployments/{fw_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "fw_deployment_id": {
+            "type": "string",
+            "description": "Fireworks AI fw deployment identifier"
+          },
+          "base_model": {
+            "type": "string",
+            "description": "Model resource name"
+          },
+          "accelerator_type": {
+            "type": "string",
+            "description": "NVIDIA_H100_80GB or A100"
+          },
+          "min_replica_count": {
+            "type": "integer",
+            "description": "Minimum replicas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "fw_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fw_deployment",
+      "title": "Delete Fireworks AI fw deployment",
+      "description": "Permanently delete a fw deployment from Fireworks AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/{account_id}/deployments/{fw_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "fw_deployment_id": {
+            "type": "string",
+            "description": "Fireworks AI fw deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "fw_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fine_tuning_jobs",
+      "title": "List Fireworks AI fine tuning jobs",
+      "description": "Retrieve a paginated list of fine tuning jobs from Fireworks AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/fineTuningJobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fine tuning jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fine_tuning_job",
+      "title": "Get Fireworks AI fine tuning job",
+      "description": "Fetch full details for one Fireworks AI fine tuning job by fine_tuning_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/fineTuningJobs/{fine_tuning_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "fine_tuning_job_id": {
+            "type": "string",
+            "description": "Fireworks AI fine tuning job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "fine_tuning_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fine_tuning_job",
+      "title": "Create Fireworks AI fine tuning job",
+      "description": "Create a new fine tuning job record in Fireworks AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/fineTuningJobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "base_model": {
+            "type": "string",
+            "description": "Base model ID"
+          },
+          "dataset": {
+            "type": "string",
+            "description": "Training dataset resource"
+          },
+          "epochs": {
+            "type": "integer",
+            "description": "Training epochs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "base_model",
+          "dataset"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fine_tuning_job",
+      "title": "Delete Fireworks AI fine tuning job",
+      "description": "Permanently delete a fine tuning job from Fireworks AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/{account_id}/fineTuningJobs/{fine_tuning_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "fine_tuning_job_id": {
+            "type": "string",
+            "description": "Fireworks AI fine tuning job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "fine_tuning_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fw_datasets",
+      "title": "List Fireworks AI fw datasets",
+      "description": "Retrieve a paginated list of fw datasets from Fireworks AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fw datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fw_dataset",
+      "title": "Get Fireworks AI fw dataset",
+      "description": "Fetch full details for one Fireworks AI fw dataset by fw_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/datasets/{fw_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "fw_dataset_id": {
+            "type": "string",
+            "description": "Fireworks AI fw dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "fw_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fw_dataset",
+      "title": "Create Fireworks AI fw dataset",
+      "description": "Create a new fw dataset record in Fireworks AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Dataset display name"
+          },
+          "format": {
+            "type": "string",
+            "description": "CHAT or COMPLETION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "display_name",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fw_dataset",
+      "title": "Update Fireworks AI fw dataset",
+      "description": "Update fields on an existing Fireworks AI fw dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{account_id}/datasets/{fw_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "fw_dataset_id": {
+            "type": "string",
+            "description": "Fireworks AI fw dataset identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Dataset display name"
+          },
+          "format": {
+            "type": "string",
+            "description": "CHAT or COMPLETION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "fw_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_batch_inference_jobs",
+      "title": "List Fireworks AI batch inference jobs",
+      "description": "Retrieve a paginated list of batch inference jobs from Fireworks AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/batchInferenceJobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum batch inference jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_batch_inference_job",
+      "title": "Get Fireworks AI batch inference job",
+      "description": "Fetch full details for one Fireworks AI batch inference job by batch_inference_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/batchInferenceJobs/{batch_inference_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "batch_inference_job_id": {
+            "type": "string",
+            "description": "Fireworks AI batch inference job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "batch_inference_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_batch_inference_job",
+      "title": "Create Fireworks AI batch inference job",
+      "description": "Create a new batch inference job record in Fireworks AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/batchInferenceJobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "model": {
+            "type": "string",
+            "description": "Model resource path"
+          },
+          "input_dataset_id": {
+            "type": "string",
+            "description": "Input JSONL dataset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "account_id",
+          "model",
+          "input_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fw_chat_completion",
+      "title": "Create Fireworks chat completion",
+      "description": "Run low-latency chat completion with JSON schema or tool calling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/inference/v1/chat/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Fireworks model URI"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Chat message array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "max_tokens": {
+            "type": "integer",
+            "description": "Max output tokens"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "model",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_fw_embeddings",
+      "title": "Generate Fireworks embeddings",
+      "description": "Compute dense text embedding vectors via Fireworks embedding models.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/inference/v1/embeddings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Embedding model ID"
+          },
+          "input": {
+            "type": "array",
+            "description": "Input texts",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fireworks.ai",
+        "required": [
+          "model",
+          "input"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

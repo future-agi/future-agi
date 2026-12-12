@@ -1,0 +1,53 @@
+# Gate check W1_strategy_inputs.sh, part 2: the adaptive strategy over two
+# targets of ONE provider, so only per-model health can tell them apart:
+# the provider-level health and latency the strategy falls back to are the
+# same for both. Rendered by scn_up like config/base.yaml.
+#
+# KNOWN LIMIT (OME-1057): the interim alias guard (internal/config/
+# alias_guard.go) refuses an aliased name whose targets send different
+# models, so the gateway does not start from this file and part 2 fails at
+# scn_up. The two targets are kept as they are on purpose: the alias shapes
+# the guard accepts, one target or every target the same model_override,
+# leave adaptive a single per-model health key to read, so part 2 would pass
+# without testing that adaptive reads per-model health. TestW1StrategyFixturesRefusedOnlyByAliasGuard
+# pins that the guard's refusal of w1/adaptive is the only thing keeping
+# this file from loading.
+# Every key and token below is a fake value for the local mock upstream.
+server:
+  port: 18910 # replaced by AGENTCC_PORT
+  host: "127.0.0.1"
+admin:
+  token: "@@ADMIN_TOKEN@@"
+auth:
+  enabled: true
+  keys:
+    - name: "w1-internal"
+      key: "scn-test-key-w1-internal"  # gitleaks:allow
+      owner: "acme"
+      key_type: "internal"
+providers:
+  # The node's own credentials (config.yaml, internal key): its attempts feed
+  # per-model health. The mock fails mock/fail-503 with 503.
+  ad:
+    base_url: "@@MOCK_URL@@"
+    api_key: "scn-test-w1-adaptive-upstream"
+    api_format: "openai"
+    auto_discover: false
+    models: ["mock/fail-503", "mock/ok-1"]
+routing:
+  default_strategy: "adaptive"
+  adaptive:
+    learning_requests: 10
+    min_weight: 0.0001 # exploration: 0.01% of selections
+  targets:
+    "w1/adaptive":
+      - provider: "ad"
+        model_override: "mock/fail-503"
+        priority: 0
+      - provider: "ad"
+        model_override: "mock/ok-1"
+        priority: 1
+cost_tracking:
+  enabled: true
+logging:
+  level: "info"

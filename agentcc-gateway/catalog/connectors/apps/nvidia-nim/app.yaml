@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "nvidia-nim"
+version: "1.0.0"
+name: "NVIDIA NIM"
+description: "GPU-accelerated enterprise AI inference microservices for LLMs, RAG, and vision."
+vendor:
+  name: "NVIDIA"
+  domains:
+    - "build.nvidia.com"
+    - "nvidia.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-inference"
+  - "embeddings"
+  - "enterprise-ai"
+tags:
+  - "nvidia"
+  - "nim"
+  - "tensorrt"
+  - "inference"
+docsUrl: "https://docs.api.nvidia.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.api.nvidia.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "opsgenie"
+version: "1.0.0"
+name: "Opsgenie"
+description: "Manage Opsgenie alerts, acknowledgements, incident escalation schedules, and on-call rotations."
+vendor:
+  name: "Opsgenie"
+  domains:
+    - "opsgenie.com"
+    - "atlassian.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "monitoring"
+  - "incident-management"
+tags:
+  - "engineering"
+  - "incident-management"
+  - "monitoring"
+docsUrl: "https://docs.opsgenie.com/docs/api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.opsgenie.com/docs/api-overview"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://docs.opsgenie.com/docs/api-overview"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

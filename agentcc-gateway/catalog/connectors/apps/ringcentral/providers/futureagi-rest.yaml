@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "ringcentral"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ringcentral/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "RingCentral API key"
+      help: "API credential from your RingCentral developer settings."
+      helpUrl: "https://developers.ringcentral.com/api-reference"
+  verify:
+    tool: "list_rc_extensions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.ringcentral.com/api-reference"
+    format: "openapi-3"
+    sha256: "398412cf10451c4d18b79fc4e7a7ef883777e51646e504f7aa8e8aaa5f12caad"
+    licence: "Vendor API specification at ringcentral.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.ringcentral.com/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

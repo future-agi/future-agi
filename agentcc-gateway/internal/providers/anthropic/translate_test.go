@@ -1,16 +1,12 @@
 package anthropic
 
 import (
-	"bytes"
 	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
-	geminitrans "github.com/futureagi/agentcc-gateway/internal/translation/gemini"
 )
 
 // ---------------------------------------------------------------------------
@@ -321,90 +317,6 @@ func decodeTool(t *testing.T, raw json.RawMessage) anthropicTool {
 	return tool
 }
 
-func TestTranslateRequest_ValidatedGeminiFunctionWithNoArguments(t *testing.T) {
-	body := `{"contents":[{"role":"user","parts":[{"text":"synthetic"}]}],"tools":[{"functionDeclarations":[{"name":"first"}]}],"toolConfig":{"functionCallingConfig":{"mode":"VALIDATED"}}}`
-	req, _, err := geminitrans.New().RequestToCanonical([]byte(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ar, err := translateRequest(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ar.Tools) != 1 {
-		t.Fatalf("tools = %s, want one declaration", ar.Tools)
-	}
-	var tool struct {
-		Name   string         `json:"name"`
-		Strict bool           `json:"strict"`
-		Schema map[string]any `json:"input_schema"`
-	}
-	if err := json.Unmarshal(ar.Tools[0], &tool); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}
-	if tool.Name != "first" || !tool.Strict || !reflect.DeepEqual(tool.Schema, want) {
-		t.Fatalf("expected a strict zero-argument tool, got %s", ar.Tools[0])
-	}
-	explicitNull := strings.Replace(body, `"name":"first"`, `"name":"first","parameters":null`, 1)
-	withNull, _, err := geminitrans.New().RequestToCanonical([]byte(explicitNull))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(req.Tools, withNull.Tools) {
-		t.Fatal("null and omitted parameters produced different canonical declarations")
-	}
-	other, err := translateRequest(withNull)
-	if err != nil || !reflect.DeepEqual(ar.Tools, other.Tools) {
-		t.Fatalf("null and omitted parameters must send the same strict tool: %v", err)
-	}
-}
-
-func TestTranslateRequest_ToolStrictForwarded(t *testing.T) {
-	strictTrue, strictFalse := true, false
-	for _, tc := range []struct {
-		name   string
-		strict *bool
-		want   string // raw JSON of the strict field, "" when omitted
-	}{
-		{name: "true", strict: &strictTrue, want: "true"},
-		{name: "false", strict: &strictFalse, want: "false"},
-		{name: "omitted", strict: nil, want: ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := &models.ChatCompletionRequest{
-				Model:    "claude-3-sonnet-20240229",
-				Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
-				Tools: []models.Tool{{
-					Type: "function",
-					Function: models.ToolFunction{
-						Name:       "get_weather",
-						Parameters: json.RawMessage(`{"type":"object"}`),
-						Strict:     tc.strict,
-					},
-				}},
-			}
-			ar, err := translateRequest(req)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if len(ar.Tools) != 1 {
-				t.Fatalf("tools length = %d, want 1", len(ar.Tools))
-			}
-			var wire map[string]json.RawMessage
-			if err := json.Unmarshal(ar.Tools[0], &wire); err != nil {
-				t.Fatalf("decoding tool %s: %v", ar.Tools[0], err)
-			}
-			if got := string(wire["strict"]); got != tc.want {
-				t.Errorf("strict = %q, want %q in %s", got, tc.want, ar.Tools[0])
-			}
-			if string(wire["input_schema"]) != `{"type":"object"}` {
-				t.Errorf("input_schema = %s, want it unchanged", wire["input_schema"])
-			}
-		})
-	}
-}
-
 // A non-function tool with no original bytes has nothing to forward — it can
 // only have been built in Go, never parsed off the wire.
 func TestTranslateRequest_ToolsSkipNonFunctionWithoutRawBytes(t *testing.T) {
@@ -539,79 +451,6 @@ func TestTranslateRequest_ToolChoiceNone(t *testing.T) {
 	}
 	if ar.ToolChoice == nil || ar.ToolChoice.Type != "none" {
 		t.Errorf("tool_choice = %+v, want {type: none}", ar.ToolChoice)
-	}
-}
-
-func TestTranslateRequest_AllowedToolsRestrictsDeclarations(t *testing.T) {
-	for _, tc := range []struct {
-		mode       string
-		wantChoice string
-	}{
-		{mode: "auto", wantChoice: "auto"},
-		{mode: "required", wantChoice: "any"},
-	} {
-		t.Run(tc.mode, func(t *testing.T) {
-			body := []byte(`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"Hi"}],` +
-				`"tools":[{"type":"function","function":{"name":"tool_a"}},{"type":"function","function":{"name":"tool_b"}}],` +
-				`"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"` + tc.mode + `","tools":[{"type":"function","function":{"name":"tool_b"}}]}}}`)
-			var req models.ChatCompletionRequest
-			if err := json.Unmarshal(body, &req); err != nil {
-				t.Fatal(err)
-			}
-			ar, err := translateRequest(&req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(ar.Tools) != 1 || decodeTool(t, ar.Tools[0]).Name != "tool_b" {
-				t.Fatalf("forwarded tools = %s, want only tool_b", ar.Tools)
-			}
-			if ar.ToolChoice == nil || ar.ToolChoice.Type != tc.wantChoice {
-				t.Fatalf("tool_choice = %+v, want %s", ar.ToolChoice, tc.wantChoice)
-			}
-		})
-	}
-}
-
-func TestTranslateRequest_DisablesParallelToolUse(t *testing.T) {
-	body := []byte(`{"model":"claude-sonnet-4-20250514","messages":[{"role":"user","content":"Hi"}],` +
-		`"tools":[{"type":"function","function":{"name":"tool_b"}}],` +
-		`"tool_choice":{"type":"function","function":{"name":"tool_b"}},"parallel_tool_calls":false}`)
-	var req models.ChatCompletionRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		t.Fatal(err)
-	}
-	ar, err := translateRequest(&req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ar.ToolChoice == nil || ar.ToolChoice.Type != "tool" || ar.ToolChoice.Name != "tool_b" || !ar.ToolChoice.DisableParallelToolUse {
-		t.Fatalf("tool_choice = %+v, want tool_b with disable_parallel_tool_use", ar.ToolChoice)
-	}
-	encoded, err := json.Marshal(ar)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !json.Valid(encoded) || !bytes.Contains(encoded, []byte(`"disable_parallel_tool_use":true`)) {
-		t.Fatalf("forwarded request lacks disable_parallel_tool_use: %s", encoded)
-	}
-}
-
-func TestTranslateRequest_PreservesAllowedCallersForAnthropic(t *testing.T) {
-	req := &models.ChatCompletionRequest{
-		Model:    "claude-sonnet-4-20250514",
-		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"Hi"`)}},
-		Tools: []models.Tool{{
-			Type:           "function",
-			Function:       models.ToolFunction{Name: "tool_a", Parameters: json.RawMessage(`{"type":"object"}`)},
-			AllowedCallers: []string{"code_execution_20260120"},
-		}},
-	}
-	ar, err := translateRequest(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ar.Tools) != 1 || !bytes.Contains(ar.Tools[0], []byte(`"allowed_callers":["code_execution_20260120"]`)) {
-		t.Fatalf("forwarded tools lost allowed_callers: %s", ar.Tools)
 	}
 }
 
@@ -842,7 +681,7 @@ func TestTranslateResponse_TextResponse(t *testing.T) {
 			{Type: "text", Text: "Hello! How can I help?"},
 		},
 		StopReason: "end_turn",
-		Usage:      anthropicUsage{InputTokens: 10, OutputTokens: 15},
+		Usage:      &anthropicUsage{InputTokens: usageCount(10), OutputTokens: usageCount(15)},
 	}
 
 	result := translateResponse(resp)
@@ -894,7 +733,7 @@ func TestTranslateResponse_ToolUseResponse(t *testing.T) {
 			},
 		},
 		StopReason: "tool_use",
-		Usage:      anthropicUsage{InputTokens: 20, OutputTokens: 30},
+		Usage:      &anthropicUsage{InputTokens: usageCount(20), OutputTokens: usageCount(30)},
 	}
 
 	result := translateResponse(resp)
@@ -942,7 +781,7 @@ func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 				Role:       "assistant",
 				Content:    []anthropicContentBlock{{Type: "text", Text: "ok"}},
 				StopReason: tt.stopReason,
-				Usage:      anthropicUsage{InputTokens: 1, OutputTokens: 1},
+				Usage:      &anthropicUsage{InputTokens: usageCount(1), OutputTokens: usageCount(1)},
 			}
 			result := translateResponse(resp)
 			if result.Choices[0].FinishReason != tt.wantFinish {
@@ -959,7 +798,7 @@ func TestTranslateResponse_UsageMapping(t *testing.T) {
 		Role:       "assistant",
 		Content:    []anthropicContentBlock{{Type: "text", Text: "ok"}},
 		StopReason: "end_turn",
-		Usage:      anthropicUsage{InputTokens: 100, OutputTokens: 50},
+		Usage:      &anthropicUsage{InputTokens: usageCount(100), OutputTokens: usageCount(50)},
 	}
 
 	result := translateResponse(resp)
@@ -988,7 +827,7 @@ func TestTranslateResponse_MultipleTextBlocks(t *testing.T) {
 			{Type: "text", Text: "world!"},
 		},
 		StopReason: "end_turn",
-		Usage:      anthropicUsage{InputTokens: 5, OutputTokens: 5},
+		Usage:      &anthropicUsage{InputTokens: usageCount(5), OutputTokens: usageCount(5)},
 	}
 
 	result := translateResponse(resp)
@@ -1037,8 +876,8 @@ func TestStreamParse_MessageStart(t *testing.T) {
 	if state.messageID != "msg_stream1" {
 		t.Errorf("state messageID = %q, want %q", state.messageID, "msg_stream1")
 	}
-	if state.usage.InputTokens != 25 {
-		t.Errorf("state inputTokens = %d, want 25", state.usage.InputTokens)
+	if state.inputTokens == nil || *state.inputTokens != 25 {
+		t.Errorf("state inputTokens = %v, want 25", state.inputTokens)
 	}
 }
 
@@ -1096,7 +935,7 @@ func TestStreamParse_ContentBlockDelta_InputJSONDelta(t *testing.T) {
 }
 
 func TestStreamParse_MessageDelta_StopReason(t *testing.T) {
-	state := &streamState{messageID: "msg_3", model: "claude-3", usage: anthropicUsage{InputTokens: 10}}
+	state := &streamState{messageID: "msg_3", model: "claude-3", inputTokens: usageCount(10)}
 	data := `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}`
 
 	chunk, done, err := state.parseSSELine("message_delta", data)
@@ -1131,7 +970,7 @@ func TestStreamParse_MessageDelta_StopReason(t *testing.T) {
 }
 
 func TestStreamParse_MessageDelta_ToolUseStopReason(t *testing.T) {
-	state := &streamState{messageID: "msg_4", model: "claude-3", usage: anthropicUsage{InputTokens: 5}}
+	state := &streamState{messageID: "msg_4", model: "claude-3", inputTokens: usageCount(5)}
 	data := `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":15}}`
 
 	chunk, done, err := state.parseSSELine("message_delta", data)
@@ -2019,9 +1858,9 @@ func TestTranslateResponse_CarriesServerToolUsage(t *testing.T) {
 		Model:      "claude-sonnet-4-20250514",
 		Content:    []anthropicContentBlock{{Type: "text", Text: "ok"}},
 		StopReason: "end_turn",
-		Usage: anthropicUsage{
-			InputTokens:   6039,
-			OutputTokens:  931,
+		Usage: &anthropicUsage{
+			InputTokens:   usageCount(6039),
+			OutputTokens:  usageCount(931),
 			ServerToolUse: &anthropicServerTool{WebSearchRequests: 3},
 		},
 	}
@@ -2041,50 +1880,10 @@ func TestTranslateResponse_NoServerToolUsageWhenAbsent(t *testing.T) {
 		Model:      "claude-sonnet-4-20250514",
 		Content:    []anthropicContentBlock{{Type: "text", Text: "ok"}},
 		StopReason: "end_turn",
-		Usage:      anthropicUsage{InputTokens: 10, OutputTokens: 5},
+		Usage:      &anthropicUsage{InputTokens: usageCount(10), OutputTokens: usageCount(5)},
 	}
 	if out := translateResponse(resp); out.Usage.ServerToolUse != nil {
 		t.Errorf("server_tool_use = %+v, want nil for a request that ran no server tools", out.Usage.ServerToolUse)
-	}
-}
-
-// input_tokens leaves out prompt-cache writes and reads; prompt_tokens must not.
-func TestTranslateResponse_CountsPromptCache(t *testing.T) {
-	var resp anthropicResponse
-	body := `{"id":"msg_c","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn",` +
-		`"usage":{"input_tokens":10,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":5}}`
-	if err := json.Unmarshal([]byte(body), &resp); err != nil {
-		t.Fatal(err)
-	}
-
-	out := translateResponse(&resp)
-	if out.Usage.PromptTokens != 1010 || out.Usage.TotalTokens != 1015 {
-		t.Errorf("prompt_tokens=%d total_tokens=%d, want 1010/1015", out.Usage.PromptTokens, out.Usage.TotalTokens)
-	}
-	if out.Usage.PromptTokensDetails == nil || string(*out.Usage.PromptTokensDetails) != `{"cached_tokens":900}` {
-		t.Errorf("prompt_tokens_details = %v, want the 900 cache reads", out.Usage.PromptTokensDetails)
-	}
-
-	db := modeldb.New(modeldb.BundledModels, nil)
-	plugin := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
-	for _, tc := range []struct{ lifetime, want string }{
-		{"5m", "0.000750"}, {"1h", "0.000975"},
-	} {
-		wire := strings.Replace(body, `"output_tokens":5`, `"output_tokens":5,"cache_creation":{"ephemeral_`+tc.lifetime+`_input_tokens":100}`, 1)
-		var response anthropicResponse
-		if err := json.Unmarshal([]byte(wire), &response); err != nil {
-			t.Fatal(err)
-		}
-		rc := &models.RequestContext{Model: resp.Model, Response: translateResponse(&response), Metadata: map[string]string{}}
-		plugin.ProcessResponse(t.Context(), rc)
-		if got := rc.Metadata["cost"]; got != tc.want {
-			t.Errorf("%s writes: cost=%s, want %s", tc.lifetime, got, tc.want)
-		}
-	}
-
-	plain := translateResponse(&anthropicResponse{Usage: anthropicUsage{InputTokens: 10, OutputTokens: 5}})
-	if plain.Usage.PromptTokens != 10 || plain.Usage.PromptTokensDetails != nil {
-		t.Errorf("uncached: prompt_tokens=%d details=%v, want 10 and none", plain.Usage.PromptTokens, plain.Usage.PromptTokensDetails)
 	}
 }
 

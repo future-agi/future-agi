@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "concourse-ci"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/concourse-ci/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Concourse CI API key"
+      help: "API credential from your Concourse CI developer settings."
+      helpUrl: "https://concourse-ci.org/docs.html"
+  verify:
+    tool: "list_conc_pipelines"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://concourse-ci.org/docs.html"
+    format: "openapi-3"
+    sha256: "e1dd3d105e022f443d6cb996271e303a340ae86d9452fbbfd636837d706d62fc"
+    licence: "Vendor API specification at concourse-ci.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://concourse-ci.org/docs.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

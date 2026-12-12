@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "panther-siem"
+version: "1.0.0"
+name: "Panther Cloud SIEM"
+description: "Detection-as-code cloud SIEM with Python rules, real-time alerting, and security data lake queries."
+vendor:
+  name: "Panther Labs"
+  domains:
+    - "panther.com"
+    - "runpanther.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "siem"
+  - "detection-as-code"
+  - "security"
+tags:
+  - "panther"
+  - "python-detections"
+  - "datalake"
+docsUrl: "https://docs.panther.com/panther-developer-workflows/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.panther.com/panther-developer-workflows/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

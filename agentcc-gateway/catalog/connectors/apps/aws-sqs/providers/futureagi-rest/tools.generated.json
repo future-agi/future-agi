@@ -1,0 +1,212 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/Welcome.html",
+    "sha256": "5f4f535e1acfba98dcc962f36c87344ecf8f2f029ec137b219ff92c58e8c67ad"
+  },
+  "tools": [
+    {
+      "name": "list_queues",
+      "title": "List AWS SQS queues",
+      "description": "List SQS queue URLs (X-Amz-Target: AmazonSQS.ListQueues).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "QueueNamePrefix": {
+            "type": "string",
+            "description": "Queue name prefix"
+          },
+          "MaxResults": {
+            "type": "integer",
+            "description": "Max queues",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqs.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_message",
+      "title": "Send AWS SQS message",
+      "description": "Enqueue a message into an SQS queue (X-Amz-Target: AmazonSQS.SendMessage).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "QueueUrl": {
+            "type": "string",
+            "description": "Target SQS queue URL"
+          },
+          "MessageBody": {
+            "type": "string",
+            "description": "Message body payload"
+          },
+          "DelaySeconds": {
+            "type": "integer",
+            "description": "Delay seconds",
+            "minimum": 0,
+            "maximum": 900
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "QueueUrl",
+          "MessageBody"
+        ],
+        "x-origin": "https://sqs.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "receive_message",
+      "title": "Receive AWS SQS messages",
+      "description": "Poll up to 10 messages from an SQS queue (X-Amz-Target: AmazonSQS.ReceiveMessage).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "QueueUrl": {
+            "type": "string",
+            "description": "SQS queue URL"
+          },
+          "MaxNumberOfMessages": {
+            "type": "integer",
+            "description": "Max messages",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "WaitTimeSeconds": {
+            "type": "integer",
+            "description": "Long poll wait",
+            "minimum": 0,
+            "maximum": 20
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "QueueUrl"
+        ],
+        "x-origin": "https://sqs.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_queue_attributes",
+      "title": "Get AWS SQS queue attributes",
+      "description": "Read approximate message counts, DLQ policy, and visibility timeout (AmazonSQS.GetQueueAttributes).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "QueueUrl": {
+            "type": "string",
+            "description": "SQS queue URL"
+          },
+          "AttributeNames": {
+            "type": "array",
+            "description": "Attribute names (e.g. All)",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "QueueUrl"
+        ],
+        "x-origin": "https://sqs.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_message",
+      "title": "Delete AWS SQS message",
+      "description": "Acknowledge and delete a message by ReceiptHandle (AmazonSQS.DeleteMessage).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "QueueUrl": {
+            "type": "string",
+            "description": "SQS queue URL"
+          },
+          "ReceiptHandle": {
+            "type": "string",
+            "description": "Message receipt handle"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "QueueUrl",
+          "ReceiptHandle"
+        ],
+        "x-origin": "https://sqs.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

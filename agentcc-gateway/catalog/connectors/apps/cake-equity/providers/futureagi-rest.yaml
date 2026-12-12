@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "cake-equity"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/cake-equity/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Cake Equity API key"
+      help: "API credential from your Cake Equity developer settings."
+      helpUrl: "https://docs.cakeequity.com/"
+  verify:
+    tool: "list_cake_offers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.cakeequity.com/"
+    format: "openapi-3"
+    sha256: "cd6ff30b890735063c08018f479ec51eb8cdabbdc3f85a49851286ef37ff4fbc"
+    licence: "Vendor API specification at cakeequity.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.cakeequity.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

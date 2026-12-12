@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "reflect-run"
+version: "1.0.0"
+name: "Reflect"
+description: "Run SmartBear Reflect codeless browser tests, test suites, hostname overrides, and CI executions."
+vendor:
+  name: "SmartBear"
+  domains:
+    - "reflect.run"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "e2e-testing"
+  - "qa-testing"
+  - "browser-testing"
+tags:
+  - "reflect"
+  - "smartbear"
+  - "suites"
+  - "executions"
+docsUrl: "https://reflect.run/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://reflect.run/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

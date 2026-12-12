@@ -2,9 +2,14 @@ package redisstate
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
+	"os"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -16,6 +21,7 @@ import (
 type Client struct {
 	rdb     redis.UniversalClient
 	breaker *circuitBreaker
+	closed  atomic.Bool
 }
 
 // Config holds Redis connection parameters.
@@ -48,6 +54,8 @@ func NewClient(cfg Config) (*Client, error) {
 		DialTimeout:  cfg.Timeout,
 		ReadTimeout:  cfg.Timeout,
 		WriteTimeout: cfg.Timeout,
+		// Auth revocation reads have a stricter per-call freshness deadline.
+		ContextTimeoutEnabled: true,
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
@@ -128,21 +136,81 @@ func (c *Client) Available() bool { return c.breaker.allow() }
 
 // Do executes fn, recording success/failure in the circuit breaker.
 // Returns ErrCircuitOpen if the breaker is open.
+//
+// Only transport failures (timeouts, refused or reset connections, EOF, a
+// closed or exhausted pool) count against the breaker. A Redis error reply
+// (OOM at a noeviction cap, WRONGTYPE, NOSCRIPT, a nil reply) proves the server
+// answered: it is returned to the caller, whose own fail-closed handling still
+// applies to that write, but it never opens the breaker for every other read.
+// READONLY and MASTERDOWN replies are the exception: they count as failures.
 func (c *Client) Do(fn func(rdb redis.UniversalClient) error) error {
 	if !c.breaker.allow() {
 		return ErrCircuitOpen
 	}
 	err := fn(c.rdb)
-	if err != nil {
-		c.breaker.recordFailure()
-	} else {
+	switch {
+	case err == nil:
 		c.breaker.recordSuccess()
+	case redis.IsReadOnlyError(err) || redis.IsMasterDownError(err):
+		// The address is not a writable, in-sync primary: its reads may be
+		// stale, so revocation freshness must fail closed like an outage.
+		c.breaker.recordFailure()
+	case isRedisReply(err):
+		if redis.IsOOMError(err) {
+			warnStoreFull()
+		}
+		c.breaker.recordSuccess()
+	case isTransportError(err):
+		c.breaker.recordFailure()
 	}
 	return err
 }
 
+var lastStoreFullWarn atomic.Int64
+
+// warnStoreFull logs, at most once a minute, that the store refused a write
+// at its memory cap (the breaker no longer reports this by opening).
+func warnStoreFull() {
+	now := time.Now().UnixNano()
+	last := lastStoreFullWarn.Load()
+	if now-last < int64(time.Minute) || !lastStoreFullWarn.CompareAndSwap(last, now) {
+		return
+	}
+	slog.Warn("redis refused a write at its maxmemory cap (OOM); budget and credit writes fail closed until memory is freed")
+}
+
+// isRedisReply reports whether err is an error reply sent by the server.
+func isRedisReply(err error) bool {
+	var reply redis.Error
+	return errors.As(err, &reply)
+}
+
+// isTransportError reports whether err means the server could not be reached
+// or did not answer in time. Errors raised by the caller's own code (parsing,
+// validation) and a caller's cancellation are neither success nor failure.
+func isTransportError(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, os.ErrDeadlineExceeded) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, redis.ErrClosed) ||
+		errors.Is(err, redis.ErrPoolTimeout) ||
+		errors.Is(err, redis.ErrPoolExhausted)
+}
+
 // Close closes the underlying Redis connection.
-func (c *Client) Close() error { return c.rdb.Close() }
+func (c *Client) Close() error {
+	c.closed.Store(true)
+	return c.rdb.Close()
+}
 
 // ErrCircuitOpen is returned when the circuit breaker is open.
 var ErrCircuitOpen = fmt.Errorf("redis circuit breaker open")
@@ -188,6 +256,16 @@ func (cb *circuitBreaker) allow() bool {
 	return false // open
 }
 
+// open reports whether the breaker is open and still inside its cooldown
+// window. Unlike allow, it is read-only and never consumes the half-open slot.
+func (cb *circuitBreaker) open() bool {
+	if cb == nil || cb.failures.Load() < cb.threshold {
+		return false
+	}
+	opened := cb.openedAt.Load()
+	return opened == 0 || time.Since(time.Unix(0, opened)) < cb.cooldown
+}
+
 func (cb *circuitBreaker) recordSuccess() {
 	if cb.failures.Load() > 0 {
 		cb.failures.Store(0)
@@ -207,4 +285,11 @@ func (cb *circuitBreaker) recordFailure() {
 		cb.openedAt.Store(time.Now().UnixNano())
 		slog.Warn("redis circuit breaker opened", "consecutive_failures", n, "cooldown", cb.cooldown)
 	}
+}
+
+// MaxMemoryPolicy reads the server's maxmemory-policy (CONFIG GET). Managed
+// Redis often denies CONFIG, which is an error the caller treats as unknown.
+func (c *Client) MaxMemoryPolicy(ctx context.Context) (string, error) {
+	policy, err := c.rdb.ConfigGet(ctx, "maxmemory-policy").Result()
+	return policy["maxmemory-policy"], err
 }

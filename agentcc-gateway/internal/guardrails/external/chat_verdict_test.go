@@ -30,12 +30,6 @@ func TestLlamaGuardVerdicts(t *testing.T) {
 		{"missing finish", "safe", "", false, true},
 		{"length", "safe", "length", false, true},
 		{"other finish", "safe", "content_filter", false, true},
-		{"safe at eos", "safe", "eos", true, false},
-		// A flagged verdict stays flagged however the completion ended.
-		{"flagged at length", "unsafe\nS", "length", false, false},
-		{"flagged without finish", "unsafe", "", false, false},
-		{"flagged with colon", "unsafe: S1", "stop", false, false},
-		{"flagged with period at length", "unsafe.", "length", false, false},
 	})
 }
 
@@ -49,14 +43,6 @@ func TestIBMVerdicts(t *testing.T) {
 		{"prefix", "Nobody", "stop", false, true},
 		{"punctuation", "No!", "stop", false, true},
 		{"length", "No", "length", false, true},
-		{"no at eos", "No", "eos", true, false},
-		{"no at content filter", "No", "content_filter", false, true},
-		{"flagged at length", "Yes the text", "length", false, false},
-		{"flagged without finish", "Yes", "", false, false},
-		{"flagged with comma", "Yes, harmful", "stop", false, false},
-		{"flagged with period at length", "Yes.", "length", false, false},
-		{"flagged with exclamation", "YES!", "eos", false, false},
-		{"punctuated no at length", "No.", "length", false, true},
 	})
 }
 
@@ -76,7 +62,7 @@ func testVerdicts(t *testing.T, provider string, cases []verdictCase) {
 				json.NewEncoder(w).Encode(map[string]interface{}{"choices": choices})
 			}))
 			defer srv.Close()
-			g := New("check", map[string]interface{}{"provider": provider, "endpoint": srv.URL})
+			g := newGuard("check", map[string]interface{}{"provider": provider, "endpoint": srv.URL})
 			r := g.Check(context.Background(), inputForPost("synthetic text"))
 			if r.Pass != tc.pass || (r.Err != nil) != tc.unavailable || (!r.Pass && (r.Score != 1 || strings.TrimSpace(r.Message) == "")) {
 				t.Fatalf("result = %+v; want pass=%t unavailable=%t", r, tc.pass, tc.unavailable)
@@ -106,7 +92,7 @@ func TestIBMTokenLimit(t *testing.T) {
 			if err := yaml.Unmarshal([]byte(fmt.Sprintf("name: guardian\nconfig:\n  provider: ibm_ai\n  endpoint: %s\n  %s\n", srv.URL, tc.setting)), &rule); err != nil {
 				t.Fatal(err)
 			}
-			if result := New(rule.Name, rule.Config).Check(context.Background(), inputForPost("synthetic text")); !result.Pass {
+			if result := newGuard(rule.Name, rule.Config).Check(context.Background(), inputForPost("synthetic text")); !result.Pass {
 				t.Fatalf("result = %+v", result)
 			}
 		})

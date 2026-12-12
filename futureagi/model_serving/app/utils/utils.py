@@ -13,6 +13,7 @@ logger = structlog.get_logger(__name__)
 
 _MAX_REDIRECTS = 5
 _MAX_AUDIO_BYTES = 100 * 1024 * 1024
+MAX_SERVING_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MiB
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _METADATA_HOSTNAMES = frozenset(
     {
@@ -217,6 +218,27 @@ def _fetch_pinned_once(
             pool.close()
 
     raise AudioFetchBlockedError("Audio URL exceeded maximum redirects")
+
+
+def safe_download_media_bytes(
+    url: str,
+    *,
+    max_bytes: int,
+    timeout: float = 15,
+    headers: dict[str, str] | None = None,
+) -> tuple[bytes, urllib3.HTTPHeaderDict]:
+    """Download media bytes for a user-supplied URL, capped at ``max_bytes``.
+
+    The fetch goes through ``_fetch_pinned_once``: public addresses only, the
+    connection pinned to the checked IP, each redirect checked the same way.
+    Any answer other than 200 is refused.
+    """
+    status, resp_headers, body = _fetch_pinned_once(
+        url, headers=dict(headers or {}), timeout=timeout, max_bytes=max_bytes
+    )
+    if status != 200:
+        raise ValueError(f"Media URL answered with status {status}")
+    return body, resp_headers
 
 
 def download_audio_from_url(audio_url, max_retries=5, timeout=200):

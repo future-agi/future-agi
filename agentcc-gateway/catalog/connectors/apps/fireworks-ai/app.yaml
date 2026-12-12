@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fireworks-ai"
+version: "1.0.0"
+name: "Fireworks AI"
+description: "Ultra-fast generative AI inference, fine-tuning jobs, and on-demand deployments."
+vendor:
+  name: "Fireworks AI"
+  domains:
+    - "fireworks.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-inference"
+  - "fine-tuning"
+  - "generative-ai"
+tags:
+  - "fireworks"
+  - "llm"
+  - "inference"
+  - "fine-tuning"
+docsUrl: "https://docs.fireworks.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.fireworks.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
