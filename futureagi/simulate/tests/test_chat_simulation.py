@@ -5584,3 +5584,135 @@ class TestChatCsatTranscriptTooLarge:
         assert finished_chat.overall_score == 8.0
         assert "csat_status" not in finished_chat.call_metadata
         assert self._derived_csat(finished_chat) == ("succeeded", None)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestChatSendMessageViewFinalTurn:
+    """The SDK marks the reply that reaches its turn limit with final_turn.
+    The platform then ends the chat on that send, so the call completes and is
+    scored once instead of staying ongoing until the timeout sweep fails it."""
+
+    @pytest.fixture(autouse=True)
+    def running_execution(self, test_execution):
+        """The SDK sends turns only while its run is running."""
+        test_execution.status = TestExecution.ExecutionStatus.RUNNING
+        test_execution.save(update_fields=["status"])
+
+    @pytest.fixture
+    def chat_service(self):
+        service = MagicMock()
+        service.get_session.return_value = GetSessionResult(
+            success=True,
+            session_id="test-session-123",
+            name="Test Session",
+            status="active",
+            assistant_id="asst-123",
+            messages=[],
+        )
+        service.send_message.return_value = SendMessageResult(
+            success=True,
+            input_messages=[ChatMessage(role=ChatRole.USER, content="agent reply 50")],
+            output_messages=[
+                ChatMessage(role=ChatRole.ASSISTANT, content="customer message 51")
+            ],
+            message_id="msg-50",
+            has_chat_ended=False,
+        )
+        with patch(
+            "simulate.services.chat_sim.ChatServiceManager", return_value=service
+        ):
+            yield service
+
+    @pytest.fixture
+    def storage(self):
+        """Run storage in-process, and stand in for what it dispatches."""
+
+        def _store(args=(), **_kwargs):
+            return store_chat_messages._original_func(*args)
+
+        with (
+            patch(
+                "simulate.tasks.chat_sim.store_chat_messages.apply_async",
+                side_effect=_store,
+            ),
+            patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+            patch("simulate.tasks.chat_sim._aggregate_chat_metrics"),
+            patch("simulate.tasks.chat_sim.notify_simulation_update"),
+            patch("simulate.services.chat_sim.notify_simulation_update"),
+            patch(
+                "simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async"
+            ) as monitor,
+            patch(
+                "simulate.tasks.chat_sim._run_simulate_evaluations_task.apply_async"
+            ) as evals,
+        ):
+            yield SimpleNamespace(evals=evals, monitor=monitor)
+
+    @staticmethod
+    def _send(auth_client, call_execution, **extra):
+        return auth_client.post(
+            f"/simulate/call-executions/{call_execution.id}/chat/send-message/",
+            {
+                "messages": [{"role": "user", "content": "agent reply 50"}],
+                **extra,
+            },
+            format="json",
+        )
+
+    def test_sdk_final_turn_completes_and_scores_once(
+        self, auth_client, chat_service, storage, ongoing_call_execution
+    ):
+        response = self._send(auth_client, ongoing_call_execution, final_turn=True)
+
+        assert response.status_code == 200, response.content
+        assert response.json()["result"]["chat_ended"] is True
+        call = CallExecution.objects.get(id=ongoing_call_execution.id)
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert "turn limit" in (call.ended_reason or "").lower()
+        assert call.call_metadata.get("eval_started") is True
+        stored = [
+            text
+            for texts in ChatMessageModel.objects.filter(
+                call_execution=call
+            ).values_list("messages", flat=True)
+            for text in texts
+        ]
+        assert "agent reply 50" in stored
+        assert "customer message 51" in stored
+        storage.evals.assert_called_once_with(args=(str(call.id),))
+
+        # The timeout sweep leaves the completed call alone.
+        _backdate(call, created_minutes=31, started_minutes=31)
+        monitor_chat_timeout_call_executions._original_func()
+        call.refresh_from_db()
+        assert call.status == CallExecution.CallStatus.COMPLETED
+
+    def test_simulator_ending_on_the_final_turn_keeps_its_reason(
+        self, auth_client, chat_service, storage, ongoing_call_execution
+    ):
+        chat_service.send_message.return_value = (
+            chat_service.send_message.return_value.model_copy(
+                update={"has_chat_ended": True, "ended_reason": "customer said bye"}
+            )
+        )
+
+        response = self._send(auth_client, ongoing_call_execution, final_turn=True)
+
+        assert response.status_code == 200, response.content
+        assert response.json()["result"]["chat_ended"] is True
+        call = CallExecution.objects.get(id=ongoing_call_execution.id)
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert call.ended_reason == "customer said bye"
+        storage.evals.assert_called_once_with(args=(str(call.id),))
+
+    def test_a_send_without_final_turn_leaves_the_chat_ongoing(
+        self, auth_client, chat_service, storage, ongoing_call_execution
+    ):
+        response = self._send(auth_client, ongoing_call_execution)
+
+        assert response.status_code == 200, response.content
+        assert response.json()["result"]["chat_ended"] is False
+        call = CallExecution.objects.get(id=ongoing_call_execution.id)
+        assert call.status == CallExecution.CallStatus.ONGOING
+        storage.evals.assert_not_called()

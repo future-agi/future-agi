@@ -43,6 +43,8 @@ class SendChatRequest(BaseModel):
     messages: Optional[List[ChatMessage]] = None
     metrics: Optional[dict[str, Optional[float | int]]] = None
     initiate_chat: Optional[bool] = False
+    # The SDK's last reply (its turn limit): the chat ends on this send.
+    final_turn: Optional[bool] = False
 
     @field_validator("metrics")
     @classmethod
