@@ -26,12 +26,17 @@ const useHarnessRunReportMock = vi.fn();
 const useHarnessReleasesMock = vi.fn();
 const useEnvironmentVersionsMock = vi.fn();
 
-vi.mock("src/utils/axios", () => ({
-  default: {
-    get: (...args) => axiosGet(...args),
-    post: vi.fn(),
-  },
-}));
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      get: (...args) => axiosGet(...args),
+      post: vi.fn(),
+    },
+  };
+});
 
 vi.mock("src/api/harness/releases", async () => {
   const actual = await vi.importActual("src/api/harness/releases");

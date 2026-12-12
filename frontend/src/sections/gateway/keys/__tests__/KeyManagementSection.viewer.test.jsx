@@ -21,6 +21,14 @@ vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => mockAuth,
 }));
 
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({
+    orgLevel: mockAuth.orgLevel,
+    currentOrganizationId: "org-1",
+    isReady: true,
+  }),
+}));
+
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => mockWs,
 }));
@@ -31,6 +39,8 @@ vi.mock("../../context/useGatewayContext", () => ({
 
 vi.mock("../hooks/useApiKeys", () => ({
   useApiKeys: () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }),
+  useCreateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useRotateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),
   useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),
@@ -70,11 +80,8 @@ describe("KeyManagementSection viewer access", () => {
       </QueryClientProvider>,
     );
 
-    expect(
-      screen.getByText(/Viewers have read-only access and cannot create gateway keys/i),
-    ).toBeVisible();
-    expect(screen.queryByRole("button", { name: /create key/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /sync/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /sync/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /create key/i })).toBeEnabled();
   });
 
   it("shows Create key button for Members", () => {

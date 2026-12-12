@@ -137364,6 +137364,37 @@ export const TracerEvalTaskCreateResponse = zod.object({
   }),
 });
 
+/**
+ * Create a dataset-sourced EvalTask or attach a dataset to an existing task.
+ */
+export const tracerEvalTaskDatasetSourceCreateBodyNameMax = 255;
+
+export const tracerEvalTaskDatasetSourceCreateBodyDatasetNameMax = 255;
+
+export const tracerEvalTaskDatasetSourceCreateBodyRunImmediatelyDefault = true;
+
+export const TracerEvalTaskDatasetSourceCreateBody = zod.object({
+  task_id: zod.string().uuid().optional(),
+  name: zod
+    .string()
+    .min(1)
+    .max(tracerEvalTaskDatasetSourceCreateBodyNameMax)
+    .optional(),
+  project: zod.string().uuid().optional(),
+  evals: zod.array(zod.string().uuid()).optional(),
+  dataset_id: zod.string().uuid(),
+  dataset_name: zod
+    .string()
+    .max(tracerEvalTaskDatasetSourceCreateBodyDatasetNameMax)
+    .optional(),
+  dataset_version_id: zod.string().uuid().optional(),
+  row_ids: zod.array(zod.string().min(1)).optional(),
+  column_mapping: zod.record(zod.string(), zod.string().min(1)).optional(),
+  run_immediately: zod
+    .boolean()
+    .default(tracerEvalTaskDatasetSourceCreateBodyRunImmediatelyDefault),
+});
+
 export const TracerEvalTaskGetEvalDetailsQueryParams = zod.object({
   eval_id: zod.string().uuid(),
 });
@@ -144342,6 +144373,15 @@ export const TracerEvalTaskDatasetProgressListParams = zod.object({
  */
 export const TracerEvalTaskDatasetRunCreateParams = zod.object({
   task_id: zod.string(),
+});
+
+export const tracerEvalTaskDatasetRunCreateBodyForceRescoreDefault = false;
+
+export const TracerEvalTaskDatasetRunCreateBody = zod.object({
+  row_ids: zod.array(zod.string().min(1)).optional(),
+  force_rescore: zod
+    .boolean()
+    .default(tracerEvalTaskDatasetRunCreateBodyForceRescoreDefault),
 });
 
 export const TracerExportSchedulesListQueryParams = zod.object({
@@ -155250,6 +155290,8 @@ export const TracerProjectOtlpForwardingDeleteParams = zod.object({
 export const TracerProjectOtlpForwardingTestCreateParams = zod.object({
   project_id: zod.string(),
 });
+
+export const TracerProjectOtlpForwardingTestCreateBody = zod.object({});
 
 export const TracerProjectOtlpForwardingTestCreateResponse = zod.object({
   ok: zod.boolean(),

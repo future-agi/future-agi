@@ -288,7 +288,7 @@ export interface StackInspection {
 }
 
 export const containerEnvironment = (c: Container): Record<string, string> =>
-  Object.fromEntries(c.Config.Env.map(s => { const i = s.indexOf('='); return [s.slice(0, i), s.slice(i + 1)]; }));
+  Object.fromEntries(c.Config.Env.filter(s => s.includes('=')).map(s => { const i = s.indexOf('='); return [s.slice(0, i), s.slice(i + 1)]; }));
 
 /** Read-only Docker calls only. Never print compose config / inspect output: it
  * contains secrets. CI may use a verified local default daemon; local users must

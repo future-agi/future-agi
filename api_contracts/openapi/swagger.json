@@ -102950,10 +102950,22 @@
             "post": {
                 "operationId": "tracer_eval-task_dataset-source_create",
                 "description": "Create a dataset-sourced EvalTask or attach a dataset to an existing task.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetSourceTaskRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "201": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetSourceTaskRequest"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -102964,7 +102976,8 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "parameters": []
         },
@@ -103981,10 +103994,22 @@
             "post": {
                 "operationId": "tracer_eval-task_dataset-run_create",
                 "description": "Trigger idempotent row scoring for a dataset-sourced EvalTask.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetRunRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "201": {
-                        "description": ""
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetRunRequest"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -103995,7 +104020,8 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "parameters": [
                 {
@@ -113091,7 +113117,16 @@
             "post": {
                 "operationId": "tracer_project_otlp-forwarding_test_create",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -113139,6 +113174,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -272863,6 +272899,78 @@
                 }
             }
         },
+        "DatasetSourceTaskRequest": {
+            "required": [
+                "dataset_id"
+            ],
+            "type": "object",
+            "properties": {
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "evals": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_name": {
+                    "title": "Dataset name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "column_mapping": {
+                    "title": "Column mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "run_immediately": {
+                    "title": "Run immediately",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
         "EvalTaskDetailsEval": {
             "required": [
                 "id",
@@ -275348,6 +275456,24 @@
                 },
                 "result": {
                     "$ref": "#/definitions/EvalTaskUpdateResult"
+                }
+            }
+        },
+        "DatasetRunRequest": {
+            "type": "object",
+            "properties": {
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "force_rescore": {
+                    "title": "Force rescore",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },

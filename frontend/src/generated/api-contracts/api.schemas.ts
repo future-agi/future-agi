@@ -54802,6 +54802,28 @@ export interface EvalTaskCreateResponseApi {
   result: EvalTaskCreateResultApi;
 }
 
+export type DatasetSourceTaskRequestApiColumnMapping = {
+  [key: string]: string;
+};
+
+export interface DatasetSourceTaskRequestApi {
+  task_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  project?: string;
+  evals?: string[];
+  dataset_id: string;
+  /** @maxLength 255 */
+  dataset_name?: string;
+  dataset_version_id?: string;
+  row_ids?: string[];
+  column_mapping?: DatasetSourceTaskRequestApiColumnMapping;
+  run_immediately?: boolean;
+}
+
 export type EvalTaskDetailsResultApiStatus =
   (typeof EvalTaskDetailsResultApiStatus)[keyof typeof EvalTaskDetailsResultApiStatus];
 
@@ -55880,6 +55902,11 @@ export interface EvalTaskUpdateResultApi {
 export interface EvalTaskUpdateResponseApi {
   status?: boolean;
   result: EvalTaskUpdateResultApi;
+}
+
+export interface DatasetRunRequestApi {
+  row_ids?: string[];
+  force_rescore?: boolean;
 }
 
 export type ExportScheduleReadApiRowType =

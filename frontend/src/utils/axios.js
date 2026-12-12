@@ -2415,7 +2415,7 @@ export const endpoints = {
         gateway_id: gatewayId,
       }),
     mcpAnalyticsOrg: uncontractedApiPath("/agentcc/mcp/analytics/"),
-    accountPoolsAnalytics: uncontractedApiPath("/agentcc/account-pools/analytics"),
+    accountPoolsAnalytics: apiPath("/agentcc/account-pools/analytics/"),
     apiKeys: apiPath("/agentcc/api-keys/"),
     createApiKey: apiPath("/agentcc/api-keys/"),
     apiKeyDetail: (id) => apiPath("/agentcc/api-keys/{id}/", { id: id }),

@@ -55585,11 +55585,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/eval-task/dataset-source/": {
       post: {
         operationId: "tracer_eval-task_dataset-source_create",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: false,
-        requestBody: null,
+        requestBody: {
+          $ref: "#/definitions/DatasetSourceTaskRequest",
+        },
         queryParameters: {},
         responses: {
+          201: {
+            $ref: "#/definitions/DatasetSourceTaskRequest",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -56265,11 +56270,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/eval-task/{task_id}/dataset-run/": {
       post: {
         operationId: "tracer_eval-task_dataset-run_create",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: false,
-        requestBody: null,
+        requestBody: {
+          $ref: "#/definitions/DatasetRunRequest",
+        },
         queryParameters: {},
         responses: {
+          201: {
+            $ref: "#/definitions/DatasetRunRequest",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -61844,9 +61854,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/project/{project_id}/otlp-forwarding/test/": {
       post: {
         operationId: "tracer_project_otlp-forwarding_test_create",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
-        requestBody: null,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
         queryParameters: {},
         responses: {
           200: {
@@ -89489,6 +89501,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetRunRequest: {
+      type: "object",
+      properties: {
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        force_rescore: {
+          title: "Force rescore",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
     DatasetSdkRowsRequest: {
       type: "object",
       properties: {
@@ -89514,6 +89544,76 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/DatasetSdkRowsResult",
+        },
+      },
+    },
+    DatasetSourceTaskRequest: {
+      required: ["dataset_id"],
+      type: "object",
+      properties: {
+        task_id: {
+          title: "Task id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        project: {
+          title: "Project",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        evals: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        column_mapping: {
+          title: "Column mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        run_immediately: {
+          title: "Run immediately",
+          type: "boolean",
+          default: true,
         },
       },
     },
