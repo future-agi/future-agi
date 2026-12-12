@@ -1,38 +1,65 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
 import { Link as RouterLink, useLocation } from "react-router-dom";
-import { Box, Link, Typography } from "@mui/material";
-import { codeSelectionError } from "src/api/simulate-environments/preflightPayload";
+import { Link, Typography } from "@mui/material";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
-import { shownEnvValues } from "src/sections/agent-playground/connect/connectDraft";
+import {
+  preflightMissingFileNames,
+  preflightMissingNames,
+  preflightRejectedNames,
+  preflightChoiceGroups,
+  preflightRequiredNames,
+  shownEnvValues,
+} from "src/sections/agent-playground/connect/connectDraft";
+import {
+  choiceNames,
+  choicesPayload,
+  mergeChoices,
+} from "src/sections/agent-playground/connect/envChoices";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
+import {
+  kindOf,
+  uploadTitleFor,
+} from "src/sections/agent-playground/connect/uploadKind";
 import usePanelBuild from "../../hooks/usePanelBuild";
 import { buildDraftKey, readBuildDraft, saveBuildDraft } from "../buildDraft";
 import { DEFAULT_SCENARIOS } from "../../panels/scenarioCountRules";
 import { T12 } from "../drawerStyles";
 import CodeEnvValues from "./CodeEnvValues";
-import { Field, FormCard, MONO, ToggleRow } from "./formBits";
-import TextLink from "./shared/TextLink";
+import { VALUE_KIND, VALUE_REASON } from "./refusedValues";
+import { NAME_FIRST_REASON } from "../../panels/preflightCopy";
+import BrowserSurfaceFields from "./BrowserSurfaceFields";
+import { Field, FormCard, SourceLine, ToggleRow } from "./formBits";
 
 const connectedAgentOf = (kind, picked) =>
   kind === "github" ? picked?.connectedAgentId || null : null;
 
-const draftFor = (kind, picked, form) => {
+const draftFor = (
+  kind,
+  picked,
+  form,
+  requiredNames = [],
+  shownChoiceNames = [],
+) => {
   const connected = !!connectedAgentOf(kind, picked);
+  const requiredChoices = choicesPayload(picked.requiredEnvChoices);
   const shared = {
-    scannedEntry: picked.scannedEntry,
     displayName: form.name.trim(),
     envValues: connected
       ? {}
-      : shownEnvValues(
-          { values: form.values, extra: form.extra },
-          picked.envNames || [],
-        ),
+      : shownEnvValues({ values: form.values, extra: form.extra }, [
+          ...(picked.envNames || []),
+          ...requiredNames,
+          ...shownChoiceNames,
+        ]),
     egress: connected ? null : form.egress.trim() || null,
     secretFiles: connected ? [] : form.secretFiles,
+    requiredEnvNames: connected ? [] : requiredNames,
+    requiredEnvChoices: connected ? [] : requiredChoices,
     scenarioCount: Number(form.scenarioCount) || undefined,
     observabilityEnabled: form.observabilityEnabled,
+    browserSurface: form.browserSurface,
   };
   if (kind === "upload") {
     return {
@@ -65,15 +92,33 @@ const whereOf = (kind, picked) => {
   return `${source.repository}${source.ref ? ` at ${source.ref}` : ""}${folder}`;
 };
 
-const formFor = (picked) => ({
-  name: picked.name || "",
-  values: {},
-  extra: [],
-  egress: "",
-  secretFiles: [],
-  scenarioCount: DEFAULT_SCENARIOS,
-  observabilityEnabled: false,
-});
+const formFor = (picked) => {
+  const kind = String(
+    picked?.agentType || picked?.modality || "",
+  ).toLowerCase();
+  const isScreen = ["computer", "computer_use", "cua", "desktop"].includes(
+    kind,
+  );
+  const isVisual = kind === "browser" || isScreen;
+  return {
+    name: picked.name || "",
+    values: {},
+    extra: [],
+    egress: "",
+    secretFiles: [],
+    scenarioCount: DEFAULT_SCENARIOS,
+    observabilityEnabled: false,
+    browserSurface: {
+      enabled: isVisual,
+      worksBy: isScreen ? "screen" : "page",
+      viewport: { width: 1280, height: 800 },
+      firstPage: "",
+      allowedSitesText: "",
+      localWorld: true,
+      readOnlyWrites: true,
+    },
+  };
+};
 
 const restoredForm = (saved) =>
   saved?.form ? { ...formFor(saved.picked), ...saved.form, values: {} } : null;
@@ -84,15 +129,36 @@ export default function ConnectCodeForm({
   onBusyChange,
   layerAt,
   onBackStep,
+  onTitle,
 }) {
   const way = item?.id || kind;
   const formKey = buildDraftKey(way, "form");
   const [saved] = useState(() => readBuildDraft(formKey));
   const [picked, setPicked] = useState(saved?.picked || null);
   const [form, setForm] = useState(() => restoredForm(saved));
+  const [flowKind, setFlowKind] = useState(null);
+  const [preflightRequired, setPreflightRequired] = useState([]);
+  const [preflightFeedback, setPreflightFeedback] = useState({
+    missing: [],
+    missingFiles: [],
+    rejected: [],
+  });
   const build = usePanelBuild();
   const { search } = useLocation();
   const outcome = new URLSearchParams(search).get("github") || undefined;
+
+  useEffect(() => {
+    if (!build.result) return;
+    const found = preflightRequiredNames(build.result);
+    if (found.length) {
+      setPreflightRequired((prev) => [...new Set([...prev, ...found])]);
+    }
+    setPreflightFeedback({
+      missing: preflightMissingNames(build.result),
+      missingFiles: preflightMissingFileNames(build.result),
+      rejected: preflightRejectedNames(build.result),
+    });
+  }, [build.result]);
 
   useEffect(() => {
     if (!picked || !form) {
@@ -103,14 +169,28 @@ export default function ConnectCodeForm({
     saveBuildDraft(formKey, { picked, form: kept });
   }, [formKey, picked, form]);
 
+  const { resetPreflight } = build;
   useEffect(() => {
     if (!picked || !onBackStep || layerAt == null) return undefined;
     onBackStep(layerAt, () => {
+      resetPreflight();
       setPicked(null);
       setForm(null);
     });
     return () => onBackStep(layerAt, null);
-  }, [picked, onBackStep, layerAt]);
+  }, [picked, onBackStep, layerAt, resetPreflight]);
+
+  const titleKind =
+    kind === "upload"
+      ? picked
+        ? kindOf({ kind: picked.sourceKind, name: picked.folderName })
+        : flowKind
+      : null;
+  useEffect(() => {
+    if (!titleKind || !onTitle || layerAt == null) return undefined;
+    onTitle(layerAt, uploadTitleFor(titleKind));
+    return () => onTitle(layerAt, null);
+  }, [titleKind, onTitle, layerAt]);
 
   if (!picked) {
     const Flow = kind === "upload" ? UploadConnectFlow : GitHubConnectFlow;
@@ -118,8 +198,15 @@ export default function ConnectCodeForm({
       <Flow
         draftKey={buildDraftKey(way, "flow")}
         outcome={outcome}
+        {...(kind === "upload" ? { onSourceKind: setFlowKind } : {})}
         onComplete={(next) => {
           build.resetPreflight();
+          setPreflightRequired([]);
+          setPreflightFeedback({
+            missing: [],
+            missingFiles: [],
+            rejected: [],
+          });
           setPicked(next);
           setForm(formFor(next));
         }}
@@ -127,9 +214,65 @@ export default function ConnectCodeForm({
     );
   }
 
-  const selectionError = codeSelectionError(picked);
   const connectedAgentId = connectedAgentOf(kind, picked);
+  const toFix = connectedAgentId ? [] : build.valuesToFix || [];
+  const toFixNames = (reason, fileRows) =>
+    toFix
+      .filter(
+        (row) =>
+          (reason === null || row.reason === reason) &&
+          (row.kind === VALUE_KIND.FILE) === fileRows,
+      )
+      .map((row) => row.name);
+  const requiredNames = [
+    ...new Set([
+      ...(picked.requiredEnvNames || []),
+      ...preflightRequired,
+      ...preflightRequiredNames(build.result),
+    ]),
+  ];
+  const scanChoices = choicesPayload(picked.requiredEnvChoices);
+  const preflightChoices = preflightChoiceGroups(build.result);
+  const shownChoiceNames = choiceNames(
+    mergeChoices(scanChoices, preflightChoices),
+  );
+  const missingNames = [
+    ...new Set([
+      ...preflightFeedback.missing,
+      ...preflightMissingNames(build.result),
+      ...toFixNames(VALUE_REASON.MISSING, false),
+    ]),
+  ];
+  const missingFileNames = [
+    ...new Set([
+      ...preflightFeedback.missingFiles,
+      ...preflightMissingFileNames(build.result),
+      ...toFixNames(null, true),
+    ]),
+  ];
+  const credentialFileMissing =
+    missingFileNames.length > 0 && !(form.secretFiles?.length > 0);
+  const rejectedNames = [
+    ...new Set([
+      ...preflightFeedback.rejected,
+      ...preflightRejectedNames(build.result),
+      ...toFixNames(VALUE_REASON.REJECTED, false),
+    ]),
+  ];
   const set = (field) => (value) => {
+    if (field === "values") {
+      setPreflightFeedback((prev) => {
+        if (!prev.rejected.length) return prev;
+        const nextValues =
+          typeof value === "function" ? value(form.values) : value;
+        const remaining = prev.rejected.filter(
+          (name) => (nextValues?.[name] ?? "") === (form.values?.[name] ?? ""),
+        );
+        return remaining.length === prev.rejected.length
+          ? prev
+          : { ...prev, rejected: remaining };
+      });
+    }
     setForm((f) => ({
       ...f,
       [field]: typeof value === "function" ? value(f[field]) : value,
@@ -139,36 +282,39 @@ export default function ConnectCodeForm({
 
   return (
     <FormCard
+      fill
       intro={
         connectedAgentId
           ? "This agent is connected already, so the environment is built from it in our sandbox."
           : "We build the environment from this agent in our sandbox. Its agent is made with it, so there's nothing to wait for."
       }
       build={build}
+      valuesInline={!connectedAgentId}
       scenarioCount={form.scenarioCount}
       onScenarioCount={set("scenarioCount")}
-      canRun={!selectionError && !!form.name.trim()}
-      blockedReason={
-        selectionError ||
-        "Name the agent, then preflight checks it and its values."
+      canRun={!!form.name.trim()}
+      blockedReason={NAME_FIRST_REASON}
+      onRun={() =>
+        build.runPreflight(
+          draftFor(kind, picked, form, requiredNames, shownChoiceNames),
+        )
       }
-      onRun={() => build.runPreflight(draftFor(kind, picked, form))}
       onBusyChange={onBusyChange}
     >
-      <Typography component="div" sx={{ ...T12, color: "text.secondary" }}>
-        <Box component="span" sx={{ fontFamily: MONO, color: "text.primary" }}>
-          {whereOf(kind, picked)}
-        </Box>
-        {" · "}
-        <TextLink
-          onClick={() => {
-            setPicked(null);
-            setForm(null);
-          }}
-        >
-          Change
-        </TextLink>
-      </Typography>
+      <SourceLine
+        where={whereOf(kind, picked)}
+        onChange={() => {
+          build.resetPreflight();
+          setPreflightRequired([]);
+          setPreflightFeedback({
+            missing: [],
+            missingFiles: [],
+            rejected: [],
+          });
+          setPicked(null);
+          setForm(null);
+        }}
+      />
       <Field
         label="Name"
         required
@@ -193,6 +339,11 @@ export default function ConnectCodeForm({
       ) : (
         <CodeEnvValues
           names={picked.envNames || []}
+          requiredNames={requiredNames}
+          missingNames={missingNames}
+          rejectedNames={rejectedNames}
+          choiceGroups={preflightChoices}
+          requiredChoices={scanChoices}
           values={form.values}
           onValues={set("values")}
           extra={form.extra}
@@ -201,8 +352,13 @@ export default function ConnectCodeForm({
           onEgress={set("egress")}
           secretFiles={form.secretFiles}
           onSecretFiles={set("secretFiles")}
+          credentialFileMissing={credentialFileMissing}
         />
       )}
+      <BrowserSurfaceFields
+        value={form.browserSurface}
+        onChange={set("browserSurface")}
+      />
       <ToggleRow
         title="Enable observability"
         body={
@@ -224,6 +380,7 @@ ConnectCodeForm.propTypes = {
   onBusyChange: PropTypes.func,
   layerAt: PropTypes.number,
   onBackStep: PropTypes.func,
+  onTitle: PropTypes.func,
 };
 
 export function GitHubCodeForm(props) {

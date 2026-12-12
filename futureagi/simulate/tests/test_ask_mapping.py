@@ -565,7 +565,7 @@ def _the_runs_own_record(kind, calls):
         )
     elif kind == Kind.AGENT_TRACES:
 
-        def traces(source, *, call_execution_id):
+        def traces(source, *, call_execution_id, since=None):
             return [
                 RunTrace(
                     trace_id=f"t-{call_execution_id}",

@@ -6,6 +6,8 @@ import json
 import logging
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID, uuid5
@@ -789,8 +791,9 @@ def record_harness_usage(
                     )
                 normalized = old
         new_record_ids = frozenset(by_id) - frozenset(previous)
-        current.usage_report = normalized
-        current.save(update_fields=["usage_report", "updated_at"])
+        if current.usage_report != normalized:
+            current.usage_report = normalized
+            current.save(update_fields=["usage_report", "updated_at"])
         if emit:
             transaction.on_commit(
                 lambda: emit_harness_usage(
@@ -799,6 +802,7 @@ def record_harness_usage(
                     record_ids=new_record_ids,
                 )
             )
+    attempt.usage_report = normalized
     return {"accepted": True}
 
 
@@ -875,6 +879,14 @@ def _bounded_usage_timestamp(attempt: HostedHarnessAttempt, occurred_at: str):
     return min(max(timestamp, lower), max(lower, upper))
 
 
+def usage_event_id(attempt_id: UUID | str, item_id: str) -> UUID:
+    """Return the deterministic billing ``event_id`` for one usage record on an attempt."""
+    return uuid5(UUID(str(attempt_id)), str(item_id))
+
+
+billable_records = _billable_records
+
+
 def emit_harness_usage(
     attempt: HostedHarnessAttempt,
     report: dict,
@@ -888,7 +900,7 @@ def emit_harness_usage(
 
     job = attempt.job
     for item in _billable_records(attempt, report, record_ids=record_ids):
-        event_id = uuid5(UUID(str(attempt.id)), str(item["id"]))
+        event_id = usage_event_id(attempt.id, str(item["id"]))
         emit(
             UsageEvent(
                 event_id=str(event_id),
@@ -1709,11 +1721,12 @@ def harness_consumption(
     runtimes = {
         attempt_id: (
             attempt.sandbox_runtime
-            if attempt.sandbox_runtime
+            if _has_runtime_observation(attempt.sandbox_runtime)
             else legacy_runtimes.get(attempt_id)
         )
         for attempt_id, attempt in attempts.items()
-        if attempt.sandbox_runtime or attempt_id in legacy_runtimes
+        if _has_runtime_observation(attempt.sandbox_runtime)
+        or attempt_id in legacy_runtimes
     }
     # Builder turns after a build, each billed on its own outside any attempt: a selected
     # run's chat turn is billed too, so it is counted too.
@@ -1770,9 +1783,15 @@ def harness_consumption(
     if authoring_estimate_unavailable:
         consumption["ai_credits"] = None
     consumption["sandbox_seconds"] = sum(
-        observation["seconds"] for observation in runtimes.values()
+        observation.get("seconds", 0.0)
+        for observation in runtimes.values()
+        if observation is not None
     )
     return consumption
+
+
+def _has_runtime_observation(runtime: Any) -> bool:
+    return isinstance(runtime, dict) and "seconds" in runtime
 
 
 def record_sandbox_runtime(
@@ -1784,7 +1803,9 @@ def record_sandbox_runtime(
             id=attempt.id
         )
         observation = dict(current.sandbox_runtime or {})
-        if observation.get("ended_at") or (not observation and not started):
+        if observation.get("ended_at") or (
+            not observation.get("started_at") and not started
+        ):
             return
         now = timezone.now()
         observation.setdefault("started_at", now.isoformat())
@@ -1795,3 +1816,159 @@ def record_sandbox_runtime(
             observation["ended_at"] = now.isoformat()
         current.sandbox_runtime = observation
         current.save(update_fields=["sandbox_runtime", "updated_at"])
+
+
+_EPOCH_RATE_REDIS: dict[str, Any] = {}
+
+
+@dataclass(frozen=True)
+class EpochOrgLimits:
+    """Effective per-organization Epoch quotas and start rate limit."""
+
+    max_running: int
+    max_queued: int
+    monthly_runs: int
+    monthly_spend_credits: int
+    start_rate_per_hour: int
+
+
+@dataclass(frozen=True)
+class EpochRateLimitDecision:
+    """Outcome of checking or consuming the hourly Epoch start rate limit."""
+
+    allowed: bool
+    limit: int
+    current: int = 0
+    retry_after: int = 0
+    reason: str = ""
+
+
+def _epoch_default_limits() -> EpochOrgLimits:
+    return EpochOrgLimits(
+        max_running=int(settings.AGENT_FIX_MAX_RUNNING_PER_ORG),
+        max_queued=int(settings.AGENT_FIX_MAX_QUEUED_PER_ORG),
+        monthly_runs=int(settings.AGENT_FIX_MONTHLY_RUNS_PER_ORG),
+        monthly_spend_credits=int(settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG),
+        start_rate_per_hour=int(settings.AGENT_FIX_START_RATE_PER_HOUR),
+    )
+
+
+def epoch_org_limits(organization_id: Any) -> EpochOrgLimits:
+    """Resolve per-org Epoch quotas from Cloud entitlements with settings fallbacks.
+
+    Uses ``Entitlements.get_entitlement()`` instead of ``get_limit()`` so missing keys
+    fall back to ``settings.AGENT_FIX_*`` instead of coercing ``None`` to ``0``.
+    """
+    defaults = _epoch_default_limits()
+    if not is_cloud_billing_active():
+        return defaults
+    from ee.usage.services.entitlements import Entitlements
+
+    org_id = str(organization_id)
+
+    def _resolve(feature: str, fallback: int) -> int:
+        val = Entitlements.get_entitlement(org_id, feature)
+        if isinstance(val, int) and not isinstance(val, bool):
+            return val
+        return fallback
+
+    return EpochOrgLimits(
+        max_running=_resolve("epoch_max_running", defaults.max_running),
+        max_queued=_resolve("epoch_max_queued", defaults.max_queued),
+        monthly_runs=_resolve("epoch_monthly_runs", defaults.monthly_runs),
+        monthly_spend_credits=_resolve(
+            "epoch_monthly_spend_credits", defaults.monthly_spend_credits
+        ),
+        start_rate_per_hour=_resolve(
+            "epoch_start_rate_per_hour", defaults.start_rate_per_hour
+        ),
+    )
+
+
+def effective_org_max_running(organization_id: Any) -> int:
+    """Effective per-org concurrent running cap, clamped to the global platform ceiling."""
+    platform_cap = max(0, int(settings.AGENT_FIX_MAX_RUNNING))
+    limit = epoch_org_limits(organization_id).max_running
+    if limit < 0:
+        return platform_cap
+    return min(limit, platform_cap)
+
+
+def _epoch_rate_redis(redis_url: str) -> Any:
+    import redis
+
+    client = _EPOCH_RATE_REDIS.get(redis_url)
+    if client is None:
+        client = redis.Redis.from_url(redis_url, decode_responses=True)
+        _EPOCH_RATE_REDIS[redis_url] = client
+    return client
+
+
+def check_epoch_start_rate(
+    organization_id: Any, *, consume: bool = True
+) -> EpochRateLimitDecision:
+    """Check or consume one slot in the organization's hourly Epoch start rate limit."""
+    org_id = str(organization_id)
+    fallback = int(settings.AGENT_FIX_START_RATE_PER_HOUR)
+    if is_cloud_billing_active():
+        from ee.usage.services.rate_limiter import RateLimiter
+
+        res = RateLimiter.check(
+            org_id, "epoch_start", consume=consume, fallback_limit=fallback
+        )
+        return EpochRateLimitDecision(
+            allowed=res.allowed,
+            limit=res.limit,
+            current=res.current,
+            retry_after=res.retry_after,
+            reason=res.reason,
+        )
+
+    if fallback == -1:
+        return EpochRateLimitDecision(allowed=True, limit=-1)
+
+    now = datetime.now(UTC)
+    retry_after = max(1, 3600 - (now.minute * 60 + now.second))
+    if fallback == 0:
+        return EpochRateLimitDecision(
+            allowed=False,
+            limit=0,
+            current=0,
+            retry_after=retry_after,
+            reason="Rate limit exceeded: 0 epoch_start requests per hour",
+        )
+
+    redis_url = getattr(settings, "REDIS_URL", "redis://localhost:6379/0")
+    window_key = f"rl:{org_id}:epoch_start:{now.strftime('%Y%m%d%H')}"
+    try:
+        client = _epoch_rate_redis(redis_url)
+        if consume:
+            current = int(client.incr(window_key))
+            if current == 1:
+                client.expire(window_key, 7200)
+            over_limit = current > fallback
+        else:
+            raw_current = client.get(window_key)
+            current = int(raw_current) if raw_current is not None else 0
+            over_limit = current >= fallback
+        if over_limit:
+            return EpochRateLimitDecision(
+                allowed=False,
+                limit=fallback,
+                current=current,
+                retry_after=retry_after,
+                reason=f"Rate limit exceeded: {fallback} epoch_start requests per hour",
+            )
+        return EpochRateLimitDecision(
+            allowed=True,
+            limit=fallback,
+            current=current,
+            retry_after=retry_after,
+        )
+    except Exception:
+        logger.warning(
+            "epoch_start_rate_check_failed",
+            exc_info=True,
+            extra={"organization_id": org_id},
+        )
+        return EpochRateLimitDecision(allowed=True, limit=fallback)

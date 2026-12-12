@@ -55,6 +55,10 @@ import {
 import { useEnvironmentsStore } from "../store/useEnvironmentsStore";
 import { useEnvState } from "../store/envState";
 import {
+  BENCHMARK_COPY,
+  isBenchmarkAwaitingAgent,
+} from "../benchmarks/benchmarkCopy";
+import {
   BUILD_STATUS,
   DESIGN_STATE,
   STATUS_META,
@@ -93,7 +97,10 @@ import useSimulationAccess from "../hooks/useSimulationAccess";
 import BuildStoppedStrip from "./BuildStoppedStrip";
 import {
   buildStartTime,
+  designBuildStep,
+  designStartTime,
   landedOf,
+  atLeastResumePoint,
   stepOfStage,
   stopSentence,
   stoppedStep,
@@ -191,11 +198,13 @@ export default function EnvironmentWorkspace() {
   // early state in even after the real scenarios land on a later poll. Seed only
   // once the env is ready; the build view below never reads envState.
   const building = !!env && env.buildStatus === BUILD_STATUS.BUILDING;
+  const buildNeedsInput = !!env && env.buildStatus === BUILD_STATUS.NEEDS_INPUT;
   const buildFailed = !!env && env.buildStatus === BUILD_STATUS.FAILED;
+  const buildPausedOrFailed = buildFailed || buildNeedsInput;
   const [buildLogsOpen, setBuildLogsOpen] = useState(false);
   const [buildLogsFocusLineId, setBuildLogsFocusLineId] = useState(null);
   const buildLogsQuery = useEnvironmentBuildLogs(envId, {
-    enabled: Boolean(backed && envId && (buildLogsOpen || buildFailed)),
+    enabled: Boolean(backed && envId && (buildLogsOpen || buildPausedOrFailed)),
     live: Boolean(building && buildLogsOpen),
   });
   const buildLog = buildLogsQuery.data ?? null;
@@ -205,7 +214,7 @@ export default function EnvironmentWorkspace() {
   };
   const { envState, patch, canRun } = useEnvState(
     envId,
-    building || buildFailed ? undefined : bootstrapState,
+    building || buildPausedOrFailed ? undefined : bootstrapState,
   );
   const { tab, setTab } = useWorkspaceTab();
   const {
@@ -257,6 +266,15 @@ export default function EnvironmentWorkspace() {
     (SOURCE_REVIEW_STAGES.includes(jobStage) ||
       (jobStage === DESIGN_STATE.AWAITING_APPROVAL && reviewOpen));
   const chat = useWorkspaceChat(reviewStage ? undefined : env, { source });
+  // Carry any typed draft across the awaiting-approval -> live workspace transition
+  // (two separate return branches mount different BuilderConsole instances).
+  const consoleDraftRef = useRef({ envId, value: "" });
+  if (consoleDraftRef.current.envId !== envId) {
+    consoleDraftRef.current = { envId, value: "" };
+  }
+  const onConsoleDraftChange = (value) => {
+    consoleDraftRef.current = { envId, value };
+  };
   const { canRun: roleCanRun, canEdit } = useSimulationAccess();
   const registerFork = useEnvironmentsStore((s) => s.forkEnvironment);
   const selection = useScenarioSelection();
@@ -472,6 +490,9 @@ export default function EnvironmentWorkspace() {
       evaluations={
         backed ? evalDetailQuery.data?.evaluations?.selected : envState?.evals
       }
+      suggestedEvaluations={
+        backed ? evalDetailQuery.data?.evaluations?.suggested : undefined
+      }
       onScenarioIdsChange={setRunPlanKeys}
       onTrialsChange={(trials) =>
         setRunDialog((open) => open && { ...open, trials })
@@ -552,18 +573,27 @@ export default function EnvironmentWorkspace() {
   const buildStage = jobQuery.data?.status?.stage;
   const jobStatus = jobQuery.data?.status;
   const jobEvents = jobQuery.data?.events;
-  const readsAgent = !env?.designApproved;
+  const readsAgent = !design && !env?.designApproved;
   const stopping = building && Boolean(jobStatus?.cancel_requested_at);
-  const liveStep = stopping
-    ? stoppingStep({
-        events: jobEvents,
-        outputs: jobQuery.data?.stage_outputs,
-        designApproved: Boolean(env?.designApproved),
-      })
-    : building
-      ? stepOfStage(buildStage, { readsAgent })
-      : null;
-  const stopStep = buildFailed
+  // A design build reports no job stages; it advances by its own design steps.
+  const liveStep =
+    design && building
+      ? designBuildStep(jobQuery.data?.conversation, {
+          resumed: Boolean(design.resume_from),
+        })
+      : stopping
+        ? stoppingStep({
+            events: jobEvents,
+            outputs: jobQuery.data?.stage_outputs,
+            designApproved: Boolean(env?.designApproved),
+          })
+        : building
+          ? atLeastResumePoint(
+              stepOfStage(buildStage, { readsAgent }),
+              jobStatus,
+            )
+          : null;
+  const stopStep = buildPausedOrFailed
     ? stoppedStep(jobStatus, {
         events: jobEvents,
         outputs: jobQuery.data?.stage_outputs,
@@ -587,31 +617,39 @@ export default function EnvironmentWorkspace() {
           landed,
         })
       : {};
-  const buildStartedAt = buildStartTime(jobStatus, {
-    events: jobEvents,
-    approvedAt: env?.designApproved
-      ? jobQuery.data?.job?.metadata?.design_review?.approved_at
-      : null,
-  });
+  const buildStartedAt = design
+    ? (design.resume_from &&
+        jobStatus?.stage !== "queued" &&
+        jobStatus?.attempt_started_at) ||
+      designStartTime(jobQuery.data?.conversation)
+    : buildStartTime(jobStatus, {
+        events: jobEvents,
+        approvedAt: env?.designApproved
+          ? jobQuery.data?.job?.metadata?.design_review?.approved_at
+          : null,
+      });
+  const liveStepNo = liveStep?.no;
   useEffect(() => {
-    if (building && buildStage)
+    if (building && (buildStage || liveStepNo))
       queryClient.invalidateQueries({
         queryKey: harnessEnvironmentKey(envId),
       });
-  }, [building, buildStage, envId, queryClient]);
+  }, [building, buildStage, liveStepNo, envId, queryClient]);
   // A design (environment-releases.md §7.9) has its own steps: a sealed design offers the
   // prebuilt environment's options. It has no agent of its own, so it doesn't run from here.
   const designJob = design ? jobQuery.data : null;
-  const designPanel = designJob ? (
-    <Box sx={{ px: 2, pt: 1.5, borderBottom: 1, borderColor: "divider" }}>
-      <DesignProgress
-        job={designJob.job}
-        conversation={designJob.conversation}
-        stage={designJob.status?.stage}
-        failure={designJob.status?.failure}
-      />
-    </Box>
-  ) : null;
+  // A completed design shows no progress, so no padded, bordered band either.
+  const designPanel =
+    designJob && designJob.status?.stage !== "completed" ? (
+      <Box sx={{ px: 2, pt: 1.5, borderBottom: 1, borderColor: "divider" }}>
+        <DesignProgress
+          job={designJob.job}
+          conversation={designJob.conversation}
+          stage={designJob.status?.stage}
+          failure={designJob.status?.failure}
+        />
+      </Box>
+    ) : null;
   const usageLimit = jobQuery.data?.usage_limit;
   // An adaptation is followed here as a job; once it finishes, the environment is the
   // composition it made, so the page moves there (the job itself has no details to load).
@@ -732,8 +770,9 @@ export default function EnvironmentWorkspace() {
   // Still resolving the id. Until the job loads the page can't tell a build
   // from a built environment, so it shows the app's loader (the same one the
   // route shows while its code loads), never a blank page or a flash of
-  // "not found".
-  if (!env) {
+  // "not found". A build's layout also waits for its job, which says whether it
+  // is a design.
+  if (!env || (backed && (building || buildPausedOrFailed) && jobQuery.isPending)) {
     return <LoadingScreen />;
   }
 
@@ -769,6 +808,8 @@ export default function EnvironmentWorkspace() {
                 canStop={false}
                 frozen
                 frozenReason={REVIEW_COPY.chatBlocked}
+                initialDraft={consoleDraftRef.current.value}
+                onDraftChange={onConsoleDraftChange}
                 emptyMessage={REVIEW_COPY.chatBlocked}
                 answerWithOptions={chat.answerWithOptions}
                 onCollapse={collapse}
@@ -788,41 +829,47 @@ export default function EnvironmentWorkspace() {
     );
   }
 
+  const stage = jobQuery.data?.status?.stage;
+  // The backend's own design state, when it sends one, wins over the conversation.
+  const designState = Object.values(DESIGN_STATE).includes(stage)
+    ? stage
+    : null;
+  const question = design && designQuestion(designJob?.conversation);
+  const typeAsk = design && typeQuestion(designJob?.conversation);
+  const awaiting = designState
+    ? designState === DESIGN_STATE.AWAITING_APPROVAL
+    : stage === "awaiting_source_review" || question;
+  // The builder drafts the design before it asks for approval; nothing is
+  // built until the person approves it, so this is not a build yet. A resumed
+  // design may already be approved in its checkpoint, so it keeps the build view.
+  const conversation = designJob?.conversation;
+  // Waiting with no proposal to show yet still reads as the design page.
+  const drafting = designState
+    ? building && !question && !reviewStage
+    : Boolean(design) &&
+      !design.resume_from &&
+      building &&
+      !reviewStage &&
+      !question &&
+      !designApproved(conversation) &&
+      !designProgress(conversation).has("approved");
+  // Once approved, a design builds like any other build: the strip above the tabs.
+  const designBuilds =
+    Boolean(design) && building && !question && !drafting && !reviewStage;
   // Still deriving OR terminally failed: the workspace header over the two-pane
   // build stage (console + hero/pipeline). A failed build keeps this layout —
   // the chat stays usable and the pipeline shows which stage failed — but the
   // hero animation freezes and the header reads "Failed" (LivePill), rather than
   // a dead-end error page. Run is gated off and Fork is hidden (locked) until it
   // goes Live, at which point buildStatus flips and the branch below takes over.
-  if ((building || buildFailed) && (!backed || design || reviewStage)) {
+  if (
+    (building || buildFailed) &&
+    (!backed || reviewStage || (design && !designBuilds))
+  ) {
     const buildingEnv = {
       ...env,
       name: evalDetailQuery.data?.overview?.name || metadata.name || env.name,
     };
-    const stage = jobQuery.data?.status?.stage;
-    // The backend's own design state, when it sends one, wins over the conversation.
-    const designState = Object.values(DESIGN_STATE).includes(stage)
-      ? stage
-      : null;
-    const question = design && designQuestion(designJob?.conversation);
-    const typeAsk = design && typeQuestion(designJob?.conversation);
-    const awaiting = designState
-      ? designState === DESIGN_STATE.AWAITING_APPROVAL
-      : stage === "awaiting_source_review" || question;
-    // The builder drafts the design before it asks for approval; nothing is
-    // built until the person approves it, so this is not a build yet. A resumed
-    // design may already be approved in its checkpoint, so it keeps the build view.
-    const conversation = designJob?.conversation;
-    // Waiting with no proposal to show yet still reads as the design page.
-    const drafting = designState
-      ? building && !question && !reviewStage
-      : Boolean(design) &&
-        !design.resume_from &&
-        building &&
-        !reviewStage &&
-        !question &&
-        !designApproved(conversation) &&
-        !designProgress(conversation).has("approved");
     // Until the design is approved nothing is built, so Cancel names the design.
     buildingEnv.beforeDesignApproval =
       Boolean(design) && (reviewStage || Boolean(question) || drafting);
@@ -1012,7 +1059,10 @@ export default function EnvironmentWorkspace() {
     backedScenarioCount != null
       ? Math.max(0, backedScenarioCount - unscorable.size)
       : null;
+  const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
+  const unconnectedBenchmark = isBenchmarkAwaitingAgent(env);
   const runnable =
+    !unconnectedBenchmark &&
     roleCanRun &&
     canRunHeader(
       source,
@@ -1034,6 +1084,7 @@ export default function EnvironmentWorkspace() {
     jobQuery.data &&
     !design &&
     !metadata.adaptation &&
+    !benchmarkLocked &&
     envLive &&
     canEdit &&
     !locked;
@@ -1065,8 +1116,8 @@ export default function EnvironmentWorkspace() {
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
           // Built by the builder from a design: it has no agent of its own.
-          // Its suite is what an agent is fitted and adapted to.
-          ...(designJob
+          // Its suite, once built, is what an agent is fitted and adapted to.
+          ...(designJob && !designBuilds
             ? {
                 fromDesign: true,
                 suiteId: metadata.design_result?.suite?.id || null,
@@ -1130,7 +1181,7 @@ export default function EnvironmentWorkspace() {
       : undefined;
 
   const contractChat =
-    backed && !chat.frozen
+    backed && !chat.frozen && !benchmarkLocked
       ? {
           send: chat.send,
           busy: Boolean(
@@ -1157,6 +1208,67 @@ export default function EnvironmentWorkspace() {
       ? WORKSPACE_COPY.runBlocked.detailLoading
       : null;
 
+  const workspaceContent = detailFailed ? (
+    <EmptyState
+      icon="solar:danger-triangle-linear"
+      title={WORKSPACE_COPY.detailError.title}
+      body={WORKSPACE_COPY.detailError.body}
+      action={
+        // While the retry is in flight the query is no longer in error,
+        // so the loading state below takes over from this one.
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={() => evalDetailQuery.refetch()}
+        >
+          {WORKSPACE_COPY.detailError.retry}
+        </Button>
+      }
+    />
+  ) : detailLoading ? (
+    <LoadingScreen />
+  ) : (
+    <WorkspacePanels
+      env={displayEnv}
+      envState={envState}
+      serverEnvState={serverEnvState}
+      patch={patch}
+      tab={activeTab}
+      onTabChange={onTabChange}
+      locked={locked}
+      backed={source === "harness"}
+      onFork={onFork}
+      gapsByTab={gapsByTab(env, serverEnvState)}
+      counts={counts(serverEnvState, backedScenarioCount)}
+      overviewCounts={overviewCounts}
+      overviewWorld={overviewWorld}
+      graphData={graphData}
+      contractChat={contractChat}
+      contractScenarios={contractScenarios}
+      tabWaits={waitsByTab}
+      onStartRun={startRunFromTab}
+      runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
+      runPlan={
+        runDialog
+          ? { keys: runDialog.ids, exclude: runDialog.exclude }
+          : null
+      }
+      trialsInPlan={planned}
+      onRunPlanKeysChange={setRunPlanKeys}
+      canRun={runnable && !runMutation.isPending}
+      runBlockedReason={runReason(
+        (unconnectedBenchmark && BENCHMARK_COPY.connectAgentToRun) ||
+          blockedReason(
+            envState,
+            env,
+            backed,
+            runMutation.isPending,
+            backedScenarioCount,
+          ),
+      )}
+    />
+  );
+
   return (
     <Box
       sx={{
@@ -1172,7 +1284,7 @@ export default function EnvironmentWorkspace() {
         canRun={
           !designJob &&
           !building &&
-          !buildFailed &&
+          !buildPausedOrFailed &&
           runnable &&
           !runMutation.isPending &&
           !detailBlock
@@ -1180,8 +1292,10 @@ export default function EnvironmentWorkspace() {
         runBlockedReason={runReason(
           (designJob && WORKSPACE_COPY.designTooltip) ||
             (building && WORKSPACE_COPY.buildingTooltip) ||
+            (buildNeedsInput && WORKSPACE_COPY.needsInputTooltip) ||
             (buildFailed && WORKSPACE_COPY.failedTooltip) ||
             detailBlock ||
+            (unconnectedBenchmark && BENCHMARK_COPY.connectAgentToRun) ||
             blockedReason(
               envState,
               env,
@@ -1217,7 +1331,9 @@ export default function EnvironmentWorkspace() {
           step={liveStep}
           stopping={stopping}
           startedAt={buildStartedAt}
+          attempt={jobStatus?.attempt}
           readsAgent={readsAgent}
+          brief={design?.requirements}
           onOpenLogs={backed ? () => openBuildLogs(null) : undefined}
         />
       )}
@@ -1255,7 +1371,7 @@ export default function EnvironmentWorkspace() {
           }
         />
       )}
-      {designPanel}
+      {!designBuilds && designPanel}
 
       {!detailLoading && !detailFailed && (
         <>
@@ -1290,104 +1406,66 @@ export default function EnvironmentWorkspace() {
       {locked && <TemplateLockBanner onFork={onFork} />}
 
       <Box sx={{ flex: 1, minHeight: 0 }}>
-        <ChatSplitPane
-          busy={
-            chat.running || chat.inFlight || chat.waiting || chat.nudgePending
-          }
-          openKey={fixChat.activeId}
-          chat={({ collapse, open, collapseRef }) => (
-            <WorkspaceConsole
-              key={envId}
-              {...(attachable ? { envId } : {})}
-              turns={fixChat.turns}
-              running={chat.running}
-              onSend={chat.send}
-              onStop={chat.stop}
-              canStop={chat.canStop}
-              working={chat.working}
-              stopping={chat.stopping}
-              frozen={!envLive || chat.frozen}
-              frozenReason={
-                !envLive
-                  ? buildFailed
-                    ? CONSOLE_COPY.stopped
-                    : CONSOLE_COPY.frozen
-                  : chat.frozenReason
-              }
-              emptyMessage={
-                !envLive
-                  ? buildFailed
-                    ? CONSOLE_COPY.stopped
-                    : CONSOLE_COPY.emptyBuilding
-                  : undefined
-              }
-              answerWithOptions={chat.answerWithOptions}
-              onCollapse={collapse}
-              collapseRef={collapseRef}
-              active={open}
-            />
-          )}
-        >
-          {detailFailed ? (
-            <EmptyState
-              icon="solar:danger-triangle-linear"
-              title={WORKSPACE_COPY.detailError.title}
-              body={WORKSPACE_COPY.detailError.body}
-              action={
-                // While the retry is in flight the query is no longer in error,
-                // so the loading state below takes over from this one.
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={() => evalDetailQuery.refetch()}
-                >
-                  {WORKSPACE_COPY.detailError.retry}
-                </Button>
-              }
-            />
-          ) : detailLoading ? (
-            <LoadingScreen />
-          ) : (
-            <WorkspacePanels
-              env={displayEnv}
-              envState={envState}
-              serverEnvState={serverEnvState}
-              patch={patch}
-              tab={activeTab}
-              onTabChange={onTabChange}
-              locked={locked}
-              backed={source === "harness"}
-              onFork={onFork}
-              gapsByTab={gapsByTab(env, serverEnvState)}
-              counts={counts(serverEnvState, backedScenarioCount)}
-              overviewCounts={overviewCounts}
-              overviewWorld={overviewWorld}
-              graphData={graphData}
-              contractChat={contractChat}
-              contractScenarios={contractScenarios}
-              tabWaits={waitsByTab}
-              onStartRun={startRunFromTab}
-              runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
-              runPlan={
-                runDialog
-                  ? { keys: runDialog.ids, exclude: runDialog.exclude }
-                  : null
-              }
-              trialsInPlan={planned}
-              onRunPlanKeysChange={setRunPlanKeys}
-              canRun={runnable && !runMutation.isPending}
-              runBlockedReason={runReason(
-                blockedReason(
-                  envState,
-                  env,
-                  backed,
-                  runMutation.isPending,
-                  backedScenarioCount,
-                ),
-              )}
-            />
-          )}
-        </ChatSplitPane>
+        {benchmarkLocked ? (
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              height: "100%",
+              minWidth: 0,
+              minHeight: 0,
+              bgcolor: "background.paper",
+              overflow: "hidden",
+            }}
+          >
+            {workspaceContent}
+          </Box>
+        ) : (
+          <ChatSplitPane
+            busy={
+              chat.running || chat.inFlight || chat.waiting || chat.nudgePending
+            }
+            openKey={fixChat.activeId}
+            chat={({ collapse, open, collapseRef }) => (
+              <WorkspaceConsole
+                key={envId}
+                {...(attachable ? { envId } : {})}
+                turns={fixChat.turns}
+                running={chat.running}
+                onSend={chat.send}
+                onStop={chat.stop}
+                canStop={chat.canStop}
+                working={chat.working}
+                stopping={chat.stopping}
+                // A design build is steered from its chat while it builds.
+                frozen={(!envLive && !designBuilds) || chat.frozen}
+                frozenReason={
+                  !envLive && !designBuilds
+                    ? buildPausedOrFailed
+                      ? CONSOLE_COPY.stopped
+                      : CONSOLE_COPY.frozen
+                    : chat.frozenReason
+                }
+                unavailable={chat.unavailable}
+                initialDraft={consoleDraftRef.current.value}
+                onDraftChange={onConsoleDraftChange}
+                emptyMessage={
+                  !envLive && !designBuilds
+                    ? buildPausedOrFailed
+                      ? CONSOLE_COPY.stopped
+                      : CONSOLE_COPY.emptyBuilding
+                    : undefined
+                }
+                answerWithOptions={chat.answerWithOptions}
+                onCollapse={collapse}
+                collapseRef={collapseRef}
+                active={open}
+              />
+            )}
+          >
+            {workspaceContent}
+          </ChatSplitPane>
+        )}
       </Box>
       {runDialogEl}
       {backed && (
@@ -1397,6 +1475,8 @@ export default function EnvironmentWorkspace() {
           log={buildLog}
           loading={buildLogsQuery.isLoading}
           error={buildLogsQuery.error}
+          onRetry={buildLogsQuery.refetch}
+          retrying={Boolean(buildLogsQuery.isFetching)}
           title={buildLog?.title || "Build log"}
           subtitle={
             buildLog?.live || building

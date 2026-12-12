@@ -37,8 +37,7 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
 from simulate.services.run_compare import (
-    failed_by_required_eval,
-    trial_passed,
+    trial_verdict,
     wilson_interval,
 )
 
@@ -330,11 +329,14 @@ def coding_agent_run(read: Mapping[str, Any]) -> dict[str, Any]:
     job = read.get("job") or {}
     metadata = job.get("metadata") or {}
     shown = {name: read[name] for name in _RUN_FIELDS if name in read}
-    failure = (shown.get("status") or {}).get("failure")
-    if isinstance(failure, Mapping):
-        shown["status"] = {
-            **shown["status"],
-            "failure": {
+    status = shown.get("status")
+    if isinstance(status, Mapping):
+        trimmed_status = dict(status)
+        if "failure_summary" in trimmed_status:
+            trimmed_status["failure_summary"] = None
+        failure = trimmed_status.get("failure")
+        if isinstance(failure, Mapping):
+            trimmed_status["failure"] = {
                 **{
                     name: failure[name]
                     for name in _RUN_FAILURE_FIELDS
@@ -346,8 +348,8 @@ def coding_agent_run(read: Mapping[str, Any]) -> dict[str, Any]:
                     else {}
                 ),
                 "message": coding_agent_failure_message(failure),
-            },
-        }
+            }
+        shown["status"] = trimmed_status
     return {
         **shown,
         "job": {
@@ -437,15 +439,15 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         receipt = graded_call_receipt(call_metadata)
         if not isinstance(receipt, Mapping):
             continue
-        verdict = trial_passed(
+        verdict = trial_verdict(
             receipt.get("sub_goals"),
             receipt.get("status"),
             receipt.get("failure"),
-            required_eval_failed=judged_by_required
-            and failed_by_required_eval(
-                call_metadata.get("harness_outcome_status"),
-                call_outcome(call, configs, specs),
-            ),
+            harness_status=call_metadata.get("harness_outcome_status"),
+            call_outcome=call_outcome(call, configs, specs)
+            if judged_by_required
+            else None,
+            judged=judged_by_required,
         )
         passed += verdict is True
         failed += verdict is False

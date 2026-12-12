@@ -124,10 +124,13 @@ export default function AgentReadingState({ agent }) {
       log={readingLog}
       loading={logsQuery.isLoading}
       error={logsQuery.error}
+      onRetry={logsQuery.refetch}
+      retrying={Boolean(logsQuery.isFetching)}
       title={readingLog?.title || `Reading ${newest.label}`}
       subtitle={
         isReading ? "Live while reading the agent" : `Version ${newest.label}`
       }
+      backLabel="Back to the agent"
       focusLineId={
         newest.check === "failed"
           ? firstErrorOf(readingLog)?.line?.id
@@ -243,7 +246,7 @@ export default function AgentReadingState({ agent }) {
     );
   }
 
-  if (agent.foundCheck?.required && newest.check !== "failed") {
+  if (agent.foundCheck?.required && newest.check === "passed") {
     return (
       <>
         <Alert

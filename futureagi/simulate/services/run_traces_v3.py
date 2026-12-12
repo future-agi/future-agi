@@ -10,18 +10,24 @@ mark, scoped to that project and to the job's own time window.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import structlog
+from django.db.models import Max
 from django.utils import timezone
 
 from simulate.models import CallExecution, HostedHarnessJob, TestExecution
+from simulate.models.test_execution import CallExecutionSnapshot
 from simulate.services.agent_setup import AgentNotFound, launched_agent_summary
-from tracer.services.clickhouse.client import get_clickhouse_client
+from tracer.services.clickhouse.client import CHError, get_clickhouse_client
 from tracer.services.clickhouse.v2.query_builders import columns as cols
 from tracer.services.simulation_project import agent_of_run, simulation_project_of
 from tracer.utils.semantic_conventions import AttributeAliases
+
+logger = structlog.get_logger(__name__)
 
 RUN_MARK_KEY = "fi.simulation.job_id"
 CALL_MARK_KEY = "fi.simulator.call_execution_id"
@@ -47,7 +53,13 @@ COST_KIND_KEY = "fi.cost.kind"
 _COST_TEXT_SPACE = " \\t\\n\\v\\f\\r"
 READ_TIMEOUT_MS = 2000
 MAX_TRACES = 200
+# Reset pairs per usage read; the size the span reader uses for ids in a query.
+_RESET_PAIRS_PER_READ = 2500
 TRACED_AGENT_KIND = "source"
+ROOT_LOOKUP_WINDOW_MARGIN = timedelta(hours=24)
+_UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# The lower bound of a call that was never reset: before any span.
+_NEVER_RESET = datetime.fromtimestamp(0, UTC)
 
 
 @dataclass(frozen=True)
@@ -125,7 +137,10 @@ class CallNotInRun(ValueError):
 
 
 def list_run_traces(
-    execution: TestExecution, *, call_execution_id: uuid.UUID
+    execution: TestExecution,
+    *,
+    call_execution_id: uuid.UUID,
+    resolve_missing_roots: bool = False,
 ) -> RunTraces:
     # A trace no call owns is never shown, so a read always names one call of this run.
     if not CallExecution.objects.filter(
@@ -137,8 +152,38 @@ def list_run_traces(
         return RunTraces(project_id=None, traces=[])
     return RunTraces(
         project_id=source.project_id,
-        traces=read_run_traces(source, call_execution_id=str(call_execution_id)),
+        traces=read_run_traces(
+            source,
+            call_execution_id=str(call_execution_id),
+            since=call_resets(execution, call_execution_id=call_execution_id).get(
+                str(call_execution_id)
+            ),
+            resolve_missing_roots=resolve_missing_roots,
+        ),
     )
+
+
+def call_resets(
+    execution: TestExecution, *, call_execution_id: uuid.UUID | None = None
+) -> dict[str, datetime]:
+    """When each re-run call was last reset for a re-run of the call itself, by call id.
+    A re-run keeps the call's id and the job's marks, so this is the only line between
+    the spans of its attempts. A call never reset is missing."""
+    execution_id = getattr(execution, "id", None)
+    if execution_id is None:
+        return {}
+    snapshots = CallExecutionSnapshot.objects.filter(
+        call_execution__test_execution_id=execution_id,
+        rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+    )
+    if call_execution_id is not None:
+        snapshots = snapshots.filter(call_execution_id=call_execution_id)
+    rows = (
+        snapshots.order_by()
+        .values("call_execution_id")
+        .annotate(reset=Max("snapshot_timestamp"))
+    )
+    return {str(row["call_execution_id"]): row["reset"] for row in rows}
 
 
 def _job_scope_sql() -> str:
@@ -200,19 +245,103 @@ def run_traces_sql() -> str:
         f"{_job_scope_sql()}"
         "GROUP BY trace_id "
         "HAVING call_execution_id = %(call_execution_id)s "
+        # Only the traces begun after the call's last reset: an earlier attempt's spans
+        # carry the same marks.
+        "AND min(start_time) > %(attempt_since)s "
         "ORDER BY has_root ASC, root_start_time DESC, trace_id "
         "LIMIT %(limit)s"
     )
 
 
 def run_traces_params(
-    source: RunTracesSource, call_execution_id: str
+    source: RunTracesSource, call_execution_id: str, since: datetime | None = None
 ) -> dict[str, Any]:
     return {
         **_job_scope_params(source),
         "call_execution_id": call_execution_id,
+        "attempt_since": since or _NEVER_RESET,
         "limit": MAX_TRACES,
     }
+
+
+def run_trace_roots_sql() -> str:
+    """Resolve root spans for trace ids already proven owned by Pass 1.
+
+    Deliberately unscoped by ``fi.simulation.job_id`` so unmarked roots still
+    resolve, and bounded to the job's window plus ``ROOT_LOOKUP_WINDOW_MARGIN``
+    for partition pruning and reused-trace-id isolation. Collapses
+    ReplacingMergeTree versions by the table's exact ``ORDER BY`` key via
+    single-tuple ``argMax((start_time, name, status, latency_ms,
+    parent_span_id, is_deleted), _version)``, filters live roots
+    (``is_deleted = 0`` and ``parent_span_id = ''``), and picks the earliest
+    root deterministically by ``(start_time, id, observation_type,
+    service_name)``. ClickHouse failures are handled by ``read_run_traces``
+    degrading to Pass-1 rows.
+    """
+    return (
+        "SELECT trace_id, "
+        "root.1 AS root_name, "
+        "root.2 AS root_start_time, "
+        "root.3 AS root_status, "
+        "root.4 AS root_latency_ms "
+        "FROM ("
+        "SELECT trace_id, "
+        "argMin(tuple(latest.2, latest.1, latest.3, latest.4), "
+        "tuple(latest.1, id, observation_type, service_name)) AS root "
+        "FROM ("
+        "SELECT trace_id, id, observation_type, service_name, "
+        "argMax(tuple(start_time, name, status, latency_ms, parent_span_id, is_deleted), _version) AS latest "
+        "FROM spans "
+        "PREWHERE project_id = %(project_id)s "
+        "AND start_time >= %(root_window_start)s "
+        "AND start_time <= %(root_window_end)s "
+        "AND trace_id IN %(trace_ids)s "
+        "GROUP BY project_id, observation_type, service_name, toStartOfHour(start_time), trace_id, id"
+        ") "
+        "WHERE latest.6 = 0 AND latest.5 = '' "
+        "GROUP BY trace_id"
+        ")"
+    )
+
+
+def run_trace_roots_params(
+    source: RunTracesSource, trace_ids: Iterable[str]
+) -> dict[str, Any]:
+    """Build Pass-2 parameters: deduplicated trace ids and padded job-window bounds.
+
+    Deliberately omits ``job_id`` and ``call_execution_id``; pads the job's
+    window by ``ROOT_LOOKUP_WINDOW_MARGIN`` on both sides. Raises
+    ``ValueError`` when ``trace_ids`` has no non-empty values.
+    """
+    unique_ids = tuple(dict.fromkeys(str(tid) for tid in trace_ids if tid))
+    if not unique_ids:
+        raise ValueError("trace_ids must be non-empty")
+    job = source.job
+    window_end = job.terminal_at or timezone.now()
+    return {
+        "project_id": source.project_id,
+        "root_window_start": job.created_at - ROOT_LOOKUP_WINDOW_MARGIN,
+        "root_window_end": window_end + ROOT_LOOKUP_WINDOW_MARGIN,
+        "trace_ids": unique_ids,
+    }
+
+
+def _start_us(dt: datetime | None) -> int:
+    if dt is None:
+        return 0
+    value = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+    delta = value - _UTC_EPOCH
+    return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
+
+
+def _trace_sort_key(trace: RunTrace) -> tuple[bool, int, str]:
+    """Order traces by ``(has_root, -start_us_utc, trace_id)`` to match Pass 1.
+
+    Rootless rows (``start_time is None``) sort first with ``0`` microseconds,
+    followed by rooted rows newest-first using exact integer UTC microseconds.
+    """
+    has_root = trace.start_time is not None
+    return (has_root, -_start_us(trace.start_time), trace.trace_id)
 
 
 def _price_sql(value: str) -> str:
@@ -284,6 +413,7 @@ def run_usage_sql() -> str:
     spans = (
         "SELECT trace_id, "
         f"{_span_call_columns()}, "
+        "min(start_time) AS span_start, "
         "max(observation_type = 'llm') AS is_llm, "
         "max(observation_type IN ('llm', 'embedding')) AS is_billed, "
         f"max({attrs}['{UNMEASURED_KEY}'] = 'partial') AS is_partial, "
@@ -311,11 +441,13 @@ def run_usage_sql() -> str:
         "SELECT if(names_call, span_call, "
         f"{_trace_call_sql('first_start')} "
         "OVER (PARTITION BY trace_id)) AS call_execution_id, "
+        "min(any_start) OVER (PARTITION BY trace_id) AS trace_start, "
         "models, llm_spans, billed_spans, cost, unpriced, unpriced_models, partial "
         "FROM ("
         # Summed by trace and named call first: finding a trace's call sorts its rows,
         # and these are far fewer than its spans.
         "SELECT trace_id, names_call, span_call, min(marked_start) AS first_start, "
+        "min(span_start) AS any_start, "
         "groupUniqArrayArray(llm_models) AS models, "
         "countIf(is_llm) AS llm_spans, "
         "countIf(is_billed) AS billed_spans, "
@@ -328,8 +460,25 @@ def run_usage_sql() -> str:
         "GROUP BY trace_id, names_call, span_call"
         ")) "
         "WHERE call_execution_id != '' "
+        # A re-run keeps the call's id, so a trace begun before the call's last reset
+        # belongs to an earlier attempt.
+        "AND toUnixTimestamp64Milli(toDateTime64(trace_start, 3, 'UTC')) > "
+        "transform(call_execution_id, %(reset_calls)s, %(reset_times)s, 0) "
         "GROUP BY call_execution_id"
     )
+
+
+def _reset_params(resets: dict[str, datetime]) -> dict[str, Any]:
+    """The resets as parallel arrays, in milliseconds. The first pair matches no call,
+    so the arrays are never empty."""
+    return {
+        "reset_calls": ["", *resets],
+        "reset_times": [0, *(int(_epoch_ms(at)) for at in resets.values())],
+    }
+
+
+def _epoch_ms(at: datetime) -> float:
+    return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp() * 1000
 
 
 def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
@@ -343,9 +492,25 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
     source = run_traces_source(execution)
     if source is None:
         return None
-    rows, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
-        run_usage_sql(), _job_scope_params(source), timeout_ms=READ_TIMEOUT_MS
-    )
+    resets = call_resets(execution)
+    calls = list(resets)
+    rows: list[Any] = []
+    # The reset pairs go into the query text, so a long run's are sent in chunks to
+    # stay under the server's query size limit.
+    for start in range(0, max(len(calls), 1), _RESET_PAIRS_PER_READ):
+        chunk = {
+            call: resets[call] for call in calls[start : start + _RESET_PAIRS_PER_READ]
+        }
+        read, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
+            run_usage_sql(),
+            {**_job_scope_params(source), **_reset_params(chunk)},
+            timeout_ms=READ_TIMEOUT_MS,
+        )
+        # A reset call is bound only by the chunk that holds its reset; in another
+        # chunk it reads unbounded. A call never reset reads the same in every chunk.
+        rows.extend(
+            row for row in read if str(row[0]) in chunk or str(row[0]) not in resets
+        )
     return {
         str(call_id): CallUsage(
             models=sorted(models),
@@ -371,21 +536,93 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
 
 
 def read_run_traces(
-    source: RunTracesSource, *, call_execution_id: str
+    source: RunTracesSource,
+    *,
+    call_execution_id: str,
+    since: datetime | None = None,
+    resolve_missing_roots: bool = False,
 ) -> list[RunTrace]:
-    rows, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
+    """Read one call's traces from Pass 1; optionally recover unmarked or out-of-window roots.
+
+    Pass 2 runs only when ``resolve_missing_roots=True`` and Pass 1 returns
+    rootless rows. A ClickHouse failure in Pass 2 degrades back to the Pass-1
+    rows with a warning log rather than failing the whole list.
+    """
+    client = get_clickhouse_client()
+    rows, _columns, _elapsed_ms = client.execute_read(
         run_traces_sql(),
-        run_traces_params(source, call_execution_id),
+        run_traces_params(source, call_execution_id, since),
         timeout_ms=READ_TIMEOUT_MS,
     )
-    return [
-        RunTrace(
-            trace_id=str(trace_id),
-            name=name if has_root else None,
-            start_time=start_time if has_root else None,
-            status=status if has_root else None,
-            latency_ms=latency_ms if has_root else None,
-            call_execution_id=call_id or None,
+    missing_root_trace_ids = (
+        tuple(
+            dict.fromkeys(
+                str(trace_id)
+                for trace_id, has_root, *_ in rows
+                if not has_root and trace_id
+            )
         )
-        for trace_id, has_root, name, start_time, status, latency_ms, call_id in rows
-    ]
+        if resolve_missing_roots
+        else ()
+    )
+    recovered: dict[str, tuple[str, datetime, str, int]] = {}
+    if missing_root_trace_ids:
+        try:
+            root_rows, _root_cols, _root_elapsed_ms = client.execute_read(
+                run_trace_roots_sql(),
+                run_trace_roots_params(source, missing_root_trace_ids),
+                timeout_ms=READ_TIMEOUT_MS,
+            )
+        except (CHError, TimeoutError) as exc:
+            logger.warning(
+                "run_trace_roots_lookup_failed",
+                project_id=source.project_id,
+                job_id=str(source.job.id),
+                trace_count=len(missing_root_trace_ids),
+                error=type(exc).__name__,
+            )
+            root_rows = []
+        recovered = {
+            str(tid): (name, start_time, status, latency_ms)
+            for tid, name, start_time, status, latency_ms in root_rows
+        }
+    traces: list[RunTrace] = []
+    for trace_id, has_root, name, start_time, status, latency_ms, call_id in rows:
+        tid = str(trace_id)
+        if has_root:
+            traces.append(
+                RunTrace(
+                    trace_id=tid,
+                    name=name,
+                    start_time=start_time,
+                    status=status,
+                    latency_ms=latency_ms,
+                    call_execution_id=call_id or None,
+                )
+            )
+        elif tid in recovered:
+            r_name, r_start_time, r_status, r_latency_ms = recovered[tid]
+            traces.append(
+                RunTrace(
+                    trace_id=tid,
+                    name=r_name,
+                    start_time=r_start_time,
+                    status=r_status,
+                    latency_ms=r_latency_ms,
+                    call_execution_id=call_id or None,
+                )
+            )
+        else:
+            traces.append(
+                RunTrace(
+                    trace_id=tid,
+                    name=None,
+                    start_time=None,
+                    status=None,
+                    latency_ms=None,
+                    call_execution_id=call_id or None,
+                )
+            )
+    if recovered:
+        traces.sort(key=_trace_sort_key)
+    return traces
