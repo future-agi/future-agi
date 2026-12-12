@@ -6,6 +6,7 @@ from simulate.constants.harness_environment import (
     ADAPTATION_STATES,
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
+    FIT_PROGRESS_ID_PATTERN,
 )
 from simulate.serializers.harness_image_world import (
     HarnessReleaseContainerImageSerializer,
@@ -332,6 +333,38 @@ class HarnessReleaseFitRequestSerializer(serializers.Serializer):
     pairing = serializers.DictField(
         child=serializers.CharField(allow_null=True), required=False
     )
+    # Any short id the page makes: a UUID where the browser can make one, else another random
+    # key (`crypto.randomUUID` is missing outside secure contexts), so the fit never fails on it.
+    progress_id = serializers.RegexField(
+        FIT_PROGRESS_ID_PATTERN,
+        max_length=64,
+        required=False,
+        help_text="An id the page makes, to read this fit's steps while it runs "
+        "(`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, "
+        "dashes or underscores.",
+    )
+
+
+class HarnessReleaseFitStepSerializer(serializers.Serializer):
+    key = serializers.ChoiceField(choices=("agent", "map", "count"))
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
+    state = serializers.ChoiceField(
+        choices=("pending", "running", "done", "skipped", "failed")
+    )
+    detail = serializers.CharField(
+        allow_null=True,
+        help_text="What the step found, or why it failed.",
+    )
+
+
+class HarnessReleaseFitProgressSerializer(serializers.Serializer):
+    """Where a fit has got: every step, how many are finished, the one under way."""
+
+    steps = HarnessReleaseFitStepSerializer(many=True)
+    done = serializers.IntegerField()
+    total = serializers.IntegerField()
+    current = serializers.CharField(allow_null=True)
+    failed = serializers.BooleanField()
 
 
 class HarnessReleaseFitRowSerializer(serializers.Serializer):

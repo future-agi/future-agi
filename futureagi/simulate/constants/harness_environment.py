@@ -89,3 +89,9 @@ class BulkArchiveSkipCode(StrEnum):
 NON_BEHAVIOURAL_SCENARIO_FIELDS: frozenset[str] = frozenset(
     {"name", "sources", "must_pass"}
 )
+
+
+# The id a page makes to follow a fit while it runs (`harness-releases/fit/progress/{id}/`): a UUID
+# where the browser can make one, else another short random key.
+FIT_PROGRESS_ID_CHARS = r"[A-Za-z0-9_-]{1,64}"
+FIT_PROGRESS_ID_PATTERN = rf"^{FIT_PROGRESS_ID_CHARS}$"

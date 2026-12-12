@@ -45657,6 +45657,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-releases/fit/progress/{progress_id}/": {
+      get: {
+        operationId: "simulate_api_harness-releases_fit_fit_progress",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessReleaseFitProgress",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-source-reviews/": {
       post: {
         operationId: "simulate_api_harness-source-reviews_create",
@@ -97968,6 +97985,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessReleaseFitProgress: {
+      required: ["steps", "done", "total", "current", "failed"],
+      type: "object",
+      properties: {
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessReleaseFitStep",
+          },
+        },
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        current: {
+          title: "Current",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        failed: {
+          title: "Failed",
+          type: "boolean",
+        },
+      },
+    },
     HarnessReleaseFitRequest: {
       required: ["suite_id", "agent_version_id"],
       type: "object",
@@ -97995,6 +98042,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
             "x-nullable": true,
           },
+        },
+        progress_id: {
+          title: "Progress id",
+          description:
+            "An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, dashes or underscores.",
+          type: "string",
+          pattern: "^[A-Za-z0-9_-]{1,64}$",
+          maxLength: 64,
+          minLength: 1,
         },
       },
     },
@@ -156180,6 +156236,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    HarnessReleaseFitStep: {
+      required: ["key", "label", "state", "detail"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          enum: ["agent", "map", "count"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["pending", "running", "done", "skipped", "failed"],
+        },
+        detail: {
+          title: "Detail",
+          description: "What the step found, or why it failed.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
     },
     HarnessReleaseFitCase: {
       required: ["key", "title"],
