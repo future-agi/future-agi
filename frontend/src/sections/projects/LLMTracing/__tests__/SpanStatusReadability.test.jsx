@@ -92,7 +92,9 @@ describe("TH-4088 span-list neutral status readability", () => {
       // The shared badge no longer draws neutral text with text.disabled at all, so the
       // trace list keeps the badge's own default (text.secondary), not the disabled token.
       expect(badgeColor(container)).toBe(tokens(mode).secondary);
-      expect(badgeColor(container)).not.toBe(tokens(mode).disabled);
+      if (tokens(mode).disabled !== tokens(mode).secondary) {
+        expect(badgeColor(container)).not.toBe(tokens(mode).disabled);
+      }
     });
   });
 
@@ -156,8 +158,8 @@ describe("TH-4088 span-list neutral status readability", () => {
       </ThemeProvider>,
     );
     // A disabled chip is dimmed (opacity) and keeps the badge's own neutral colour.
-    expect(chipColor(container)).toBe(tokens("dark").secondary);
-    expect(chipColor(container)).not.toBe(hexToRgb(theme.palette.error.main));
+    expect(badgeColor(container)).toBe(tokens("dark").secondary);
+    expect(badgeColor(container)).not.toBe(hexToRgb(theme.palette.error.main));
 
     // Control: the same token does apply when the chip is not disabled.
     const live = render(
@@ -180,7 +182,7 @@ describe("TH-4088 span-list neutral status readability", () => {
       </ThemeProvider>,
     );
     // Without the opt-in the neutral chip keeps the badge default and never text.disabled.
-    expect(chipColor(container)).toBe(tokens("light").secondary);
-    expect(chipColor(container)).not.toBe(tokens("light").disabled);
+    expect(badgeColor(container)).toBe(tokens("light").secondary);
+    expect(badgeColor(container)).not.toBe(tokens("light").disabled);
   });
 });

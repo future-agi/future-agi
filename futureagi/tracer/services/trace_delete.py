@@ -126,8 +126,6 @@ def _tombstone_ch_traces(
     retried like a failed write; the retry reads only spans still live, so the
     counts accumulate. After the last attempt the call gives up.
     """
-    from tracer.views.trace import _mirror_with_retry
-
     written = 0
 
     def step() -> bool:
@@ -137,7 +135,17 @@ def _tombstone_ch_traces(
         )
         return written >= expected
 
-    return _mirror_with_retry(step, "collector_spans")
+    for attempt in range(3):
+        try:
+            if step():
+                return True
+        except Exception as exc:  # noqa: BLE001 - retry best-effort CH tombstone
+            logger.warning(
+                "collector_spans_tombstone_retry",
+                attempt=attempt + 1,
+                error_type=type(exc).__name__,
+            )
+    return False
 
 
 def _still_live(project, ch_ids) -> set[str]:

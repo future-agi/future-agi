@@ -419,7 +419,9 @@ function CheckList({ items, selected, disabled, onToggle, testId }) {
               m: 0,
               "& .MuiCheckbox-root": {
                 mt: 0.25,
-                "&.Mui-disabled": { color: "text.disabled" },
+              },
+              "& .MuiCheckbox-root.Mui-disabled": {
+                color: theme.palette.text.disabled,
               },
               // A checked box that can be changed is in the accent colour in
               // both schemes, its mark in the accent's contrast text.

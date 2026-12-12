@@ -1225,7 +1225,6 @@ const WorkbenchProvider = ({ children }) => {
     },
   });
 
-  const runFromDraft = useRef([]);
   const { mutate: runPromptTemplate } = useMutation({
     /**
      *
@@ -1234,19 +1233,6 @@ const WorkbenchProvider = ({ children }) => {
      */
     mutationFn: async ({ index }) => {
       const payload = getRunTemplatePayload(index);
-      // IT-R4 G4 P2: save the editor first, so the run reads what is on
-      // screen (a variable value typed < 0.5 s ago is still waiting for its
-      // debounced save; the stream only names the version). Only a draft
-      // is saved in place; a committed version is never edited.
-      if (runFromDraft.current[index] && selectedVersions[index]?.version)
-        try {
-          await axios.post(
-            endpoints.develop.runPrompt.runTemplatePrompt(id),
-            getSaveTemplatePayload(index, false),
-          );
-        } catch {
-          // the run still starts on the saved version
-        }
 
       const socketKey = `run-${index}`;
       closeSocketByIndex(socketKey, { stopWaitingRun: false });
@@ -2011,9 +1997,6 @@ const WorkbenchProvider = ({ children }) => {
       return;
     }
 
-    // Only drafts are saved in place before the stream; this Run then
-    // clears isDraft.
-    runFromDraft.current = current.map((v) => Boolean(v?.isDraft));
     // If no index we run all
     if (index === undefined) {
       runningVersionIndexMapping.current = current.reduce(

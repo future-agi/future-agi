@@ -94,6 +94,8 @@ _PHYSICAL_SPAN_COLUMNS = (
     "updated_at",
     "is_deleted",
     "_version",
+    "environment",
+    "release",
 )
 
 # Trajectory-store pointer columns (040_trajectory_items.sql). They exist only
@@ -769,6 +771,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             plan, ordinary_seed=ordinary_seed
         )
 
+    @staticmethod
     @staticmethod
     def _latest_state_packed_columns(consumer_sql):
         """The stored columns one latest-state winner tuple carries.

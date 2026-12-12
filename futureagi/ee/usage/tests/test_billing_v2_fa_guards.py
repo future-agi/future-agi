@@ -206,7 +206,9 @@ def test_workspace_plan_limit_denies_over_limit_and_names_upgrade_url(monkeypatc
     )
 
     dep_mod = types.ModuleType("ee.usage.deployment")
-    dep_mod.DeploymentMode = SimpleNamespace(is_oss=lambda: False)
+    dep_mod.DeploymentMode = SimpleNamespace(
+        is_oss=lambda: False, is_cloud=lambda: True
+    )
     monkeypatch.setitem(sys.modules, "ee.usage.deployment", dep_mod)
 
     seen_calls: list[dict] = []

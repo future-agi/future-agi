@@ -695,6 +695,10 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
                     if isinstance(
                         e, (outbound.ResponseTooLarge, outbound.ResponseEncoded)
                     )
+                    or (
+                        type(e) is RuntimeError
+                        and str(e).startswith("The OAuth server's ")
+                    )
                     else "OAuth setup failed"
                 )
                 return _gm.custom_error_response(

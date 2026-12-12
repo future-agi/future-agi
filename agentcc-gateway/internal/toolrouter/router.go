@@ -1,11 +1,7 @@
 package toolrouter
 
 import (
-	"bufio"
-	"bytes"
-	"compress/gzip"
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
@@ -287,86 +283,7 @@ var (
 
 func loadEmbeddedCatalogTruth() map[string]catalogTruth {
 	embeddedTruthOnce.Do(func() {
-		var raw struct {
-			Apps []struct {
-				ID string `json:"id"`
-			} `json:"apps"`
-			Providers []struct {
-				App       string `json:"app"`
-				Kind      string `json:"kind"`
-				Lifecycle struct {
-					Status string `json:"status"`
-				} `json:"lifecycle"`
-				Quality struct {
-					Tier string `json:"tier"`
-				} `json:"quality"`
-				Auth struct {
-					Kind            string `json:"kind"`
-					CredentialParts []struct {
-						Kind string `json:"kind"`
-					} `json:"credentialParts"`
-				} `json:"auth"`
-				Tools struct {
-					Items []struct {
-						InputSchema struct {
-							Origin string `json:"x-origin"`
-						} `json:"inputSchema"`
-					} `json:"items"`
-				} `json:"tools"`
-			} `json:"providers"`
-		}
-		if err := json.NewDecoder(bytes.NewReader(connectors.BundleJSON)).Decode(&raw); err != nil || len(raw.Apps) == 0 {
-			return
-		}
-		out := make(map[string]catalogTruth, len(raw.Apps))
-		for _, a := range raw.Apps {
-			if a.ID != "" {
-				out[a.ID] = catalogTruth{tier: "listed"}
-			}
-		}
-		for _, p := range raw.Providers {
-			if p.App == "" {
-				continue
-			}
-			truth, ok := out[p.App]
-			if !ok {
-				truth = catalogTruth{tier: "listed"}
-			}
-			tier := p.Quality.Tier
-			if tier == "" {
-				tier = "listed"
-			}
-			if tierRank(tier) > tierRank(truth.tier) {
-				truth.tier = tier
-			}
-			provHasHostSelector := false
-			for _, part := range p.Auth.CredentialParts {
-				if part.Kind == "host_selector" {
-					provHasHostSelector = true
-					truth.hasHostSelector = true
-				}
-			}
-			if p.Kind == "rest" && p.Lifecycle.Status != "sunset" {
-				// Only count a REST provider as runtime-served when its auth is
-				// actually served by the REST runtime (matching restmcp/credential.go)
-				// and none of its tool origins target a blocked demo/placeholder host
-				// without a selector.
-				authServed := p.Auth.Kind == "api_key" || p.Auth.Kind == "oauth2" || p.Auth.Kind == "managed_vendor" || p.Auth.Kind == "none"
-				originClean := true
-				for _, item := range p.Tools.Items {
-					if item.InputSchema.Origin != "" && !provHasHostSelector && isDemoOrPlaceholderHost(item.InputSchema.Origin) {
-						originClean = false
-						break
-					}
-				}
-				if authServed && originClean {
-					truth.hasRestRuntime = true
-				}
-			}
-			truth.verified = truth.tier == "verified" || truth.tier == "optimized"
-			out[p.App] = truth
-		}
-		embeddedTruthMap = out
+		embeddedTruthMap = parseCatalogTruthFast(connectors.BundleJSON)
 	})
 	return embeddedTruthMap
 }
@@ -405,15 +322,14 @@ func LoadFromGzip(gzBytes []byte) (*Catalog, error) {
 		truthCh <- loadEmbeddedCatalogTruth()
 	}()
 
-	zr, err := gzip.NewReader(bytes.NewReader(gzBytes))
+	rawJSON, err := gunzipPreallocated(gzBytes)
 	if err != nil {
 		<-truthCh
 		return nil, fmt.Errorf("open tool catalog gzip: %w", err)
 	}
-	defer zr.Close()
 
-	var bundle Bundle
-	if err := json.NewDecoder(bufio.NewReaderSize(zr, 256*1024)).Decode(&bundle); err != nil {
+	bundle, err := decodeBundleFast(rawJSON)
+	if err != nil {
 		<-truthCh
 		return nil, fmt.Errorf("decode tool catalog json: %w", err)
 	}

@@ -6,6 +6,8 @@ at any point, including under READ COMMITTED. No lifecycle lock is held by a
 reader. Legacy queries retain their existing selection/order and soft deletes.
 """
 
+from typing import Any
+
 from django.db import transaction
 
 
@@ -88,7 +90,7 @@ def cluster_snapshot(trace_ids):
             .select_related("analysis", "analysis__trace", "analysis__project")
             .order_by("-analysis__analysis_date", "error_id")
         )
-        latest = {}
+        latest: dict[Any, Any] = {}
         for parent in parents:
             latest.setdefault(str(parent.trace_id), parent)
         return details, list(latest.values())

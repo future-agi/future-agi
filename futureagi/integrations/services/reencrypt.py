@@ -56,6 +56,9 @@ from simulate.models.harness_environment_credentials import (
 from simulate.models.harness_versioning import HarnessAgentVersionRuntime
 from simulate.models.hosted_harness import HostedHarnessSecret
 from simulate.models.rl_session import RlSession
+from tracer.models.bulk_export import BulkExportJob
+from tracer.models.export_schedule import ExportSchedule
+from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 
 log = logging.getLogger("integrations.reencrypt")
 
@@ -63,8 +66,6 @@ ENC_PREFIX = "enc::"
 
 COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (IntegrationConnection, ("encrypted_credentials",)),
-    (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
-    (AgentccAccountPoolRecord, ("encrypted_credentials",)),
     (AgentccProviderCredential, ("encrypted_credentials",)),
     (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
     (AgentccEmailAlert, ("encrypted_config",)),
@@ -76,6 +77,9 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (HostedHarnessSecret, ("encrypted_value",)),
     (HarnessAgentVersionRuntime, ("credential_blob",)),
     (RlSession, ("sandbox_token",)),
+    (BulkExportJob, ("encrypted_credentials",)),
+    (ExportSchedule, ("encrypted_credentials",)),
+    (ProjectOtlpForwarding, ("headers_encrypted",)),
 )
 
 # Optional EE/feature-gated models whose columns hold ``enc::`` ciphertexts.

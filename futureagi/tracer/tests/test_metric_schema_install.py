@@ -66,9 +66,12 @@ def _created_tables(filename):
 
 def test_files_are_009_011_then_every_packaged_metrics_file_in_order():
     packaged = sorted(p.name for p in SCHEMA_DIR.glob("[0-9][0-9][0-9]_*.sql"))
-    # 028_reconcile_metadata_dictionaries.sql shares the 028 slot but belongs to
-    # the native dictionaries, not Metrics.
-    not_metrics = {"028_reconcile_metadata_dictionaries.sql"}
+    # 028_reconcile_metadata_dictionaries.sql shares the 028 slot for native
+    # dictionaries, and 028_environment_release.sql alters spans; neither is Metrics.
+    not_metrics = {
+        "028_environment_release.sql",
+        "028_reconcile_metadata_dictionaries.sql",
+    }
     metrics = [
         name
         for name in packaged

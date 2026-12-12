@@ -34,6 +34,7 @@ and never over the span tree itself: a deep tree keeps every level.
 
 import json
 import time
+from typing import Any
 
 import structlog
 
@@ -186,7 +187,8 @@ class _Masker:
         return value
 
     def _text(self, value):
-        if value.startswith(pii_scrubber._MEDIA_PREFIXES):
+        media_prefixes = getattr(pii_scrubber, "_MEDIA_PREFIXES", None)
+        if media_prefixes and value.startswith(media_prefixes):
             return value
         try:
             parsed = json.loads(value)
@@ -239,7 +241,7 @@ def _scrubbed(value):
 def _record(record, structural, redact):
     if not isinstance(record, dict):
         return record if record is None else _scrubbed(redact(record))
-    projected = {}
+    projected: dict[str, Any] = {}
     for key, value in record.items():
         _put(projected, key, value if key in structural else redact(value))
     return projected
@@ -276,7 +278,7 @@ def _rollup_eval(item, redact):
 def _eval_score(score, redact):
     if not isinstance(score, dict):
         return _scrubbed(redact(score))
-    projected = {}
+    projected: dict[str, Any] = {}
     for key, value in score.items():
         # A choices/pass-fail result is the eval's own vocabulary; free text
         # (output_str) is content.
@@ -370,7 +372,8 @@ def _projected(value, mode, project):
             )
             mode = "hide_io"
     if mode == "hide_io":
-        return project(value, pii_scrubber.hide_span_io)
+        hide_span_io = getattr(pii_scrubber, "hide_span_io", _keep)
+        return project(value, hide_span_io)
     # Privacy disabled: content as stored, still credential-scrubbed per value.
     return project(value, _keep)
 
@@ -469,7 +472,7 @@ def _by_spec(value, spec, redact):
 
 
 def _project_feed(payload, redact):
-    projected = {}
+    projected: dict[str, Any] = {}
     # The payload is shallow: one credential scrub per tab.
     for key, value in _by_spec(payload, _FEED_SPEC, redact).items():
         _put(projected, key, value)
@@ -484,7 +487,7 @@ _SESSION_SPEC = _spec(
 
 
 def _project_session(payload, redact):
-    projected = {}
+    projected: dict[str, Any] = {}
     for key, value in _by_spec(payload, _SESSION_SPEC, redact).items():
         _put(projected, key, value)
     return projected

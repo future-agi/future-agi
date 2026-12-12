@@ -89,8 +89,17 @@ class FakeWebSocket {
   }
 }
 
+const ticketMeta = new Map();
 const sockets = () => FakeWebSocket.instances;
 const lastSocket = () => sockets()[sockets().length - 1];
+const ticketOf = (socket) =>
+  ticketMeta.get(new URL(socket.url).searchParams.get("ticket"));
+const tokenOf = (socket) => ticketOf(socket)?.token ?? null;
+const orgOf = (socket) => ticketOf(socket)?.query?.organization_id ?? null;
+const flushSocket = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
 
 const signIn = (contextToken) => {
   mocks.auth = {
@@ -114,6 +123,20 @@ describe("WebSocketProvider token handling", () => {
     originalWebSocket = globalThis.WebSocket;
     globalThis.WebSocket = FakeWebSocket;
     FakeWebSocket.instances = [];
+    ticketMeta.clear();
+    let ticketSeq = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url, options) => {
+        ticketSeq += 1;
+        const ticket = `t${String(ticketSeq).padStart(42, "0")}`;
+        const auth = options?.headers?.Authorization || "";
+        const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+        const body = JSON.parse(options?.body || "{}");
+        ticketMeta.set(ticket, { token, query: body.query || {} });
+        return { ok: true, status: 200, json: async () => ({ ticket }) };
+      }),
+    );
     mocks.get.mockReset();
     localStorage.clear();
     localStorage.setItem("rememberMe", "true");
@@ -122,22 +145,26 @@ describe("WebSocketProvider token handling", () => {
 
   afterEach(() => {
     globalThis.WebSocket = originalWebSocket;
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     localStorage.clear();
   });
 
-  it("connects with the stored token the REST client refreshed, not the stale context token", () => {
+  it("connects with the stored token the REST client refreshed, not the stale context token", async () => {
     signIn("stale-context-token");
     localStorage.setItem("accessToken", "refreshed-token==");
 
     renderProvider();
+    await flushSocket();
 
     expect(sockets()).toHaveLength(1);
-    expect(lastSocket().url).toBe("wss://api.example.test/ws/connect/");
-    expect(lastSocket().protocols).toEqual([
-      "fi.auth.v1",
-      "bearer.refreshed-token%3D%3D",
-    ]);
+    const parsedUrl = new URL(lastSocket().url);
+    expect(`${parsedUrl.origin}${parsedUrl.pathname}`).toBe(
+      "wss://api.example.test/ws/connect/",
+    );
+    expect(parsedUrl.searchParams.get("ticket")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(lastSocket().protocols).toBeUndefined();
+    expect(tokenOf(lastSocket())).toBe("refreshed-token==");
     act(() => lastSocket().emit("error"));
     expect(logger.addBreadcrumb).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -160,7 +187,8 @@ describe("WebSocketProvider token handling", () => {
     });
 
     renderProvider();
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-1"]);
+    await flushSocket();
+    expect(tokenOf(lastSocket())).toBe("token-1");
 
     await act(async () => {
       lastSocket().acceptThenReject();
@@ -170,9 +198,10 @@ describe("WebSocketProvider token handling", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60000);
     });
+    await flushSocket();
 
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+    expect(tokenOf(lastSocket())).toBe("token-2");
   });
 
   it("backs off on transient refresh failures without reopening the rejected socket", async () => {
@@ -185,6 +214,7 @@ describe("WebSocketProvider token handling", () => {
         localStorage.setItem("accessToken", "token-2"),
       );
     renderProvider();
+    await flushSocket();
     await act(async () => lastSocket().acceptThenReject());
     for (const [attempt, delay] of [1000, 2000, 4000].entries()) {
       await act(async () => vi.advanceTimersByTimeAsync(delay - 1));
@@ -194,16 +224,19 @@ describe("WebSocketProvider token handling", () => {
       expect(sockets()).toHaveLength(1);
     }
     await act(async () => vi.advanceTimersByTimeAsync(60000));
+    await flushSocket();
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+    expect(tokenOf(lastSocket())).toBe("token-2");
   });
 
   it("stops when refresh definitively refuses the credential", async () => {
     signIn("token-1");
     mocks.get.mockRejectedValue({ statusCode: 401 });
     renderProvider();
+    await flushSocket();
     await act(async () => lastSocket().acceptThenReject());
     await act(async () => vi.advanceTimersByTimeAsync(120000));
+    await flushSocket();
     expect(mocks.get).toHaveBeenCalledTimes(1);
     expect(sockets()).toHaveLength(1);
   });
@@ -219,6 +252,7 @@ describe("WebSocketProvider token handling", () => {
     });
 
     renderProvider();
+    await flushSocket();
 
     // Reject every socket the provider opens over a long window.
     for (let i = 0; i < 40; i += 1) {
@@ -231,6 +265,7 @@ describe("WebSocketProvider token handling", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(5000);
       });
+      await flushSocket();
     }
 
     // Three attempts, then it gives up instead of reconnecting forever.
@@ -247,12 +282,14 @@ describe("WebSocketProvider token handling", () => {
     localStorage.removeItem("refreshToken");
 
     renderProvider();
+    await flushSocket();
     await act(async () => {
       lastSocket().acceptThenReject();
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(120000);
     });
+    await flushSocket();
 
     expect(mocks.get).not.toHaveBeenCalled();
     expect(sockets()).toHaveLength(1);
@@ -263,6 +300,7 @@ describe("WebSocketProvider token handling", () => {
     localStorage.setItem("accessToken", "token-1");
     mocks.get.mockResolvedValue({ data: {} });
     renderProvider();
+    await flushSocket();
 
     await act(async () => lastSocket().acceptThenReject());
     expect(mocks.get).toHaveBeenCalledTimes(1);
@@ -270,6 +308,7 @@ describe("WebSocketProvider token handling", () => {
       window.dispatchEvent(new Event("online"));
       await vi.advanceTimersByTimeAsync(120000);
     });
+    await flushSocket();
     expect(sockets()).toHaveLength(1);
   });
 
@@ -284,18 +323,21 @@ describe("WebSocketProvider token handling", () => {
     });
 
     renderProvider();
+    await flushSocket();
     await act(async () => {
       lastSocket().acceptThenReject();
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60000);
     });
+    await flushSocket();
     await act(async () => {
       lastSocket().acceptThenReject();
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60000);
     });
+    await flushSocket();
 
     // This socket is accepted for real: the server answers a frame.
     const good = lastSocket();
@@ -314,6 +356,7 @@ describe("WebSocketProvider token handling", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60000);
     });
+    await flushSocket();
 
     expect(sockets().length).toBe(before + 1);
   });
@@ -321,11 +364,13 @@ describe("WebSocketProvider token handling", () => {
   it("retries a handshake refusal masked by the browser as 1006", async () => {
     signIn("token-1");
     renderProvider();
+    await flushSocket();
     await act(async () => {
       lastSocket().readyState = FakeWebSocket.CLOSED;
       lastSocket().emit("close", { code: 1006 });
       await vi.advanceTimersByTimeAsync(5000);
     });
+    await flushSocket();
     expect(mocks.get).not.toHaveBeenCalled();
     expect(sockets()).toHaveLength(2);
   });
@@ -335,6 +380,7 @@ describe("WebSocketProvider token handling", () => {
     localStorage.setItem("accessToken", "token-1");
 
     renderProvider();
+    await flushSocket();
     const socket = lastSocket();
     await act(async () => {
       socket.readyState = FakeWebSocket.OPEN;
@@ -345,6 +391,7 @@ describe("WebSocketProvider token handling", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
+    await flushSocket();
 
     expect(mocks.get).not.toHaveBeenCalled();
     expect(sockets()).toHaveLength(2);
@@ -355,6 +402,7 @@ describe("WebSocketProvider token handling", () => {
     localStorage.setItem("accessToken", "token-1");
 
     const view = renderProvider();
+    await flushSocket();
     const socket = lastSocket();
     await act(async () => {
       socket.readyState = FakeWebSocket.OPEN;
@@ -368,6 +416,7 @@ describe("WebSocketProvider token handling", () => {
         <div />
       </WebSocketProvider>,
     );
+    await flushSocket();
 
     expect(sockets()).toHaveLength(1);
   });
@@ -387,6 +436,7 @@ describe("WebSocketProvider token handling", () => {
     );
 
     const view = renderProvider();
+    await flushSocket();
     await act(async () => {
       lastSocket().acceptThenReject();
     });
@@ -397,6 +447,7 @@ describe("WebSocketProvider token handling", () => {
       finishRefresh();
       await vi.advanceTimersByTimeAsync(60000);
     });
+    await flushSocket();
 
     expect(sockets()).toHaveLength(1);
   });
@@ -416,6 +467,7 @@ describe("WebSocketProvider token handling", () => {
     );
 
     const view = renderProvider();
+    await flushSocket();
     const first = lastSocket();
     // A subsequent token rejection must cancel the retry queued by an error.
     await act(async () => {
@@ -428,6 +480,7 @@ describe("WebSocketProvider token handling", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
+    await flushSocket();
     expect(sockets()).toHaveLength(1);
 
     // Switch organizations while the first socket's refresh is pending.
@@ -437,10 +490,9 @@ describe("WebSocketProvider token handling", () => {
         <div />
       </WebSocketProvider>,
     );
+    await flushSocket();
     expect(sockets()).toHaveLength(2);
-    expect(new URL(lastSocket().url).searchParams.get("organization_id")).toBe(
-      "org-2",
-    );
+    expect(orgOf(lastSocket())).toBe("org-2");
     await act(async () => {
       lastSocket().readyState = FakeWebSocket.CLOSED;
       lastSocket().emit("close", { code: 4001 });
@@ -451,6 +503,7 @@ describe("WebSocketProvider token handling", () => {
       finishRefresh();
       await vi.advanceTimersByTimeAsync(120000);
     });
+    await flushSocket();
 
     expect(sockets()).toHaveLength(2);
   });

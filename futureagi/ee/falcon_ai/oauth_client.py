@@ -49,8 +49,8 @@ OPTIONAL_METADATA_ENDPOINTS = ("registration_endpoint",)
 
 
 def _is_https_endpoint(value) -> bool:
-    """An absolute https URL with a host, no user information, and no
-    whitespace or control characters."""
+    """An absolute https URL (or http when self-hosted with private targets allowed)
+    with a host, no user information, and no whitespace or control characters."""
     if not isinstance(value, str) or not value:
         return False
     if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
@@ -62,8 +62,13 @@ def _is_https_endpoint(value) -> bool:
         port = parts.port
     except ValueError:
         return False
+    allowed_schemes = (
+        ("https", "http")
+        if not on_future_agi_cloud() and outbound.private_targets_allowed()
+        else ("https",)
+    )
     return (
-        parts.scheme.lower() == "https"
+        parts.scheme.lower() in allowed_schemes
         and bool(parts.hostname)
         and "@" not in parts.netloc
         and port != 0
@@ -178,6 +183,8 @@ def discover_oauth_metadata(server_url: str) -> dict:
                     ) as response:
                         if response.status_code == 200:
                             metadata = _read_bounded_json(response)
+        except (outbound.ResponseTooLarge, outbound.ResponseEncoded):
+            raise
         except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.debug("oauth_metadata_attempt_failed")
             continue

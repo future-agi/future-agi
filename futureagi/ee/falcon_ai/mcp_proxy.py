@@ -44,8 +44,6 @@ def _tool_call_error_content(error: BaseException) -> str:
     """Model-facing error content for a failed MCP tool call."""
     if isinstance(error, (outbound.ResponseTooLarge, outbound.ResponseEncoded)):
         return outbound.failure_message(error)
-    if isinstance(error, httpx.HTTPStatusError) and error.response.status_code < 500:
-        return outbound.failure_message(error)
     return "MCP tool call failed"
 
 
@@ -645,7 +643,6 @@ class MCPConnectorProxy:
         connector is pointed at another server meanwhile, nothing is saved
         and the result is a failure.
         """
-        loaded_target = (connector.server_url, connector.transport)
         try:
             headers = self._build_headers(connector)
             payload = {
@@ -664,10 +661,8 @@ class MCPConnectorProxy:
             # Update connector with discovered tools
             from channels.db import database_sync_to_async
 
-            saved = await database_sync_to_async(self._save_discovery)(
-                connector, tools, loaded_target
-            )
-            if not saved:
+            saved = await database_sync_to_async(self._save_discovery)(connector, tools)
+            if saved is False:
                 return {"success": False, "error": CONNECTOR_CHANGED}
 
             return {"success": True, "tools": tools, "count": len(tools)}

@@ -50,7 +50,7 @@ class RunSummaryQueryBuilderV2(SpanListQueryBuilderV2):
         self.window_start = window_start
         self.window_end = window_end
 
-    def build(self) -> tuple[str, dict[str, Any]]:
+    def build(self, *args: Any, **kwargs: Any) -> tuple[str, dict[str, Any]]:
         return self.build_run_summary()
 
     def build_run_summary(self) -> tuple[str, dict[str, Any]]:

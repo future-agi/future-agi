@@ -30,6 +30,10 @@ def _no_ts(org, request_id, key):
 def _fail_once_then_idle(rds, org, entry_id):
     with (
         patch.object(ms, "settle_spend", side_effect=ms.OperationalError("db down")),
+        patch(
+            "ee.usage.services.tool_credit_settlement.settle_tool_outbox_spend",
+            side_effect=ms.OperationalError("db down"),
+        ),
         pytest.raises(ms.OperationalError),
     ):
         _drain(rds)

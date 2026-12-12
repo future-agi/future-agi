@@ -199,7 +199,7 @@ class TestToolReplies:
         result = _call(mode, _connector())
 
         assert result["is_error"]
-        assert "HTTP 404" in result["content"]
+        assert result["content"] == "MCP tool call failed"
         assert body.pulled == 0
 
     def test_handshake_replies_are_not_read(self, server, mode):

@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 
 import structlog
@@ -698,8 +699,15 @@ def _grant_access(link, email, granted_by):
 
 def _get_shared_link_by_token(token):
     # The token alone identifies the link; the viewer's own workspace must not
-    # hide it (access is checked after lookup).
-    return SharedLink.no_workspace_objects.get(token=token, deleted=False)
+    # hide it (access is checked after lookup). Trace/session links persist only
+    # ``token_hash`` with ``token=None``; other resources still persist ``token``.
+    if not token:
+        raise SharedLink.DoesNotExist
+    token_hash = hashlib.sha256(str(token).encode()).hexdigest()
+    return SharedLink.no_workspace_objects.get(
+        models.Q(token=token) | models.Q(token_hash=token_hash),
+        deleted=False,
+    )
 
 
 def _shared_feed_project_ids(organization, workspace):

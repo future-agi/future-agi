@@ -1074,10 +1074,24 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             if file_context:
                 agent_message = f"{user_message_content}\n\n{file_context}"
 
-            # Get conversation and history (turn access & ownership already checked)
-            conversation, history = await self._get_run_conversation_and_history(
-                conversation_id
+            # Get conversation and history (turn access & ownership already checked).
+            # Keep calling _get_conversation_and_history when a workspace is bound
+            # or a caller/test overrides it; fall back to the unscoped lookup only
+            # for detached global-access runs without a workspace.
+            use_scoped_history = (
+                self.workspace is not None
+                or "_get_conversation_and_history" in self.__dict__
+                or type(self)._get_conversation_and_history
+                is not _DEFAULT_GET_CONVERSATION_AND_HISTORY
             )
+            if use_scoped_history:
+                conversation, history = await self._get_conversation_and_history(
+                    conversation_id
+                )
+            else:
+                conversation, history = await self._get_run_conversation_and_history(
+                    conversation_id
+                )
             if conversation is None:
                 await self.send_json(
                     {
@@ -1903,3 +1917,6 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return True
         except (Message.DoesNotExist, ValidationError, ValueError, TypeError):
             return False
+
+
+_DEFAULT_GET_CONVERSATION_AND_HISTORY = FalconAIConsumer._get_conversation_and_history

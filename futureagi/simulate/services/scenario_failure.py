@@ -51,7 +51,7 @@ UNEXPECTED_ERROR = (
 # exception in the cause chain and on each class's bases, so the litellm,
 # openai, google-auth and httpx classes of one name all count without
 # importing them. The first cause that matches wins.
-_CAUSES = (
+_CAUSES: tuple[tuple[str, frozenset[str], tuple[str, ...]], ...] = (
     (
         NO_MODEL_PROVIDER,
         frozenset(
@@ -119,7 +119,7 @@ _MAX_CHAIN = 20
 
 def _chain(error):
     """``error`` and the exceptions it was raised from or while handling."""
-    seen = set()
+    seen: set[int] = set()
     while error is not None and id(error) not in seen and len(seen) < _MAX_CHAIN:
         seen.add(id(error))
         yield error

@@ -69,10 +69,10 @@ class PublicScoreConfigSerializer(serializers.Serializer):
 
 
 class PublicScoreConfigListResponseSerializer(serializers.Serializer):
-    data = PublicScoreConfigSerializer(many=True)
+    data = PublicScoreConfigSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
     next_cursor = serializers.CharField(allow_null=True)
     has_more = serializers.BooleanField()
 
 
 class PublicScoreConfigResponseSerializer(serializers.Serializer):
-    data = PublicScoreConfigSerializer()
+    data = PublicScoreConfigSerializer()  # type: ignore[assignment]  # shadows Serializer.data

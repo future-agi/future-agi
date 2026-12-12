@@ -23,17 +23,18 @@ import {
 
 const ev = (key, mods = {}) => ({ key, ...mods });
 
-describe("keymap", () => {
-  beforeEach(() => {
-    setLaunchVisibilityProvider({
-      isLaunchBuild: () => false,
-      isShortcutShown: () => true,
-    });
+beforeEach(() => {
+  setLaunchVisibilityProvider({
+    isLaunchBuild: () => false,
+    isShortcutShown: () => true,
   });
+});
 
-  afterEach(() => {
-    setLaunchVisibilityProvider(null);
-  });
+afterEach(() => {
+  setLaunchVisibilityProvider(null);
+});
+
+describe("keymap", () => {
   it("has one entry per action and every action has keys and caps", () => {
     const actions = KEYMAP.map((e) => e.action);
     expect(new Set(actions).size).toBe(actions.length);

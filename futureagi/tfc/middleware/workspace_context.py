@@ -28,6 +28,11 @@ def get_current_workspace():
     return _current_workspace.get()
 
 
+def workspace_scope_is_empty() -> bool:
+    """Whether the current context intentionally excludes workspace-scoped rows."""
+    return no_workspace_access_bound() and get_current_workspace() is None
+
+
 def no_workspace_access_bound():
     """Whether the current context carries the ``no_workspace_access`` mark.
 

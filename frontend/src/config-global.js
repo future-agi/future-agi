@@ -55,6 +55,15 @@ export function resolveGoogleSiteKey(
   return key.trim();
 }
 
+function readRuntimeString(name, buildValue) {
+  const runtime =
+    (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
+  const value = runtime[name];
+  // Container bootstrap emits empty strings for unset variables. Whitespace
+  // also falls through, but preserve the bytes of a nonblank licence string.
+  return typeof value === "string" && value.trim() ? value : buildValue;
+}
+
 // Runtime > build-time, so self-hosted images can receive an AG Grid license
 // key via container env (docker-entrypoint.sh) without rebuilding the bundle.
 export function resolveAgGridLicenseKey(
@@ -83,15 +92,15 @@ export function resolveContainerImageWorldsEnabled() {
 }
 
 function resolveDeployControlPlane() {
-  const runtime =
-    (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
-  const raw =
-    runtime.VITE_OMEGA_DEPLOY_CONTROL_PLANE !== undefined
-      ? runtime.VITE_OMEGA_DEPLOY_CONTROL_PLANE
-      : import.meta.env.VITE_OMEGA_DEPLOY_CONTROL_PLANE;
+  const raw = readRuntimeString(
+    "VITE_OMEGA_DEPLOY_CONTROL_PLANE",
+    import.meta.env.VITE_OMEGA_DEPLOY_CONTROL_PLANE,
+  );
   if (typeof raw !== "string") return "";
   const value = raw.trim();
-  if (!value) return "";
+  // This is a URL, not a rollout flag. Invalid runtime values suppress the
+  // optional direct-deploy command instead of using a compiled endpoint.
+  if (!/^https?:\/\//i.test(value)) return "";
   try {
     const parsed = new URL(value);
     return parsed.protocol === "https:" || parsed.protocol === "http:"
@@ -108,7 +117,10 @@ export const DEV_BUILD = Boolean(import.meta.env.DEV);
 /** /config.js did not load, so the API address is unknown (see apiHostFor). */
 export const RUNTIME_CONFIG_MISSING = API.missing;
 export const HELP_LINK = resolveHelpLink();
-export const AG_GRID_LICENSE_KEY = resolveAgGridLicenseKey();
+export const AG_GRID_LICENSE_KEY = readRuntimeString(
+  "VITE_AG_GRID_LICENSE_KEY",
+  import.meta.env.VITE_AG_GRID_LICENSE_KEY,
+);
 export const OMEGA_DEPLOY_CONTROL_PLANE = resolveDeployControlPlane();
 export const CONTAINER_IMAGE_WORLDS_ENABLED =
   resolveContainerImageWorldsEnabled();

@@ -18,8 +18,8 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid as _uuid
-from collections.abc import Coroutine
-from typing import Any, Awaitable, Callable, Optional
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import Any
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -59,7 +59,7 @@ _WORKSPACE_CHECK_TIMEOUT_S = 30.0
 
 
 def _resolve_cluster(
-    organization: Any, workspace: Any, label: str, project_id: Optional[str]
+    organization: Any, workspace: Any, label: str, project_id: str | None
 ):
     """Resolve a cluster CharField label (e.g. "C01") to (uuid, project_uuid,
     error_count) within the caller's org/workspace scope. Returns None if the
@@ -314,11 +314,11 @@ def _format_synthesis_message(synthesis: Any) -> str:
 async def run_cluster_rca(
     *,
     tool_context,
-    context_info: Optional[dict],
+    context_info: dict | None,
     user_message: str,
     send_callback: SendCallback,
     workspace_check: Callable[[], Coroutine[Any, Any, bool]] | None = None,
-) -> Optional[dict]:
+) -> dict | None:
     """Run the cluster-RCA agent and stream it over Falcon's socket.
 
     Returns an assistant-message result dict (same shape as ``AgentLoop.run``)
@@ -375,7 +375,10 @@ async def run_cluster_rca(
         actor = getattr(tool_context, "user", None)
         if actor is None:
             return False
-        return bool(acts_in_organization(actor, tool_context.organization))
+        if not acts_in_organization(actor, tool_context.organization):
+            return False
+        has_global = getattr(actor, "has_global_workspace_access", None)
+        return bool(callable(has_global) and has_global(tool_context.organization))
 
     if (
         tool_context.workspace is None
@@ -496,7 +499,7 @@ async def run_cluster_rca(
     trace: list[dict] = []
     pending_events: list[tuple[str, dict]] = []
     call_counter = 0
-    open_call_id: Optional[str] = None
+    open_call_id: str | None = None
 
     def on_event(event_type: str, payload: dict) -> bool | None:
         # Called from the worker thread. Record the trail here, assign call

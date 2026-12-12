@@ -1684,7 +1684,11 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		if primaryErr == nil {
 			primaryErr = h.unavailableModelError(rc, orgCfg, model)
 		}
-		if rc.Request != nil && (orgErr != nil || declaresFallbackPlan(rc)) {
+		// Only a 5xx org-provider setup failure (e.g. unresolvable base_url)
+		// falls back at resolution time; local availability/permission denials
+		// (unavailableModelError, SSRF/config blocks) must reject the request.
+		var orgAPIErr *models.APIError
+		if rc.Request != nil && orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError) {
 			orgID := rc.Metadata["org_id"]
 			refusedProviders := make(map[string]bool)
 			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {

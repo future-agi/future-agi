@@ -32,7 +32,6 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from tracer.models.omega_deployment_link import (
     ObserveLinkKind,
@@ -59,7 +58,7 @@ logger = structlog.get_logger(__name__)
 MAX_NOTICE_BYTES = 65_536
 PRODUCER = "omega.run-events"
 # The event's subject column; the path allows longer ids (DEPLOYMENT_ID_PATTERN).
-MAX_STORED_DEPLOYMENT_ID = Event._meta.get_field("subject_id").max_length
+MAX_STORED_DEPLOYMENT_ID: int | None = Event._meta.get_field("subject_id").max_length
 _UUID_V7 = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 )
@@ -241,16 +240,18 @@ def _stored_word(link, event_type: str, data: dict, event_id: str) -> str:
         .values("targeted_endpoint_id", "fanout_state")
         .first()
     )
-    if stored is not None and stored["targeted_endpoint_id"] is not None:
+    if stored is None:
+        return _webhook_word(link, event_type, data, event_id, None)
+    if stored["targeted_endpoint_id"] is not None:
         return "targeted"
-    if stored is None or stored["fanout_state"] == "pending":
+    if stored["fanout_state"] == "pending":
         return _webhook_word(link, event_type, data, event_id, None)
     if Delivery.objects.filter(event_id=event_id).exists():
         return "targeted"
     return "unmatched"
 
 
-class OmegaRunEventsView(DeploymentsRolloutWall, APIView):
+class OmegaRunEventsView(DeploymentsRolloutWall):
     """Accept one run notice for a deployment the caller's workspace has linked."""
 
     # Signed in and the Deployments rollout wall: the observe route's own check.
@@ -280,7 +281,10 @@ class OmegaRunEventsView(DeploymentsRolloutWall, APIView):
         link = _live_link(request, deployment_id)
         if link is None:
             return _error("not_found", "Deployment not found.", 404), None, None, None
-        if len(deployment_id) > MAX_STORED_DEPLOYMENT_ID:
+        if (
+            MAX_STORED_DEPLOYMENT_ID is not None
+            and len(deployment_id) > MAX_STORED_DEPLOYMENT_ID
+        ):
             return (
                 _error(
                     "invalid_field",
@@ -307,10 +311,19 @@ class OmegaRunEventsView(DeploymentsRolloutWall, APIView):
                 None,
             )
         notice, intake_error = validate_notice(raw)
-        if intake_error is None:
+        if intake_error is None and notice is not None:
             intake_error = store_refusal(notice)
-        if intake_error is not None:
-            return _refuse(intake_error), notice_id, None, None
+        if intake_error is not None or notice is None:
+            return (
+                _refuse(
+                    intake_error
+                    if intake_error is not None
+                    else IntakeError("invalid", "Invalid notice.", 400)
+                ),
+                notice_id,
+                None,
+                None,
+            )
         if notice["notice_id"] != notice_id:
             return (
                 _error(
@@ -419,12 +432,13 @@ class OmegaRunEventsView(DeploymentsRolloutWall, APIView):
                 None,
                 None,
             )
+        event_key = result.event_id or event_id
         if result.duplicate:
-            word = _stored_word(link, event_type, data, result.event_id)
+            word = _stored_word(link, event_type, data, event_key)
         else:
             word = _webhook_word(link, event_type, data, result.event_id, targeted)
         body = {
-            "event_id": result.event_id or event_id,
+            "event_id": event_key,
             "duplicate": result.duplicate,
             "webhook": word,
         }

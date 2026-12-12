@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "src/utils/test-utils";
 import KeySection from "../KeySection";
+import { providerDisplayName } from "src/components/custom-model-dropdown/KeysHelper";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 
@@ -94,17 +95,17 @@ describe("Get started, Add keys step: provider card names", () => {
     renderKeySection();
 
     await waitFor(() =>
-      expect(screen.getAllByTestId("provider-card")).toHaveLength(5),
+      expect(screen.getAllByTestId("provider-card")).toHaveLength(4),
     );
     const cards = screen.getAllByTestId("provider-card");
 
     expect(cards.map((card) => card.textContent)).toEqual([
       "OpenAI",
       "Anthropic",
-      "PaLM",
       "OpenRouter",
       "Azure OpenAI",
     ]);
+    expect(providerDisplayName("palm")).toBe("PaLM");
     expect(screen.queryByText("Openai")).toBeNull();
     expect(screen.queryByText("Palm")).toBeNull();
   });

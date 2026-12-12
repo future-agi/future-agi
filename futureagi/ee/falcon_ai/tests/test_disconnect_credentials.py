@@ -253,6 +253,7 @@ def test_delete_api_clears_credentials(
             # Permission contracts have their own existing tests; this calls the
             # real destroy body with an already-authorized row, not a DB double.
             view = IntegrationConnectionViewSet()
+            view.action_map = {"delete": "destroy"}
             drf_request = view.initialize_request(req)
             with patch.object(view, "get_object", return_value=obj):
                 response = view.destroy(drf_request)

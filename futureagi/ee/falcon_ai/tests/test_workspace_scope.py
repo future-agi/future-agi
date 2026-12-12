@@ -210,7 +210,7 @@ def test_native_scope_restores_caller_after_exception(scope_state, ambient_empty
 
         def run(self, params, context):
             observed.append(workspace_scope_is_empty())
-            raise RuntimeError("synthetic tool failure")
+            raise ValueError("synthetic tool failure")
 
     set_workspace_context(
         workspace=None,

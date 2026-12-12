@@ -422,19 +422,23 @@ async def test_concurrent_slow_completions_run_without_serializing(
     async def call_one() -> int:
         called = 0
         sent = []
+        done = asyncio.Event()
 
         async def receive():
             nonlocal called
             called += 1
             if called == 1:
                 return {"type": "http.request", "body": body, "more_body": False}
-            await asyncio.sleep(5)
+            await done.wait()
             return {"type": "http.disconnect"}
 
         async def send(message):
             sent.append(message)
 
-        await handler(scope, receive, send)
+        try:
+            await handler(scope, receive, send)
+        finally:
+            done.set()
         return sent[0]["status"]
 
     statuses = await asyncio.gather(*(call_one() for _ in range(concurrency)))

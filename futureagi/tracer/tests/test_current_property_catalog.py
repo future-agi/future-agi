@@ -2261,12 +2261,12 @@ def test_catalog_cursor_after_a_withheld_value_reads_as_after_a_served_one(
     catalog_sources.index(
         served_scope, {first_kept: (_AT, _AT), second_kept: (_AT, _AT)}
     )
-    reader = catalog_sources.reader(organization)
-
-    after_withheld = reader.read_page(
+    after_withheld = catalog_sources.reader(organization).read_page(
         scope=withheld_scope, query=_URL_QUERY, page_size=1
     )
-    after_served = reader.read_page(scope=served_scope, query=_URL_QUERY, page_size=1)
+    after_served = catalog_sources.reader(organization).read_page(
+        scope=served_scope, query=_URL_QUERY, page_size=1
+    )
 
     assert after_withheld.values == () and after_withheld.has_more
     assert [value.value for value in after_served.values] == [first_kept]

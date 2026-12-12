@@ -31,27 +31,24 @@ it("prewarms the Falcon handshake in the selected workspace", async () => {
   vi.stubGlobal("WebSocket", socket);
 
   prewarmSocket({ token: "padded==", workspaceId: "ws/1" });
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-
-  expect(fetchMock).toHaveBeenCalledWith(
-    "http://api.example.test/accounts/handoff/ws-ticket/",
-    expect.objectContaining({
-      method: "POST",
-      headers: expect.objectContaining({ Authorization: "Bearer padded==" }),
-      body: JSON.stringify({
-        path: "/ws/falcon-ai/",
-        query: { workspace_id: "ws/1" },
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://api.example.test/accounts/handoff/ws-ticket/",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ Authorization: "Bearer padded==" }),
+        body: JSON.stringify({
+          path: "/ws/falcon-ai/",
+          query: { workspace_id: "ws/1" },
+        }),
       }),
-    }),
-  );
-  expect(socket).toHaveBeenCalledWith(
-    expect.stringMatching(
-      /^ws:\/\/api\.example\.test\/ws\/falcon-ai\/\?ticket=[A-Za-z0-9_-]{43}$/,
-    ),
-  );
+    );
+    expect(socket).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^ws:\/\/api\.example\.test\/ws\/falcon-ai\/\?ticket=[A-Za-z0-9_-]{43}$/,
+      ),
+    );
+  });
 });
 
 describe("a run the server cancels", () => {

@@ -33,7 +33,7 @@ class ObserveCommentSerializer(serializers.Serializer):
             return None
         return {"id": str(user.id), "name": user.name, "email": user.email}
 
-    def get_author(self, obj) -> dict:
+    def get_author(self, obj) -> dict | None:
         return self._user(obj.author)
 
     def get_mentioned_users(self, obj) -> list:
