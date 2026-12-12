@@ -36,6 +36,7 @@ type Worker struct {
 	leaseTTL     time.Duration
 	pollInterval time.Duration
 	reapInterval time.Duration
+	claimReady   func() bool
 	stopCh       chan struct{}
 	stopOnce     sync.Once
 	subCtx       context.Context
@@ -76,6 +77,12 @@ func (w *Worker) SetLeaseTiming(leaseTTL, pollInterval, reapInterval time.Durati
 	if reapInterval > 0 {
 		w.reapInterval = reapInterval
 	}
+}
+
+// SetClaimReady sets an optional readiness predicate that must return true
+// before this worker claims shared Redis async jobs. Call before Start.
+func (w *Worker) SetClaimReady(fn func() bool) {
+	w.claimReady = fn
 }
 
 // Start begins processing jobs.
@@ -214,6 +221,9 @@ func (w *Worker) sharedPollLoop() {
 		case <-w.stopCh:
 			return
 		case <-ticker.C:
+			if w.claimReady != nil && !w.claimReady() {
+				continue
+			}
 			ids, err := w.store.redis.listQueued(batchLimit)
 			if err != nil {
 				continue
@@ -249,6 +259,9 @@ func (w *Worker) reapLoop() {
 }
 
 func (w *Worker) processSharedJob(jobID string) {
+	if w.claimReady != nil && !w.claimReady() {
+		return
+	}
 	lease, snap, err := w.store.redis.claimLease(jobID, w.ownerID, w.leaseTTL)
 	if err != nil || snap == nil {
 		return

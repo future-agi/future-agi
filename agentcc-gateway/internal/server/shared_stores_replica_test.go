@@ -574,3 +574,176 @@ func TestSharedStores_CrossReplicaAndRestartHTTP(t *testing.T) {
 		t.Fatalf("MCP SSE on C after restart: %d %s", wSSEC.Code, wSSEC.Body.String())
 	}
 }
+
+func TestSharedStores_BootDuringRedisOutageFailsClosedAndReportsNotReady(t *testing.T) {
+	resilient, connected, err := redisstate.NewResilientClient(redisstate.Config{
+		Address: "127.0.0.1:1",
+		Timeout: 100 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewResilientClient: %v", err)
+	}
+	defer resilient.Close()
+	if connected {
+		t.Fatal("expected connected=false against closed port")
+	}
+
+	srv, _ := newSharedStoreReplica(t, "http://127.0.0.1:1", resilient, "agentcc:outage-test:")
+
+	// /readyz must fail closed with 503 while Redis is unavailable.
+	wReady := doReplicaHTTP(srv, http.MethodGet, "/readyz", "", nil, nil)
+	if wReady.Code != http.StatusServiceUnavailable || !strings.Contains(wReady.Body.String(), "redis_unavailable") {
+		t.Fatalf("/readyz during Redis outage = %d %s, want 503 redis_unavailable", wReady.Code, wReady.Body.String())
+	}
+
+	// File upload must fail closed with 503 rather than writing to private memory.
+	body, contentType := multipartFileBody(t, "outage.txt", "assistants", []byte("data"))
+	wFile := doReplicaHTTP(srv, http.MethodPost, "/v1/files", replicaOwnerToken, body, map[string]string{"Content-Type": contentType})
+	if wFile.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST /v1/files during Redis outage = %d %s, want 503", wFile.Code, wFile.Body.String())
+	}
+
+	// Async submission must fail closed with 503 rather than falling back to local memory.
+	wAsync := doReplicaHTTP(srv, http.MethodPost, "/v1/chat/completions", replicaOwnerToken,
+		strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`),
+		map[string]string{"Content-Type": "application/json", "x-agentcc-async": "true"},
+	)
+	if wAsync.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST /v1/chat/completions X-Async during Redis outage = %d %s, want 503", wAsync.Code, wAsync.Body.String())
+	}
+}
+
+func TestSharedStores_ColdReplicaWaitsForInitialKeySyncBeforeClaimingAsyncJobs(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, err := redisstate.NewClient(redisstate.Config{Address: addr, Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatalf("redis connect %s: %v", addr, err)
+	}
+	defer client.Close()
+
+	prefix := "agentcc:cold-sync-test:" + time.Now().Format("150405.000000") + ":"
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var cursor uint64
+		for {
+			keys, next, scanErr := client.Redis().Scan(ctx, cursor, prefix+"*", 200).Result()
+			if scanErr != nil {
+				return
+			}
+			if len(keys) > 0 {
+				_ = client.Redis().Del(ctx, keys...).Err()
+			}
+			cursor = next
+			if cursor == 0 {
+				return
+			}
+		}
+	})
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":      "chatcmpl-cold-sync",
+			"object":  "chat.completion",
+			"created": time.Now().Unix(),
+			"model":   "gpt-4o",
+			"choices": []map[string]any{
+				{"index": 0, "message": map[string]any{"role": "assistant", "content": "synced answer"}, "finish_reason": "stop"},
+			},
+			"usage": map[string]any{"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+		})
+	}))
+	defer upstream.Close()
+
+	// Build cold replica B with ControlPlane startup sync enabled (so it starts
+	// with initialSyncDone=false and does NOT yet hold the synced key).
+	cfg := config.DefaultConfig()
+	cfg.Redis.Prefix = prefix
+	cfg.Admin.Token = replicaAdminToken
+	cfg.Auth.Enabled = true
+	cfg.ControlPlane.URL = "http://control-plane.invalid"
+	cfg.ControlPlane.SyncOnStartup = true
+	cfg.Providers["openai"] = config.ProviderConfig{
+		APIFormat: "openai",
+		APIKey:    "fixture-operator-provider",
+		BaseURL:   upstream.URL,
+		Models:    []string{"gpt-4o"},
+	}
+
+	coldKeys := auth.NewKeyStore(cfg.Auth)
+	coldOrgs := tenant.NewStore()
+	reg, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := pipeline.NewEngine(authplugin.New(coldKeys, true))
+	coldSrv := New(cfg, "", reg, eng, coldKeys, nil, nil, nil, testModelDBPtr(), coldOrgs, nil, client)
+	coldSrv.ready.Store(true)
+	t.Cleanup(func() { _ = coldSrv.Shutdown(context.Background()) })
+
+	// Enqueue a job directly in Redis attributed to a control-plane-synced key
+	// that coldSrv has not yet received.
+	syncedKey := auth.SyncedKey{
+		ID:        "cp-key-1",
+		Name:      "synced",
+		KeyHash:   auth.HashKey("sk-synced-cold-test"),
+		Models:    []string{"gpt-4o"},
+		Providers: []string{"openai"},
+		Metadata:  map[string]string{"org_id": "alpha", "key_type": "internal"},
+	}
+	job := &async.Job{
+		ID:             async.GenerateJobID(),
+		Status:         async.StatusQueued,
+		OrgID:          "alpha",
+		Principal:      "org:alpha",
+		SubmitterKeyID: syncedKey.ID,
+		SubmitterOrgID: "alpha",
+		SubmitterHash:  syncedKey.KeyHash,
+		EndpointType:   "chat",
+		Metadata:       map[string]string{"key_type": "internal"},
+		Request: &models.ChatCompletionRequest{
+			Model:    "gpt-4o",
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"wait for sync"`)}},
+		},
+		CreatedAt: time.Now(),
+		TTL:       time.Hour,
+		ExpiresAt: time.Now().Add(2 * time.Hour),
+	}
+	if err := coldSrv.handlers.asyncStore.PutErr(job); err != nil {
+		t.Fatalf("PutErr: %v", err)
+	}
+
+	// Wait several poll ticks (default 100ms): coldSrv must NOT claim or fail the job.
+	time.Sleep(350 * time.Millisecond)
+	mid, err := coldSrv.handlers.asyncStore.GetForPrincipalErr(job.ID, "org:alpha")
+	if err != nil || mid == nil {
+		t.Fatalf("GetForPrincipalErr mid = (%+v, %v)", mid, err)
+	}
+	if mid.Status != async.StatusQueued {
+		t.Fatalf("cold replica prematurely changed queued job status to %q (err=%+v)", mid.Status, mid.Error)
+	}
+
+	// Now simulate initial control-plane key sync completing.
+	coldKeys.SyncFromHashes([]auth.SyncedKey{syncedKey})
+	coldSrv.MarkInitialSyncDone()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got, err := coldSrv.handlers.asyncStore.GetForPrincipalErr(job.ID, "org:alpha")
+		if err != nil {
+			t.Fatalf("GetForPrincipalErr after sync: %v", err)
+		}
+		if got != nil && got.Status == async.StatusCompleted {
+			return
+		}
+		if got != nil && got.Status == async.StatusFailed {
+			t.Fatalf("job failed after sync: %+v", got.Error)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatal("queued async job did not complete after initial sync completed")
+}

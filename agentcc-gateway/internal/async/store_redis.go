@@ -187,7 +187,9 @@ return 1
 `)
 	asyncClaimScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then return {0, ''} end
-if redis.call('HGET', KEYS[1], 'status') ~= 'queued' then return {0, ''} end
+local st = redis.call('HGET', KEYS[1], 'status')
+if st == 'processing' then return {-2, ''} end
+if st ~= 'queued' then return {0, ''} end
 if redis.call('EXISTS', KEYS[2]) == 1 then return {-1, ''} end
 local fence = redis.call('HINCRBY', KEYS[1], 'fence', 1)
 redis.call('HSET', KEYS[1], 'status', 'processing', 'started_ns', ARGV[3])
@@ -447,6 +449,16 @@ func (b *redisBackend) claimLease(id, owner string, leaseTTL time.Duration) (Lea
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 
+	// Register the job in runningKey BEFORE claiming so a crash immediately
+	// after asyncClaimScript still leaves the job visible to reapExpiredLeases.
+	// If the claim does not proceed, reapExpiredLeases safely prunes non-processing
+	// entries from runningKey without affecting queued jobs.
+	if err := b.do("claim_track", func(rdb redis.UniversalClient) error {
+		return rdb.SAdd(ctx, b.runningKey(), id).Err()
+	}); err != nil {
+		return Lease{}, nil, err
+	}
+
 	var fence int64
 	var rawPayload string
 	if err := b.do("claim", func(rdb redis.UniversalClient) error {
@@ -470,10 +482,27 @@ func (b *redisBackend) claimLease(id, owner string, leaseTTL time.Duration) (Lea
 		return Lease{}, nil, err
 	}
 
+	if fence == -2 {
+		// Already processing (e.g. a previous worker crashed between claim and
+		// index update). Keep it tracked in runningKey for lease-expiry reaping
+		// before pruning the stale queued index entry.
+		_ = b.do("claim_repair", func(rdb redis.UniversalClient) error {
+			pipe := rdb.Pipeline()
+			pipe.SAdd(ctx, b.runningKey(), id)
+			pipe.ZRem(ctx, b.queuedKey(), id)
+			_, pipeErr := pipe.Exec(ctx)
+			return pipeErr
+		})
+		return Lease{}, nil, nil
+	}
 	if fence == 0 {
-		// Missing or no longer queued — prune stale queue entry.
+		// Missing or terminal — prune stale queue and running entries.
 		_ = b.do("claim_prune", func(rdb redis.UniversalClient) error {
-			return rdb.ZRem(ctx, b.queuedKey(), id).Err()
+			pipe := rdb.Pipeline()
+			pipe.ZRem(ctx, b.queuedKey(), id)
+			pipe.SRem(ctx, b.runningKey(), id)
+			_, pipeErr := pipe.Exec(ctx)
+			return pipeErr
 		})
 		return Lease{}, nil, nil
 	}
@@ -554,12 +583,14 @@ func (b *redisBackend) finishLease(lease Lease, job *Job) error {
 		return err
 	}
 
+	if !committed {
+		// Keep the job in runningKey so reapExpiredLeases can transition the
+		// still-processing job to failed once the expired lease is observed.
+		return ErrLeaseLost
+	}
 	_ = b.do("finish_index", func(rdb redis.UniversalClient) error {
 		return rdb.SRem(ctx, b.runningKey(), lease.JobID).Err()
 	})
-	if !committed {
-		return ErrLeaseLost
-	}
 	return nil
 }
 

@@ -79,6 +79,8 @@ type Server struct {
 	router              *Router
 	internalInspections []RouteInspection
 	ready               atomic.Bool
+	redisClient         *redisstate.Client
+	initialSyncDone     atomic.Bool
 
 	// httpsServer serves the same handler over TLS when server.tls is on;
 	// certs feeds it the certificate and reloads it when its files change.
@@ -424,6 +426,13 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 
 	asyncWorker := async.NewWorker(asyncStore, asyncProviderFn, async.DefaultMaxWorkers)
+	s.redisClient = redisClient
+	if cfg.ControlPlane.URL != "" && cfg.ControlPlane.SyncOnStartup {
+		s.initialSyncDone.Store(false)
+		asyncWorker.SetClaimReady(s.initialSyncDone.Load)
+	} else {
+		s.initialSyncDone.Store(true)
+	}
 	handlers.asyncWorker = asyncWorker
 	s.asyncWorker = asyncWorker
 	asyncWorker.Start()
@@ -1424,15 +1433,31 @@ func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
+// MarkInitialSyncDone signals that the initial control-plane key and org sync
+// has completed so shared async workers may claim queued jobs safely.
+func (s *Server) MarkInitialSyncDone() {
+	s.initialSyncDone.Store(true)
+}
+
 func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if s.ready.Load() {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"ready"}`))
-	} else {
+	if !s.ready.Load() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		w.Write([]byte(`{"status":"not_ready"}`))
+		return
 	}
+	if s.redisClient != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+		err := s.redisClient.Ping(ctx)
+		cancel()
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"not_ready","reason":"redis_unavailable"}`))
+			return
+		}
+	}
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(`{"status":"ready"}`))
 }
 
 func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {

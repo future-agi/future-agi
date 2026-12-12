@@ -220,3 +220,87 @@ func TestRedisWorker_SingleLeaseCrossReplicaCancelAndReap(t *testing.T) {
 		t.Fatalf("reaped job = %+v (err=%v), want failed job_interrupted", got, err)
 	}
 }
+
+func TestRedisStore_ClaimCrashAndLateFinishKeepJobRecoverable(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix+"crashrec:v1:")
+	ctx := t.Context()
+
+	// Case 1: Worker crashes immediately after asyncClaimScript flips status to
+	// processing, before ZRem(queued) / SAdd(running) runs. Next claim attempt
+	// must repair runningKey instead of pruning the job out of crash recovery.
+	job1 := &Job{
+		ID:           GenerateJobID(),
+		Status:       StatusQueued,
+		OrgID:        "org-a",
+		Principal:    "org:org-a",
+		EndpointType: "chat",
+		Request:      &models.ChatCompletionRequest{Model: "gpt-4o"},
+		CreatedAt:    time.Now(),
+		TTL:          time.Hour,
+		ExpiresAt:    time.Now().Add(2 * time.Hour),
+	}
+	if err := store.PutErr(job1); err != nil {
+		t.Fatalf("PutErr job1: %v", err)
+	}
+	// Simulate crash right after asyncClaimScript without SAdd(running).
+	if err := asyncClaimScript.Run(ctx, client.Redis(),
+		[]string{store.redis.jobKey(job1.ID), store.redis.leaseKey(job1.ID)},
+		"crashed-replica", int64(50), time.Now().UnixNano(),
+	).Err(); err != nil {
+		t.Fatalf("simulate claim script: %v", err)
+	}
+	// Another replica tries to claim the stale queued entry.
+	if _, got, err := store.redis.claimLease(job1.ID, "peer-replica", 60*time.Millisecond); err != nil || got != nil {
+		t.Fatalf("peer claim = (%v, %v), want (nil, nil)", got, err)
+	}
+	// Wait for lease to expire, then verify reaper recovers job1 to failed.
+	time.Sleep(100 * time.Millisecond)
+	reaped, err := store.ReapExpiredLeases()
+	if err != nil || reaped != 1 {
+		t.Fatalf("ReapExpiredLeases case 1 = (%d, %v), want (1, nil)", reaped, err)
+	}
+	got1, err := store.GetForPrincipalErr(job1.ID, "org:org-a")
+	if err != nil || got1 == nil || got1.Status != StatusFailed || got1.Error == nil || got1.Error.Code != "job_interrupted" {
+		t.Fatalf("recovered job1 = %+v (err=%v), want failed job_interrupted", got1, err)
+	}
+
+	// Case 2: Worker finishes right after its lease expires. finishLease returns
+	// ErrLeaseLost and must NOT remove job2 from runningKey so the reaper can
+	// still mark it failed.
+	job2 := &Job{
+		ID:           GenerateJobID(),
+		Status:       StatusQueued,
+		OrgID:        "org-a",
+		Principal:    "org:org-a",
+		EndpointType: "chat",
+		Request:      &models.ChatCompletionRequest{Model: "gpt-4o"},
+		CreatedAt:    time.Now(),
+		TTL:          time.Hour,
+		ExpiresAt:    time.Now().Add(2 * time.Hour),
+	}
+	if err := store.PutErr(job2); err != nil {
+		t.Fatalf("PutErr job2: %v", err)
+	}
+	lease, claimed, err := store.redis.claimLease(job2.ID, "slow-replica", 60*time.Millisecond)
+	if err != nil || claimed == nil {
+		t.Fatalf("claimLease job2 = (%+v, %v, %v)", lease, claimed, err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	claimed.Status = StatusCompleted
+	if err := store.redis.finishLease(lease, claimed); err != ErrLeaseLost {
+		t.Fatalf("late finishLease err = %v, want ErrLeaseLost", err)
+	}
+	reaped, err = store.ReapExpiredLeases()
+	if err != nil || reaped != 1 {
+		t.Fatalf("ReapExpiredLeases case 2 = (%d, %v), want (1, nil)", reaped, err)
+	}
+	got2, err := store.GetForPrincipalErr(job2.ID, "org:org-a")
+	if err != nil || got2 == nil || got2.Status != StatusFailed || got2.Error == nil || got2.Error.Code != "job_interrupted" {
+		t.Fatalf("recovered job2 = %+v (err=%v), want failed job_interrupted", got2, err)
+	}
+}
