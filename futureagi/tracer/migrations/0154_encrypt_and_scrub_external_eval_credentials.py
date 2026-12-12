@@ -4,6 +4,23 @@ from django.db import migrations
 
 from tracer.models.external_eval_config import ExternalEvalConfig
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": ["postgres:tracer_external_eval_config"],
+    "mitigation": (
+        "Scans tracer_external_eval_config in id-ordered batches of 500 with "
+        "atomic=False so each row update takes only a brief row lock. Scrubs "
+        "secret credential keys on completed/failed rows and encrypts legacy "
+        "plaintext secrets on active rows via ExternalEvalConfig.encrypt_credentials, "
+        "skipping rows that are already scrubbed or encrypted so re-runs are "
+        "idempotent no-ops. Reverse is a no-op so rollback never re-exposes secrets."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/9649#discussion_r4897462813",
+    "large_volume_rehearsal": True,
+}
+
 TERMINAL_STATUSES = ("completed", "failed")
 
 
@@ -12,7 +29,7 @@ def encrypt_and_scrub_external_eval_credentials(apps, schema_editor):
     connection = schema_editor.connection
     with connection.cursor() as read_cursor, connection.cursor() as write_cursor:
         read_cursor.execute(
-            "SELECT id, status, credentials FROM tracer_external_eval_config"
+            "SELECT id, status, credentials FROM tracer_external_eval_config ORDER BY id"
         )
         while True:
             batch = read_cursor.fetchmany(500)
@@ -40,6 +57,8 @@ def encrypt_and_scrub_external_eval_credentials(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    atomic = False
+
     dependencies = [
         ("tracer", "0153_encrypt_monitor_webhook_urls"),
     ]
