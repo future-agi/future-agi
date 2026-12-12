@@ -1712,7 +1712,11 @@ def certify_job_payload(
 
 
 def source_check_command(source_digest: str | None) -> str:
-    """Refuse to replay a cached bundle against other agent source; exit 78 if it differs. A digest made by ALK's fingerprint before it skipped secret-looking files (local_build_fingerprint) still matches."""
+    """Refuse to replay a cached bundle against other agent source; exit 78 if it differs.
+
+    A digest made by ALK's fingerprint from before it skipped secret-looking files
+    (``local_build_fingerprint``) still matches.
+    """
     if not source_digest or not _SOURCE_DIGEST.fullmatch(source_digest):
         return ""
     code = (
