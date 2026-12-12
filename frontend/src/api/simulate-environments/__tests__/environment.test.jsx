@@ -2,7 +2,11 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
+import {
+  BUILD_STATUS,
+  ENV_STATUS,
+  PARKED_REFETCH_MS,
+} from "src/sections/simulate/environments/myEnvironments.constants";
 import { environmentName } from "src/pages/dashboard/harness/harnessShared";
 
 vi.mock("src/api/harness/harness", () => ({ getHarnessJob: vi.fn() }));
@@ -543,6 +547,20 @@ describe("useEnvironment status when the detail is older than the job poll", () 
     expect(env.status).toBe(ENV_STATUS.CANCELLING);
     expect(canRunHeader("harness", env, true)).toBe(false);
   });
+
+  it("keeps live needs_input buildStatus from the job poll over a stale building detail", async () => {
+    const env = await renderEnv({
+      ...RUNNING_JOB,
+      job: { ...RUNNING_JOB.job, job_id: "job-fin" },
+      status: {
+        state: "parked",
+        stage: "awaiting_user_input",
+        updated_at: "2026-09-15T09:05:00Z",
+      },
+    });
+    expect(env.status).toBe(ENV_STATUS.NEEDS_INPUT);
+    expect(env.buildStatus).toBe(BUILD_STATUS.NEEDS_INPUT);
+  });
 });
 
 describe("useEnvironment keeps the versions current", () => {
@@ -1011,10 +1029,40 @@ describe("jobRefetchInterval", () => {
 
   it("polls slowly while the design waits for approval", () => {
     const parked = { status: { stage: "awaiting_approval" } };
-    expect(jobRefetchInterval(parked, 0)).toBe(30000);
+    expect(jobRefetchInterval(parked, 0)).toBe(PARKED_REFETCH_MS);
     expect(jobRefetchInterval({ status: { stage: "authoring" } }, 0)).toBe(
       2000,
     );
+  });
+
+  it("polls slowly at PARKED_REFETCH_MS while parked for user input", () => {
+    expect(
+      jobRefetchInterval(
+        { status: { state: "parked", stage: "awaiting_user_input" } },
+        0,
+      ),
+    ).toBe(PARKED_REFETCH_MS);
+    expect(
+      jobRefetchInterval({ status: { stage: "needs_input" } }, 0),
+    ).toBe(PARKED_REFETCH_MS);
+    expect(
+      jobRefetchInterval(
+        {
+          status: {
+            stage: "awaiting_user_input",
+            cancel_requested_at: "2026-12-11T09:00:00Z",
+          },
+        },
+        0,
+      ),
+    ).toBe(2000);
+  });
+
+  it("stops polling for terminal canceled and failed stages", () => {
+    expect(jobRefetchInterval({ status: { stage: "canceled" } }, 0)).toBe(
+      false,
+    );
+    expect(jobRefetchInterval({ status: { stage: "failed" } }, 0)).toBe(false);
   });
 
   it("does not poll a finished environment whose chat was never busy here", () => {

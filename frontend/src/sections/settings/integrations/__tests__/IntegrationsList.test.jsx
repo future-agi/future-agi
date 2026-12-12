@@ -12,6 +12,8 @@ import {
 const mockCompleteInstall = vi.fn();
 const mockStartGitHubInstall = vi.fn();
 const mockStartSlackInstall = vi.fn();
+const mockCancelGitHubRequest = vi.fn();
+let mockGitHubRequest = null;
 
 vi.mock("src/api/integrations", () => ({
   integrationKeys: {
@@ -27,6 +29,11 @@ vi.mock("src/api/integrations", () => ({
     mutate: mockCompleteInstall,
     isPending: false,
   }),
+  useGitHubInstallRequest: () => ({ data: mockGitHubRequest }),
+  useCancelGitHubInstallRequest: () => ({
+    mutate: mockCancelGitHubRequest,
+    isPending: false,
+  }),
   useStartGitHubInstall: () => ({
     mutate: mockStartGitHubInstall,
     isPending: false,
@@ -39,7 +46,10 @@ vi.mock("src/api/integrations", () => ({
 
 vi.mock("src/auth/hooks", async (importOriginal) => ({
   ...(await importOriginal()),
-  useAuthContext: () => ({ role: "Owner" }),
+  useAuthContext: () => ({
+    role: "Owner",
+    user: { organization_role: "Owner" },
+  }),
 }));
 
 vi.mock("../AddIntegrationWizard", () => ({ default: () => null }));
@@ -65,6 +75,8 @@ beforeEach(() => {
   mockCompleteInstall.mockReset();
   mockStartGitHubInstall.mockReset();
   mockStartSlackInstall.mockReset();
+  mockCancelGitHubRequest.mockReset();
+  mockGitHubRequest = null;
   closeWindow = vi.spyOn(window, "close").mockImplementation(() => {});
 });
 
@@ -319,5 +331,48 @@ describe("IntegrationsList return path after an install", () => {
     expect(
       window.sessionStorage.getItem(`${platform}-integration-return-to`),
     ).toBeNull();
+  });
+});
+
+describe("IntegrationsList GitHub install request", () => {
+  const renderList = () =>
+    renderWithRouter(
+      <QueryClientProvider client={new QueryClient()}>
+        <Routes>
+          <Route
+            path="/dashboard/settings/integrations"
+            element={<IntegrationsList />}
+          />
+        </Routes>
+      </QueryClientProvider>,
+      { route: "/dashboard/settings/integrations" },
+    );
+
+  it("shows a pending request on the GitHub card and lets an admin cancel it", async () => {
+    mockGitHubRequest = {
+      requested: true,
+      requested_at: new Date().toISOString(),
+    };
+
+    renderList();
+
+    expect(screen.getByText("Connection requested")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Waiting for a GitHub organization owner to approve/),
+    ).toBeInTheDocument();
+    screen.getByRole("button", { name: "Cancel request" }).click();
+    await waitFor(() => expect(mockCancelGitHubRequest).toHaveBeenCalled());
+    expect(mockStartGitHubInstall).not.toHaveBeenCalled();
+  });
+
+  it("shows the plain GitHub card when nothing is requested", () => {
+    mockGitHubRequest = { requested: false, requested_at: null };
+
+    renderList();
+
+    expect(screen.queryByText("Connection requested")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Cancel request" }),
+    ).not.toBeInTheDocument();
   });
 });

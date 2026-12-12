@@ -1,3 +1,4 @@
+from integrations.models.github_install_request import GitHubInstallRequest
 from integrations.models.integration_connection import (
     ACTION_ONLY_PLATFORMS,
     EXPORT_PLATFORMS,
@@ -15,6 +16,7 @@ __all__ = [
     "ACTION_ONLY_PLATFORMS",
     "ConnectionStatus",
     "EXPORT_PLATFORMS",
+    "GitHubInstallRequest",
     "HOST_URL_PLATFORMS",
     "IntegrationCategory",
     "IntegrationConnection",

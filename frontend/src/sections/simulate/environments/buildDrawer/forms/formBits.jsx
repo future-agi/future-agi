@@ -15,6 +15,12 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import {
+  PREFLIGHT_STATUS_RANK,
+  formatPreflightElapsed,
+  hasBlockingPreflightCheck,
+  normalizePreflightCheck,
+} from "src/api/simulate-environments/preflightChecks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import SoonTag from "../../components/SoonTag";
@@ -43,6 +49,12 @@ import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
 import RefusedValuesForm from "./RefusedValuesForm";
 import TextLink from "./shared/TextLink";
+import {
+  checkOfProbe,
+  fieldsOfCheck,
+  fixFields,
+} from "../../panels/preflightChecks";
+import PreflightFixLink from "../../panels/PreflightFixLink";
 import {
   BTN_SX,
   FILL_SX,
@@ -558,69 +570,203 @@ ParallelRow.propTypes = { build: PropTypes.object.isRequired };
 const IDLE_TEXT =
   "Preflight checks the source and credentials before building.";
 
+const SUPPORTED_AGENTS_LINES = [
+  "Languages: Python (3.11–3.14) and Node.js.",
+  "Frameworks: LangGraph, Google ADK, CrewAI, LiveKit, Retell, Vapi, MCP, or HTTP chat.",
+  "Requires a dependency manifest (pyproject.toml, requirements.txt, or package.json) and no committed secrets.",
+];
+
 const probeWord = (probe) => {
   if (probe.ok) return "Verified";
   if (probe.rejected) return "Rejected";
   return isUncheckedProbe(probe) ? "Not checked" : "Failed";
 };
 
-// The rows a finished preflight lists, from the hosted preflight report.
+function candidatesOf(result) {
+  const fromSource = Array.isArray(result?.source?.candidates)
+    ? result.source.candidates
+    : [];
+  const fromChecks = (result?.checks || []).flatMap((check) =>
+    Array.isArray(check?.candidates) ? check.candidates : [],
+  );
+  return [...new Set([...fromSource, ...fromChecks].filter(Boolean))];
+}
+
+const CREDENTIAL_REQUIREMENT_CHECK_IDS = new Set([
+  "credentials_present",
+  "credential_files",
+]);
+const CREDENTIAL_PROBE_CHECK_IDS = new Set([
+  "credentials_valid",
+  "provider_target",
+  "phone_routing",
+]);
+
+// The rows a finished preflight lists, from static checks[] and the credential report.
 function checksOf(result, probeOutcomes) {
+  const serverChecks = Array.isArray(result?.checks) ? result.checks : [];
   const credentials = result?.credentials;
-  if (!credentials) {
+  const hasRequirementDetail = Boolean(
+    credentials &&
+      ((credentials.requirements || []).some(
+        (r) => r.required || r.status === "configured",
+      ) ||
+        unmetChoices(result).length > 0),
+  );
+  const hasProbeDetail = Boolean(
+    credentials && (credentials.probe || []).length > 0,
+  );
+
+  // Avoid duplicating legacy credential/source summary rows when the credential
+  // report already renders the detailed per-key / per-provider rows (unless the
+  // check itself carries a blocking status, reason_code, or path:line evidence).
+  const checkRows = serverChecks
+    .filter((check) => {
+      if (
+        check?.status === "block" ||
+        check?.reason_code ||
+        (Array.isArray(check?.evidence) && check.evidence.length > 0)
+      ) {
+        return true;
+      }
+      if (
+        credentials &&
+        check?.id === "source" &&
+        check?.status === "passed" &&
+        !check?.detail
+      ) {
+        return false;
+      }
+      if (
+        hasRequirementDetail &&
+        CREDENTIAL_REQUIREMENT_CHECK_IDS.has(check?.id)
+      ) {
+        return false;
+      }
+      if (hasProbeDetail && CREDENTIAL_PROBE_CHECK_IDS.has(check?.id)) {
+        return false;
+      }
+      return true;
+    })
+    .map((check, index) => ({
+      ...normalizePreflightCheck(check, index),
+      serverCheck: Boolean(credentials) && check?.status === "failed",
+      fields: check?.status === "failed" ? fieldsOfCheck(check) : [],
+    }));
+
+  if (!credentials && !checkRows.length) {
     return [
       {
         key: "report",
         label: "Credential report",
         detail: "Preflight did not return one. Re-run before building.",
+        evidence: [],
+        status: "block",
+        role: "danger",
+        word: "Failed",
         ok: false,
       },
     ];
   }
-  const probes = credentials.probe || [];
-  const accepted = new Set(
-    probes.filter((p) => p.ok).flatMap((p) => p.aliases || []),
-  );
-  const { rejectedBy } = keyGate(result);
-  const rejected = new Set(Object.keys(rejectedBy));
-  const presentWord = (name) => {
-    if (rejected.has(name)) return "Rejected";
-    return accepted.has(name) ? "Verified" : "Provided";
-  };
-  const requirements = (credentials.requirements || [])
-    .filter((r) => r.required || r.status === "configured")
-    .map((r) => ({
-      key: `req:${r.environment_name}:${r.purpose}`,
-      label: r.environment_name,
-      detail: `${requirementDetail(r, rejectedBy)}${r.kind === "file" ? " · Credential file" : ""}`,
-      ok: r.status !== "missing" && !rejected.has(r.environment_name),
-      missing: r.status === "missing",
-      word:
-        r.status === "missing" ? "Missing" : presentWord(r.environment_name),
+
+  let credentialRows = [];
+  if (credentials) {
+    const probes = credentials.probe || [];
+    const accepted = new Set(
+      probes.filter((p) => p.ok).flatMap((p) => p.aliases || []),
+    );
+    const { rejectedBy } = keyGate(result);
+    const rejected = new Set(Object.keys(rejectedBy));
+    const presentWord = (name) => {
+      if (rejected.has(name)) return "Rejected";
+      return accepted.has(name) ? "Verified" : "Provided";
+    };
+    const requirements = (credentials.requirements || [])
+      .filter((r) => r.required || r.status === "configured")
+      .map((r) => {
+        const ok = r.status !== "missing" && !rejected.has(r.environment_name);
+        return {
+          key: `req:${r.environment_name}:${r.purpose}`,
+          label: r.environment_name,
+          detail: `${requirementDetail(r, rejectedBy)}${r.kind === "file" ? " · Credential file" : ""}`,
+          evidence: [],
+          status: ok ? "pass" : "block",
+          ok,
+          missing: r.status === "missing",
+          word:
+            r.status === "missing"
+              ? "Missing"
+              : presentWord(r.environment_name),
+        };
+      });
+    const choices = unmetChoices(result).map((c) => ({
+      key: `choice:${c.id}`,
+      label: c.purpose || "Credential set",
+      detail: choiceKeysHint(c),
+      evidence: [],
+      status: "block",
+      ok: false,
+      missing: true,
+      word: "Missing",
     }));
-  const choices = unmetChoices(result).map((c) => ({
-    key: `choice:${c.id}`,
-    label: c.purpose || "Credential set",
-    detail: choiceKeysHint(c),
-    ok: false,
-    missing: true,
-    word: "Missing",
-  }));
-  const probeRows = probes.map((p) => ({
-    key: `probe:${p.provider}:${(p.aliases || []).join(",")}`,
-    label: p.label,
-    detail: p.message,
-    ok: !!p.ok,
-    ...(probeOutcomes && {
-      word: probeWord(p),
-      unreached: isUncheckedProbe(p),
-    }),
-  }));
-  return [...requirements, ...choices, ...probeRows];
+    const probeRows = probes.map((p) => {
+      const ok = !!p.ok;
+      return {
+        key: `probe:${p.provider}:${(p.aliases || []).join(",")}`,
+        label: p.label,
+        detail: p.message,
+        evidence: [],
+        status: ok ? "pass" : "block",
+        ok,
+        fields: ok ? [] : fieldsOfCheck(checkOfProbe(result, p)),
+        ...(probeOutcomes && {
+          word: probeWord(p),
+          unreached: isUncheckedProbe(p),
+        }),
+      };
+    });
+    credentialRows = [...requirements, ...choices, ...probeRows];
+  }
+
+  return [...checkRows, ...credentialRows].sort(
+    (a, b) =>
+      (PREFLIGHT_STATUS_RANK[a.status] ?? 2) -
+      (PREFLIGHT_STATUS_RANK[b.status] ?? 2),
+  );
+}
+
+function SupportedAgentsHelper() {
+  return (
+    <Box
+      data-testid="supported-agents-helper"
+      sx={{
+        px: 1.5,
+        py: 1,
+        borderTop: "1px solid",
+        borderColor: "divider",
+        bgcolor: "action.hover",
+      }}
+    >
+      <Typography sx={{ ...T12, fontWeight: 600, color: "text.primary" }}>
+        Supported agents
+      </Typography>
+      {SUPPORTED_AGENTS_LINES.map((line) => (
+        <Typography key={line} sx={{ ...T12, color: "text.secondary" }}>
+          {line}
+        </Typography>
+      ))}
+    </Box>
+  );
 }
 
 const toneOf = (ok, warn) =>
   ok ? "status.success.fg" : warn ? "status.warning.fg" : "status.danger.fg";
+
+const rowToneOf = (check) => {
+  if (check.status === "skipped") return "text.secondary";
+  if (check.status === "warn") return "status.warning.fg";
+  return toneOf(check.ok, check.missing || check.unreached);
+};
 
 /** The preflight row: a prompt to run it, then what it found. */
 export function PreflightRow({
@@ -628,6 +774,7 @@ export function PreflightRow({
   canRun,
   blockedReason,
   onRun,
+  onSelectSubfolder,
   readyTitle = "Ready to build",
   probeOutcomes = true,
   connectorName = connectorLabel,
@@ -639,20 +786,33 @@ export function PreflightRow({
   const checks =
     settled && !failedToRun ? checksOf(build.result, probeOutcomes) : [];
   const failed = checks.filter((c) => !c.ok).length;
-  const ready = build.readyToSubmit;
+  const hasBlock =
+    settled && !failedToRun && hasBlockingPreflightCheck(build.result);
+  const ready =
+    settled && !failedToRun && Boolean(build.readyToSubmit) && !hasBlock;
   const credentials = build.result?.credentials;
+  const candidates = settled && !failedToRun ? candidatesOf(build.result) : [];
+  const elapsedLabel =
+    settled && !failedToRun
+      ? formatPreflightElapsed(build.result?.elapsed_ms)
+      : null;
   const missingOnly =
     settled &&
     !failedToRun &&
     !ready &&
+    !hasBlock &&
     failed > 0 &&
     checks.every((c) => c.ok || c.missing);
   const unreachedOnly =
     settled &&
     !failedToRun &&
     !ready &&
+    !hasBlock &&
     failed > 0 &&
     checks.every((c) => c.ok || c.unreached);
+  // Only server checks failed: name them rather than count them.
+  const failedRows = checks.filter((c) => !c.ok);
+  const serverOnly = failedRows.every((c) => c.serverCheck);
   const title = failedToRun
     ? "Preflight couldn't run"
     : ready
@@ -661,9 +821,11 @@ export function PreflightRow({
         ? `Add ${failed} required key${failed === 1 ? "" : "s"} to continue`
         : unreachedOnly
           ? "Couldn't finish the credential check, try again"
-          : failed
-            ? `Needs attention: ${failed} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
-            : "Needs attention";
+          : failed && serverOnly
+            ? `Needs attention: ${failedRows.map((c) => c.label).join(", ")}`
+            : failed
+              ? `Needs attention: ${failed} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
+              : "Needs attention";
   const scannedFiles = credentials?.scanned_files ?? 0;
   const summary = failedToRun
     ? errorMessage(build.error)
@@ -695,7 +857,11 @@ export function PreflightRow({
             }}
           />
           <Box flex={1} minWidth={0}>
-            <Typography sx={{ ...T12, fontWeight: 600 }}>{title}</Typography>
+            <Typography sx={{ ...T12, fontWeight: 600 }}>
+              <PreflightFixLink fields={ready ? [] : fixFields(build.result)}>
+                {title}
+              </PreflightFixLink>
+            </Typography>
             {summary && (
               <Typography sx={{ ...T12, color: "text.secondary" }}>
                 {summary}
@@ -759,6 +925,8 @@ export function PreflightRow({
           key={c.key}
           direction="row"
           spacing={1.5}
+          alignItems="flex-start"
+          data-preflight-status={c.status}
           sx={{
             px: 1.5,
             py: 0.875,
@@ -770,7 +938,7 @@ export function PreflightRow({
             <Typography
               sx={{ ...T12, fontWeight: 600, overflowWrap: "anywhere" }}
             >
-              {c.label}
+              <PreflightFixLink fields={c.fields}>{c.label}</PreflightFixLink>
             </Typography>
             {c.detail && (
               <Typography
@@ -783,6 +951,33 @@ export function PreflightRow({
                 {c.detail}
               </Typography>
             )}
+            {c.fix && (
+              <Typography sx={{ ...T12, overflowWrap: "anywhere" }}>
+                {c.fix}
+              </Typography>
+            )}
+            {c.evidence?.length > 0 && (
+              <Stack direction="row" flexWrap="wrap" gap={0.5} sx={{ mt: 0.5 }}>
+                {c.evidence.map((loc) => (
+                  <Typography
+                    key={loc}
+                    component="code"
+                    sx={{
+                      ...T12,
+                      fontFamily: MONO,
+                      color: "text.primary",
+                      bgcolor: "action.hover",
+                      px: 0.625,
+                      py: 0.125,
+                      borderRadius: "4px",
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    {loc}
+                  </Typography>
+                ))}
+              </Stack>
+            )}
           </Box>
           <Typography
             sx={{
@@ -790,13 +985,88 @@ export function PreflightRow({
               fontWeight: 600,
               pt: 0.25,
               flexShrink: 0,
-              color: toneOf(c.ok, c.missing || c.unreached),
+              color: rowToneOf(c),
             }}
           >
             {c.word || (c.ok ? "Verified" : "Failed")}
           </Typography>
         </Stack>
       ))}
+      {candidates.length > 0 && (
+        <Box
+          data-testid="preflight-subfolder-candidates"
+          sx={{
+            px: 1.5,
+            py: 0.875,
+            borderTop: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Typography
+            sx={{ ...T12, fontWeight: 600, color: "text.secondary", mb: 0.5 }}
+          >
+            Pick an agent folder
+          </Typography>
+          <Stack direction="row" flexWrap="wrap" gap={0.75}>
+            {candidates.map((candidate) =>
+              onSelectSubfolder ? (
+                <Button
+                  key={candidate}
+                  size="small"
+                  variant="outlined"
+                  onClick={() => onSelectSubfolder(candidate)}
+                  sx={{
+                    ...BTN_SX,
+                    fontFamily: MONO,
+                    color: "text.primary",
+                    borderColor: "divider",
+                  }}
+                >
+                  {candidate}
+                </Button>
+              ) : (
+                <Typography
+                  key={candidate}
+                  component="code"
+                  sx={{
+                    ...T12,
+                    fontFamily: MONO,
+                    color: "text.primary",
+                    bgcolor: "action.hover",
+                    px: 0.75,
+                    py: 0.25,
+                    borderRadius: "4px",
+                  }}
+                >
+                  {candidate}
+                </Typography>
+              ),
+            )}
+          </Stack>
+        </Box>
+      )}
+      {elapsedLabel && (
+        <Box
+          data-testid="preflight-elapsed"
+          sx={{
+            px: 1.5,
+            py: 0.625,
+            borderTop: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Typography
+            sx={{
+              ...T12,
+              color: "text.tertiary",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {elapsedLabel}
+          </Typography>
+        </Box>
+      )}
+      {settled && !failedToRun && !ready && <SupportedAgentsHelper />}
     </Box>
   );
 }
@@ -805,6 +1075,7 @@ PreflightRow.propTypes = {
   canRun: PropTypes.bool,
   blockedReason: PropTypes.string,
   onRun: PropTypes.func.isRequired,
+  onSelectSubfolder: PropTypes.func,
   readyTitle: PropTypes.string,
   probeOutcomes: PropTypes.bool,
   connectorName: PropTypes.func,
@@ -987,10 +1258,12 @@ export function FormCard({
   canRun,
   blockedReason,
   onRun,
+  onSelectSubfolder,
   hint,
   onBusyChange,
   uiOnly = false,
   fill = false,
+  valuesInline = false,
 }) {
   const connect = useConnectMode();
   // An environment's Connect agent (UI only) finishes with a sample agent.
@@ -1034,7 +1307,9 @@ export function FormCard({
                 build.keys?.blocked
                 ? build.keys.reason
                 : build.valuesToFix?.length || build.agentValuesToFix?.length
-                  ? "Update the values above to continue"
+                  ? valuesInline && !build.agentValuesToFix?.length
+                    ? "Update the highlighted values above, then run preflight again"
+                    : "Update the values above to continue"
                   : build.status === "done" || build.status === "error"
                     ? "Fix what preflight found, then run it again"
                     : "Run preflight first"
@@ -1105,9 +1380,14 @@ export function FormCard({
                 canRun={canRun && canEdit && parallelOk}
                 blockedReason={blockedReason}
                 onRun={onRun}
+                onSelectSubfolder={onSelectSubfolder}
               />
               {uncheckedKeys && <KeysNotChecked names={uncheckedKeys} />}
-              <RefusedValuesForm build={build} canEdit={canEdit} />
+              <RefusedValuesForm
+                build={build}
+                canEdit={canEdit}
+                valuesInline={valuesInline}
+              />
               <CreditExhaustionBanner
                 error={build.creditExhaustion.error}
                 onUpgrade={build.creditExhaustion.onUpgrade}
@@ -1165,6 +1445,7 @@ FormCard.propTypes = {
   // The design without its API yet: sample preflight, no real build.
   uiOnly: PropTypes.bool,
   fill: PropTypes.bool,
+  valuesInline: PropTypes.bool,
   intro: PropTypes.node,
   children: PropTypes.node,
   build: PropTypes.object.isRequired,
@@ -1173,6 +1454,7 @@ FormCard.propTypes = {
   canRun: PropTypes.bool,
   blockedReason: PropTypes.string,
   onRun: PropTypes.func.isRequired,
+  onSelectSubfolder: PropTypes.func,
   hint: PropTypes.string,
   onBusyChange: PropTypes.func,
 };

@@ -2,18 +2,16 @@ import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogTitle,
   Divider,
-  IconButton,
   Typography,
 } from "@mui/material";
 import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React from "react";
-import Iconify from "src/components/iconify";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import axios, { endpoints } from "src/utils/axios";
 import logger from "src/utils/logger";
@@ -35,7 +33,7 @@ const DeletePrompt = ({ open, onClose, refreshGrid, selected }) => {
   });
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -44,25 +42,14 @@ const DeletePrompt = ({ open, onClose, refreshGrid, selected }) => {
     >
       <Box sx={{ padding: 2 }}>
         <DialogTitle sx={{ padding: 0, margin: 0 }}>
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-            }}
+          <Typography
+            fontWeight={"fontWeightMedium"}
+            color="text.primary"
+            variant="m2"
           >
-            <Typography
-              fontWeight={"fontWeightMedium"}
-              color="text.primary"
-              variant="m2"
-            >
-              Delete {selected?.length} Prompt
-              {selected?.length > 1 && "s"}
-            </Typography>
-            <IconButton onClick={onClose}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
-          </Box>
+            Delete {selected?.length} Prompt
+            {selected?.length > 1 && "s"}
+          </Typography>
           <HelperText
             text={`Are you sure you want to delete ${selected?.length > 1 ? "these" : "this"} prompt${selected?.length > 1 ? "s" : ""}?`}
           />
@@ -144,7 +131,7 @@ const DeletePrompt = ({ open, onClose, refreshGrid, selected }) => {
           </DialogActions>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 
