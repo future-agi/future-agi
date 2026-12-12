@@ -78,6 +78,9 @@ DROPPED_FILES = frozenset(
         "written.jsonl",
         "provider-import-profile.json",
         "generic-harness/source-data-review-early-error.txt",
+        # Written by a certify for its own pairing; a copy in the environment would
+        # reach another pairing's sandbox as stale routing.
+        "generic-harness/tool-routing-observations.json",
     }
 )
 
