@@ -346,6 +346,7 @@ type ServerConfig struct {
 	ShutdownTimeout       time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
 	MaxRequestBodySize    int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
 	MaxHeaderBytes        int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
