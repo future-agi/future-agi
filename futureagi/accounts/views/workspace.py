@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.invite_tokens import invite_token_generator
-from accounts.models import User
+from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import RefuseOrgApiKeyChanges, refuse_org_api_key_change
@@ -84,7 +84,9 @@ def _check_workspace_plan_limit(organization) -> dict | None:
         return None
 
     org_id = str(organization.id)
-    current_count = Workspace.objects.filter(organization=organization).count()
+    current_count = Workspace.objects.filter(
+        organization=organization, is_active=True
+    ).count()
 
     # 1. Prefer Pricing V2 cloud entitlement check (honors active custom contracts
     #    and V2 plan ladder: Developer=1, Team=3, Business=10, Enterprise=unlimited).
@@ -94,7 +96,7 @@ def _check_workspace_plan_limit(organization) -> dict | None:
         result = ev2.check_v2_limit(
             organization,
             "workspaces",
-            current=current_count,
+            current_or_requested=current_count,
             increment=1,
         )
         if isinstance(result, dict) and not result.get("allowed", True):
@@ -112,7 +114,8 @@ def _check_workspace_plan_limit(organization) -> dict | None:
                 "current": current_count,
                 "limit": limit_val,
                 "upgrade_plan": upgrade_plan,
-                "upgrade_url": result.get("upgrade_url") or "/settings/pricing",
+                "upgrade_url": result.get("upgrade_url")
+                or "/dashboard/settings/pricing",
             }
         if isinstance(result, dict) and result.get("allowed", False):
             return None
@@ -138,7 +141,7 @@ def _check_workspace_plan_limit(organization) -> dict | None:
                 "current": current_count,
                 "limit": limit_val,
                 "upgrade_plan": "team",
-                "upgrade_url": "/settings/pricing",
+                "upgrade_url": "/dashboard/settings/pricing",
             }
     except Exception:
         logger.debug(
@@ -361,14 +364,30 @@ class WorkspaceManagementView(APIView):
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
-            # Create new workspace
-            workspace = Workspace.objects.create(
-                name=workspace_name,
-                display_name=request.validated_data.get("display_name", workspace_name),
-                description=request.validated_data.get("description", ""),
-                organization=organization,
-                created_by=user,
-            )
+            # Create new workspace under a per-org row lock so concurrent
+            # requests cannot race past the active workspace plan limit.
+            with transaction.atomic():
+                Organization.objects.select_for_update().get(pk=organization.pk)
+                if Workspace.objects.filter(
+                    name=workspace_name, organization=organization
+                ).exists():
+                    return self._gm.bad_request(
+                        "Workspace with this name already exists"
+                    )
+                limit_denial = _check_workspace_plan_limit(organization)
+                if limit_denial is not None:
+                    return Response(
+                        limit_denial, status=status.HTTP_402_PAYMENT_REQUIRED
+                    )
+                workspace = Workspace.objects.create(
+                    name=workspace_name,
+                    display_name=request.validated_data.get(
+                        "display_name", workspace_name
+                    ),
+                    description=request.validated_data.get("description", ""),
+                    organization=organization,
+                    created_by=user,
+                )
 
             # Add creator as workspace admin
             create_workspace_membership(
