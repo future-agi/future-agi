@@ -48,10 +48,10 @@
     },
     {
       "image": "futureagi/agentcc-gateway",
-      "budget_mb": 12,
-      "projected_mb": 10.1,
-      "measured_mb": 10.1,
-      "note": "TH-10227 (PR #4085): 9 -> 12 MB, ceil(10.1 + 10%), for native HTTPS. The static HEALTHCHECK probe (/usr/local/bin/healthcheck; scratch has no shell or wget) now speaks TLS so an HTTPS-only gateway can be probed (HEALTHCHECK_URL=https://127.0.0.1:8443/healthz); linking crypto/tls and crypto/x509 took its layer from 0.91 to 1.97 MB on amd64 and from 0.83 to 1.78 MB on arm64. The gateway binary already linked crypto/tls through net/http: +0.01 MB on both architectures (the arm64 binary is the same byte size), with the same 9 modules and the same CGO_ENABLED=0 -trimpath -ldflags='-s -w' build. Measured 2026-11-14 from source builds of the PR pushed to a local registry and read with this script: amd64 10.1 MB (dev 9.0), arm64 9.0 MB (dev 8.1). Before: projected 7.2 + 0.8 for the plain-HTTP probe. fi-collector carries the same probe within its budget."
+      "budget_mb": 28,
+      "projected_mb": 24.8,
+      "measured_mb": 24.8,
+      "note": "TH-10227 (PR #4085): 9 -> 12 MB for TLS healthcheck probe. Release 2026-12-11 (connector catalog, MCP proxy/OAuth, and guardrail/alerting modules, CI run 48958077494): measured amd64 24.8 MB, arm64 23.0 MB; budget moves 12 -> 28 MB (~10% headroom over amd64)."
     },
     {
       "image": "futureagi/serving",
@@ -88,9 +88,9 @@
   "standalone_install": {
     "app": "futureagi/standalone",
     "with": ["postgres:16", "clickhouse/clickhouse-server:25.3-alpine"],
-    "budget_mb": 954,
-    "projected_mb": 909,
-    "measured_mb": 927.4,
-    "note": "PR #3577: 884 + 50 MB, the same slim-backend dependency layer counted once in the fresh-install total, not a datastore allowance (run 39617644021: amd64 908.6 MB, arm64 877.9 MB). Dependency refresh: 927.4 MB on linux/amd64 (local standalone 585.9 MB plus the registry's postgres:16 166.2 MB, up from 160.3, and clickhouse-server:25.3-alpine 175.3 MB), +20 MB budget with -slim."
+    "budget_mb": 965,
+    "projected_mb": 954.1,
+    "measured_mb": 954.1,
+    "note": "PR #3577: 884 + 50 MB, the same slim-backend dependency layer counted once in the fresh-install total, not a datastore allowance (run 39617644021: amd64 908.6 MB, arm64 877.9 MB). Dependency refresh: 927.4 MB on linux/amd64 (+20 MB budget with -slim). Release 2026-12-11 (CI run 48958077494): measured amd64 954.1 MB (arm64 929.7 MB) with the refreshed standalone image and connector/gateway additions; budget moves 954 -> 965 MB."
   }
 }

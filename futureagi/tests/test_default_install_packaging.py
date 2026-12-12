@@ -342,6 +342,7 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         "objects",
         "bootstrap",
         "api",
+        "billing_consumer",
         "collector",
         "gateway",
         "sandbox",

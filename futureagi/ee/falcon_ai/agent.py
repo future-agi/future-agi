@@ -248,6 +248,7 @@ class AgentLoop:
         )
         if background_guard is not None:
             self.tool_context = await background_guard.checkpoint()
+        self.tool_context.require_foreground_execution()
 
         # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
         # first turn, hand off to the dedicated cluster-analysis agent: it streams

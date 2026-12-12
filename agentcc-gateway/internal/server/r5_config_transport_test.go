@@ -57,7 +57,8 @@ const r5ProjectedOrgJSON = `{
       }
     }]
   },
-  "cache": {"enabled": false, "default_ttl": 300, "max_entries": 10000}
+  "cache": {"enabled": false, "default_ttl": 300, "max_entries": 10000},
+  "privacy": {"gateway_log_storage_mode": "off"}
 }`
 
 func r5SubmitOrgConfig(h *OrgConfigHandlers, body []byte, bulk bool) *httptest.ResponseRecorder {

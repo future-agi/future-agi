@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 
 // The setup-status request; each test sets its response.
 const getTabs = vi.fn();
@@ -61,9 +62,11 @@ const status = (overrides = {}) => ({
 
 function renderView(client) {
   return render(
-    <QueryClientProvider client={client}>
-      <GetStartedView />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <GetStartedView />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 

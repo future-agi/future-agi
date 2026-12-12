@@ -454,8 +454,6 @@ class TestIntegrationsReencryptLifecycle:
         assert reencrypt.COLUMNS == (
             (IntegrationConnection, ("encrypted_credentials",)),
             (AgentccProviderCredential, ("encrypted_credentials",)),
-            (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
-            (AgentccAccountPoolRecord, ("encrypted_credentials",)),
             (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
             (AgentccEmailAlert, ("encrypted_config",)),
             (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),

@@ -79,6 +79,9 @@ services:
       FI_BATCH_MAX_AGE: "200ms"
       AGENTCC_LOG_FLUSH_INTERVAL: "250ms"
       AGENTCC_OTLP_FLUSH_INTERVAL: "250ms"
+      # Ephemeral local E2E stack uses the compose default admin token
+      # (pinned in e2e/flows/gateway/provider-path-prefix.spec.ts).
+      AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN: "true"
       FI_OUTBOX_CDC_DRAIN_SECONDS: "2"
       FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
       FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"

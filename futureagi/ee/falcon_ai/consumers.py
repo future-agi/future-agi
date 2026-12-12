@@ -381,7 +381,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         }
         if "send_json" in self.__dict__:
             await self.send_json(payload)
-        else:
+        elif hasattr(self, "base_send"):
             await super().send_json(scrub_snapshot_result_event(payload))
         self._workspace_closed = True
         await self.close(code=4003)
@@ -890,7 +890,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if not await self._ensure_workspace():
             return
         conversation_id = content.get("conversation_id")
-        if not conversation_id:
+        if not conversation_id or self._explicit_workspace_unavailable:
             await self.send_json(
                 {"type": "reconnect_status", "data": {"status": "none"}}
             )
@@ -1352,7 +1352,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
                 self._explicit_workspace_unavailable = False
                 return workspace
-            except (Workspace.DoesNotExist, ValueError):
+            except (Workspace.DoesNotExist, ValueError, ValidationError):
                 pass
 
         from ee.falcon_ai._compat import resolve_user_workspace
@@ -1567,12 +1567,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _get_conversation_and_history(self, conversation_id):
-        from ee.falcon_ai.models import Conversation
-
-        filters = self._conversation_filters(conversation_id)
-        try:
-            conversation = Conversation.no_workspace_objects.get(**filters)
-        except (Conversation.DoesNotExist, ValueError, ValidationError):
+        conversation = self._get_chat_conversation(conversation_id)
+        if conversation is None:
             return None, []
         # Get recent messages for context (last 30), include tool_calls
         # so the agent remembers what tools it used in previous turns

@@ -78,7 +78,9 @@ def _check_workspace_plan_limit(organization) -> dict | None:
     try:
         from ee.usage.deployment import DeploymentMode
 
-        if DeploymentMode.is_oss():
+        # Count limits are a cloud-plan concept (see Entitlements.can_create):
+        # OSS and self-hosted EE deployments are uncapped.
+        if not DeploymentMode.is_cloud():
             return None
     except ImportError:
         return None
@@ -124,12 +126,17 @@ def _check_workspace_plan_limit(organization) -> dict | None:
             "workspace_v2_limit_check_unavailable", org_id=org_id, exc_info=True
         )
 
-    # 2. Fallback to Entitlements.get_limit("workspaces") when ee.cloud is absent.
+    # 2. Fallback to Entitlements.get_entitlement("workspaces") when ee.cloud is absent.
     try:
         from ee.usage.services.entitlements import Entitlements
 
-        limit_val = Entitlements.get_limit(org_id, "workspaces")
-        if isinstance(limit_val, int) and limit_val >= 0 and current_count >= limit_val:
+        limit_val = Entitlements.get_entitlement(org_id, "workspaces")
+        if (
+            not isinstance(limit_val, bool)
+            and isinstance(limit_val, int)
+            and limit_val >= 0
+            and current_count >= limit_val
+        ):
             return {
                 "status": False,
                 "error_code": "PLAN_LIMIT_EXCEEDED",

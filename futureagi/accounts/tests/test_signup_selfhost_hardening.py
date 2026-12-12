@@ -157,12 +157,10 @@ def test_oss_explicit_public_signup_opt_in_still_hides_email_existence():
     ):
         response = user_signup(_signup_request(email="existing@example.com"))
 
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "already exists" not in response.data["message"].lower()
-    assert (
-        response.data["message"]
-        == "Unable to complete sign-up with the provided details."
-    )
+    assert response.status_code == status.HTTP_200_OK
+    message = (response.data.get("result") or response.data).get("message", "")
+    assert "already exists" not in message.lower()
+    assert message == "User Created Successfully, Please Check your email to proceed"
     first_signup.assert_not_called()
 
 

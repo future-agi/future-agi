@@ -674,16 +674,17 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
                 )
             except FalconCredentialError:
                 return credential_auth_required_response()
-            except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
+            except Exception as e:  # noqa: BLE001 - fail closed; value-free message only
                 logger.error(
                     "oauth_auth_url_error",
                     connector=str(connector_id),
                     error="OAuth request failed",
                 )
+                from ee.falcon_ai import outbound
 
                 return _gm.custom_error_response(
                     status.HTTP_502_BAD_GATEWAY,
-                    "OAuth setup failed",
+                    f"OAuth setup failed: {outbound.oauth_failure_message(e)}",
                 )
 
         # Non-OAuth: test the connection and discover tools

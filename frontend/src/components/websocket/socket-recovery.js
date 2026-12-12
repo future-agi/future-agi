@@ -71,7 +71,7 @@ export function useSocketResume(onResume) {
 
 export function getSocketSessionToken(contextToken) {
   if (!contextToken) return null;
-  const header = axios.defaults.headers.common.Authorization;
+  const header = axios?.defaults?.headers?.common?.Authorization;
   return typeof header === "string" && header.startsWith("Bearer ")
     ? header.slice(7) || contextToken
     : contextToken;

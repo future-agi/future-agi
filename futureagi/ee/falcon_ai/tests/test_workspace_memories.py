@@ -228,7 +228,7 @@ def test_chat_after_workspace_access_ends_closes_socket(user, organization, work
         }
     )
 
-    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
+    consumer.close.assert_called_once_with(code=4003)
     assert not consumer._agent_runs
     assert not Message.no_workspace_objects.filter(conversation=conversation).exists()
 

@@ -135,6 +135,7 @@ def active_apps(mapping, backend_root=None, library_root=None):
         "ee.usage": 'has_ee("ee.usage")',
         "ee.licensing": 'has_ee("ee.licensing")',
         "ee.falcon_ai": 'ee_feature_enabled("ee.falcon_ai")',
+        "ee.cloud": 'has_ee("ee.cloud") and is_cloud_env()',
         "ee.cloud.control_plane": 'has_ee("ee.cloud.control_plane") and is_cloud_env()',
     }
     for node in tree.body:
@@ -149,7 +150,7 @@ def active_apps(mapping, backend_root=None, library_root=None):
             continue
         require(len(call.args) == 1 and not call.keywords, "migration_inventory_unsupported")
         value = _literal(call.args[0])
-        module = value if value == "ee.cloud.control_plane.apps.CloudControlPlaneConfig" else _app_module(value, by_module)
+        module = value if value in ("ee.cloud", "ee.cloud.control_plane.apps.CloudControlPlaneConfig") else _app_module(value, by_module)
         if module.endswith(".apps.CloudControlPlaneConfig"):
             module = "ee.cloud.control_plane"
         expected = conditional_modules.get(module)
