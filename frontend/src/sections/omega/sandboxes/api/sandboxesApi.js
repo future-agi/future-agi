@@ -544,13 +544,26 @@ function errorFacts(
   return facts;
 }
 
+function isPrototypeBuild() {
+  try {
+    const env = import.meta?.env;
+    return (
+      env?.VITE_OMEGA_PROTOTYPE_BUILD === "1" ||
+      env?.VITE_OMEGA_PROTOTYPE_BUILD === "true"
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
- * @param {{ omegaJson?: Function, omegaFetch?: Function, openOmegaStream?: Function }} [deps]
+ * @param {{ omegaJson?: Function, omegaFetch?: Function, openOmegaStream?: Function, prototypeBuild?: boolean }} [deps]
  */
 export function createSandboxesApi({
   omegaJson = sharedOmegaJson,
   omegaFetch = sharedOmegaFetch,
   openOmegaStream = sharedOpenOmegaStream,
+  prototypeBuild = isPrototypeBuild(),
 } = {}) {
   // Creates, restores and snapshots carry an Idempotency-Key when the caller
   // gives one, so a retry after a lost reply replays EE's first answer
@@ -624,7 +637,10 @@ export function createSandboxesApi({
     }
 
     if ((operation === "list" || operation === "settings") && object(data)) {
-      const shaped = operation === "list" ? normalizeSandboxListPayload(data) : data;
+      const shaped =
+        operation === "list"
+          ? normalizeSandboxListPayload(data, prototypeBuild)
+          : data;
       if (candidate?.status === 200 && !candidate.inspection)
         return { ...shaped, facts: capsFacts(operation, shaped) };
       // This key belongs to the adapter, not an unverified response body.
@@ -671,8 +687,8 @@ const TEMPLATE_META = {
   },
 };
 
-function normalizeSandboxRecord(sb) {
-  if (!sb || typeof sb !== "object") return sb;
+function normalizeSandboxRecord(sb, prototypeBuild = isPrototypeBuild()) {
+  if (!sb || typeof sb !== "object" || !prototypeBuild) return sb;
   // Pass through EE or bare test records untouched when they don't use the
   // simplified { status, cpu, memoryGb } shape.
   if (sb.status === undefined && sb.cpu === undefined && sb.memoryGb === undefined) {
@@ -704,8 +720,10 @@ function normalizeSandboxRecord(sb) {
   };
 }
 
-function normalizeSandboxCaps(rawCaps) {
-  if (!rawCaps || typeof rawCaps !== "object") return rawCaps;
+function normalizeSandboxCaps(rawCaps, prototypeBuild = isPrototypeBuild()) {
+  if (!rawCaps || typeof rawCaps !== "object" || !prototypeBuild) {
+    return rawCaps;
+  }
   // Preserve full EE caps verbatim so existing refusal/recovery contracts never drift.
   if (rawCaps.limits && rawCaps.idleTtlSeconds && Array.isArray(rawCaps.networkModes)) {
     return rawCaps;
@@ -795,13 +813,23 @@ function normalizeSandboxCaps(rawCaps) {
   };
 }
 
-function normalizeSandboxListPayload(data) {
+function normalizeSandboxListPayload(
+  data,
+  prototypeBuild = isPrototypeBuild(),
+) {
   if (!data || typeof data !== "object") return data;
-  const normalizedCaps = normalizeSandboxCaps(data.caps);
+  // Never fabricate sizes, GPU templates, 20-sandbox caps, or editable settings
+  // on non-prototype builds when a backend response omits EE's full caps shape.
+  if (!prototypeBuild) return data;
+  const normalizedCaps = normalizeSandboxCaps(data.caps, prototypeBuild);
   const rawList = Array.isArray(data.sandboxes) ? data.sandboxes : null;
   const sandboxes = rawList
     ? rawList.map((item) =>
-        item && !item.state && item.status ? normalizeSandboxRecord(item) : item?.cpu && !item?.limits ? normalizeSandboxRecord(item) : item,
+        item && !item.state && item.status
+          ? normalizeSandboxRecord(item, prototypeBuild)
+          : item?.cpu && !item?.limits
+            ? normalizeSandboxRecord(item, prototypeBuild)
+            : item,
       )
     : data.sandboxes;
   return {
@@ -863,37 +891,43 @@ function attachAuthProxyMeta(body) {
   return {
     /** -> { sandboxes, caps, provider, facts } */
     list: ({ signal } = {}) =>
-      read("list", sandboxRoutes.list(), signal).then(normalizeSandboxListPayload),
+      read("list", sandboxRoutes.list(), signal).then((payload) =>
+        normalizeSandboxListPayload(payload, prototypeBuild),
+      ),
     get: (id, { signal } = {}) =>
       read("record", sandboxRoutes.one(id), signal).then((body) =>
-        normalizeSandboxRecord(body.sandbox || body),
+        normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
     create: (input, { idempotencyKey } = {}) =>
       observe(
         "create",
         sandboxRoutes.list(),
         postOptions(sanitizeCreateInput(input), idempotencyKey),
-      ).then((body) => normalizeSandboxRecord(body.sandbox || body)),
+      ).then((body) =>
+        normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
+      ),
     update: (id, input) =>
       omegaJson(sandboxRoutes.one(id), {
         method: "PATCH",
         json: stripNullGpu(input),
-      }).then((body) => normalizeSandboxRecord(body.sandbox || body)),
+      }).then((body) =>
+        normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
+      ),
     destroy: (id) =>
-      omegaJson(sandboxRoutes.one(id), { method: "DELETE" }).then(
-        (body) => normalizeSandboxRecord(body.sandbox || body),
+      omegaJson(sandboxRoutes.one(id), { method: "DELETE" }).then((body) =>
+        normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
     hibernate: (id) =>
       post(sandboxRoutes.lifecycle(id, "hibernate")).then((b) =>
-        normalizeSandboxRecord(b.sandbox || b),
+        normalizeSandboxRecord(b.sandbox || b, prototypeBuild),
       ),
     pause: (id) =>
       post(sandboxRoutes.lifecycle(id, "pause")).then((b) =>
-        normalizeSandboxRecord(b.sandbox || b),
+        normalizeSandboxRecord(b.sandbox || b, prototypeBuild),
       ),
     resume: (id) =>
       post(sandboxRoutes.lifecycle(id, "resume")).then((b) =>
-        normalizeSandboxRecord(b.sandbox || b),
+        normalizeSandboxRecord(b.sandbox || b, prototypeBuild),
       ),
     fork: (id, input = {}, { idempotencyKey } = {}) =>
       post(sandboxRoutes.fork(id), input, idempotencyKey).then(
