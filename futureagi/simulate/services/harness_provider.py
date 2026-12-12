@@ -6806,15 +6806,21 @@ class SandboxHarnessProvider:
         return Response(result, status=status.HTTP_201_CREATED)
 
     def health(self) -> dict[str, Any]:
-        from simulate.services.harness_sandbox import HarnessSandboxUnavailable
+        from simulate.services.harness_sandbox import (
+            HarnessSandboxRejected,
+            HarnessSandboxUnavailable,
+        )
 
         client = self._client()
         try:
             client.health()
-            reachable = True
-        except HarnessSandboxUnavailable:
-            reachable = False
-        return {"configured": reachable, "provider": "sandbox", "url": client.base_url}
+            # /health needs no token, so an authenticated read follows: the server
+            # refuses a wrong or missing token there, as it does on every real call.
+            client.list_jobs()
+            configured = True
+        except (HarnessSandboxRejected, HarnessSandboxUnavailable):
+            configured = False
+        return {"configured": configured, "provider": "sandbox", "url": client.base_url}
 
 
 class _SandboxMappingError(RuntimeError):
