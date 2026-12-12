@@ -2,6 +2,7 @@ import hashlib
 from typing import TYPE_CHECKING
 
 import structlog
+from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
@@ -246,12 +247,189 @@ def revoke_key(api_key):
     return api_key, gateway_failed
 
 
+DELETE_UNCONFIRMED_WARNING = "Key record deleted; gateway confirmation pending."
+DELETE_CONFIG_MANAGED_REASON = (
+    "The gateway loads this key from its own configuration; remove it there."
+)
+
+
+class GatewayRevokeOutcome:
+    """What the gateway said about the revoke a delete asks for.
+
+    Held in memory by the caller of ``delete_key`` only; nothing is stored.
+    It stays pending until the delete commits and the gateway is asked, so a
+    caller inside an outer transaction, or a delete that rolled back, reads
+    it as unconfirmed.
+    """
+
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    SKIPPED = "skipped"
+    CONFIG_MANAGED = "config_managed"
+    FAILED = "failed"
+
+    def __init__(self):
+        self.state = self.PENDING
+
+    @property
+    def confirmed(self):
+        """Whether the gateway accepted the revoke."""
+        return self.state == self.CONFIRMED
+
+    @property
+    def reason(self):
+        """A fixed explanation for the caller, when one applies."""
+        if self.state == self.CONFIG_MANAGED:
+            return DELETE_CONFIG_MANAGED_REASON
+        return None
+
+
+def delete_key(api_key: AgentccAPIKey) -> tuple[AgentccAPIKey, GatewayRevokeOutcome]:
+    """Revoke and soft-delete a key, then ask the gateway to drop it once
+    that commits.
+
+    The row is the authority: it stays revoked and deleted whether or not
+    the gateway can be told. After the commit the gateway's key list is read
+    first, and the revoke is sent only when it lists the key's ID as a key
+    it took from the control plane for the key's own organization; a key
+    from the gateway's own config file is never revoked by its bare ID.
+
+    A revoke that is sent drops the key at the gateway replica that receives
+    it and, where pub/sub is enabled, at the replicas that get the message.
+    The key is no longer among the loadable keys that replicas pull on a
+    schedule, where scheduled pulls are configured, and Sync asks the
+    gateway again to revoke a control-plane key this organization withdrew.
+
+    Returns the key and a ``GatewayRevokeOutcome``. It is confirmed only once
+    the gateway has accepted the revoke; when this call runs inside an outer
+    transaction the gateway is not asked until that commits, so on return the
+    outcome is still pending.
+    """
+    outcome = GatewayRevokeOutcome()
+    with transaction.atomic():
+        api_key.status = AgentccAPIKey.REVOKED
+        api_key.deleted = True
+        api_key.deleted_at = timezone.now()
+        api_key.save(update_fields=["status", "deleted", "deleted_at", "updated_at"])
+        key_id = str(api_key.id)
+        gateway_key_id = api_key.gateway_key_id
+        org_id = str(api_key.organization_id)
+        transaction.on_commit(
+            lambda: _revoke_deleted_key_on_gateway(
+                key_id, gateway_key_id, org_id, outcome
+            )
+        )
+    return api_key, outcome
+
+
+def _is_orgs_control_plane_entry(entry, gateway_key_id, org_id):
+    """Whether a gateway list entry is the control-plane key ``gateway_key_id``
+    of the organization ``org_id``."""
+    if not isinstance(entry, dict) or not gateway_key_id:
+        return False
+    if entry.get("id") != gateway_key_id or entry.get("source") != "sync":
+        return False
+    metadata = entry.get("metadata")
+    return isinstance(metadata, dict) and str(metadata.get("org_id", "")) == org_id
+
+
+def _is_orgs_config_entry(entry, gateway_key_id, org_id):
+    """Whether a gateway list entry is the key ``gateway_key_id`` that the
+    gateway loads from its own config file for the organization ``org_id``."""
+    if not isinstance(entry, dict) or not gateway_key_id:
+        return False
+    if entry.get("id") != gateway_key_id or entry.get("source") != "config":
+        return False
+    metadata = entry.get("metadata")
+    return isinstance(metadata, dict) and str(metadata.get("org_id", "")) == org_id
+
+
+def _revoke_deleted_key_on_gateway(key_id, gateway_key_id, org_id, outcome):
+    """Best effort, after the delete has committed; the delete stands either
+    way. ``outcome`` records whether the gateway accepted the revoke. Only
+    fixed events with the key's IDs are logged: a gateway error carries the
+    gateway's response body, so its text is never logged."""
+    try:
+        client = get_gateway_client()
+        listed = client.list_keys().get("data") or []
+        if not any(
+            _is_orgs_control_plane_entry(entry, gateway_key_id, org_id)
+            for entry in listed
+        ):
+            config_managed = any(
+                _is_orgs_config_entry(entry, gateway_key_id, org_id) for entry in listed
+            )
+            outcome.state = (
+                GatewayRevokeOutcome.CONFIG_MANAGED
+                if config_managed
+                else GatewayRevokeOutcome.SKIPPED
+            )
+            logger.warning(
+                "api_key_delete_gateway_revoke_skipped",
+                key_id=key_id,
+                gateway_key_id=gateway_key_id,
+            )
+            return
+        client.revoke_key(gateway_key_id)
+        outcome.state = GatewayRevokeOutcome.CONFIRMED
+    except Exception:  # noqa: BLE001 — best-effort external notification boundary
+        outcome.state = GatewayRevokeOutcome.FAILED
+        logger.warning(
+            "api_key_delete_gateway_revoke_failed",
+            key_id=key_id,
+            gateway_key_id=gateway_key_id,
+        )
+
+
+def _withdrawn_rows(rows, org_id):
+    """The rows of ``org_id`` among ``rows`` whose key was withdrawn: deleted,
+    revoked, or both. A deleted row withdraws its key whatever its status."""
+    return [
+        row
+        for row in rows
+        if (row.deleted or row.status == AgentccAPIKey.REVOKED)
+        and str(row.organization_id) == org_id
+    ]
+
+
+def _heal_withdrawn_key_on_gateway(gk, local_key, withdrawn):
+    """Whether Sync asks the gateway to revoke a key this organization
+    withdrew.
+
+    Only when the gateway lists the key as active and took it from the
+    control plane, never from its own config file or with no source given;
+    only while no active row holds the ID; and only when the gateway key
+    matches a withdrawn row.
+    """
+    key_prefix = gk.get("key_prefix", "")
+    return (
+        gk.get("status", "active") == "active"
+        and gk.get("source") == "sync"
+        and (local_key is None or local_key.status != AgentccAPIKey.ACTIVE)
+        and any(_is_same_key(row, key_prefix=key_prefix) for row in withdrawn)
+    )
+
+
+def _revoke_during_sync(client, gateway_key_id):
+    """Ask the gateway to revoke a key. A refusal, such as a replica that
+    does not hold the ID, is logged with the ID only and Sync carries on
+    with the other keys."""
+    try:
+        client.revoke_key(gateway_key_id)
+    except GatewayClientError:
+        logger.warning("sync_keys_revoke_failed", gateway_key_id=gateway_key_id)
+
+
 def sync_keys(org=None):
     """
     Bidirectional sync between Go gateway and Django DB.
     - Keys on gateway but not in Django → create local record
     - Keys in Django but not on gateway → push them to the gateway (by hash)
-    - Keys revoked in Django but active on gateway → revoke on the gateway
+    - Keys revoked or deleted in Django but active on gateway → revoke on
+      the gateway, only for keys it took from the control plane
+    - Keys this org deleted or revoked are never stored or reactivated; a
+      live row that is the gateway's key still records a gateway revoke
+    - Keys stored for another org are left alone
     Django is the source of truth; the gateway is ephemeral.
 
     Only syncs keys belonging to the given org (matched via metadata.org_id).
@@ -277,21 +455,52 @@ def sync_keys(org=None):
             continue
         org_gateway_keys.append(gk)
 
-    # Bulk-fetch all local keys in one query instead of N+1
+    # Bulk-fetch every stored row for these IDs in one query instead of N+1.
+    # The base manager is unfiltered: deleted rows and rows of any org or
+    # workspace are seen, so neither can be mistaken for an unknown key.
     all_gw_ids = [gk["id"] for gk in org_gateway_keys if gk.get("id")]
-    existing_keys = {
-        k.gateway_key_id: k
-        for k in AgentccAPIKey.no_workspace_objects.filter(
-            gateway_key_id__in=all_gw_ids,
-        )
-    }
+    rows_by_id = {}
+    for row in AgentccAPIKey._base_manager.filter(gateway_key_id__in=all_gw_ids):
+        rows_by_id.setdefault(row.gateway_key_id, []).append(row)
 
     for gk in org_gateway_keys:
         gateway_key_id = gk.get("id", "")
         gateway_key_ids.add(gateway_key_id)
         org_key_count += 1
 
-        local_key = existing_keys.get(gateway_key_id)
+        rows = rows_by_id.get(gateway_key_id, [])
+        local_key = next((row for row in rows if not row.deleted), None)
+
+        if org and local_key and local_key.organization_id != org.id:
+            # The ID is another org's key. Sync never moves it to this org,
+            # changes it, or revokes it on the gateway.
+            logger.warning(
+                "sync_keys_skip_other_org_key",
+                gateway_key_id=gateway_key_id,
+            )
+            continue
+
+        gk_org_id = (gk.get("metadata") or {}).get("org_id", "")
+        sync_org_id = str(org.id) if org else gk_org_id
+        withdrawn = _withdrawn_rows(rows, sync_org_id)
+        live_match = (
+            local_key is not None
+            and str(local_key.organization_id) == sync_org_id
+            and _is_same_key(local_key, key_prefix=gk.get("key_prefix", ""))
+        )
+        if withdrawn and not live_match:
+            # This org deleted or revoked a key under this ID, and no live row
+            # of this org is the gateway's key. Sync never stores the key
+            # again or changes any row under the ID. A live row that is the
+            # gateway's key is handled below like any other live key, so a
+            # revoke made on the gateway is still recorded on it.
+            if _heal_withdrawn_key_on_gateway(gk, local_key, withdrawn):
+                _revoke_during_sync(client, gateway_key_id)
+            logger.info(
+                "sync_keys_skip_withdrawn_key",
+                gateway_key_id=gateway_key_id,
+            )
+            continue
 
         if local_key and not _is_same_key(
             local_key, key_prefix=gk.get("key_prefix", "")
@@ -315,18 +524,19 @@ def sync_keys(org=None):
             if local_key.status == AgentccAPIKey.ACTIVE and gw_status == "revoked":
                 local_key.status = AgentccAPIKey.REVOKED
                 update_fields.append("status")
-            elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
-                # A revoke the gateway missed (it was unreachable at the time).
-                client.revoke_key(gateway_key_id)
-            if org and local_key.organization_id != org.id:
-                local_key.organization = org
-                update_fields.append("organization")
+            elif (
+                local_key.status == AgentccAPIKey.REVOKED
+                and gw_status == "active"
+                and gk.get("source") == "sync"
+            ):
+                # A revoke the gateway missed (it was unreachable at the time),
+                # for a key it took from the control plane.
+                _revoke_during_sync(client, gateway_key_id)
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)
         else:
             gw_org = org
-            gk_org_id = (gk.get("metadata") or {}).get("org_id", "")
             if not gw_org and gk_org_id:
                 from accounts.models import Organization
 

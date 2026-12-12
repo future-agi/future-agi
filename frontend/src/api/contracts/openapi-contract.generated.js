@@ -5241,6 +5241,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          200: {
+            $ref: "#/definitions/APIKeyDeleteWarningResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -65229,6 +65232,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/APIKeyBulkItem",
           },
+        },
+      },
+    },
+    APIKeyDeleteWarningResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/APIKeyDeleteWarningResult",
         },
       },
     },
@@ -125919,6 +125935,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           "x-nullable": true,
+        },
+      },
+    },
+    APIKeyDeleteWarningResult: {
+      required: ["warning"],
+      type: "object",
+      properties: {
+        warning: {
+          title: "Warning",
+          description:
+            "Fixed text: the key record is deleted, and the gateway has not confirmed the revoke.",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          description:
+            "Fixed text, present when the gateway loads the key from its own configuration and it must be removed there.",
+          type: "string",
+          minLength: 1,
         },
       },
     },

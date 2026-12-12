@@ -1,4 +1,5 @@
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.db import transaction
 
 from agentcc.models import (
     AgentccAPIKey,
@@ -13,6 +14,7 @@ from agentcc.models import (
     AgentccWebhook,
     AgentccWebhookEvent,
 )
+from agentcc.services import auth_bridge
 
 
 @admin.register(AgentccProject)
@@ -28,6 +30,34 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("name", "owner", "key_prefix")
     readonly_fields = ("created_at", "updated_at")
+
+    # Deleting a key here goes through the same service as the API: the row
+    # is revoked and soft-deleted, never removed, so Sync cannot store the
+    # key again. Delete permissions are unchanged. The gateway is asked only
+    # once the delete commits. The admin's single-object delete page runs in
+    # its own transaction, so the outcome is still pending when it is read
+    # there: the warning then means the gateway has not confirmed yet.
+
+    def _warn_unless_confirmed(self, request, outcomes):
+        if any(not outcome.confirmed for outcome in outcomes):
+            self.message_user(
+                request, auth_bridge.DELETE_UNCONFIRMED_WARNING, messages.WARNING
+            )
+        reasons = {outcome.reason for outcome in outcomes if outcome.reason}
+        for reason in sorted(reasons):
+            self.message_user(request, reason, messages.WARNING)
+
+    def delete_model(self, request, obj):
+        _, outcome = auth_bridge.delete_key(obj)
+        self._warn_unless_confirmed(request, [outcome])
+
+    def delete_queryset(self, request, queryset):
+        outcomes = []
+        with transaction.atomic():
+            for obj in queryset:
+                _, outcome = auth_bridge.delete_key(obj)
+                outcomes.append(outcome)
+        self._warn_unless_confirmed(request, outcomes)
 
 
 @admin.register(AgentccRequestLog)

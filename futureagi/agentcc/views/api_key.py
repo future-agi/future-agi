@@ -1,7 +1,10 @@
 import structlog
 from django.http import Http404
+from drf_yasg.utils import swagger_auto_schema
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.permissions import RefusesSupportSession
@@ -11,6 +14,7 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeySerializer,
     AgentccAPIKeyUpdateSerializer,
 )
+from agentcc.serializers.contracts import APIKeyDeleteWarningResponseSerializer
 from agentcc.services import auth_bridge
 from agentcc.services.gateway_client import GatewayClientError
 from model_hub.utils.workspace_scope import request_workspace_filter
@@ -143,6 +147,25 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    @swagger_auto_schema(
+        responses={
+            200: APIKeyDeleteWarningResponseSerializer,
+            204: "Key deleted, and the gateway accepted the revoke.",
+        }
+    )
+    def destroy(self, request, *args, **kwargs):
+        """Revoke and soft-delete a key. Return 204 with no body when the
+        gateway accepted the revoke, or 200 with a fixed warning when
+        gateway confirmation is pending."""
+        instance = self.get_object()
+        _, outcome = auth_bridge.delete_key(instance)
+        if outcome.confirmed:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        result = {"warning": auth_bridge.DELETE_UNCONFIRMED_WARNING}
+        if outcome.reason:
+            result["reason"] = outcome.reason
+        return self._gm.success_response(result)
+
     @action(detail=True, methods=["post"])
     def revoke(self, request, pk=None):
         try:
@@ -151,8 +174,10 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             data = AgentccAPIKeySerializer(api_key).data
             if gateway_failed:
                 data["warning"] = (
-                    "Key revoked locally but the gateway could not be reached. "
-                    "The gateway will be updated on next sync."
+                    "Key revoked here, but the gateway could not be reached. "
+                    "Control-plane keys are excluded from successful scheduled key "
+                    "pulls, where configured, and Sync requests their revocation "
+                    "again. Keys from the gateway configuration must be removed there."
                 )
             return self._gm.success_response(data)
         except Exception as e:
