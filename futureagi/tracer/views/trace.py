@@ -4933,9 +4933,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # unavailable. A detail read that does not say whether every stored
         # row was served is treated as one that left some unserved.
         organization = request_organization(request)
-        unserved_rows = (
-            not hasattr(detail, "has_unserved_span_rows")
-            or bool(detail.has_unserved_span_rows)
+        unserved_rows = not hasattr(detail, "has_unserved_span_rows") or bool(
+            detail.has_unserved_span_rows
         )
         if analytics is None and unserved_rows:
             analytics = V2AnalyticsQueryService()
