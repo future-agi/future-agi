@@ -152,6 +152,7 @@ def test_experiment_create_v2_response_serializer_validates_structured_payload()
 class TestAgentSinkAndExperimentCreateV2Integration:
     def test_call_sinks_safe_writes_cell_for_agent_row_via_metadata_exec_id(self):
         from accounts.models import Organization, User
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import Workspace
         from agent_playground.models.choices import GraphVersionStatus
         from agent_playground.models.graph import Graph
@@ -174,6 +175,7 @@ class TestAgentSinkAndExperimentCreateV2Integration:
             name="Agent Sink User",
             organization=org,
         )
+        OrganizationMembership.objects.get_or_create(user=user, organization=org)
         workspace = Workspace.objects.create(
             name="Default Workspace",
             organization=org,
@@ -239,6 +241,7 @@ class TestAgentSinkAndExperimentCreateV2Integration:
 
     def test_v2_create_returns_structured_experiment_object(self):
         from accounts.models import Organization, User
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import Workspace
         from conftest import WorkspaceAwareAPIClient
         from model_hub.models.choices import (
@@ -258,6 +261,7 @@ class TestAgentSinkAndExperimentCreateV2Integration:
             name="Create V2 User",
             organization=org,
         )
+        OrganizationMembership.objects.get_or_create(user=user, organization=org)
         workspace = Workspace.objects.create(
             name="Default Workspace",
             organization=org,
@@ -284,8 +288,8 @@ class TestAgentSinkAndExperimentCreateV2Integration:
         )
         prompt_version = PromptVersion.objects.create(
             original_template=template,
-            version="v1",
-            messages=[{"role": "user", "content": "{{input}}"}],
+            template_version="v1",
+            prompt_config_snapshot=[{"role": "user", "content": "{{input}}"}],
         )
 
         client = WorkspaceAwareAPIClient()
