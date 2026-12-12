@@ -268,6 +268,22 @@ def test_monitor_delivery_credential_backfill_expand_contract_and_idempotency():
         )
         == "expand"
     )
+    assert (
+        default_reconcile_phase(
+            {
+                "ENV_TYPE": "local",
+                "STARTUP_DB_MUTATION_MODE": "operator",
+                "SERVICE_TYPE": "bootstrap",
+            }
+        )
+        == "expand"
+    )
+    assert (
+        default_reconcile_phase(
+            {"ENV_TYPE": "local", "STARTUP_DB_MUTATION_MODE": "operator"}
+        )
+        == "all"
+    )
     assert default_reconcile_phase({"ENV_TYPE": "local"}) == "all"
 
     from io import StringIO
@@ -323,3 +339,53 @@ def test_helm_rolling_upgrade_contract_and_post_upgrade_health():
     client = Client()
     resp = client.get("/health/")
     assert resp.status_code == 200
+
+
+@pytest.mark.django_db
+def test_monitor_post_migrate_respects_expand_phase_and_ephemeral_key(
+    monkeypatch, settings
+):
+    """Verify tracer post_migrate never breaks rolling deploys or bricks local ephemeral installs."""
+    from tracer.apps import _encrypt_monitor_webhooks_after_migrate
+    from tracer.models.monitor import backfill_encrypted_monitor_webhooks
+
+    org = Organization.objects.create(name=f"Monitor Guard Org {uuid.uuid4().hex[:8]}")
+    monitor = UserAlertMonitor.objects.create(
+        name="Plaintext Guard Monitor",
+        metric_type="cost",
+        organization=org,
+        threshold_operator="greater_than",
+    )
+    table = connection.ops.quote_name(UserAlertMonitor._meta.db_table)
+    pk_col = connection.ops.quote_name(UserAlertMonitor._meta.pk.column)
+    with connection.cursor() as cur:
+        cur.execute(
+            f"UPDATE {table} SET slack_webhook_url = %s WHERE {pk_col} = %s",
+            ["https://hooks.slack.com/services/T111/B222/legacy", monitor.pk],
+        )
+
+    # 1. Rolling pre-upgrade (expand) must leave plaintext webhooks untouched for old pods.
+    monkeypatch.setenv("ENV_TYPE", "production")
+    monkeypatch.setenv("STARTUP_DB_MUTATION_MODE", "operator")
+    monkeypatch.setenv("SERVICE_TYPE", "bootstrap")
+    settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode("ascii")
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+    _encrypt_monitor_webhooks_after_migrate(sender=None)
+    with connection.cursor() as cur:
+        cur.execute(
+            f"SELECT slack_webhook_url FROM {table} WHERE {pk_col} = %s",
+            [monitor.pk],
+        )
+        assert cur.fetchone()[0] == "https://hooks.slack.com/services/T111/B222/legacy"
+
+    # 2. Ephemeral local key must skip encryption so credentials stay readable across restarts.
+    monkeypatch.setenv("ENV_TYPE", "local")
+    monkeypatch.delenv("SERVICE_TYPE", raising=False)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
+    assert backfill_encrypted_monitor_webhooks() == 0
+    with connection.cursor() as cur:
+        cur.execute(
+            f"SELECT slack_webhook_url FROM {table} WHERE {pk_col} = %s",
+            [monitor.pk],
+        )
+        assert cur.fetchone()[0] == "https://hooks.slack.com/services/T111/B222/legacy"
