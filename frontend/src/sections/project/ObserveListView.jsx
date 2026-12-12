@@ -136,13 +136,11 @@ const ObserveListView = forwardRef(
       (sel) => {
         setRowSelection(sel);
         if (setSelectedRowsData) {
-          const ids = items
-            .filter((item) => Boolean(sel[item.id]))
-            .map((item) => item.id);
+          const ids = Object.keys(sel).filter((k) => sel[k]);
           setSelectedRowsData(ids);
         }
       },
-      [items, setSelectedRowsData],
+      [setSelectedRowsData],
     );
 
     const columns = useMemo(
