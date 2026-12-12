@@ -1,5 +1,6 @@
 """OAuth-only Connected Accounts proxy & Codex OAuth views (`/agentcc/account-pools*`)."""
 
+import json
 import re
 from typing import Any
 
@@ -28,11 +29,16 @@ from agentcc.serializers.account_pools import (
 from agentcc.serializers.contracts import AgentccEmptyRequestSerializer
 from agentcc.services import gateway_client
 from agentcc.services.account_pool_persistence import (
+    CODEX_SHARING_POLICY_KEY,
+    gateway_policy_payload,
+    get_persisted_pool_policy,
     list_persisted_accounts,
     persist_account_record,
     persist_oauth_client_config,
     persist_pool_policy,
+    rehydrate_oauth_configs_to_gateway,
     rehydrate_org_accounts_to_gateway,
+    rehydrate_org_policy_to_gateway,
     soft_delete_persisted_account,
     update_persisted_account,
 )
@@ -48,8 +54,12 @@ CODEX_OAUTH_DEFAULTS = {
     "auth_url": "https://auth.openai.com/oauth/authorize",
     "token_url": "https://auth.openai.com/oauth/token",
     "scopes": ["openid", "profile", "email", "offline_access"],
-    "models": ["gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex"],
 }
+_CODEX_PROVIDERS = frozenset({"codex", "openai-codex", "chatgpt"})
+_NON_OAUTH_CREDENTIAL_KEYS = frozenset(
+    {"api_key", "apikey", "key", "secret_key", "client_secret"}
+)
+_OAUTH_TOKEN_KEYS = ("access_token", "refresh_token")
 
 
 def _pool_error(http_status, code, message):
@@ -95,16 +105,206 @@ def _proxy_headers(org_id, user_id, role):
     }
 
 
-def _is_oauth_only_payload(data):
-    auth_type = str(data.get("auth_type") or "oauth").strip().lower()
-    if auth_type not in _OAUTH_AUTH_TYPES:
-        return False
-    creds = data.get("credentials")
-    return not (
-        isinstance(creds, dict)
-        and creds.get("api_key")
-        and not creds.get("access_token")
+def _is_codex_provider(provider):
+    return str(provider or "").strip().lower() in _CODEX_PROVIDERS
+
+
+def _credentials_have_api_key(creds):
+    return isinstance(creds, dict) and any(
+        str(k).strip().lower() in _NON_OAUTH_CREDENTIAL_KEYS and v
+        for k, v in creds.items()
     )
+
+
+def _payload_has_api_key(data):
+    """Detect non-OAuth API-key fields at top-level or nested under credentials."""
+    if not isinstance(data, dict):
+        return False
+    return _credentials_have_api_key(data) or _credentials_have_api_key(
+        data.get("credentials")
+    )
+
+
+def _oauth_create_error(data):
+    """Return an error Response when a create payload is not a real OAuth account."""
+    auth_type = str(data.get("auth_type") or "").strip().lower()
+    creds = data.get("credentials")
+    if auth_type not in _OAUTH_AUTH_TYPES or _payload_has_api_key(data):
+        return _pool_error(
+            status.HTTP_400_BAD_REQUEST,
+            "oauth_only_required",
+            "Connected Accounts supports OAuth connections only. Configure API keys under Gateway Providers.",
+        )
+    if not str(data.get("provider") or "").strip():
+        return _pool_error(
+            status.HTTP_400_BAD_REQUEST,
+            "invalid_request",
+            "provider is required.",
+        )
+    if not (
+        isinstance(creds, dict)
+        and any(str(creds.get(k) or "").strip() for k in _OAUTH_TOKEN_KEYS)
+    ):
+        return _pool_error(
+            status.HTTP_400_BAD_REQUEST,
+            "oauth_credentials_required",
+            "An OAuth access or refresh token is required. Use Connect OAuth Account to sign in.",
+        )
+    return None
+
+
+def _oauth_patch_error(patch_data):
+    if (
+        "auth_type" in patch_data
+        and str(patch_data["auth_type"]).strip().lower() not in _OAUTH_AUTH_TYPES
+    ) or _payload_has_api_key(patch_data):
+        return _pool_error(
+            status.HTTP_400_BAD_REQUEST,
+            "oauth_only_required",
+            "Connected Accounts supports OAuth connections only.",
+        )
+    return None
+
+
+def _is_oauth_listing(account):
+    """Hide legacy pooled accounts that are explicitly not OAuth."""
+    if not isinstance(account, dict):
+        return False
+    auth_type = str(account.get("auth_type") or "").strip().lower()
+    return not auth_type or auth_type in _OAUTH_AUTH_TYPES
+
+
+def _oauth_only(accounts):
+    return [a for a in accounts if _is_oauth_listing(a)]
+
+
+def _attach_model_metadata(accounts, persisted):
+    """Merge separate user-chosen vs discovered model stores and explicit verification state."""
+    by_id = {str(p.get("id")): p for p in (persisted or []) if isinstance(p, dict)}
+    out = []
+    for acc in accounts:
+        if not isinstance(acc, dict):
+            continue
+        p = by_id.get(str(acc.get("id")), {})
+        raw_user_models = acc.get("user_models")
+        if not isinstance(raw_user_models, list):
+            raw_user_models = p.get("user_models")
+        user_models = list(raw_user_models) if isinstance(raw_user_models, list) else []
+        raw_discovered = acc.get("discovered_models")
+        if not isinstance(raw_discovered, list):
+            raw_discovered = p.get("discovered_models")
+        discovered_models = (
+            list(raw_discovered) if isinstance(raw_discovered, list) else []
+        )
+        gw_models = list(acc.get("models") or [])
+        if not discovered_models and gw_models and not user_models:
+            discovered_models = gw_models
+        merged = []
+        seen = set()
+        for m in [*user_models, *discovered_models, *gw_models]:
+            s = str(m or "").strip()
+            if s and s not in seen:
+                seen.add(s)
+                merged.append(s)
+        verified = bool(
+            acc.get("models_verified")
+            if "models_verified" in acc
+            else p.get("models_verified", False)
+        )
+        out.append(
+            {
+                **acc,
+                "models": merged,
+                "user_models": user_models,
+                "discovered_models": discovered_models,
+                "models_verified": verified,
+                "models_status": "verified" if verified else "unverified",
+            }
+        )
+    return out
+
+
+def _enrich_owner_names(org_id, accounts):
+    """Add owner_name/owner_email so the UI never has to print raw user UUIDs."""
+    from agentcc.views.account_pool_analytics import _resolve_users
+
+    owners = _resolve_users(
+        org_id,
+        [str(a.get("owner_user_id") or "") for a in accounts if isinstance(a, dict)],
+    )
+    out = []
+    for a in accounts:
+        if not isinstance(a, dict):
+            continue
+        owner = owners.get(str(a.get("owner_user_id") or ""), {})
+        out.append(
+            {
+                **a,
+                "owner_name": owner.get("name", ""),
+                "owner_email": owner.get("email", ""),
+            }
+        )
+    return out
+
+
+def _codex_workspace_sharing_error(org_id, provider, scope):
+    """Block sharing one personal Codex (ChatGPT) login org-wide until an admin opts in."""
+    if not _is_codex_provider(provider):
+        return None
+    if str(scope or "personal").strip().lower() == "personal":
+        return None
+    if get_persisted_pool_policy(org_id).get(CODEX_SHARING_POLICY_KEY) is True:
+        return None
+    return _pool_error(
+        status.HTTP_403_FORBIDDEN,
+        "codex_workspace_sharing_disabled",
+        "Sharing a personal ChatGPT/Codex subscription with the whole workspace is "
+        "disabled. An organization admin must enable it in the pool policy first, "
+        "or connect the account with personal scope.",
+    )
+
+
+def _friendly_oauth_start_error(gw_status, body):
+    """Replace raw gateway sign-in errors with actionable, coded messages."""
+    message = ""
+    if isinstance(body, dict):
+        err = body.get("error")
+        message = str(err.get("message") if isinstance(err, dict) else err or "")
+    lowered = message.lower()
+    if "redirect_uri" in lowered and "https" in lowered:
+        return _pool_error(
+            status.HTTP_400_BAD_REQUEST,
+            "oauth_redirect_requires_https",
+            "Browser sign-in needs this app to be served over HTTPS on a public "
+            "hostname. Open the dashboard through its HTTPS URL, or use the "
+            "workspace OAuth client settings to register an HTTPS redirect URI.",
+        )
+    if "client" in lowered and (
+        "not configured" in lowered
+        or "no oauth client" in lowered
+        or "missing" in lowered
+    ):
+        return _pool_error(
+            status.HTTP_400_BAD_REQUEST,
+            "oauth_client_not_configured",
+            "No OAuth client app is configured for this provider yet. An admin "
+            "needs to add a client ID and secret first.",
+        )
+    return None
+
+
+def _reconnect_required_error(gw_status, body):
+    text = json.dumps(body, default=str).lower() if body else ""
+    if gw_status == status.HTTP_401_UNAUTHORIZED or any(
+        marker in text for marker in ("invalid_grant", "revoked", "token_expired")
+    ):
+        return _pool_error(
+            status.HTTP_401_UNAUTHORIZED,
+            "oauth_reconnect_required",
+            "This account's OAuth sign-in was rejected or has expired. "
+            "Disconnect it and reconnect with OAuth; changing API keys will not help.",
+        )
+    return None
 
 
 def _forward_gateway(
@@ -112,7 +312,7 @@ def _forward_gateway(
 ):
     try:
         client = gateway_client.get_gateway_client()
-        gw_status, body = client.account_pools_request(
+        return client.account_pools_request(
             method,
             path,
             headers=_proxy_headers(*caller),
@@ -120,24 +320,8 @@ def _forward_gateway(
             json_body=json_body,
             timeout=timeout,
         )
-        if gw_status == status.HTTP_401_UNAUTHORIZED:
-            return (
-                status.HTTP_502_BAD_GATEWAY,
-                {
-                    "error": {
-                        "code": "gateway_auth_error",
-                        "message": "Gateway rejected internal authentication for Connected Accounts.",
-                    }
-                },
-            )
-        return gw_status, body
     except GatewayClientError as exc:
-        err_status = (
-            status.HTTP_502_BAD_GATEWAY
-            if exc.status_code == status.HTTP_401_UNAUTHORIZED
-            else exc.status_code
-        )
-        return err_status, {"error": {"code": exc.error_code, "message": str(exc)}}
+        return exc.status_code, {"error": {"code": exc.error_code, "message": str(exc)}}
 
 
 class AccountPoolsCollectionView(APIView):
@@ -154,35 +338,55 @@ class AccountPoolsCollectionView(APIView):
             return err
         org_id, user_id, role = caller
         gw_status, body = _forward_gateway("GET", "/-/account-pools", caller)
+        persisted = list_persisted_accounts(org_id, caller_user_id=user_id, role=role)
         if gw_status == status.HTTP_200_OK and isinstance(body, dict):
-            accounts = body.get("accounts")
-            if isinstance(accounts, list) and len(accounts) == 0:
-                persisted = list_persisted_accounts(
-                    org_id, caller_user_id=user_id, role=role
-                )
-                if persisted:
-                    if role in ("admin", "owner"):
-                        try:
-                            rehydrate_org_accounts_to_gateway(
-                                gateway_client.get_gateway_client(),
+            raw_accounts = body.get("accounts")
+            gateway_accounts = _oauth_only(
+                raw_accounts if isinstance(raw_accounts, list) else []
+            )
+            gateway_ids = {str(a.get("id")) for a in gateway_accounts}
+            missing = [a for a in persisted if str(a.get("id")) not in gateway_ids]
+            if missing or (isinstance(raw_accounts, list) and not raw_accounts):
+                if role in ("admin", "owner"):
+                    headers = _proxy_headers(*caller)
+                    try:
+                        client = gateway_client.get_gateway_client()
+                        rehydrate_oauth_configs_to_gateway(client, org_id, headers)
+                        rehydrate_org_policy_to_gateway(client, org_id, headers)
+                        rehydrate_org_accounts_to_gateway(
+                            client, org_id, headers, existing_ids=gateway_ids
+                        )
+                    except (GatewayClientError, OSError):
+                        logger.warning("account_pool_rehydrate_error", org_id=org_id)
+            if missing:
+                return Response(
+                    {
+                        **body,
+                        "accounts": _attach_model_metadata(
+                            _enrich_owner_names(
                                 org_id,
-                                _proxy_headers(*caller),
-                            )
-                        except (GatewayClientError, OSError):
-                            logger.warning(
-                                "account_pool_rehydrate_error", org_id=org_id
-                            )
-                    return Response(
-                        {
-                            "accounts": persisted,
-                            "rehydrated": role in ("admin", "owner"),
-                        }
-                    )
-            return Response(body, status=gw_status)
+                                _oauth_only(gateway_accounts + missing),
+                            ),
+                            persisted,
+                        ),
+                        "rehydrated": role in ("admin", "owner"),
+                    }
+                )
+            return Response(
+                {
+                    **body,
+                    "accounts": _attach_model_metadata(
+                        _enrich_owner_names(org_id, gateway_accounts),
+                        persisted,
+                    ),
+                },
+                status=gw_status,
+            )
         return Response(
             {
-                "accounts": list_persisted_accounts(
-                    org_id, caller_user_id=user_id, role=role
+                "accounts": _attach_model_metadata(
+                    _enrich_owner_names(org_id, _oauth_only(persisted)),
+                    persisted,
                 ),
                 "source": "persisted",
             }
@@ -198,19 +402,21 @@ class AccountPoolsCollectionView(APIView):
             return err
         org_id, user_id, _ = caller
         data = request.data if isinstance(request.data, dict) else {}
-        if not _is_oauth_only_payload(data):
-            return _pool_error(
-                status.HTTP_400_BAD_REQUEST,
-                "oauth_only_required",
-                "Connected Accounts supports OAuth connections only. Configure API keys under Gateway Providers.",
-            )
+        invalid = _oauth_create_error(data)
+        if invalid is not None:
+            return invalid
         payload = dict(data)
-        payload["auth_type"] = str(data.get("auth_type") or "oauth").strip().lower()
+        payload["auth_type"] = str(data["auth_type"]).strip().lower()
+        # Ownership is always the verified caller, never a client-supplied id.
         payload["owner_user_id"] = user_id
-        if str(payload.get("provider") or "").lower() in ("codex", "openai-codex"):
+        if _is_codex_provider(payload.get("provider")):
             payload["provider"] = "openai-codex"
             payload.setdefault("oauth_provider", "openai-codex")
-            payload.setdefault("models", CODEX_OAUTH_DEFAULTS["models"])
+        blocked = _codex_workspace_sharing_error(
+            org_id, payload.get("provider"), payload.get("scope")
+        )
+        if blocked is not None:
+            return blocked
         gw_status, body = _forward_gateway(
             "POST", "/-/account-pools", caller, json_body=payload
         )
@@ -219,6 +425,11 @@ class AccountPoolsCollectionView(APIView):
             acc: dict[str, Any] = raw_acc if isinstance(raw_acc, dict) else body
             acc_id = str(acc.get("id") or payload.get("id") or "").strip()
             if acc_id:
+                explicit_models = (
+                    payload.get("user_models")
+                    if isinstance(payload.get("user_models"), list)
+                    else payload.get("models")
+                )
                 persist_account_record(
                     org_id,
                     acc_id,
@@ -229,6 +440,10 @@ class AccountPoolsCollectionView(APIView):
                     scope=acc.get("scope") or payload.get("scope", "personal"),
                     credentials=payload.get("credentials"),
                     models_list=acc.get("models") or payload.get("models"),
+                    user_models=explicit_models
+                    if isinstance(explicit_models, list)
+                    else [],
+                    models_verified=False,
                     oauth_provider=acc.get("oauth_provider")
                     or payload.get("oauth_provider", ""),
                 )
@@ -253,15 +468,25 @@ class AccountPoolsDetailView(APIView):
                 status.HTTP_400_BAD_REQUEST, "invalid_account_id", "Invalid account ID."
             )
         patch_data = request.data if isinstance(request.data, dict) else {}
-        if (
-            "auth_type" in patch_data
-            and str(patch_data["auth_type"]).lower() not in _OAUTH_AUTH_TYPES
-        ):
-            return _pool_error(
-                status.HTTP_400_BAD_REQUEST,
-                "oauth_only_required",
-                "Connected Accounts supports OAuth connections only.",
+        invalid = _oauth_patch_error(patch_data)
+        if invalid is not None:
+            return invalid
+        if "scope" in patch_data:
+            existing = next(
+                (
+                    a
+                    for a in list_persisted_accounts(caller[0], role="admin")
+                    if a["id"] == account_id
+                ),
+                None,
             )
+            blocked = _codex_workspace_sharing_error(
+                caller[0],
+                (existing or {}).get("provider") or patch_data.get("provider"),
+                patch_data["scope"],
+            )
+            if blocked is not None:
+                return blocked
         gw_status, body = _forward_gateway(
             "PATCH", f"/-/account-pools/{account_id}", caller, json_body=patch_data
         )
@@ -301,6 +526,8 @@ class AccountPoolsHealthView(APIView):
         if err is not None:
             return err
         gw_status, body = _forward_gateway("GET", "/-/account-pools/health", caller)
+        if isinstance(body, dict) and isinstance(body.get("accounts"), list):
+            body = {**body, "accounts": _oauth_only(body["accounts"])}
         return Response(body or {}, status=gw_status)
 
 
@@ -314,8 +541,31 @@ class AccountPoolsPolicyView(APIView):
         caller, err = _verified_caller_context(request)
         if err is not None:
             return err
+        org_id = caller[0]
         gw_status, body = _forward_gateway("GET", "/-/account-pools/policy", caller)
-        return Response(body or {}, status=gw_status)
+        stored = get_persisted_pool_policy(org_id)
+        codex_sharing = {
+            CODEX_SHARING_POLICY_KEY: stored.get(CODEX_SHARING_POLICY_KEY) is True
+        }
+        if not 200 <= gw_status < 300:
+            # Gateway unreachable or restarted: serve the durable admin choice.
+            if stored:
+                return Response(
+                    {
+                        **gateway_policy_payload(stored),
+                        **codex_sharing,
+                        "source": "persisted",
+                    }
+                )
+            return Response(body or {}, status=gw_status)
+        effective = rehydrate_org_policy_to_gateway(
+            gateway_client.get_gateway_client(),
+            org_id,
+            _proxy_headers(*caller),
+            body if isinstance(body, dict) else {},
+        )
+        merged = effective if effective is not None else (body or {})
+        return Response({**merged, **codex_sharing}, status=gw_status)
 
     @validated_request(
         request_serializer=AccountPoolPolicyRequestSerializer,
@@ -325,12 +575,28 @@ class AccountPoolsPolicyView(APIView):
         caller, err = _verified_caller_context(request)
         if err is not None:
             return err
-        data = request.data if isinstance(request.data, dict) else {}
-        gw_status, body = _forward_gateway(
-            "PUT", "/-/account-pools/policy", caller, json_body=data
-        )
+        org_id, _, role = caller
+        data = dict(request.data) if isinstance(request.data, dict) else {}
+        local_only = {}
+        if CODEX_SHARING_POLICY_KEY in data:
+            if role not in ("admin", "owner"):
+                return _pool_error(
+                    status.HTTP_403_FORBIDDEN,
+                    "admin_required",
+                    "Only organization admins can change the Connected Accounts policy.",
+                )
+            local_only[CODEX_SHARING_POLICY_KEY] = bool(
+                data.pop(CODEX_SHARING_POLICY_KEY)
+            )
+        if data or not local_only:
+            gw_status, body = _forward_gateway(
+                "PUT", "/-/account-pools/policy", caller, json_body=data
+            )
+        else:
+            gw_status, body = status.HTTP_200_OK, {}
         if 200 <= gw_status < 300:
-            persist_pool_policy(caller[0], data)
+            persist_pool_policy(org_id, {**data, **local_only})
+            body = {**(body if isinstance(body, dict) else {}), **local_only}
         return Response(body or {}, status=gw_status)
 
 
@@ -346,18 +612,44 @@ class AccountPoolsOAuthStartView(APIView):
         if err is not None:
             return err
         data = dict(request.data) if isinstance(request.data, dict) else {}
-        if str(data.get("provider") or "").strip().lower() in (
-            "codex",
-            "openai-codex",
-            "chatgpt",
-        ):
+        if _is_codex_provider(data.get("provider")):
             data["provider"] = "openai-codex"
             data.setdefault("auth_url", CODEX_OAUTH_DEFAULTS["auth_url"])
             data.setdefault("token_url", CODEX_OAUTH_DEFAULTS["token_url"])
             data.setdefault("scopes", CODEX_OAUTH_DEFAULTS["scopes"])
+        blocked = _codex_workspace_sharing_error(
+            caller[0], data.get("provider"), data.get("scope")
+        )
+        if blocked is not None:
+            return blocked
         gw_status, body = _forward_gateway(
             "POST", "/-/account-pools/oauth/start", caller, json_body=data
         )
+        if gw_status >= status.HTTP_400_BAD_REQUEST:
+            friendly = _friendly_oauth_start_error(gw_status, body)
+            if (
+                friendly is not None
+                and friendly.data.get("error", {}).get("code")
+                == "oauth_client_not_configured"
+            ):
+                # Gateway may have restarted and dropped in-memory OAuth client configs.
+                try:
+                    replayed = rehydrate_oauth_configs_to_gateway(
+                        gateway_client.get_gateway_client(),
+                        caller[0],
+                        _proxy_headers(*caller),
+                    )
+                except (GatewayClientError, OSError):
+                    replayed = 0
+                if replayed > 0:
+                    gw_status, body = _forward_gateway(
+                        "POST", "/-/account-pools/oauth/start", caller, json_body=data
+                    )
+                    if gw_status < status.HTTP_400_BAD_REQUEST:
+                        return Response(body or {}, status=gw_status)
+                    friendly = _friendly_oauth_start_error(gw_status, body)
+            if friendly is not None:
+                return friendly
         return Response(body or {}, status=gw_status)
 
 
@@ -374,6 +666,11 @@ class AccountPoolOAuthExchangeView(APIView):
             return err
         org_id, user_id, _ = caller
         data = dict(request.data) if isinstance(request.data, dict) else {}
+        blocked = _codex_workspace_sharing_error(
+            org_id, data.get("provider"), data.get("scope")
+        )
+        if blocked is not None:
+            return blocked
         gw_status, body = _forward_gateway(
             "POST", "/-/account-pools/oauth/exchange", caller, json_body=data
         )
@@ -382,6 +679,7 @@ class AccountPoolOAuthExchangeView(APIView):
             acc: dict[str, Any] = raw_acc if isinstance(raw_acc, dict) else body
             acc_id = str(acc.get("id") or "").strip()
             if acc_id:
+                exchanged_creds = acc.get("credentials") or body.get("credentials")
                 persist_account_record(
                     org_id,
                     acc_id,
@@ -391,7 +689,10 @@ class AccountPoolOAuthExchangeView(APIView):
                     label=acc.get("label") or data.get("label", ""),
                     auth_type="oauth",
                     scope=acc.get("scope") or data.get("scope", "personal"),
-                    models_list=acc.get("models") or CODEX_OAUTH_DEFAULTS["models"],
+                    credentials=exchanged_creds
+                    if isinstance(exchanged_creds, dict)
+                    else None,
+                    models_list=acc.get("models"),
                     oauth_provider=acc.get("oauth_provider")
                     or data.get("provider", "openai-codex"),
                 )
@@ -416,6 +717,17 @@ class AccountPoolsOAuthRefreshView(APIView):
         gw_status, body = _forward_gateway(
             "POST", f"/-/account-pools/{account_id}/oauth/refresh", caller
         )
+        if gw_status >= status.HTTP_400_BAD_REQUEST:
+            reconnect = _reconnect_required_error(gw_status, body)
+            if reconnect is not None:
+                return reconnect
+        elif isinstance(body, dict):
+            raw_acc = body.get("account")
+            acc: dict[str, Any] = raw_acc if isinstance(raw_acc, dict) else body
+            models = acc.get("models")
+            if isinstance(models, list) and models:
+                # Persist only what the gateway actually reported, never a static list.
+                update_persisted_account(caller[0], account_id, {"models": models})
         return Response(body or {}, status=gw_status)
 
 
