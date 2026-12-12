@@ -10,6 +10,8 @@ on:
     # Every base branch, so stacked PRs into feature branches get CI too.
     paths:
       - "fi-collector/**"
+      - "agentcc-gateway/internal/config/config.go"
+      - "futureagi/agentcc/permissions.py"
       - "futureagi/tracer/utils/normalization/**"
       - "scripts/sync_trace_normalization.py"
       - "docker-compose*.yml"
@@ -36,6 +38,8 @@ on:
     branches: [dev, main]
     paths:
       - "fi-collector/**"
+      - "agentcc-gateway/internal/config/config.go"
+      - "futureagi/agentcc/permissions.py"
       - "futureagi/tracer/utils/normalization/**"
       - "scripts/sync_trace_normalization.py"
       - "docker-compose*.yml"
@@ -144,6 +148,8 @@ jobs:
           # The pull request and push paths, then every CI definition.
           collector_paths=(
             'fi-collector/**'
+            'agentcc-gateway/internal/config/config.go'
+            'futureagi/agentcc/permissions.py'
             'futureagi/tracer/utils/normalization/**'
             'scripts/sync_trace_normalization.py'
             'docker-compose*.yml'
