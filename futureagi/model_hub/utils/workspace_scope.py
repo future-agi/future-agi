@@ -12,23 +12,60 @@ from tfc.middleware.workspace_context import (
 )
 from tfc.utils.base_viewset import no_workspace_q, withholds_workspace_rows
 
+_UNSET = object()
+
+
+def _authenticated_request_organization(request):
+    """Return the organization bound on ``request``, or ``_UNSET``."""
+    organization = getattr(request, "organization", _UNSET)
+    if organization is not _UNSET:
+        return organization
+    for target in (request, getattr(request, "_request", None)):
+        scope = getattr(target, "_authenticated_request_scope", _UNSET)
+        if isinstance(scope, tuple) and scope:
+            return scope[0]
+    return _UNSET
+
 
 def request_organization(request=None):
-    if request is not None:
-        organization = getattr(request, "organization", None)
-        if organization is not None:
-            return organization
-        user = getattr(request, "user", None)
-        organization = getattr(user, "organization", None)
-        if organization is not None:
-            return organization
-    return get_current_organization()
+    """Return the authenticated organization for ``request``.
+
+    When ``request`` is supplied, trust only the organization bound on the
+    request (including an explicit ``None`` when authentication denied or
+    resolved no organization); never fall back to the legacy
+    ``user.organization`` FK or ambient context. When ``request`` is ``None``
+    (background tasks / non-request code), return the current context's
+    organization.
+    """
+    if request is None:
+        return get_current_organization()
+    organization = _authenticated_request_organization(request)
+    return None if organization is _UNSET else organization
+
+
+def _authenticated_request_workspace(request):
+    """Return the workspace bound on ``request``, or ``_UNSET``."""
+    workspace = getattr(request, "workspace", _UNSET)
+    if workspace is not _UNSET:
+        return workspace
+    for target in (request, getattr(request, "_request", None)):
+        scope = getattr(target, "_authenticated_request_scope", _UNSET)
+        if isinstance(scope, tuple) and len(scope) > 1:
+            return scope[1]
+    return _UNSET
 
 
 def request_workspace(request=None):
+    """Return the workspace for ``request``.
+
+    When ``request`` carries a bound ``workspace`` attribute or
+    ``_authenticated_request_scope`` (including explicit ``None``), return it
+    without consulting the ambient context. Unbound requests and non-request
+    callers (``request=None``) continue reading ``get_current_workspace()``.
+    """
     if request is not None:
-        workspace = getattr(request, "workspace", None)
-        if workspace is not None:
+        workspace = _authenticated_request_workspace(request)
+        if workspace is not _UNSET:
             return workspace
     return get_current_workspace()
 
@@ -73,42 +110,51 @@ def workspace_filter(workspace, field_name="workspace"):
 
 
 def scoped_dataset_queryset(request=None):
+    organization = request_organization(request)
+    if request is not None and organization is None:
+        return Dataset.no_workspace_objects.none()
     queryset = Dataset.no_workspace_objects.filter(
         request_workspace_filter(request),
         deleted=False,
     )
-    organization = request_organization(request)
     if organization is not None:
         queryset = queryset.filter(organization=organization)
     return queryset
 
 
 def scoped_column_queryset(request=None):
+    organization = request_organization(request)
+    if request is not None and organization is None:
+        return Column.no_workspace_objects.none()
     queryset = Column.no_workspace_objects.filter(
         request_workspace_filter(request, field_name="dataset__workspace"),
         dataset__deleted=False,
         deleted=False,
     )
-    organization = request_organization(request)
     if organization is not None:
         queryset = queryset.filter(dataset__organization=organization)
     return queryset
 
 
 def scoped_user_eval_metric_queryset(request=None):
+    organization = request_organization(request)
+    if request is not None and organization is None:
+        return UserEvalMetric.no_workspace_objects.none()
     queryset = UserEvalMetric.no_workspace_objects.filter(
         request_workspace_filter(request, field_name="workspace"),
         request_workspace_filter(request, field_name="dataset__workspace"),
         dataset__deleted=False,
         deleted=False,
     )
-    organization = request_organization(request)
     if organization is not None:
         queryset = queryset.filter(organization=organization)
     return queryset
 
 
 def scoped_optimization_queryset(request=None):
+    organization = request_organization(request)
+    if request is not None and organization is None:
+        return OptimizationDataset.no_workspace_objects.none()
     queryset = OptimizationDataset.no_workspace_objects.select_related(
         "dataset",
         "column",
@@ -117,21 +163,25 @@ def scoped_optimization_queryset(request=None):
         dataset__deleted=False,
         deleted=False,
     )
-    organization = request_organization(request)
     if organization is not None:
         queryset = queryset.filter(dataset__organization=organization)
     return queryset
 
 
 def scoped_ai_model_queryset(request=None):
-    queryset = AIModel.objects.filter(request_workspace_filter(request))
     organization = request_organization(request)
+    if request is not None and organization is None:
+        return AIModel.objects.none()
+    queryset = AIModel.objects.filter(request_workspace_filter(request))
     if organization is not None:
         queryset = queryset.filter(organization=organization)
     return queryset
 
 
 def scoped_optimize_dataset_queryset(request=None):
+    organization = request_organization(request)
+    if request is not None and organization is None:
+        return OptimizeDataset.no_workspace_objects.none()
     queryset = OptimizeDataset.no_workspace_objects.select_related(
         "model",
         "optimizer_model",
@@ -140,7 +190,6 @@ def scoped_optimize_dataset_queryset(request=None):
         "knowledge_base",
     ).prefetch_related("metrics")
 
-    organization = request_organization(request)
     workspace = request_workspace(request)
     scope = Q()
 
@@ -208,11 +257,13 @@ def scoped_optimize_dataset_queryset(request=None):
 
 
 def scoped_column_config_for_identifier(request, table_name, identifier):
+    organization = request_organization(request)
+    if request is not None and organization is None:
+        return None
     queryset = ColumnConfig.objects.filter(
         table_name=table_name,
         identifier=identifier,
     ).filter(request_workspace_filter(request))
-    organization = request_organization(request)
     if organization is not None:
         queryset = queryset.filter(organization=organization)
     return queryset.order_by("-updated_at").first()

@@ -158,14 +158,13 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
     serializer_class = AgentPromptOptimiserRunSerializer
 
     def get_queryset(self):
+        organization = request_organization(self.request)
+        if organization is None:
+            return AgentPromptOptimiserRun.no_workspace_objects.none()
         queryset = (
             super()
             .get_queryset()
-            .filter(
-                test_execution__run_test__organization=request_organization(
-                    self.request
-                )
-            )
+            .filter(test_execution__run_test__organization=organization)
             .filter(
                 request_workspace_filter(
                     self.request,
