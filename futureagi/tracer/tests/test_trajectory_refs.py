@@ -714,6 +714,9 @@ def test_rca_search_keeps_the_dev_sql_outside_a_compacted_scope(monkeypatch):
             # The logical statement filters on the trace scope in PREWHERE.
             prewhere = "PREWHERE project_id = %(pid)s AND toString(trace_id) IN ("
             assert (prewhere in sql) is logical
+            # Each side's relation is joined once, never repeated as IN sets.
+            assert sql.count("LEFT ANY JOIN") == (2 if logical else 0)
+            assert "lc_code" not in sql
 
 
 def test_rca_search_marker_failure_is_a_typed_error_not_no_matches(monkeypatch):
@@ -754,14 +757,21 @@ def test_scoped_relation_keeps_the_unscoped_sql_byte_identical():
     # Both span reads test the scope in PREWHERE, before an envelope is read
     # or a hash array is array-joined.
     assert scoped.count(f"PREWHERE (project_id = %(p)s) AND {encoding}{scope}\n") == 2
-    # The items read tests the referenced set in PREWHERE too, so it reads
-    # content only for the referenced items.
+    # The items read tests the referenced set in PREWHERE too, on the items
+    # key as typed, so the primary key selects only the referenced items.
     items = "(project_id, scope_id, toString(item_hash)) IN ("
     items_base = f"PREWHERE project_id = %(p)s\n                WHERE {items}"
-    items_scoped = f"PREWHERE (project_id = %(p)s)\n                AND {items}"
+    typed = trajectory_sql._TYPED_ITEM_KEYS_OPEN
+    items_scoped = f"PREWHERE (project_id = %(p)s)\n                AND {typed}"
+    close_base = "\n                )\n                GROUP BY"
+    close_scoped = f"\n                {trajectory_sql._TYPED_ITEM_KEYS_CLOSE}\n"
+    close_scoped += "                GROUP BY"
+    assert typed.startswith("(project_id, scope_id, item_hash) IN (")
     assert base.count(items_base) == 1 and items_scoped not in base
     assert scoped.count(items_scoped) == 1 and items_base not in scoped
-    assert scoped.replace(scope, "").replace(items_scoped, items_base) == base
+    assert scoped.count(close_scoped) == 1 and close_scoped not in base
+    restored = scoped.replace(scope, "").replace(items_scoped, items_base)
+    assert restored.replace(close_scoped, close_base) == base
     with pytest.raises(ValueError, match="go together"):
         trajectory_sql.logical_text_predicate(
             side,
