@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "onepagecrm"
+version: "1.0.0"
+name: "OnePageCRM"
+description: "Action-stream CRM turning sales contacts into prioritized next-action follow-ups."
+vendor:
+  name: "OnePageCRM"
+  domains:
+    - "onepagecrm.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "action-crm"
+  - "sales"
+tags:
+  - "crm"
+  - "next-actions"
+  - "smb"
+  - "sales"
+docsUrl: "https://developer.onepagecrm.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.onepagecrm.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -33,16 +33,19 @@ export function button(theme) {
       minWidth: 0,
       ...(inheritColor && {
         // CONTAINED
+        // DS v0.2.5 Decision D1: in light mode default contained buttons must
+        // never fall back to charcoal grey[800] — use the DS primary token
+        // (#7857FC / #FFFFFF). Dark mode keeps monochrome white primary fill.
         ...(containedVariant && {
           color: lightMode
-            ? theme.palette.common.white
+            ? theme.palette.primary.contrastText
             : theme.palette.grey[800],
           backgroundColor: lightMode
-            ? theme.palette.grey[800]
+            ? theme.palette.primary.main
             : theme.palette.common.white,
           "&:hover": {
             backgroundColor: lightMode
-              ? theme.palette.grey[700]
+              ? theme.palette.primary.dark
               : theme.palette.grey[400],
           },
         }),

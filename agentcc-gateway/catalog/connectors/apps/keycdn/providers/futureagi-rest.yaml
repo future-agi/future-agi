@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "keycdn"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/keycdn/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "KeyCDN API key"
+      help: "API credential from your KeyCDN developer settings."
+      helpUrl: "https://www.keycdn.com/api"
+  verify:
+    tool: "list_keycdn_zones"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.keycdn.com/api"
+    format: "openapi-3"
+    sha256: "5f264577de82fb4f7796bea27be8913b9d6c7de3f6fd38cccaa5e81e9689fcd5"
+    licence: "Vendor API specification at keycdn.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.keycdn.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

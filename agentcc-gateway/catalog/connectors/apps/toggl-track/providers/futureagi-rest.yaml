@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "toggl-track"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/toggl-track/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Toggl Track API key"
+      help: "API credential from your Toggl Track developer settings."
+      helpUrl: "https://engineering.toggl.com/docs"
+  verify:
+    tool: "list_toggl_time_entries"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://engineering.toggl.com/docs"
+    format: "openapi-3"
+    sha256: "124bd33866a547c3adfb1432de38e9a4f8dadb057bfd962a9efc6c7fba101412"
+    licence: "Vendor API specification at toggl.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://engineering.toggl.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

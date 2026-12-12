@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sec-edgar"
+version: "1.0.0"
+name: "SEC EDGAR"
+description: "Access public company 10-K/10-Q/8-K filings, XBRL facts, and insider Form 4s from SEC EDGAR."
+vendor:
+  name: "U.S. Securities and Exchange Commission"
+  domains:
+    - "sec.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "filings"
+  - "financial-research"
+tags:
+  - "sec"
+  - "edgar"
+  - "sec-10k"
+  - "xbrl"
+docsUrl: "https://www.sec.gov/edgar/sec-api-documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.sec.gov/edgar/sec-api-documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

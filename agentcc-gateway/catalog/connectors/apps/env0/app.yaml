@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "env0"
+version: "1.0.0"
+name: "env0"
+description: "Manage env0 IaC environments, Terraform templates, cost estimations, and drift detection runs."
+vendor:
+  name: "env0"
+  domains:
+    - "env0.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iac"
+  - "terraform"
+  - "finops"
+tags:
+  - "env0"
+  - "opentofu"
+  - "environments"
+  - "drift"
+docsUrl: "https://docs.env0.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.env0.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

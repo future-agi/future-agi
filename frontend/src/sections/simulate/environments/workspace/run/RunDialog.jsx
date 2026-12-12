@@ -326,7 +326,11 @@ export default function RunDialog({
     scenarioPick.pending ||
     readiness.isPlaceholderData ||
     plan.isPlaceholderData;
-  const selection = selectionSettled ? readiness.data?.selection : null;
+  const selection = selectionSettled
+    ? env?.composition
+      ? plan.data?.selection
+      : readiness.data?.selection
+    : null;
   const readyView = useMemo(
     () => (readiness.data ? readinessView(readiness.data) : null),
     [readiness.data],
@@ -418,7 +422,7 @@ export default function RunDialog({
       : 0;
   if (!blocked && pickedCount)
     blocked = runsProblem(
-      Math.max(0, pickedCount - dropped),
+      selection?.running ?? Math.max(0, pickedCount - dropped),
       effectiveTrials,
       maxRuns,
     );
@@ -432,9 +436,15 @@ export default function RunDialog({
     blocked = TRIALS_COPY.tooManyRuns(calls / planTrials, planTrials, maxCalls);
   // Tools that reach production or readiness checks that hold back every selected case.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
+  const callbackWarning = (plan.data?.warnings || []).find(
+    (entry) =>
+      entry?.code === "public_base_url_missing" ||
+      entry?.code === "public_base_url_invalid",
+  );
   if (!blocked && plan.data && !plan.data.runnable) {
-    blocked =
-      plan.data.blocked_code === "all_cases_blocked"
+    blocked = callbackWarning?.message
+      ? callbackWarning.message
+      : plan.data.blocked_code === "all_cases_blocked"
         ? COPY.allHeld
         : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
   }
@@ -546,7 +556,7 @@ export default function RunDialog({
       pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
     const submitted = [
       picks,
-      runIds,
+      env?.composition ? plan.data?.scenario_keys ?? runIds : runIds,
       canPinRuns ? selected : picks,
       seedValue,
       runSplit,
@@ -830,7 +840,7 @@ export default function RunDialog({
           disabled={submitting}
           serverError={limitServerError}
         />
-        {!versioned && heldNotes}
+        {!authored && heldNotes}
         {checklist && (
           <ScenarioChecklist
             members={listed}

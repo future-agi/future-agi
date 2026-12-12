@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "facebook-pages"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/facebook-pages/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Facebook Pages API key"
+      help: "API credential from your Facebook Pages developer settings."
+      helpUrl: "https://developers.facebook.com/docs/pages-api/"
+  verify:
+    tool: "list_fb_page_posts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.facebook.com/docs/pages-api/"
+    format: "openapi-3"
+    sha256: "29d22e55f6e86ce17694772e2167d6a5d367909033f774269e40922bc0c6f5ce"
+    licence: "Vendor API specification at facebook.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.facebook.com/docs/pages-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

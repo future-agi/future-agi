@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "outsystems"
+version: "1.0.0"
+name: "OutSystems"
+description: "High-performance enterprise low-code platform managing ODC workflows and timers."
+vendor:
+  name: "OutSystems"
+  domains:
+    - "outsystems.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "low-code"
+  - "enterprise-apps"
+  - "workflow"
+tags:
+  - "outsystems"
+  - "odc"
+  - "workflows"
+  - "low-code"
+docsUrl: "https://success.outsystems.com/documentation"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://success.outsystems.com/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

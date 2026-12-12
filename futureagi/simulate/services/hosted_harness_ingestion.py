@@ -336,11 +336,16 @@ def ingest_event_batch(
         )
         _assert_current_attempt(attempt)
         was_terminal = attempt.terminal_event_received
+        attribution_verdict = None
+        attr_fields: list[str] = []
         for event in events:
             rejection = _validate_event(attempt, event)
             if rejection:
                 rejected.append(rejection)
-            _store_event(attempt, event, rejection)
+            stored_verdict, stored_attr_fields = _store_event(attempt, event, rejection)
+            if stored_verdict is not None:
+                attribution_verdict = stored_verdict
+                attr_fields = stored_attr_fields
         _advance_event_watermark(attempt)
         attempt.heartbeat_at = timezone.now()
         attempt.save(
@@ -355,6 +360,7 @@ def ingest_event_batch(
                 "terminal_event_received",
                 "state",
                 "updated_at",
+                *attr_fields,
             ]
         )
         if not was_terminal and attempt.terminal_event_received:
@@ -366,6 +372,12 @@ def ingest_event_batch(
                 ),
                 robust=True,
             )
+        if attribution_verdict is not None:
+            from simulate.services.hosted_harness_gateway import (
+                _emit_attribution_side_effects,
+            )
+
+            _emit_attribution_side_effects(attempt, attribution_verdict, exit_code=None)
         return {
             "acked_through_sequence": attempt.event_watermark,
             "rejected": rejected,
@@ -896,11 +908,11 @@ def _store_event(
     attempt: HostedHarnessAttempt,
     event: dict[str, Any],
     rejection: dict[str, Any] | None,
-) -> None:
+) -> tuple[Any, list[str]]:
     if HostedHarnessEvent.no_workspace_objects.filter(
         event_id=event["event_id"]
     ).exists():
-        return
+        return None, []
     if rejection is None:
         # The digest was checked against the payload as sent. Store, and act on
         # (a terminal failure included), a copy JSONB can hold: NUL dropped.
@@ -1010,11 +1022,56 @@ def _store_event(
         from simulate.services.hosted_harness import platform_set_failure
 
         kept = platform_set_failure(attempt)
+        guest_failure_raw = payload.get("failure")
+        if isinstance(guest_failure_raw, dict):
+            from simulate.services.harness_failure_attribution import (
+                strip_untrusted_public_keys,
+            )
+
+            guest_failure_raw = strip_untrusted_public_keys(guest_failure_raw)
         attempt.terminal_stage = "failed" if kept else payload["stage"]
         attempt.terminal_reason = payload.get("reason")
-        attempt.terminal_failure = kept or payload.get("failure")
+        attempt.terminal_failure = kept or guest_failure_raw
         attempt.terminal_event_received = True
         attempt.state = HostedHarnessAttempt.State.FINALIZING
+        if attempt.terminal_stage == "failed" and isinstance(
+            attempt.terminal_failure, dict
+        ):
+            from simulate.services.harness_failure_attribution import (
+                REASON_ATTRIBUTION,
+                GuestFailureRecord,
+            )
+            from simulate.services.hosted_harness_gateway import (
+                _apply_failure_attribution,
+            )
+
+            guest_payload = payload.get("failure")
+            guest_record = None
+            if kept is None:
+                raw_code = (
+                    str(guest_payload.get("code") or "unknown")
+                    if isinstance(guest_payload, dict)
+                    else "unknown"
+                )
+                raw_cause = (
+                    str(guest_payload.get("cause") or raw_code)
+                    if isinstance(guest_payload, dict)
+                    else "unknown"
+                )
+                guest_record = GuestFailureRecord(
+                    cause=raw_cause,
+                    reason_code=raw_code if raw_code in REASON_ATTRIBUTION else None,
+                )
+            verdict, fields = _apply_failure_attribution(
+                attempt,
+                exit_code=None,
+                platform_cause=(
+                    str(kept.get("code") or "") or None if kept is not None else None
+                ),
+                guest=guest_record,
+            )
+            return verdict, list(fields)
+    return None, []
 
 
 def _advance_event_watermark(attempt: HostedHarnessAttempt) -> None:
@@ -1246,6 +1303,8 @@ def _apply_receipt_to_call(
                     max(0.0, (end_ts - started_at).total_seconds())
                 )
     metadata = dict(call.call_metadata or {})
+    metadata.pop("media_connected_offset_ms", None)
+    metadata.pop("ttfw_ms", None)
     record_harness_target(metadata, call, job=job)
     previous_receipt = metadata.get("hosted_harness_receipt") or {}
     if previous_receipt.get("digest") != body.get("digest"):
@@ -1404,6 +1463,18 @@ def _apply_receipt_to_call(
             call.simulation_call_type = CallExecution.SimulationCallType.VOICE
             call.recording_available = True
             update_fields.append("recording_available")
+            from simulate.services.alk_simulate_ingestion import (
+                _emit_sim_recording_bytes,
+            )
+
+            for rec_kind, rec_art in (("combined", combined), ("stereo", stereo)):
+                if rec_art is not None and rec_art.size:
+                    _emit_sim_recording_bytes(
+                        call_execution=call,
+                        size_bytes=int(rec_art.size),
+                        kind=rec_kind,
+                        object_key=rec_art.object_key,
+                    )
 
         transcript = next(
             (item for item in artifacts if item.kind == "transcript"), None
@@ -1510,7 +1581,15 @@ def _apply_receipt_to_call(
     # to a later completed call.
     call.error_message = ""
     if body.get("failure"):
-        call.error_message = body["failure"]["message"]
+        from simulate.services.harness_failure_attribution import (
+            attribution_enabled,
+            public_sentence_for_receipt_failure,
+        )
+
+        if attribution_enabled():
+            call.error_message = public_sentence_for_receipt_failure(body["failure"])
+        else:
+            call.error_message = body["failure"]["message"]
     # A sealed voice call stores its transcript, but the hosted path never
     # derived the conversation analytics the non-hosted voice flow computes
     # (turn/message counts, talk ratio, WPM, interruptions, agent latency,
@@ -2103,7 +2182,7 @@ def _timing_number(value: Any, *, field: str, scale: float = 1.0) -> float | Non
     timestamp (or too large for a float) is refused instead of overflowing the
     offset arithmetic or the stored offset column.
     """
-    if not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
         number = float(value)
@@ -2693,6 +2772,13 @@ def _apply_target_metrics(call: CallExecution, target: dict[str, Any] | None) ->
         if usage.get(source) is not None:
             metrics[field] = usage[source]
     call.conversation_metrics_data = metrics
+    metadata = dict(getattr(call, "call_metadata", None) or {})
+    provider_end_reason = target.get("provider_end_reason")
+    if isinstance(provider_end_reason, str) and provider_end_reason.strip():
+        metadata["provider_end_reason"] = provider_end_reason.strip()
+    else:
+        metadata.pop("provider_end_reason", None)
+    call.call_metadata = metadata
 
 
 _CHAT_ASKING_ROLES = frozenset({"user", "customer", "actor", "task"})
@@ -3080,7 +3166,21 @@ def _ingest_hosted_transcript(
                     metadata[STARTED_BY_KEY] = STARTED_BY_TASK
                 else:
                     metadata.pop(STARTED_BY_KEY, None)
+                metadata.pop("media_connected_offset_ms", None)
+                metadata.pop("ttfw_ms", None)
             return _placed_world_actions(metadata, base_time)
+        media_connected_offset_ms = _timing_number(
+            payload.get("media_connected_offset_ms")
+            if isinstance(payload, dict)
+            else None,
+            field="transcript artifact",
+            scale=1000,
+        )
+        ttfw_ms = _timing_number(
+            payload.get("ttfw_ms") if isinstance(payload, dict) else None,
+            field="transcript artifact",
+            scale=1000,
+        )
         rows: list[SpokenTurn] = []
         if isinstance(messages, list):
             # The v2 transcript carries absolute speech timing
@@ -3195,6 +3295,17 @@ def _ingest_hosted_transcript(
         CallTranscript.objects.filter(call_execution=call).delete()
         if rows:
             store_transcript(rows)
+        if metadata is not None:
+            if media_connected_offset_ms is not None:
+                metadata["media_connected_offset_ms"] = max(
+                    0, int(round(media_connected_offset_ms))
+                )
+            else:
+                metadata.pop("media_connected_offset_ms", None)
+            if ttfw_ms is not None and ttfw_ms >= 0:
+                metadata["ttfw_ms"] = int(round(ttfw_ms))
+            else:
+                metadata.pop("ttfw_ms", None)
         return _placed_world_actions(metadata, base_time)
     finally:
         if response is not None:

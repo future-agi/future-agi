@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "openphone"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/openphone/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "OpenPhone API key"
+      help: "API credential from your OpenPhone developer settings."
+      helpUrl: "https://www.openphone.com/docs"
+  verify:
+    tool: "list_op_messages"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.openphone.com/docs"
+    format: "openapi-3"
+    sha256: "cecb1c16a9cc947425b40706fcbb01f823ea87bb8d5c9ad3aa12f956f5bd69a2"
+    licence: "Vendor API specification at openphone.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.openphone.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

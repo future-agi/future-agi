@@ -17,7 +17,7 @@ import {
   createRowSelectionHandler,
   DEFAULT_COLUMN_DEF,
 } from "src/sections/common/simulation";
-import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
+import EmptyState from "src/components/empty-state";
 
 const SimulationExecutionsGrid = () => {
   const agTheme = useAgTheme();
@@ -105,16 +105,16 @@ const SimulationExecutionsGrid = () => {
         }}
         noRowsOverlayComponent={() =>
           debouncedSearchQuery === "" ? (
-            <EmptyLayout
+            <EmptyState
               title="No runs yet"
               description="Run a simulation to see results here"
-              icon="/assets/icons/navbar/ic_get_started.svg"
+              icon="solar:play-circle-linear"
             />
           ) : (
-            <EmptyLayout
+            <EmptyState
+              variant="no-results"
               title="No results found"
               description="No runs match your search"
-              hideIcon
             />
           )
         }

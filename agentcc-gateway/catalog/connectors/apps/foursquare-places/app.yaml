@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "foursquare-places"
+version: "1.0.0"
+name: "Foursquare Places"
+description: "Search 100M+ verified global POIs, venue hours, tips, and place matching via Foursquare Places."
+vendor:
+  name: "Foursquare"
+  domains:
+    - "foursquare.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "geospatial"
+  - "poi"
+  - "location-intelligence"
+tags:
+  - "foursquare"
+  - "fsq"
+  - "venues"
+  - "foot-traffic"
+docsUrl: "https://docs.foursquare.com/developer/reference/places-api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.foursquare.com/developer/reference/places-api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

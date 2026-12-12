@@ -7,20 +7,15 @@ import uuid
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Any
 
 import structlog
-from django.db.models import Count, Q, TextField, Value
-from django.db.models.fields.json import KT
-from django.db.models.functions import Coalesce, NullIf
-from django.utils import timezone
+from django.db.models import Count, Q
 
 from simulate.models import (
     CallLogEntry,
     ChatMessageModel,
     HostedHarnessAttempt,
-    HostedHarnessEvent,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
@@ -987,12 +982,16 @@ def _resolve_attempt(
 
 
 def _json_value(value: Any) -> Any:
-    """Moves store arguments and outputs as JSON text; read them back, keeping text that isn't JSON."""
+    """Moves store arguments and outputs as JSON text; read back an object or list, and keep any other text as is.
+
+    Text such as ``null``, ``true`` or ``1e3`` stays a string, so plain replies aren't changed.
+    """
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            parsed = json.loads(value)
         except ValueError:
             return value
+        return parsed if isinstance(parsed, (Mapping, list)) else value
     return value
 
 
@@ -1012,8 +1011,11 @@ def _outside_replay(session: RlSession) -> list[dict[str, Any]]:
             if agent_msg:
                 replay.append({"role": "agent", "text": str(agent_msg)})
             customer_msg = _json_value(move.get("output"))
-            if isinstance(customer_msg, Mapping):
-                customer_msg = customer_msg.get("customer") or move.get("output")
+            if isinstance(customer_msg, Mapping) and "customer" in customer_msg:
+                # A reply that only ends the conversation has an empty customer line; skip it.
+                customer_msg = customer_msg.get("customer")
+            elif isinstance(customer_msg, Mapping):
+                customer_msg = move.get("output")
             if customer_msg:
                 replay.append({"role": "customer", "text": str(customer_msg)})
         elif tool == "end_conversation":
@@ -1244,120 +1246,38 @@ def _hosted_has_log(execution: HostedHarnessExecution) -> bool:
         call_execution_id=execution.call_execution_id
     ).exists():
         return True
-    attempt = _latest_hosted_attempts([execution.job_id]).get(execution.job_id)
-    if attempt is None:
-        return False
-    if (
-        not attempt.diagnostics_object_key
-        and not attempt.events.filter(accepted=True).exists()
-    ):
-        return False
-    return bool(_hosted_sandbox_log_lines(execution))
-
-
-def _hosted_fallback_log_counts(
-    missing_execs: list[tuple[HostedHarnessJob, HostedHarnessExecution]],
-) -> dict[uuid.UUID, int]:
-    """Error counts per call_execution_id for trials whose own harness events exist, in constant queries.
-
-    Matches events the way the trial log reader does: the latest attempt of the job, the event trial key
-    (``execution_key``, else ``trial_key``, else ``scenario_key``), and a bare scenario key only when the
-    job has one trial for that scenario.
-    """
-    job_ids = {run.id for run, _ in missing_execs}
-    if not job_ids:
-        return {}
-    latest = _latest_hosted_attempts(job_ids)
-    if not latest:
-        return {}
-    retention_cutoff = timezone.now() - timedelta(days=sandbox_logs.DEFAULT_KEPT_DAYS)
-    scenario_counts = Counter(
-        (row["job_id"], row["source_scenario__scenario_key"])
-        for row in HostedHarnessExecution.no_workspace_objects.filter(
-            job_id__in=job_ids, source_scenario__isnull=False
-        ).values("job_id", "source_scenario__scenario_key")
+    call_exec = getattr(execution, "call_execution", None)
+    # The reader adds the call's own error as a line even with no harness events, unless the trial's
+    # logs have expired; so a call error only skips the cheap "nothing to read" exits, and the reader decides.
+    has_call_error = call_exec is not None and bool(
+        str(call_exec.error_message or "").strip()
     )
-    empty = Value("", output_field=TextField())
-    event_trial_key = Coalesce(
-        NullIf(KT("payload__execution_key"), empty),
-        NullIf(KT("payload__trial_key"), empty),
-        NullIf(KT("payload__scenario_key"), empty),
-        output_field=TextField(),
-    )
-    event_rows = (
-        HostedHarnessEvent.no_workspace_objects.filter(
-            attempt_id__in=[attempt.id for attempt in latest.values()],
-            accepted=True,
-        )
-        .values("attempt__job_id", trial_key=event_trial_key)
-        .annotate(
-            total=Count("event_id"),
-            errors=Count(
-                "event_id",
-                filter=(
-                    Q(payload__level__iexact="error")
-                    | Q(payload__level__iexact="critical")
-                    | Q(payload__level__iexact="fatal")
-                    | Q(payload__severity__iexact="error")
-                    | Q(payload__severity__iexact="critical")
-                    | Q(payload__severity__iexact="fatal")
-                ),
-            ),
-        )
-    )
-    events_by_job_trial: dict[tuple[uuid.UUID, str], tuple[int, int]] = {}
-    for item in event_rows:
-        tkey = item["trial_key"]
-        if not tkey:
-            continue
-        k = (item["attempt__job_id"], str(tkey))
-        prev_tot, prev_err = events_by_job_trial.get(k, (0, 0))
-        events_by_job_trial[k] = (prev_tot + item["total"], prev_err + item["errors"])
-
-    result: dict[uuid.UUID, int] = {}
-    for run, ex in missing_execs:
-        attempt = latest.get(run.id)
-        retention_ref = (
-            attempt.diagnostics_captured_at if attempt is not None else None
-        ) or run.terminal_at
-        if retention_ref is not None and retention_ref < retention_cutoff:
-            continue
-        sc_key = (
-            ex.source_scenario.scenario_key
-            if ex.source_scenario_id is not None
-            else None
-        )
-        keys = {
-            k
-            for k in (
-                ex.execution_key,
-                str(ex.call_execution_id),
-                sc_key if sc_key and scenario_counts[(run.id, sc_key)] <= 1 else None,
-            )
-            if k
-        }
-        total = 0
-        errors = 0
-        for key in keys:
-            t_cnt, e_cnt = events_by_job_trial.get((run.id, key), (0, 0))
-            total += t_cnt
-            errors += e_cnt
-        if total > 0:
-            result[ex.call_execution_id] = errors
-    return result
+    if not has_call_error:
+        attempt = _latest_hosted_attempts([execution.job_id]).get(execution.job_id)
+        if attempt is None:
+            return False
+        if (
+            not attempt.diagnostics_object_key
+            and not attempt.events.filter(accepted=True).exists()
+        ):
+            return False
+    return bool(_hosted_sandbox_log_lines(execution)[0])
 
 
 def _hosted_sandbox_log_lines(
     execution: HostedHarnessExecution,
-) -> list[dict[str, Any]]:
-    """Read trial-scoped Path B sandbox/harness log lines when CallLogEntry is absent."""
+) -> tuple[list[dict[str, Any]], bool]:
+    """Trial-scoped Path B harness log lines when CallLogEntry is absent, and whether the reader cut them.
+
+    ``at`` is the reader's time of day (``HH:MM:SS.mmm``); the reader keeps no date per line.
+    """
     call_exec = getattr(execution, "call_execution", None)
     if call_exec is None:
-        return []
+        return [], False
     trial_logs = sandbox_logs.build_trial_sandbox_logs(call_exec)
     if not trial_logs.get("available"):
-        return []
-    return [
+        return [], False
+    lines = [
         {
             "at": entry.get("ts") or None,
             "level": (entry.get("level") or "info").lower(),
@@ -1366,12 +1286,13 @@ def _hosted_sandbox_log_lines(
         for step in trial_logs.get("steps") or []
         for entry in step.get("entries") or []
     ]
+    return lines, bool(trial_logs.get("truncated"))
 
 
 def _hosted_attempt_log_lines(
     execution: HostedHarnessExecution,
-) -> list[dict[str, Any]]:
-    """Return log lines for a hosted execution from CallLogEntry or sandbox fallback."""
+) -> tuple[list[dict[str, Any]], bool]:
+    """Log lines for a hosted execution from CallLogEntry or the sandbox fallback, and whether they were cut."""
     entries = list(
         CallLogEntry.objects.filter(call_execution_id=execution.call_execution_id)
         .order_by("logged_at", "created_at")
@@ -1385,7 +1306,7 @@ def _hosted_attempt_log_lines(
                 "text": entry.body or "",
             }
             for entry in entries
-        ]
+        ], False
     return _hosted_sandbox_log_lines(execution)
 
 
@@ -1423,10 +1344,10 @@ def attempt_log(
     if hosted_pair is None:
         raise _attempt_not_found()
     _, execution = hosted_pair
-    lines = _hosted_attempt_log_lines(execution)
+    lines, truncated = _hosted_attempt_log_lines(execution)
     if not lines:
         raise _log_not_kept()
-    return {"lines": lines, "truncated": False}
+    return {"lines": lines, "truncated": truncated}
 
 
 def run_logs(
@@ -1514,15 +1435,17 @@ def run_logs(
             for run, ex in allowed_executions
             if not (log_counts.get(ex.call_execution_id) or (0, 0))[0]
         ]
-        fallback_errors = (
-            _hosted_fallback_log_counts(missing_execs) if missing_execs else {}
+        fallback_counts = (
+            sandbox_logs.count_trial_event_lines([ex for _, ex in missing_execs])
+            if missing_execs
+            else {}
         )
         for run, execution in allowed_executions:
             counts = log_counts.get(execution.call_execution_id)
             if counts and counts[0] > 0:
                 error_count = counts[1]
-            elif execution.call_execution_id in fallback_errors:
-                error_count = fallback_errors[execution.call_execution_id]
+            elif execution.call_execution_id in fallback_counts:
+                error_count = fallback_counts[execution.call_execution_id].errors
             else:
                 continue
             key = execution.source_scenario.scenario_key

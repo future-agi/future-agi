@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ordergroove"
+version: "1.0.0"
+name: "Ordergroove"
+description: "Enterprise retail autoship and replenishment subscription engine for recurring orders and items."
+vendor:
+  name: "Ordergroove"
+  domains:
+    - "ordergroove.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "enterprise-subscriptions"
+  - "replenishment"
+  - "retail"
+tags:
+  - "replenishment"
+  - "autoship"
+  - "subscriptions"
+  - "retail"
+docsUrl: "https://developer.ordergroove.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.ordergroove.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

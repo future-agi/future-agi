@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://databento.com/docs/api-reference-historical",
+    "sha256": "77e3a535eecbe6eb8d290fb2078cc41b204a654c6a3381bec6014de499eb81c0"
+  },
+  "tools": [
+    {
+      "name": "list_dbento_datasets",
+      "title": "List Databento dbento datasets",
+      "description": "Retrieve a paginated list of dbento datasets from Databento.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/metadata.list_datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Coverage start YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbento datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbento_dataset",
+      "title": "Get Databento dbento dataset",
+      "description": "Fetch full details for one Databento dbento dataset by dbento_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/metadata.list_datasets/{dbento_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Coverage start YYYY-MM-DD"
+          },
+          "dbento_dataset_id": {
+            "type": "string",
+            "description": "Databento dbento dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "dbento_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dbento_datasets",
+      "title": "Search Databento dbento datasets",
+      "description": "Search and filter Databento dbento datasets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/metadata.list_datasets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Coverage start YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for dbento datasets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dbento_batch_jobs",
+      "title": "List Databento dbento batch jobs",
+      "description": "Retrieve a paginated list of dbento batch jobs from Databento.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/batch.list_jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "queued/processing/done"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbento batch jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbento_batch_job",
+      "title": "Get Databento dbento batch job",
+      "description": "Fetch full details for one Databento dbento batch job by dbento_batch_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/batch.list_jobs/{dbento_batch_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "queued/processing/done"
+          },
+          "dbento_batch_job_id": {
+            "type": "string",
+            "description": "Databento dbento batch job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "dbento_batch_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dbento_batch_job",
+      "title": "Create Databento dbento batch job",
+      "description": "Create a new dbento batch job record in Databento.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/batch.list_jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "queued/processing/done"
+          },
+          "dataset": {
+            "type": "string",
+            "description": "Dataset e.g. GLBX.MDP3"
+          },
+          "symbols": {
+            "type": "array",
+            "description": "Contract symbols",
+            "items": {
+              "type": "string"
+            }
+          },
+          "schema": {
+            "type": "string",
+            "description": "mbo/mbp-10/trades/ohlcv-1m"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "dataset",
+          "symbols",
+          "schema",
+          "start"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dbento_batch_job",
+      "title": "Update Databento dbento batch job",
+      "description": "Update fields on an existing Databento dbento batch job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/batch.list_jobs/{dbento_batch_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "queued/processing/done"
+          },
+          "dbento_batch_job_id": {
+            "type": "string",
+            "description": "Databento dbento batch job identifier"
+          },
+          "dataset": {
+            "type": "string",
+            "description": "Dataset e.g. GLBX.MDP3"
+          },
+          "symbols": {
+            "type": "array",
+            "description": "Contract symbols",
+            "items": {
+              "type": "string"
+            }
+          },
+          "schema": {
+            "type": "string",
+            "description": "mbo/mbp-10/trades/ohlcv-1m"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "dbento_batch_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dbento_sym_maps",
+      "title": "List Databento dbento sym maps",
+      "description": "Retrieve a paginated list of dbento sym maps from Databento.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/symbology.resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stype_in": {
+            "type": "string",
+            "description": "raw_symbol/continuous/parent"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbento sym maps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbento_sym_map",
+      "title": "Get Databento dbento sym map",
+      "description": "Fetch full details for one Databento dbento sym map by dbento_sym_map_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/symbology.resolve/{dbento_sym_map_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stype_in": {
+            "type": "string",
+            "description": "raw_symbol/continuous/parent"
+          },
+          "dbento_sym_map_id": {
+            "type": "string",
+            "description": "Databento dbento sym map identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "dbento_sym_map_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dbento_sym_maps",
+      "title": "Search Databento dbento sym maps",
+      "description": "Search and filter Databento dbento sym maps by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/symbology.resolve/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stype_in": {
+            "type": "string",
+            "description": "raw_symbol/continuous/parent"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for dbento sym maps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dbento_api_keys",
+      "title": "List Databento dbento api keys",
+      "description": "Retrieve a paginated list of dbento api keys from Databento.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active keys"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbento api keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbento_api_key",
+      "title": "Get Databento dbento api key",
+      "description": "Fetch full details for one Databento dbento api key by dbento_api_key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/keys/{dbento_api_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active keys"
+          },
+          "dbento_api_key_id": {
+            "type": "string",
+            "description": "Databento dbento api key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "dbento_api_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dbento_api_key",
+      "title": "Create Databento dbento api key",
+      "description": "Create a new dbento api key record in Databento.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active keys"
+          },
+          "label": {
+            "type": "string",
+            "description": "Key description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dbento_api_key",
+      "title": "Delete Databento dbento api key",
+      "description": "Permanently delete a dbento api key from Databento.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/keys/{dbento_api_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active keys"
+          },
+          "dbento_api_key_id": {
+            "type": "string",
+            "description": "Databento dbento api key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "dbento_api_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dbento_timeseries",
+      "title": "Fetch Databento Historical Feed",
+      "description": "Retrieve nanosecond MBO, MBP, or OHLCV market data records.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/timeseries.get_range"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "description": "Dataset identifier"
+          },
+          "symbols": {
+            "type": "string",
+            "description": "Comma-separated symbols"
+          },
+          "schema": {
+            "type": "string",
+            "description": "trades/mbp-1/ohlcv-1d"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO start"
+          },
+          "end": {
+            "type": "string",
+            "description": "ISO end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "dataset",
+          "symbols",
+          "schema",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_dbento_cost",
+      "title": "Estimate Databento Query Cost",
+      "description": "Calculate exact USD data cost and byte size prior to running a query.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/metadata.get_cost"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "description": "Dataset identifier"
+          },
+          "symbols": {
+            "type": "string",
+            "description": "Symbols list"
+          },
+          "schema": {
+            "type": "string",
+            "description": "Target schema"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO start"
+          },
+          "end": {
+            "type": "string",
+            "description": "ISO end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://hist.databento.com",
+        "required": [
+          "dataset",
+          "symbols",
+          "schema",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

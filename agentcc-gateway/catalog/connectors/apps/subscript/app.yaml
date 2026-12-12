@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "subscript"
+version: "1.0.0"
+name: "Subscript"
+description: "B2B SaaS analytics and billing platform tracking cohort NRR, ARR waterfalls, and collections."
+vendor:
+  name: "Subscript"
+  domains:
+    - "subscript.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "saas-metrics"
+  - "billing-analytics"
+  - "finance"
+tags:
+  - "subscript"
+  - "arr-cohort"
+  - "b2b-billing"
+  - "nrr"
+docsUrl: "https://docs.subscript.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.subscript.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

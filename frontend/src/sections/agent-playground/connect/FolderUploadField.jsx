@@ -11,6 +11,7 @@ import {
   uploadSourceFolder,
 } from "src/pages/dashboard/harness/sourceUpload";
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
+import { useReportUpload } from "src/sections/simulate/environments/components/uploadLock";
 import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
 import {
   FOLDER_KIND,
@@ -38,6 +39,7 @@ export default function FolderUploadField({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState(null);
+  useReportUpload(uploading);
   const shown = picked || folder;
   const shownKind = shown ? kindOf(shown) : null;
 

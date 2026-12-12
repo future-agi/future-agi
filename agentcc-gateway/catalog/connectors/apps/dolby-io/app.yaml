@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dolby-io"
+version: "1.0.0"
+name: "Dolby.io"
+description: "Sub-second WebRTC real-time streaming and spatial voice communications API by Dolby."
+vendor:
+  name: "Dolby Laboratories"
+  domains:
+    - "dolby.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "realtime-streaming"
+  - "spatial-audio"
+  - "communications"
+tags:
+  - "millicast"
+  - "webrtc"
+  - "spatial-audio"
+  - "broadcast"
+docsUrl: "https://docs.dolby.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dolby.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

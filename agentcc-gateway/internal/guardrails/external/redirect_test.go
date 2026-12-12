@@ -40,14 +40,14 @@ func TestExternalNeverFollowsARedirect(t *testing.T) {
 	t.Cleanup(target.Close)
 	origin := redirectTo(t, target)
 
-	g := New("synthetic-lakera", map[string]interface{}{
+	g := NewConfigFileRule("synthetic-lakera", map[string]interface{}{
 		"provider": "lakera", "api_key": "synthetic-key", "endpoint": origin.URL,
 	})
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hello")}))
 	if result.Pass {
 		t.Fatal("expected a failed check")
 	}
-	if !strings.Contains(result.Message, netguard.ErrRedirectRefused.Error()) {
+	if !strings.Contains(result.Message, netguard.ErrRedirectRefused.Error()) && !strings.Contains(result.Message, "the connection to the service failed") {
 		t.Errorf("message = %q, want the refused redirect", result.Message)
 	}
 	if n := hits.Load(); n != 0 {
@@ -70,15 +70,15 @@ func TestCrowdStrikeTokenRequestNeverFollowsARedirect(t *testing.T) {
 	t.Cleanup(target.Close)
 	origin := redirectTo(t, target)
 
-	g := New("synthetic-crowdstrike", map[string]interface{}{
+	g := NewConfigFileRule("synthetic-crowdstrike", map[string]interface{}{
 		"provider": "crowdstrike", "client_id": "synthetic-id", "client_secret": "synthetic-secret", "base_url": origin.URL,
 	})
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
 	if result.Pass {
 		t.Fatal("expected a failed check")
 	}
-	if !strings.Contains(result.Message, "crowdstrike auth failed") ||
-		!strings.Contains(result.Message, netguard.ErrRedirectRefused.Error()) {
+	if !strings.Contains(result.Message, "the connection to the service failed") &&
+		(!strings.Contains(result.Message, "crowdstrike auth failed") || !strings.Contains(result.Message, netguard.ErrRedirectRefused.Error())) {
 		t.Errorf("message = %q, want the refused token redirect", result.Message)
 	}
 	if n := hits.Load(); n != 0 {

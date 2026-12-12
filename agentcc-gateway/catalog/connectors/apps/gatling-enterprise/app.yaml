@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gatling-enterprise"
+version: "1.0.0"
+name: "Gatling Enterprise"
+description: "Manage Gatling Enterprise load-testing simulations, packaged scenarios, runs, and assertion results."
+vendor:
+  name: "Gatling"
+  domains:
+    - "gatling.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "load-testing"
+  - "performance-testing"
+  - "qa-testing"
+tags:
+  - "gatling"
+  - "simulations"
+  - "load-testing"
+  - "assertions"
+docsUrl: "https://docs.gatling.io/reference/execute/cloud/user/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.gatling.io/reference/execute/cloud/user/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

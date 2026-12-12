@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "aws-s3"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/aws-s3/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "AWS S3 API credential"
+      help: "Credential from your AWS S3 developer dashboard."
+      helpUrl: "https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html"
+  verify:
+    tool: "list_buckets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html"
+    format: "openapi-3"
+    sha256: "409e93b57850f2db7eab5aad90f81cc86902fce0d95ff68df773cde2fc5aef21"
+    licence: "Vendor API specification at amazonaws.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

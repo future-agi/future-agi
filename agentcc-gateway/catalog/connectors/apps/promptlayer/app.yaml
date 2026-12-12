@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "promptlayer"
+version: "1.0.0"
+name: "PromptLayer"
+description: "Visual prompt registry, A/B prompt releases, request logs, and eval pipelines."
+vendor:
+  name: "Magniv"
+  domains:
+    - "promptlayer.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "prompt-management"
+  - "llm-evals"
+  - "ai-ops"
+tags:
+  - "promptlayer"
+  - "prompts"
+  - "registry"
+  - "evals"
+docsUrl: "https://docs.promptlayer.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.promptlayer.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -289,12 +289,64 @@ describe("the stopped build's words", () => {
     );
     const raw = failed({ message: "Retell has no agent with this ID" });
     expect(stopSentence(raw, stoppedStep(raw))).toBe(
-      "Retell has no agent with this ID",
+      "Couldn't read the agent.",
     );
     const bare = failed({});
     expect(stopSentence(bare, stoppedStep(bare))).toBe(
       "Couldn't read the agent.",
     );
+  });
+
+  it("prefers status.public_failure over status.failure", () => {
+    const status = {
+      stage: "failed",
+      public_failure: {
+        attribution: "outside_scope",
+        code: "language_unsupported",
+        title: "This agent isn't supported yet",
+        message:
+          "We can build Python and Node.js agents; this repo is Go. Changing the repo won't fix this today.",
+        actions: ["contact_support"],
+        incident_ref: null,
+        charge_waived: false,
+        retryable: false,
+      },
+      failure: {
+        stage: "understanding_agent",
+        domain: "agent",
+        message: "Traceback: fi.alk.harness sk-ant-api03-1234567890abcdefghij",
+      },
+    };
+    const step = stoppedStep(status);
+    expect(stopCase(status, step)).toBe("outside_scope");
+    expect(stopSentence(status, step)).toBe(status.public_failure.message);
+  });
+
+  it("never renders raw failure.message even when it contains tracebacks or secrets", () => {
+    const leakyMessage =
+      "Traceback (most recent call last): File /work/source/app.py sk-ant-api03-1234567890abcdefghij";
+    for (const stage of [
+      "understanding_agent",
+      "generating_environment",
+      "validating_environment",
+      "generating_scenarios",
+      "connecting_agent",
+      "grading",
+    ]) {
+      const status = {
+        stage: "failed",
+        failure: {
+          stage,
+          domain: "agent",
+          message: leakyMessage,
+        },
+      };
+      const sentence = stopSentence(status, stoppedStep(status));
+      expect(sentence).not.toContain("Traceback");
+      expect(sentence).not.toContain("sk-ant-api03");
+      expect(sentence).not.toContain("/work/source");
+      expect(sentence).toBeTruthy();
+    }
   });
 
   it("still blames us for an infrastructure stop while reading the agent", () => {
@@ -434,5 +486,35 @@ describe("tabWaits", () => {
     expect(stopSentence(status, step)).toBe(
       "Stopped: your agent started but returned no reply to the test message.",
     );
+  });
+
+  it("renders tool_not_bound wording instead of worldCheck during validating_environment", () => {
+    const step = stepOfStage("validating_environment");
+    const withPersonMessage = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "tool_not_bound",
+        person_message:
+          "We couldn't connect your agent's tools to the test world. verify_requester: factory-created",
+      },
+    };
+    expect(stopSentence(withPersonMessage, step)).toBe(
+      withPersonMessage.failure.person_message,
+    );
+    expect(stopSentence(withPersonMessage, step)).not.toContain(
+      "didn't answer truthfully",
+    );
+
+    const withoutPersonMessage = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "tool_not_bound",
+      },
+    };
+    const fallback = stopSentence(withoutPersonMessage, step);
+    expect(fallback).toContain("connect your agent's tools to the test world");
+    expect(fallback).not.toContain("didn't answer truthfully");
   });
 });

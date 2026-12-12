@@ -1,0 +1,325 @@
+"""Pre-upgrade -> Upgrade -> Post-upgrade verification suite for OSS & Cloud/Helm.
+
+Proves that existing OSS/Cloud user data (Datasets, Experiments, Evals, Prompts,
+Alert Monitors, Guardrails) migrates automatically, non-destructively, and
+idempotently on upgrade across both Standalone (bin/install / bootstrap.py)
+and Kubernetes/Helm rolling deploys (bootstrap_install).
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from pathlib import Path
+
+import pytest
+from cryptography.fernet import Fernet
+from django.core.management import call_command
+from django.db import connection
+from django.test import Client
+
+from accounts.models.organization import Organization
+from agentcc.models import AgentccGuardrailPolicy
+from model_hub.apps import OPERATOR_STARTUP_MUTATION_COMMANDS
+from model_hub.models.choices import DataTypeChoices, SourceChoices
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.evaluation import EvalTemplate
+from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
+from model_hub.models.prompt_label import PromptLabel
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tfc.management.commands.reconcile_oss_upgrade_data import (
+    default_reconcile_phase,
+    reconcile_monitor_delivery_credentials,
+)
+from tracer.models.monitor import UserAlertMonitor
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+HELM_BOOTSTRAP_JOB = (
+    REPO_ROOT / "deploy" / "helm" / "futureagi" / "templates" / "bootstrap" / "job.yaml"
+)
+
+
+@pytest.mark.django_db
+def test_legacy_datasets_experiments_evals_prompts_guardrails_auto_migrate_idempotently():
+    """Seed realistic pre-upgrade OSS user rows, run unattended reconcile twice, verify preservation."""
+    org = Organization.objects.create(name=f"OSS Upgrade Org {uuid.uuid4().hex[:8]}")
+
+    # 1. Legacy v1 Dataset (workspace=None, NULL JSON configs, dangling column_order UUID)
+    dataset = Dataset.objects.create(
+        name="Legacy Customer Support Dataset", organization=org
+    )
+    col_input = Column.objects.create(
+        name="input",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+        dataset=dataset,
+    )
+    col_score = Column.objects.create(
+        name="groundedness",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.EVALUATION.value,
+        dataset=dataset,
+    )
+    row = Row.objects.create(dataset=dataset, order=1)
+    Cell.objects.create(
+        column=col_input,
+        row=row,
+        dataset=dataset,
+        value="How do I reset my password?",
+    )
+    Cell.objects.create(
+        column=col_score,
+        row=row,
+        dataset=dataset,
+        value="0.94",
+        value_infos=json.dumps({"reason": "grounded in docs"}),
+    )
+    dangling_col_id = str(uuid.uuid4())
+    Dataset._base_manager.filter(pk=dataset.pk).update(
+        dataset_config=None,
+        column_config=None,
+        eval_reasons=None,
+        column_order=[str(col_input.id), dangling_col_id, str(col_score.id)],
+    )
+
+    # 2. Legacy v1 ExperimentsTable & ExperimentDatasetTable (legacy prompt configs, no snapshot_dataset)
+    legacy_exp = ExperimentsTable.objects.create(
+        name="Legacy Exp v1",
+        dataset=dataset,
+        prompt_config=[],
+    )
+    exp_ds = ExperimentDatasetTable.objects.create(
+        name="Legacy Exp Dataset Run",
+        legacy_prompt_config={
+            "model": "gpt-4o-mini",
+            "messages": [{"role": "user", "content": "hi"}],
+        },
+    )
+
+    # 3. Legacy EvalTemplates with blank eval_type (pre-0077 shape)
+    eval_llm = EvalTemplate.objects.create(
+        name=f"Legacy Groundedness {uuid.uuid4().hex[:6]}",
+        config={"eval_type_id": "CustomPromptEvaluator", "prompt": "Score grounding"},
+        organization=org,
+    )
+    eval_agent = EvalTemplate.objects.create(
+        name=f"Legacy Agent Judge {uuid.uuid4().hex[:6]}",
+        config={"eval_type_id": "AgentEvaluator", "rule_prompt": "Check steps"},
+        organization=org,
+    )
+    EvalTemplate._base_manager.filter(pk__in=[eval_llm.pk, eval_agent.pk]).update(
+        eval_type=""
+    )
+
+    # 4. Legacy PromptTemplate (workspace=None) + PromptVersion
+    prompt_tpl = PromptTemplate.objects.create(
+        name=f"legacy-support-prompt-{uuid.uuid4().hex[:6]}",
+        organization=org,
+        workspace=None,
+    )
+    prompt_ver = PromptVersion.objects.create(
+        original_template=prompt_tpl,
+        template_version="v1",
+    )
+
+    # 5. Legacy Guardrails: stuck __ui_guardrails__ blob vs custom user policy
+    ui_guardrail = AgentccGuardrailPolicy.objects.create(
+        organization=org,
+        name="__ui_guardrails__",
+        encrypted_check_configs=b"stale-encrypted-blob",
+    )
+    custom_guardrail = AgentccGuardrailPolicy.objects.create(
+        organization=org,
+        name="custom-pii-policy",
+        encrypted_check_configs=b"keep-user-policy-blob",
+    )
+
+    # Run unattended upgrade reconciliation (Run #1)
+    from io import StringIO
+
+    out1 = StringIO()
+    call_command("reconcile_oss_upgrade_data", phase="all", stdout=out1)
+    summary1 = json.loads(out1.getvalue())
+
+    assert summary1["datasets"]["null_json_normalized"] >= 3
+    assert summary1["datasets"]["column_order_pruned"] >= 1
+    assert summary1["experiments"]["legacy_experiments_normalized"] == 0
+    assert summary1["experiments"]["experiment_dataset_tables_normalized"] == 0
+    assert summary1["evals"]["eval_templates_normalized"] >= 2
+    assert summary1["guardrails"]["stuck_guardrail_configs_cleared"] >= 1
+
+    # Verify 100% of user data preserved and normalized cleanly
+    dataset.refresh_from_db()
+    assert dataset.dataset_config == {}
+    assert dataset.column_config == {}
+    assert dataset.eval_reasons == []
+    assert dataset.column_order == [str(col_input.id), str(col_score.id)]
+    dataset.save()  # must pass full_clean() without ValidationError
+
+    cells = list(
+        Cell.objects.filter(dataset=dataset, deleted=False)
+        .order_by("column__name")
+        .values_list("column__name", "value")
+    )
+    assert cells == [
+        ("groundedness", "0.94"),
+        ("input", "How do I reset my password?"),
+    ]
+
+    legacy_exp.refresh_from_db()
+    assert legacy_exp.prompt_config == []
+    exp_ds.refresh_from_db()
+    assert exp_ds.legacy_prompt_config == {
+        "model": "gpt-4o-mini",
+        "messages": [{"role": "user", "content": "hi"}],
+    }
+
+    eval_llm.refresh_from_db()
+    eval_agent.refresh_from_db()
+    assert eval_llm.eval_type == "llm"
+    assert eval_agent.eval_type == "agent"
+
+    prompt_tpl.refresh_from_db()
+    prompt_ver.refresh_from_db()
+    assert prompt_tpl.workspace is None
+    assert prompt_ver.template_version == "v1"
+    assert PromptLabel.objects.filter(name="Production").exists()
+
+    ui_guardrail.refresh_from_db()
+    custom_guardrail.refresh_from_db()
+    assert ui_guardrail.encrypted_check_configs is None
+    assert bytes(custom_guardrail.encrypted_check_configs) == b"keep-user-policy-blob"
+
+    # Run unattended upgrade reconciliation a second time (strict idempotency check)
+    out2 = StringIO()
+    call_command("reconcile_oss_upgrade_data", phase="all", stdout=out2)
+    summary2 = json.loads(out2.getvalue())
+
+    assert summary2["datasets"] == {"null_json_normalized": 0, "column_order_pruned": 0}
+    assert summary2["experiments"] == {
+        "legacy_experiments_normalized": 0,
+        "experiment_dataset_tables_normalized": 0,
+    }
+    assert summary2["evals"] == {"eval_templates_normalized": 0}
+    assert summary2["prompts"]["default_labels_created"] == 0
+    assert summary2["guardrails"] == {"stuck_guardrail_configs_cleared": 0}
+
+
+@pytest.mark.django_db
+def test_monitor_delivery_credential_backfill_expand_contract_and_idempotency():
+    """Verify expand-phase keeps old pods working and post-rollout/standalone encrypts 100% of plaintext rows."""
+    org = Organization.objects.create(name=f"Alert Upgrade Org {uuid.uuid4().hex[:8]}")
+    fernet = Fernet(Fernet.generate_key())
+    prefix = "enc:v1:"
+
+    def fake_encrypt(val: str) -> str:
+        if val.startswith(prefix):
+            return val
+        return prefix + fernet.encrypt(json.dumps({"v": val}).encode()).decode("ascii")
+
+    def fake_decrypt(val: str) -> str:
+        assert val.startswith(prefix)
+        payload = json.loads(
+            fernet.decrypt(val[len(prefix) :].encode("ascii")).decode()
+        )
+        return payload["v"]
+
+    m_plain = UserAlertMonitor.objects.create(
+        name="Plaintext Legacy Monitor",
+        metric_type="error_rate",
+        organization=org,
+        threshold_operator="greater_than",
+    )
+    # Current ORM writes encrypt both fields; seed the pre-upgrade values directly.
+    table = connection.ops.quote_name(UserAlertMonitor._meta.db_table)
+    pk_col = connection.ops.quote_name(UserAlertMonitor._meta.pk.column)
+    with connection.cursor() as cur:
+        cur.execute(
+            f"UPDATE {table} SET slack_webhook_url = %s, webhook_url = %s "
+            f"WHERE {pk_col} = %s",
+            [
+                "https://hooks.slack.com/services/T000/B000/legacy",
+                "https://alerts.example.invalid/hook/legacy",
+                m_plain.pk,
+            ],
+        )
+    m_empty = UserAlertMonitor.objects.create(
+        name="Empty Delivery Monitor",
+        metric_type="latency",
+        organization=org,
+        threshold_operator="greater_than",
+        slack_webhook_url=None,
+        webhook_url="",
+    )
+    already_cipher = fake_encrypt("https://hooks.slack.com/services/T000/B000/already")
+    m_already = UserAlertMonitor.objects.create(
+        name="Already Encrypted Monitor",
+        metric_type="cost",
+        organization=org,
+        threshold_operator="greater_than",
+        slack_webhook_url=already_cipher,
+        webhook_url=None,
+    )
+
+    # Expand-phase (Helm rolling pre-upgrade) must NOT touch monitor encryption
+    assert (
+        default_reconcile_phase(
+            {"ENV_TYPE": "production", "STARTUP_DB_MUTATION_MODE": "operator"}
+        )
+        == "expand"
+    )
+    assert default_reconcile_phase({"ENV_TYPE": "local"}) == "all"
+
+    from io import StringIO
+
+    out_expand = StringIO()
+    call_command("reconcile_oss_upgrade_data", phase="expand", stdout=out_expand)
+    assert "monitors" not in json.loads(out_expand.getvalue())
+
+    # Post-rollout / Standalone backfill encrypts all plaintext rows atomically and leaves 0 leftovers
+    res1 = reconcile_monitor_delivery_credentials(
+        encrypt_fn=fake_encrypt, prefix=prefix
+    )
+    assert res1 == {"monitor_rows_encrypted": 1, "status": "encrypted"}
+
+    with connection.cursor() as cur:
+        cur.execute(
+            f"SELECT {pk_col}, slack_webhook_url, webhook_url FROM {table} "
+            f"WHERE {pk_col} IN (%s, %s, %s)",
+            [m_plain.pk, m_empty.pk, m_already.pk],
+        )
+        raw_by_pk = {row[0]: (row[1], row[2]) for row in cur.fetchall()}
+
+    plain_slack, plain_hook = raw_by_pk[m_plain.pk]
+    assert plain_slack.startswith(prefix)
+    assert plain_hook.startswith(prefix)
+    assert (
+        fake_decrypt(plain_slack) == "https://hooks.slack.com/services/T000/B000/legacy"
+    )
+    assert fake_decrypt(plain_hook) == "https://alerts.example.invalid/hook/legacy"
+
+    assert raw_by_pk[m_empty.pk] == (None, "")
+    assert raw_by_pk[m_already.pk] == (already_cipher, None)
+
+    # 2nd run must be a strict no-op (0 double-encryption)
+    res2 = reconcile_monitor_delivery_credentials(
+        encrypt_fn=fake_encrypt, prefix=prefix
+    )
+    assert res2 == {"monitor_rows_encrypted": 0, "status": "clean"}
+
+
+@pytest.mark.django_db
+def test_helm_rolling_upgrade_contract_and_post_upgrade_health():
+    """Verify Helm pre-upgrade hook contract, operator authorization, and /health/ 200."""
+    assert "reconcile_oss_upgrade_data" in OPERATOR_STARTUP_MUTATION_COMMANDS
+
+    job_yaml = HELM_BOOTSTRAP_JOB.read_text()
+    assert "pre-upgrade" in job_yaml
+    assert '"NO_STARTUP_DB_MUTATIONS" "false"' in job_yaml
+    assert '"STARTUP_DB_MUTATION_MODE" "operator"' in job_yaml
+    assert '"SERVICE_TYPE" "bootstrap"' in job_yaml
+    assert "bootstrap_install" in job_yaml
+
+    client = Client()
+    resp = client.get("/health/")
+    assert resp.status_code == 200
