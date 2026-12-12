@@ -43,15 +43,27 @@ const PLATFORM_CAPABILITIES = [
   { id: "warmSandboxPool", label: "Attached Warm Sandbox Pool", note: "Plan / post-deploy" },
 ];
 
-function detectFromInput(text) {
-  const lower = text.toLowerCase();
+export function detectFromInput(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
   if (lower.includes("langgraph.json") || lower.includes('"graphs"')) {
     const hasJsEntry = /\.(?:m?js|cjs|m?ts|cts)(?:["':\s,}\]]|$)/.test(lower);
     const hasPyEntry = /\.py(?:["':\s,}\]]|$)/.test(lower);
     if (hasJsEntry && !hasPyEntry) {
       return { id: "langgraph-js", evidence: "langgraph.json JS/TS graph entry" };
     }
-    return { id: "langgraph-py", evidence: "langgraph.json Python graph entry" };
+    if (hasPyEntry && !hasJsEntry) {
+      return { id: "langgraph-py", evidence: "langgraph.json Python graph entry" };
+    }
+    return {
+      id: null,
+      needsMoreInfo: true,
+      evidence:
+        hasPyEntry && hasJsEntry
+          ? "Mixed Python and JS/TS graph entries in langgraph.json — select the target runtime below"
+          : "Need more info: paste graph entries (.py or .ts/.js) or select a LangGraph runtime below",
+    };
   }
   if (lower.includes("crewai")) return { id: "crewai", evidence: "crewai package dependency" };
   if (lower.includes("openai-agents")) return { id: "openai-agents", evidence: "openai-agents dependency" };
@@ -66,6 +78,14 @@ function detectFromInput(text) {
     return { id: "custom-http", evidence: "Dockerfile container build" };
   }
   if (lower.includes("omega.studio.json")) return { id: "omega", evidence: "omega.studio.json manifest" };
+  if (/^https?:\/\/(?:www\.)?github\.com\/[^/\s]+\/[^/\s#?]+/i.test(trimmed)) {
+    return {
+      id: null,
+      needsMoreInfo: true,
+      evidence:
+        "Need more info: paste manifest contents (langgraph.json, pyproject.toml, package.json, or Dockerfile) or select a framework below",
+    };
+  }
   return null;
 }
 
@@ -166,7 +186,33 @@ export default function AnyAgentFrameworkPanel({
           />
         </Box>
 
-        {detected && (
+        {detected?.needsMoreInfo && (
+          <Box
+            data-testid="any-agent-detect-needs-info"
+            sx={{
+              px: 1.5,
+              py: 0.75,
+              border: "1px solid",
+              borderColor: "warning.main",
+              borderRadius: 1,
+              bgcolor: "background.default",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 1,
+            }}
+          >
+            <Typography typography="s2" fontWeight={600} color="warning.main">
+              Need more info to auto-detect runtime
+            </Typography>
+            <Typography typography="s3" color="text.secondary">
+              {detected.evidence}
+            </Typography>
+          </Box>
+        )}
+
+        {detected?.id && (
           <Box
             data-testid="any-agent-detect-evidence"
             sx={{
