@@ -180,7 +180,11 @@ def save_draft(
         )
 
         checkpoint_draft_locked(
-            principal=principal, skill=skill, draft=draft, reason="deletion"
+            principal=principal,
+            skill=skill,
+            draft=draft,
+            reason="deletion",
+            reuse_identical=True,
         )
     draft.files = files
     draft.note = note

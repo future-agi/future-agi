@@ -393,6 +393,11 @@ class GraphViewSet(ModelViewSet):
             with transaction.atomic():
                 queryset = self._locked_graphs().order_by("pk")
                 if select_all:
+                    # Same search filter the list endpoint applies, so
+                    # select_all covers exactly the rows the user sees.
+                    search = request.query_params.get("search")
+                    if search:
+                        queryset = queryset.filter(name__icontains=search)
                     queryset = queryset.exclude(pk__in=exclude_ids)
                 else:
                     queryset = queryset.filter(pk__in=requested_ids)
@@ -748,8 +753,11 @@ class GraphViewSet(ModelViewSet):
             for candidate in valid_candidates:
                 all_version_ids.extend([v.id for v in candidate.non_draft_versions])
 
-            # Batch-fetch exposed ports for all versions
-            exposed_ports_map = get_exposed_ports_for_versions(all_version_ids)
+            # Batch-fetch exposed ports for all versions. A port a candidate
+            # mirrors from a graph it may not use is left out.
+            exposed_ports_map = get_exposed_ports_for_versions(
+                all_version_ids, usable_only=True
+            )
 
             # Build response with all versions
             for candidate in valid_candidates:

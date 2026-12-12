@@ -381,11 +381,11 @@ const EvalPickerDrawer = ({
         sx: (theme) => ({
           width:
             currentStep === "config" || currentStep === "create"
-              ? "90vw"
+              ? "min(1120px, 90vw)"
               : typeof width === "number"
                 ? `${width}px`
                 : width,
-          maxWidth: "95vw",
+          maxWidth: "min(1120px, 95vw)",
           height: "100vh",
           position: "fixed",
           zIndex: 10,

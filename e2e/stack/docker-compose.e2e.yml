@@ -10,16 +10,40 @@ services:
       -c max_wal_senders=25
       -c max_replication_slots=25
       -c max_connections=300
+      -c shared_buffers=256MB
+      -c maintenance_work_mem=128MB
+      -c work_mem=16MB
       -c fsync=off
       -c synchronous_commit=off
       -c full_page_writes=off
       -c checkpoint_timeout=1h
       -c max_wal_size=2GB
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  redis:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  minio:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
   clickhouse:
     # Seatbelt on 16GB CI runners: CH is the first OOM-kill victim otherwise.
     mem_limit: 3g
     volumes:
       - ./e2e/stack/clickhouse-metric-log.xml:/etc/clickhouse-server/config.d/e2e-metric-log.xml:ro
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  property-catalog-kafka:
+    healthcheck:
+      start_interval: 1s
   temporal:
     # Temporal opens a pool per internal service. Its default 20/10 pools can
     # exhaust the shared 100-connection test Postgres alongside CDC and the API.
@@ -28,6 +52,19 @@ services:
       SQL_MAX_IDLE_CONNS: "2"
       SQL_VIS_MAX_CONNS: "2"
       SQL_VIS_MAX_IDLE_CONNS: "1"
+    healthcheck:
+      interval: 5s
+      start_interval: 1s
+  peerdb-catalog:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  peerdb-minio:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
   # A live process is not namespace readiness; the one-shot must not race it.
   peerdb-temporal:
     healthcheck:
@@ -43,6 +80,8 @@ services:
           "--address",
           "peerdb-temporal:7233",
         ]
+      interval: 5s
+      start_interval: 1s
   backend:
     # Here the executor is on link-public instead of the base file's executor
     # network; !override keeps each caller's membership exact (managed-mock
@@ -60,7 +99,7 @@ services:
       interval: 2s
       timeout: 10s
       start_period: 600s
-      start_interval: 2s
+      start_interval: 1s
       retries: 3
     restart: "no"
     # Replace the production outbox: the ONLY application mount permitted by
@@ -121,6 +160,10 @@ services:
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
       # E2E throughput & latency tuning (production defaults stay unchanged).
+      # postgres-schema-bootstrap already migrated Postgres and depends_on gates
+      # postgres: service_healthy, so backend skips redundant wait_for_db (and
+      # collect_static skips when the image baked /etc/futureagi/static-collected).
+      FAST_STARTUP: "true"
       GRANIAN_RELOAD: "false"
       ENABLE_GRPC: "false"
       GRANIAN_WORKERS: "2"
@@ -157,9 +200,21 @@ services:
       # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
       FALCON_AI_LLM_URL: http://agentcc-gateway:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+      TEMPORAL_WORKER_RELOAD: "false"
+    # Stagger Temporal workers behind backend readiness so Granian does not
+    # compete with 4 cold Django worker imports on 4-vCPU runners.
     depends_on:
+      backend:
+        condition: service_healthy
       metrics-schema-bootstrap:
         condition: service_completed_successfully
+    healthcheck: &worker-health
+      test: ["CMD", "python", "-I", "-S", "/usr/local/lib/futureagi/healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      start_period: 600s
+      start_interval: 1s
+      retries: 3
   # Keep explicit queue workers connected too when a profile selects them.
   # Their base YAML anchor is expanded before this overlay is merged.
   worker-default:
@@ -202,13 +257,18 @@ services:
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       # Metric calculation and snapshot activities run on exact_aggregation.
       METRICS_ENABLED: "1"
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
     depends_on:
+      backend:
+        condition: service_healthy
       sql-workbench-bootstrap:
         condition: service_completed_successfully
       metrics-schema-bootstrap:
         condition: service_completed_successfully
+    healthcheck: *worker-health
   worker-trace-ingestion:
     networks: !override [default, link-public]
     environment:
@@ -241,6 +301,8 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       TEMPORAL_ALL_QUEUES: "false"
       TEMPORAL_TASK_QUEUE: simulation_runner
@@ -253,8 +315,11 @@ services:
       ALK_DAYTONA_SNAPSHOT: e2e-mock
       AGENTCC_BASE_URL: http://agentcc-gateway:8080
     depends_on:
+      backend:
+        condition: service_healthy
       mock-daytona:
         condition: service_started
+    healthcheck: *worker-health
   mock-daytona:
     image: node:22-alpine
     command: ["node", "/srv/server.mjs"]
@@ -271,11 +336,16 @@ services:
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
     depends_on:
+      backend:
+        condition: service_healthy
       sql-workbench-bootstrap:
         condition: service_completed_successfully
+    healthcheck: *worker-health
   sql-workbench-bootstrap:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
     entrypoint: ["python", "/app/backend/bootstrap_sql.py"]
@@ -358,6 +428,7 @@ services:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
       FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
       FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
       FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"

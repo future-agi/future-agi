@@ -27,17 +27,18 @@ import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 
 import SideDrawer from "../../components/SideDrawer";
 
+import EngineText from "./EngineText";
 import FixChangesTab from "./FixChangesTab";
 import FixScenariosTab from "./FixScenariosTab";
-import { candidateGroups, formatCredits } from "./fixRunView";
+import { candidateGroups, candidateNumber, formatCredits } from "./fixRunView";
 
 const COLUMNS = 7;
 const num = { fontVariantNumeric: "tabular-nums" };
-const quiet = { typography: "s2", color: "text.tertiary" };
+const quiet = { typography: "s1", color: "text.tertiary" };
 
-// A candidate's target pass rate as its row shows it: the score, and the change
+// A candidate's pass rate as its row shows it: the score, and the change
 // against the agent before the change in points.
-interface CandidateTarget {
+interface CandidateRate {
   score: number;
   delta: number;
 }
@@ -46,6 +47,7 @@ interface CandidateTarget {
 interface CandidateRow {
   id: string;
   attempt: number;
+  displayNumber: number;
   tried: string;
   // What its patch changes, from the server, and the engine's note on its
   // last round; empty when the server has none.
@@ -54,8 +56,8 @@ interface CandidateRow {
   // The candidate's own check run, for its Open run.
   run: AgentFixCheckRunApi | null;
   costCredits: number | null;
-  target: CandidateTarget | null;
-  held: string | null;
+  target: CandidateRate | null;
+  held: CandidateRate | null;
   // Where it stopped, in words, and whether it broke a must-pass scenario.
   result: string;
   broke: boolean;
@@ -69,12 +71,18 @@ interface CandidateGroup {
   rows: CandidateRow[];
 }
 
-function TargetCell({ target }: { target: CandidateTarget | null }) {
-  if (!target) return <Typography sx={quiet}>—</Typography>;
-  const { score, delta } = target;
+function RateCell({
+  rate,
+  emptyLabel = "—",
+}: {
+  rate: CandidateRate | null;
+  emptyLabel?: string;
+}) {
+  if (!rate) return <Typography sx={quiet}>{emptyLabel}</Typography>;
+  const { score, delta } = rate;
   return (
     <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 0.75 }}>
-      <Typography noWrap sx={{ typography: "s2", ...num }}>
+      <Typography noWrap sx={{ typography: "s1", ...num }}>
         {`${score}%`}
       </Typography>
       <Typography
@@ -82,7 +90,6 @@ function TargetCell({ target }: { target: CandidateTarget | null }) {
         sx={{
           typography: "s3",
           fontWeight: 500,
-          minWidth: 70,
           textAlign: "right",
           flexShrink: 0,
           ...num,
@@ -104,14 +111,23 @@ function TargetCell({ target }: { target: CandidateTarget | null }) {
 
 function ResultCell({ row, winner }: { row: CandidateRow; winner: boolean }) {
   if (winner) {
-    return <StatusBadge status="passed" role="success" label="Winner" />;
+    // A crown, as other rankings mark their top pick.
+    return (
+      <StatusBadge
+        status="passed"
+        role="success"
+        label="Winner"
+        icon={<Iconify icon="solar:crown-bold" width={12} />}
+      />
+    );
   }
+  if (!row.result) return <Typography sx={quiet}>—</Typography>;
   return (
     <Tooltip arrow title={row.result} enterDelay={300}>
       <Typography
         noWrap
         sx={{
-          typography: "s2",
+          typography: "s1",
           color: row.broke ? "status.danger.fg" : "text.secondary",
         }}
       >
@@ -160,7 +176,7 @@ export default function CandidatesTable({
               describeChild
               title="Scenarios kept out of the search. Only finalists run on them."
             >
-              <TableCell>Held back</TableCell>
+              <TableCell align="right">Held back</TableCell>
             </Tooltip>
             <TableCell align="right">Cost</TableCell>
             <TableCell>Result</TableCell>
@@ -179,7 +195,7 @@ export default function CandidatesTable({
                     sx={{
                       width: 1,
                       height: ROW_HEIGHT.default,
-                      px: 2,
+                      px: 1.5,
                       gap: 0.75,
                       justifyContent: "flex-start",
                       bgcolor: "background.neutral",
@@ -196,16 +212,17 @@ export default function CandidatesTable({
                       sx={{ color: "text.tertiary", flexShrink: 0 }}
                     />
                     <Typography
-                      sx={{ typography: "s2", fontWeight: 500, flex: 1 }}
+                      sx={{ typography: "s1", fontWeight: 500 }}
                       textAlign="left"
                     >
                       {g.label}
                     </Typography>
                     <Typography
-                      sx={{ typography: "s3", color: "text.tertiary", ...num }}
+                      sx={{ typography: "s1", color: "text.tertiary", ...num }}
                     >
                       {g.rows.length}
                     </Typography>
+                    <Box flex={1} />
                   </ButtonBase>
                 </TableCell>
               </TableRow>
@@ -215,58 +232,51 @@ export default function CandidatesTable({
                     key={row.id}
                     hover
                     data-testid={`candidate-${row.attempt}`}
-                    sx={{ height: ROW_HEIGHT.default }}
+                    sx={{ height: ROW_HEIGHT.twoLine }}
                   >
                     <TableCell>
                       <Typography
                         noWrap
                         sx={{ typography: "s2", fontWeight: 500 }}
                       >
-                        {`Candidate ${row.attempt}`}
+                        {`Candidate ${row.displayNumber}`}
                       </Typography>
                     </TableCell>
                     <TableCell sx={{ maxWidth: 360 }}>
-                      {/* What its patch changes; the engine's own note on its
-                          last round reads on hover, labelled as such. */}
                       <Tooltip
                         arrow
-                        title={
-                          row.notes
-                            ? `Notes from Epoch on its last change: ${row.notes}`
-                            : ""
-                        }
+                        describeChild
+                        title={row.changes || ""}
                         enterDelay={400}
                       >
-                        {/* Wraps: the counts at its end are never the part cut. */}
                         <Typography
                           data-testid="candidate-changes"
-                          sx={{ typography: "s2", color: "text.secondary" }}
+                          sx={{
+                            typography: "s1",
+                            color: "text.secondary",
+                            display: "-webkit-box",
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: "vertical",
+                            overflow: "hidden",
+                            overflowWrap: "anywhere",
+                          }}
                         >
                           {row.changes || "—"}
                         </Typography>
                       </Tooltip>
                     </TableCell>
                     <TableCell align="right">
-                      <TargetCell target={row.target} />
+                      <RateCell rate={row.target} />
                     </TableCell>
-                    <TableCell>
-                      <Typography
-                        noWrap
-                        sx={{
-                          typography: "s2",
-                          ...num,
-                          color: row.held ? "text.secondary" : "text.tertiary",
-                        }}
-                      >
-                        {row.held || "Not run"}
-                      </Typography>
+                    <TableCell align="right">
+                      <RateCell rate={row.held} emptyLabel="Not run" />
                     </TableCell>
                     <TableCell align="right">
                       <Typography
                         noWrap
                         data-testid="candidate-cost"
                         sx={{
-                          typography: "s2",
+                          typography: "s1",
                           ...num,
                           color:
                             row.costCredits != null
@@ -300,7 +310,7 @@ export default function CandidatesTable({
                             )}
                             state={{ backTo: location.pathname }}
                             underline="hover"
-                            sx={{ typography: "s2", whiteSpace: "nowrap" }}
+                            sx={{ typography: "s1", whiteSpace: "nowrap" }}
                           >
                             Open run
                           </Link>
@@ -310,7 +320,7 @@ export default function CandidatesTable({
                           type="button"
                           underline="hover"
                           onClick={() => setSeeing(row.id)}
-                          sx={{ typography: "s2", whiteSpace: "nowrap" }}
+                          sx={{ typography: "s1", whiteSpace: "nowrap" }}
                         >
                           See its change
                         </Link>
@@ -322,20 +332,36 @@ export default function CandidatesTable({
           ))}
         </TableBody>
       </Table>
-      <SideDrawer open={!!seen} onClose={() => setSeeing(null)} width={720}>
+      <SideDrawer open={!!seen} onClose={() => setSeeing(null)} width={640}>
         {seen && (
           <Box data-testid="candidate-change" sx={{ p: 2.5, pr: 5 }}>
             <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-              {`Candidate ${seen.attempt}'s change`}
+              {`Candidate ${candidateNumber(seen, fix.candidates)}'s change`}
             </Typography>
             <Typography
               sx={{ typography: "s3", color: "text.subtitle", mb: 2 }}
             >
-              {seen.summary ||
-                (verify
-                  ? `Per-scenario diff for v${seen.version_number} against the baseline run`
-                  : "Against the version the epoch started from")}
+              {verify
+                ? `Per-scenario diff for v${seen.version_number} against the baseline run`
+                : "Against the version the epoch started from"}
             </Typography>
+            {seen.summary && (
+              <Box data-testid="candidate-notes" sx={{ mb: 2 }}>
+                <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.5 }}>
+                  Notes from Epoch
+                </Typography>
+                <Typography
+                  sx={{
+                    typography: "s1",
+                    color: "text.secondary",
+                    whiteSpace: "pre-line",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  <EngineText text={seen.summary} />
+                </Typography>
+              </Box>
+            )}
             {verify ? (
               <FixScenariosTab fix={fix} candidateId={seen.id} />
             ) : (

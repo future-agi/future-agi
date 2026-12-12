@@ -5,7 +5,9 @@ export function skeleton(theme) {
     MuiSkeleton: {
       styleOverrides: {
         root: {
-          backgroundColor: theme.palette.background.neutral,
+          // A visible step from the page surface in both themes.
+          backgroundColor:
+            theme.palette.mode === "light" ? "#E4E4E7" : "#3F3F46",
         },
         rounded: {
           borderRadius: theme.shape.borderRadius * 2,
