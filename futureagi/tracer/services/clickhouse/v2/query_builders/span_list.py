@@ -1011,15 +1011,28 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         # not served on the list. One flag per span tells whether a resource
         # path of the span is a simulation mark or link key; it reads the
         # resource paths only, never their values, and is not served either.
+        # The flag covers every stored version of the span, not only the latest
+        # one: a mark held by an older version still starts the page's evidence
+        # read. It is read in one grouped statement over the same candidate
+        # scope as the content rows, so it stays bounded to the page's spans.
         from tracer.services.simulation_recordings import recording_resource_path_sql
 
         content_columns_sql = (
             "project_id, trace_id, id, start_time, observation_type, "
             "service_name, _version, input, output, attributes_extra, "
             "attrs_string, attrs_number, attrs_bool, "
-            "toJSONString(metadata) AS metadata, "
-            f"{recording_resource_path_sql()} AS has_resource_mark"
+            "toJSONString(metadata) AS metadata"
         )
+        identity_sql = "project_id, observation_type, service_name, trace_id, id"
+        resource_mark_sql = f"""(({identity_sql}) IN (
+                SELECT {identity_sql}
+                FROM {self.TABLE}
+                PREWHERE {self.project_filter_sql()}
+                  AND id IN %(candidate_span_ids)s
+                  {scope}
+                GROUP BY {identity_sql}
+                HAVING max({recording_resource_path_sql()})
+            )) AS has_resource_mark"""
         if include_trajectory:
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 TRAJECTORY_SPAN_COLUMNS,
@@ -1035,7 +1048,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         )
         return (
             f"""
-        SELECT {content_columns_sql}
+        SELECT {content_columns_sql}, {resource_mark_sql}
         FROM {source}
         WHERE is_deleted = 0 {project_version}
         {self._FILTER_READ_SETTINGS}
