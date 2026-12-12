@@ -1481,7 +1481,13 @@ class ClusterAnalysisAgent:
 
         try:
             self._record_validation_evidence(tool_name, args, result)
-        except (AttributeError, LookupError, RuntimeError, TypeError, ValueError) as exc:
+        except (
+            AttributeError,
+            LookupError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as exc:
             # A malformed evidence row must not discard a successful tool result.
             logger.warning(
                 "cluster_rca_validation_evidence_failed",
