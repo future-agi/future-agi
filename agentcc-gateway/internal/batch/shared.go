@@ -152,6 +152,7 @@ type sharedRecord struct {
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 	Counts      Counts     `json:"counts"`
 	Owner       string     `json:"owner"`
+	RequestHash string     `json:"request_hash,omitempty"`
 }
 
 // decodeRecord reads a stored record; one without an id or with a negative
@@ -181,7 +182,7 @@ func (rec *sharedRecord) observed(leaseHeld bool) (status, code string) {
 // write is b's record for the shared store, as Status and as Lost.
 func (b *Batch) write(owner string, ttl time.Duration) (Write, error) {
 	b.mu.Lock()
-	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, Owner: owner}
+	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, Owner: owner, RequestHash: b.requestHash}
 	b.mu.Unlock()
 	rec.Counts = Counts{Completed: int(b.completed.Load()), Failed: int(b.failed.Load()), Cancelled: int(b.cancelled.Load())}
 	w := Write{ID: b.ID, OrgID: b.OrgID, Owner: owner, Status: rec.Status, TTL: ttl}
@@ -676,4 +677,40 @@ func (p *Processor) renew(b *Batch) (held, cancelRequested bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.renewEvery)
 	defer cancel()
 	return p.shared.Renew(ctx, b.ID, b.OrgID, p.owner, p.lease, p.retention)
+}
+
+
+// decodeSharedBatch reconstructs a read-only Batch snapshot from a StoredBatch.
+func decodeSharedBatch(stored StoredBatch) (*Batch, error) {
+	rec, err := decodeRecord(stored.Record)
+	if err != nil {
+		return nil, err
+	}
+	status, errCode := rec.observed(stored.LeaseHeld)
+	results := make([]*Result, rec.Total)
+	for i := range results {
+		results[i] = &Result{Index: i, Status: "pending"}
+	}
+	for idx, raw := range stored.Results {
+		if idx < 0 || idx >= rec.Total {
+			continue
+		}
+		var r Result
+		if err := json.Unmarshal(raw, &r); err == nil {
+			results[idx] = &r
+		}
+	}
+	return &Batch{
+		ID:          rec.ID,
+		Status:      status,
+		ErrorCode:   errCode,
+		OrgID:       rec.OrgID,
+		KeyID:       rec.KeyID,
+		Total:       rec.Total,
+		Results:     results,
+		MaxConc:     rec.MaxConc,
+		CreatedAt:   rec.CreatedAt,
+		CompletedAt: rec.CompletedAt,
+		requestHash: rec.RequestHash,
+	}, nil
 }

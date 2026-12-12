@@ -105,7 +105,6 @@ func TestQuotaPlugin_GatewayRequestsPauseStillBlocks(t *testing.T) {
 }
 
 func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
-	period := time.Now().UTC().Format("2006-01")
 	cases := []struct {
 		name      string
 		quotaVal  string
@@ -122,7 +121,7 @@ func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
 			const orgID = "org-float-quota"
 			store := fakeRedisHook{
 				"quota:" + orgID + ":gateway_requests":           tc.quotaVal,
-				"usage:" + orgID + ":gateway_requests:" + period: tc.usageVal,
+				"usage:" + orgID + ":gateway_requests:lifetime": tc.usageVal,
 			}
 			p := New(newFakeRedis(t, store), true)
 			rc := &models.RequestContext{
@@ -137,5 +136,41 @@ func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
 				t.Fatalf("got unexpected error %+v", res.Error)
 			}
 		})
+	}
+}
+
+
+func TestQuotaPlugin_DeveloperLifetimeCapDoesNotResetOnMonthRollover(t *testing.T) {
+	const orgID = "org-dev-lifetime"
+	period := time.Now().UTC().Format("2006-01")
+	// Even when the current monthly bucket is 0 (simulating the 1st of a new month),
+	// an exhausted lifetime sign-up quota must still reject with 429 quota_exceeded.
+	store := fakeRedisHook{
+		"quota:" + orgID + ":gateway_requests":           "100000",
+		"usage:" + orgID + ":gateway_requests:lifetime":  "100000",
+		"usage:" + orgID + ":gateway_requests:" + period: "0",
+	}
+	p := New(newFakeRedis(t, store), true)
+	rc := &models.RequestContext{
+		Metadata: map[string]string{tenant.MetadataKeyOrgID: orgID},
+	}
+	res := p.ProcessRequest(context.Background(), rc)
+	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests || res.Error.Code != "quota_exceeded" {
+		t.Fatalf("expected 429 quota_exceeded across month rollover, got %+v", res.Error)
+	}
+}
+
+func TestQuotaPlugin_DeveloperLifetimeUnderLimitAllows(t *testing.T) {
+	const orgID = "org-dev-under"
+	store := fakeRedisHook{
+		"quota:" + orgID + ":gateway_requests":          "100000",
+		"usage:" + orgID + ":gateway_requests:lifetime": "99999",
+	}
+	p := New(newFakeRedis(t, store), true)
+	rc := &models.RequestContext{
+		Metadata: map[string]string{tenant.MetadataKeyOrgID: orgID},
+	}
+	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+		t.Fatalf("expected request under lifetime cap to pass, got %+v", res.Error)
 	}
 }
