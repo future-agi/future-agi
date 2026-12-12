@@ -645,6 +645,14 @@ error, any column the target table does not have. Before replaying, check that
 the table has every column the dead-letter lines carry, apart from
 `_dead_letter_reason`.
 
+A row that could not be encoded in a trajectory pointer batch is dead-lettered
+in pointer form: with the pointer columns (such as `payload_envelope`) and not
+its inline content. If the table then refuses that batch for missing columns,
+the other rows are sent again inline but this line is not rewritten. Replaying
+it into a spans table without the pointer columns drops the content without an
+error, because of `input_format_skip_unknown_fields=1`. Check for those
+columns first, or restore the row's content from the trajectory store.
+
 Rows of an insert whose response was HTTP 200 but unconfirmed may already be
 stored. Dead-letter lines carry no marker for that case, so reconcile the
 whole file against the table before replaying it.
