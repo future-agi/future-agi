@@ -122,9 +122,15 @@ class _GitHub:
         self.heads: dict[tuple[str, str], str] = {}
         self.ids: dict[str, int] = {}
         self.calls: list[tuple[str, str, str | None]] = []
+        self.anonymous: _GitHub | None = None
 
     def __call__(self, url, headers=None, timeout=None):
+        if self.anonymous is not None and "Authorization" not in (headers or {}):
+            return self.anonymous._get(url, headers)
         assert (headers or {}).get("Authorization") == "Bearer test-token"
+        return self._get(url, headers)
+
+    def _get(self, url, headers):
         named = _REPOSITORY.match(url)
         if named:
             self.calls.append((named[1].lower(), "", None))
@@ -148,6 +154,20 @@ class _GitHub:
             response.status_code, response.headers = 304, {}
             return response
         response.status_code, response.headers, response.text = 200, {"ETag": etag}, sha
+        return response
+
+
+class _Metered(_GitHub):
+    """Answers as ``_GitHub`` does, reporting ``left`` calls remaining in its limit."""
+
+    def __init__(self, left):
+        super().__init__()
+        self.left = left
+
+    def _get(self, url, headers):
+        response = super()._get(url, headers)
+        response.headers = dict(response.headers)
+        response.headers["X-RateLimit-Remaining"] = str(self.left)
         return response
 
 
@@ -1764,6 +1784,25 @@ def _source(ref, repository="acme/agent", n=0):
     )
 
 
+@contextlib.contextmanager
+def _anonymous(gh, left):
+    """``_source("main")`` watched with no installation and no fallback token: its
+    head is read anonymously, with ``left`` calls of GitHub's shared anonymous limit
+    recorded as remaining."""
+    gh.anonymous = _GitHub()
+    gh.anonymous.heads[("acme/agent", "main")] = HEAD_Y
+    gh.anonymous.ids["acme/agent"] = 77
+    cache.set(github._remaining_key(None), left, 600)
+    with (
+        patch(
+            "integrations.services.github_app.fallback_read_token",
+            return_value=None,
+        ),
+        patch.object(changes, "watched_sources", return_value=[_source("main")]),
+    ):
+        yield
+
+
 class TestRefsAndBudget:
     @pytest.mark.parametrize(
         ("pushed", "default", "matched"),
@@ -1950,6 +1989,72 @@ class TestRefsAndBudget:
             assert poll_repository_heads() == {"rate_limited": 1}
         assert head.call_count == 4
 
+    def test_the_poller_leaves_the_anonymous_reserve_until_the_reset(self, gh):
+        with (
+            _anonymous(gh, left=11),
+            patch.object(changes, "observe_repository_head", return_value={}) as seen,
+        ):
+            assert poll_repository_heads(budget=10) == {"rate_limited": 1}
+            assert gh.anonymous.calls == []
+            seen.assert_not_called()
+            assert cache.get(_checked("acme/agent")) is None
+
+            # GitHub's window resets: the recorded remaining expires with it.
+            cache.delete(github._remaining_key(None))
+            assert poll_repository_heads(budget=10) == {}
+
+        assert gh.calls == []
+        assert gh.anonymous.calls == [("acme/agent", "main", None)]
+        assert seen.call_args.kwargs["purpose"] == "poll"
+        assert cache.get(_checked("acme/agent")) > 0
+
+    def test_the_poller_reads_anonymously_down_to_the_reserve(self, gh):
+        with (
+            _anonymous(gh, left=12),
+            patch.object(changes, "observe_repository_head", return_value={}) as seen,
+        ):
+            assert poll_repository_heads(budget=10) == {}
+
+        assert gh.anonymous.calls == [("acme/agent", "main", None)]
+        [heads] = [call.kwargs["heads"] for call in seen.call_args_list]
+        assert list(heads.values()) == [HeadResult("ok", HEAD_Y)]
+
+    @pytest.mark.parametrize("read", ["connect", "direct"])
+    def test_connect_and_a_direct_observe_still_read_under_the_reserve(self, read, gh):
+        with _anonymous(gh, left=11):
+            if read == "connect":
+                source = {"kind": "github", "repository": "acme/agent"}
+                found = validate_github_source(
+                    {"source": {**source, "visibility": "public"}}, required=True
+                )
+                assert found == 77
+            else:
+                # Its purpose is "poll" too: only the poller's tick and a push keep
+                # the reserve for a head. The stub names no stored environment, so
+                # none moves.
+                outcomes = observe_repository_head(_source("main").definition_id)
+                assert list(outcomes.values()) == ["default_moved"]
+
+        assert gh.calls == []
+        assert len(gh.anonymous.calls) == 1
+
+    @pytest.mark.parametrize(
+        ("left", "counts", "calls", "checked"),
+        [
+            (11, {"head_unavailable": 1}, [], -1),
+            (12, {"default_moved": 1}, [("acme/agent", "main", None)], None),
+        ],
+    )
+    def test_a_push_under_the_anonymous_reserve_is_left_to_the_poller(
+        self, left, counts, calls, checked, gh
+    ):
+        with _anonymous(gh, left=left):
+            assert receive_push("acme/agent", "refs/heads/main", "main") == counts
+
+        assert gh.calls == []
+        assert gh.anonymous.calls == calls
+        assert cache.get(_checked("acme/agent")) == checked
+
     def test_a_tick_reads_up_to_the_poll_budget(self, settings):
         settings.HARNESS_GITHUB_POLL_BUDGET = 3
         sources = [_source("main", f"acme/r{n:02d}", n) for n in range(6)]
@@ -1982,7 +2087,8 @@ class TestRefsAndBudget:
         credentials = []
 
         @contextlib.contextmanager
-        def credential(organization_id=None, workspace_id=None):
+        def credential(organization_id=None, workspace_id=None, *, allow_public=False):
+            assert allow_public
             made.append(workspace_id)
             yield ReadCredential(f"tok-{workspace_id}", workspace_id)
 
@@ -2068,6 +2174,72 @@ class TestRepositoryId:
         assert row.agent_payload["source_access"]["repository_id"] == 77
         assert gh.calls[-1][:2] == ("id:77", "main")
         assert _defaults(environment) == [a1.id]
+
+    @pytest.mark.parametrize("read", ["poll", "direct"])
+    def test_public_watch_without_installations_identifies_then_versions(
+        self, read, user, workspace, storage, gh, scheduled
+    ):
+        environment = _environment(user, workspace, "rid-public", storage)
+        before = AgentVersion._base_manager.count()
+        gh.anonymous = _GitHub()
+        gh.anonymous.ids["acme/agent"] = 77
+        gh.anonymous.heads[("acme/agent", "main")] = HEAD_X
+        gh.anonymous.heads[("id:77", "main")] = HEAD_Y
+
+        def check(outcome):
+            if read == "poll":
+                assert poll_repository_heads(budget=10) == {outcome: 1}
+            else:
+                assert _observe(environment) == {str(environment.id): outcome}
+
+        with patch(
+            "integrations.services.github_app.fallback_read_token",
+            return_value=None,
+        ):
+            check("skipped_unidentified")
+            assert AgentVersion._base_manager.count() == before
+            environment.refresh_from_db()
+            assert environment.payload["metadata"][changes._REPOSITORY_ID_KEY] == {
+                "repository": "acme/agent",
+                "id": 77,
+            }
+            check("created")
+
+        assert gh.calls == []
+        assert gh.anonymous.calls == [
+            ("acme/agent", "main", None),
+            ("acme/agent", "", None),
+            ("id:77", "main", None),
+        ]
+        [row] = _push_rows(environment)
+        assert row.source["commit_sha"] == HEAD_Y
+        assert row.agent_payload["source_access"]["repository_id"] == 77
+
+    @pytest.mark.parametrize("read", ["poll", "push"])
+    @pytest.mark.parametrize(
+        ("left", "lookup"),
+        [(11, []), (12, [("acme/agent", "", None)])],
+    )
+    def test_a_first_sight_leaves_the_anonymous_reserve_to_interactive_reads(
+        self, read, left, lookup, user, workspace, storage, gh
+    ):
+        environment = _environment(user, workspace, "rid-reserve", storage)
+        # The head read itself leaves ``left`` calls of GitHub's anonymous limit.
+        gh.anonymous = _Metered(left)
+        gh.anonymous.ids["acme/agent"] = 77
+        gh.anonymous.heads[("acme/agent", "main")] = HEAD_X
+
+        with patch(
+            "integrations.services.github_app.fallback_read_token",
+            return_value=None,
+        ):
+            assert _READS[read]() == {"skipped_unidentified": 1}
+
+        assert gh.calls == []
+        assert gh.anonymous.calls == [("acme/agent", "main", None), *lookup]
+        environment.refresh_from_db()
+        metadata = environment.payload.get("metadata") or {}
+        assert (changes._REPOSITORY_ID_KEY in metadata) == bool(lookup)
 
     def test_a_push_from_another_repository_by_the_same_name_is_ignored(
         self, user, workspace, storage, gh
@@ -2347,6 +2519,7 @@ class TestHeadsPerInstallation:
         self._connection(connected, user, "55", ConnectionStatus.ACTIVE)
         for agent in (unconnected, connected):
             TestConnectedAgentsWithNoEnvironment._production(agent, repository_id=77)
+        gh.anonymous = _GitHub()  # Only the installation can see this head.
         gh.heads[("id:77", "main")] = HEAD_Y
 
         with (
@@ -2369,6 +2542,7 @@ class TestHeadsPerInstallation:
         assert _push_versions(unconnected.id) == []
         assert {call.args for call in token.call_args_list} == {("55",)}
         assert len(gh.calls) == 1
+        assert [call[:2] for call in gh.anonymous.calls] == [("id:77", "main")]
 
 
 class TestDisconnectedInstallation:

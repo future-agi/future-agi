@@ -14,6 +14,7 @@ from simulate.services import harness_github as github
 from simulate.services.harness_github import (
     NO_CREDENTIAL,
     ReadCredential,
+    background_read_allowed,
     github_get,
     read_credential,
     read_refused,
@@ -232,6 +233,16 @@ class TestGet:
         assert not [
             one for one in logs if one["event"] == "harness_github_headroom_low"
         ]
+
+    def test_the_anonymous_reserve_follows_the_limit_github_reports(self):
+        anonymous = ReadCredential(anonymous_public=True)
+        low = {"X-RateLimit-Remaining": "15", "X-RateLimit-Limit": "100"}
+        assert background_read_allowed(anonymous)
+        with _get(_response(headers=low)):
+            github_get("/x", accept="a", credential=anonymous, purpose="t")
+        # Above the reserve of GitHub's documented 60, below that of the 100 reported.
+        assert not background_read_allowed(anonymous)
+        assert background_read_allowed(CRED)
 
 
 class TestReadCredential:
