@@ -885,6 +885,45 @@ class TestAuthBridgeKeyIdsAndSync:
             workspace=closed
         ).exists()
 
+    def test_an_organization_key_with_no_workspace_stays_loadable(
+        self, organization, workspace, user
+    ):
+        Workspace.no_workspace_objects.create(
+            name="Another deleted workspace",
+            organization=organization,
+            is_default=False,
+            is_active=False,
+            created_by=user,
+        )
+        org_key = AgentccAPIKey.objects.create(
+            gateway_key_id="key_org_wide",
+            name="org-wide",
+            organization=organization,
+            workspace=None,
+            key_hash="8" * 64,
+        )
+        # A new row takes the active workspace when saved; this key has none.
+        AgentccAPIKey.no_workspace_objects.filter(pk=org_key.pk).update(
+            workspace=None
+        )
+        org_key.refresh_from_db()
+        assert org_key.workspace_id is None
+        live_workspace_key = AgentccAPIKey.objects.create(
+            gateway_key_id="key_live_workspace",
+            name="live-workspace",
+            organization=organization,
+            workspace=workspace,
+            key_hash="9" * 64,
+        )
+
+        loadable = set(
+            auth_bridge.gateway_loadable_keys(organization).values_list(
+                "id", flat=True
+            )
+        )
+
+        assert {org_key.id, live_workspace_key.id} <= loadable
+
 
 @pytest.mark.integration
 class TestLogIngestion:
