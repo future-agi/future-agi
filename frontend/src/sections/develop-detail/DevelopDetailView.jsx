@@ -1,20 +1,21 @@
-import { Box, Skeleton, useTheme } from "@mui/material";
+import { Box, Skeleton } from "@mui/material";
 import { Outlet, useLocation, useParams } from "react-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "src/routes/hooks";
 import DatasetsSelectRow from "./DatasetsSelectRow";
 import DevelopBar from "./DevelopBar/DevelopBar";
+import DatasetHeaderBar from "./DevelopBar/DatasetHeaderBar";
 import RunPrompt from "./RunPrompt/RunPrompt";
 import RunOptimization from "./Optimization/RunOptimization";
 import { ShowComponent } from "src/components/show";
 import OptimizeTab from "./OptimizationTab/OptimizeTab";
 import EditEvaluation from "./Evaluation/EditEvaluation";
-import ExperimentTab from "./ExperimentTab/ExperimentTab";
+import ExperimentTab from "./ExperimentTabClassic/ExperimentTabSwitch";
 import DevelopDataRightSection from "./DevelopBarRightSection/DevelopDataRightSection";
 import DevelopExperimentRightSection from "./DevelopBarRightSection/DevelopExperimentRightSection";
 import DatasetSummaryTab from "./DatasetSummaryTab/DatasetSummaryTab";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import AddColumnApiCall from "./AddColumn/AddColumnApiCall/AddColumnApiCall";
@@ -31,8 +32,11 @@ import CompareDataRightSection from "./DevelopBarRightSection/CompareDataRightSe
 import CompareSummaryTab from "./DatasetSummaryTab/CompareSummaryTab";
 import RunCompareEvaluation from "./Evaluation/RunCompareEvaluation";
 import { useDeleteCompare } from "src/api/develop/dataset-compare";
+import DataToolbarRow from "./DevelopBarRightSection/DataToolbarRow";
 import DevelopBarLeftSection from "./DevelopBarRightSection/DevelopBarLeftSection";
 import { Helmet } from "react-helmet-async";
+import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
+import { datasetTitle } from "./datasetTitle";
 import RunExperimentWithProvider from "./Experiment/RunExperiment";
 import DevelopDataV2 from "./DataTab/DevelopDataV2";
 import DevelopDetailProvider from "./DevelopDetailProvider";
@@ -40,20 +44,27 @@ import { useDevelopDetailContext } from "./Context/DevelopDetailContext";
 import DevelopEvaluationDrawer from "./DataTab/DevelopEvaluationDrawer";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import ConditionalNodeV2 from "./AddColumn/ConditionalNode/ConditionalNodeV2";
-import ExperimentTabHeader from "./ExperimentTab/ExperimentTabHeader";
-import ResourceUnavailable from "src/sections/common/ResourceUnavailable/ResourceUnavailable";
-import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
-import { paths } from "src/routes/paths";
+import ExperimentTabHeader from "./ExperimentTabClassic/ExperimentTabHeaderSwitch";
+import PendingChangesGate from "./DataTab/Versions/PendingChangesGate";
+import DatasetNotFound, {
+  DatasetReadError,
+  useDatasetAvailability,
+} from "./DataTab/DatasetNotFound";
+import { isDatasetTabShown, isSurfaceShown } from "src/launch/launchSwitch";
+import ExperimentRunTracesPanel from "./ExperimentTab/ExperimentRunTracesPanel";
 
+// D1 tab order: Data · Experiments · Summary · Optimization.
 const TabOptions = [
   { label: "Data", value: "data" },
   { label: "Experiments", value: "experiments" },
-  { label: "Optimization", value: "optimization" },
   { label: "Summary", value: "summary" },
+  { label: "Optimization", value: "optimization" },
 ];
 
 const DevelopDetailView = () => {
   const { dataset } = useParams();
+  // Tab title: `Support agent - golden set · Data · Future AGI`.
+  const { dataset: datasetMeta } = useDatasetKind(dataset);
   const location = useLocation();
   const { pathname } = location;
 
@@ -61,27 +72,12 @@ const DevelopDetailView = () => {
   const urlParams = new URLSearchParams(location.search);
   const hideScenarioFeatures = urlParams.get("fromScenario") === "true";
 
-  const { data } = useDevelopDatasetList();
-
-  // A light read of the dataset itself, so a deleted dataset or one in
-  // another organisation shows a not-found page on every tab instead of the
-  // loading shell. Only a not-found/no-access refusal changes the page; any
-  // other failure is left to the tab that shows the data. It reads again on
-  // every mount, so a cached success from before a delete (Back, or reopening
-  // the link) cannot hide the not-found page; it never refetches on focus.
-  const { error: datasetLoadError } = useQuery({
-    queryKey: ["dataset-availability", dataset],
-    queryFn: () =>
-      axios.get(endpoints.develop.getDatasetDetail(dataset), {
-        params: { column_config_only: true },
-      }),
-    enabled: Boolean(dataset),
-    staleTime: Infinity,
-    refetchOnMount: "always",
-    retry: false,
-    meta: { errorHandled: true },
+  const { data, isLoading: listLoading } = useDevelopDatasetList();
+  // An id no dataset has: a not-found page, not a grid of ERR cells.
+  const availability = useDatasetAvailability(dataset, {
+    list: data,
+    listLoading,
   });
-  const datasetUnavailableKind = getResourceUnavailableKind(datasetLoadError);
 
   const currentDataset = data?.find((d) => d.datasetId === dataset)?.name;
 
@@ -105,7 +101,6 @@ const DevelopDetailView = () => {
   const [isCommonColumn, setIsCommonColumn] = useState(
     location?.state?.isCommonColumn,
   );
-  const theme = useTheme();
   const [experimentSearch, setExperimentSearch] = useState("");
   const [selectedRowsCount, setSelectedRowsCount] = useState(0);
   const [selectedRowIds, setSelectedRowIds] = useState([]);
@@ -137,10 +132,16 @@ const DevelopDetailView = () => {
   const [params] = useSearchParams({
     tab: "data",
   });
-  const [currentTab, setCurrentTab] = useUrlState(
+  const [urlTab, setCurrentTab] = useUrlState(
     "tab",
     params.tab || TabOptions[0]?.value,
   );
+  // L6 launch switch: a tab the launch hides (Experiments, Summary) renders
+  // the Data tab. Compare datasets keeps its own Summary (dev's compare).
+  const currentTab =
+    isDatasetTabShown(urlTab) || (isCompareDataset && urlTab === "summary")
+      ? urlTab
+      : "data";
 
   const SkeletonHeader = () => {
     return <Skeleton width="60%" />;
@@ -326,22 +327,14 @@ const DevelopDetailView = () => {
       );
     } else if (currentTab === "data" && !shouldHideDevelopBar) {
       return (
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: theme.spacing(2),
-            px: theme.spacing(1.5),
-            mt: theme.spacing(1),
-          }}
-        >
-          <DevelopBarLeftSection resizerRef={resizerRef} />
-          <DevelopDataRightSection
-            hideScenarioFeatures={hideScenarioFeatures}
-          />
-        </Box>
+        <>
+          <DataToolbarRow>
+            <DevelopBarLeftSection resizerRef={resizerRef} />
+            <DevelopDataRightSection
+              hideScenarioFeatures={hideScenarioFeatures}
+            />
+          </DataToolbarRow>
+        </>
       );
     } else if (currentTab === "experiments") {
       return (
@@ -369,20 +362,21 @@ const DevelopDetailView = () => {
     }
   };
 
-  if (datasetUnavailableKind) {
-    return (
-      <Box sx={{ backgroundColor: "background.paper", height: "100%" }}>
-        <Helmet>
-          <title>Dataset not found</title>
-        </Helmet>
-        <ResourceUnavailable
-          kind={datasetUnavailableKind}
-          resourceLabel="dataset"
-          backTo={paths.dashboard.develop}
-          backLabel="Back to datasets"
+  if (!isCompareDataset) {
+    if (availability.pending)
+      return (
+        <Box role="status" aria-label="Loading dataset" sx={{ p: 3 }}>
+          <Skeleton height={160} />
+        </Box>
+      );
+    if (availability.missing) return <DatasetNotFound />;
+    if (availability.error)
+      return (
+        <DatasetReadError
+          error={availability.error}
+          onRetry={() => availability.refetch()}
         />
-      </Box>
-    );
+      );
   }
 
   return (
@@ -396,26 +390,44 @@ const DevelopDetailView = () => {
         }}
       >
         <Helmet>
-          <title>Dataset - {currentTab || "data"}</title>
+          <title>
+            {datasetTitle(datasetMeta?.name, currentTab, isCompareDataset)}
+          </title>
         </Helmet>
-        <DatasetsSelectRow
-          setCurrentTab={setCurrentTab}
-          currentTab={currentTab}
-          setIsCompareDataset={setIsCompareDataset}
-          setBaseColumnInParent={setBaseColumn}
-          baseColumn={baseColumn}
-          setSelectedDatasetsValuesInParent={setSelectedDatasets}
-          setSelectedDatasetData={setSelectedDatasetData}
-          setIsChooseWinnerSelected={setIsChooseWinnerSelected}
-          isCompareDataset={isCompareDataset}
-          selectedDatasetData={selectedDatasetData}
-          compareFromOutside={compareFromOutside}
-          setCompareFromOutSide={setCompareFromOutside}
-          setIsCommonColumn={setIsCommonColumn}
-          setIsChooseWinnerButtonVisible={setIsChooseWinnerButtonVisible}
-          shouldHideDevelopBar={shouldHideDevelopBar}
-          hideScenarioFeatures={hideScenarioFeatures}
-        />
+        {/* R3 P1 (DL#31): the dataset header in normal mode; compare and
+            scenario modes keep DatasetsSelectRow. */}
+        {!isCompareDataset && !hideScenarioFeatures && !shouldHideDevelopBar ? (
+          <DatasetHeaderBar
+            currentTab={currentTab}
+            setCurrentTab={setCurrentTab}
+            setIsCompareDataset={setIsCompareDataset}
+            baseColumn={baseColumn}
+            setBaseColumn={setBaseColumn}
+            setIsCommonColumn={setIsCommonColumn}
+            setSelectedDatasets={setSelectedDatasets}
+            setSelectedDatasetData={setSelectedDatasetData}
+            setCompareFromOutside={setCompareFromOutside}
+          />
+        ) : (
+          <DatasetsSelectRow
+            setCurrentTab={setCurrentTab}
+            currentTab={currentTab}
+            setIsCompareDataset={setIsCompareDataset}
+            setBaseColumnInParent={setBaseColumn}
+            baseColumn={baseColumn}
+            setSelectedDatasetsValuesInParent={setSelectedDatasets}
+            setSelectedDatasetData={setSelectedDatasetData}
+            setIsChooseWinnerSelected={setIsChooseWinnerSelected}
+            isCompareDataset={isCompareDataset}
+            selectedDatasetData={selectedDatasetData}
+            compareFromOutside={compareFromOutside}
+            setCompareFromOutSide={setCompareFromOutside}
+            setIsCommonColumn={setIsCommonColumn}
+            setIsChooseWinnerButtonVisible={setIsChooseWinnerButtonVisible}
+            shouldHideDevelopBar={shouldHideDevelopBar}
+            hideScenarioFeatures={hideScenarioFeatures}
+          />
+        )}
 
         {!shouldHideDevelopBar && (
           <DevelopBar
@@ -460,6 +472,11 @@ const DevelopDetailView = () => {
         <ShowComponent condition={currentTab === "optimization"}>
           <OptimizeTab />
         </ShowComponent>
+        {isSurfaceShown("dataset.sdkRunTraces") &&
+        typeof params.run === "string" &&
+        params.run ? (
+          <ExperimentRunTracesPanel key={params.run} runId={params.run} />
+        ) : null}
         <ShowComponent condition={currentTab === "experiments"}>
           <>
             <ExperimentTabHeader
@@ -475,6 +492,11 @@ const DevelopDetailView = () => {
               setRowSelected={setRowSelected}
               ref={tabRef}
               setCurrentTab={setCurrentTab}
+              sdkRunShown={
+                isSurfaceShown("dataset.sdkRunTraces") &&
+                typeof params.run === "string" &&
+                Boolean(params.run)
+              }
             />
           </>
         </ShowComponent>
@@ -516,7 +538,11 @@ const DevelopDetailView = () => {
               baseColumn={baseColumn}
               compareRefreshGrid={compareRefreshGrid}
             />
-            <RunExperimentWithProvider tabRef={tabRef} />
+            {/* J09: classic prompt creation stays; new wizard children retain their gates. */}
+            {isSurfaceShown("exp.classic") ? (
+              <RunExperimentWithProvider tabRef={tabRef} />
+            ) : null}
+            <PendingChangesGate />
             <RunOptimization />
             <EditEvaluation />
           </>

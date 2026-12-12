@@ -9,11 +9,12 @@ from itertools import zip_longest
 
 import structlog
 
+from model_hub.services.file_import_limits import MAX_GROUND_TRUTH_FILE_BYTES
 from model_hub.utils.spreadsheet_reader import bounded_rows, open_upload_workbook
 
 logger = structlog.get_logger(__name__)
 
-MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB
+MAX_FILE_SIZE_BYTES = MAX_GROUND_TRUTH_FILE_BYTES  # 50 MB
 
 
 def parse_ground_truth_file(file_obj, file_name: str) -> tuple[list[str], list[dict]]:
@@ -74,7 +75,7 @@ def _parse_json(file_obj) -> tuple[list[str], list[dict]]:
     try:
         parsed = json.loads(content)
     except json.JSONDecodeError as e:
-        raise ValueError(f"Invalid JSON: {e}")
+        raise ValueError(f"Invalid JSON: {e}")  # noqa: B904
 
     if isinstance(parsed, list):
         if not parsed:

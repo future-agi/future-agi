@@ -1,5 +1,4 @@
 import uuid
-from typing import List, Optional
 
 from django.core.exceptions import ValidationError
 from django.db.models import Q
@@ -9,17 +8,17 @@ from agentic_eval.core_evals.run_prompt.other_services.manager import (
     OtherServicesManager,
 )
 from model_hub.models.tts_voices import TTSVoice
-from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 from tfc.utils.error_codes import get_error_message
 
 
 def _workspace_scope(workspace):
     if workspace is None:
-        # Inside a request that reads no workspace rows, no voice; otherwise
-        # the organization filter is the whole scope.
-        if withholds_workspace_rows():
-            return no_rows_q()
-        return Q()
+        try:
+            from tfc.utils.workspace_scope import empty_workspace_filter
+        except ImportError:
+            from model_hub._compat.workspace_scope import empty_workspace_filter
+
+        return empty_workspace_filter()
     if getattr(workspace, "is_default", False):
         return (
             Q(workspace=workspace)
@@ -110,10 +109,10 @@ def create_custom_voice(
 
         try:
             validator(voice_id, api_key)
-        except ValueError as e:
-            raise ValidationError(f"{get_error_message('FAILED_TO_CREATE_TTS_VOICE')}")
-        except Exception as e:
-            raise ValidationError(f"{get_error_message('FAILED_TO_CREATE_TTS_VOICE')}")
+        except ValueError:
+            raise ValidationError(f"{get_error_message('FAILED_TO_CREATE_TTS_VOICE')}")  # noqa: B904
+        except Exception:
+            raise ValidationError(f"{get_error_message('FAILED_TO_CREATE_TTS_VOICE')}")  # noqa: B904
 
     return TTSVoice.objects.create(
         organization=organization,
@@ -128,8 +127,8 @@ def create_custom_voice(
 
 
 def get_custom_voices(
-    organization, provider: Optional[str] = None, workspace=None
-) -> List[TTSVoice]:
+    organization, provider: str | None = None, workspace=None
+) -> list[TTSVoice]:
     """
     Fetches custom voices for an organization, optionally filtered by provider.
     """

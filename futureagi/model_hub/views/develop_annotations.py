@@ -7,8 +7,8 @@ import numpy as np
 import pandas as pd
 import requests
 import structlog
-from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import InterfaceError, OperationalError, transaction
 from django.db.models import Case, CharField, Q, Value, When
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -17,7 +17,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import MethodNotAllowed, NotFound
+from rest_framework.exceptions import APIException, MethodNotAllowed, NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -42,6 +42,7 @@ from model_hub.models.choices import (
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.annotation import AnnotationTaskSerializer
+from model_hub.serializers.dataset_summary import DatasetSummaryQuerySerializer
 from model_hub.serializers.develop_annotations import (
     AnnotateRowQuerySerializer,
     AnnotationActionMessageResponseSerializer,
@@ -60,23 +61,29 @@ from model_hub.serializers.develop_annotations import (
     UpdateAnnotationCellsRequestSerializer,
     UserSerializer,
 )
+from model_hub.services.annotation_labels import LabelRefused, save_new_label
+from model_hub.services.dataset_summary_scope import resolve_dataset_summary_scope
+from model_hub.utils.annotation_scope import (
+    annotation_dataset,
+    validate_annotation_updates,
+)
 from model_hub.utils.auto_annotate import generate_annotations_task
-from model_hub.utils.utils import corpus_builder
+from model_hub.utils.utils import corpus_builder as corpus_builder
 from tfc.ee_gating import FeatureUnavailable
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import (
-    BaseModelViewSetMixinWithUserOrg,
-    for_request_organization,
-    no_workspace_q,
-    workspace_q,
-)
+from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
+
+try:
+    from tfc.utils.tenant_scope import caller_organization
+except ImportError:
+    from model_hub._compat.tenant_scope import caller_organization
 
 logger = structlog.get_logger(__name__)
 
@@ -85,6 +92,16 @@ ERROR_RESPONSES = {
     403: ApiTextErrorResponseSerializer,
     500: ApiTextErrorResponseSerializer,
 }
+
+# The global exception handler answers these: refusals with their 4xx, and a
+# lost database connection with 503.
+ANSWERED_BY_EXCEPTION_HANDLER = (
+    APIException,
+    Http404,
+    PermissionDenied,
+    InterfaceError,
+    OperationalError,
+)
 
 
 class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
@@ -120,7 +137,13 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
             .order_by("-created_at")
         )
 
-        queryset = for_request_organization(queryset, self.request)
+        organization = getattr(self.request, "organization", None)
+        if not organization:
+            from accounts.utils import get_user_organization
+
+            organization = get_user_organization(self.request.user)
+        if organization:
+            queryset = queryset.filter(organization=organization)
 
         workspace = getattr(self.request, "workspace", None)
         if workspace:
@@ -163,37 +186,7 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         self._validated_query_params = query_serializer.validated_data
         return self._validated_query_params
 
-    def _scope_all_objects_to_request(self, queryset):
-        """Scope an ``AnnotationsLabels.all_objects`` queryset to the request's
-        workspace and organization, as the mixin does for live rows.
-
-        The organization is the request's, else the user's active membership,
-        and neither means no rows (``for_request_organization``).
-        """
-        request = getattr(self, "request", None)
-        if request is None:
-            return queryset.none()
-        queryset = for_request_organization(queryset, request)
-        workspace = getattr(request, "workspace", None)
-        if workspace:
-            org = getattr(request, "organization", None)
-            if org is not None and workspace.organization_id != org.pk:
-                return queryset.none()
-            return queryset.filter(
-                workspace_q(workspace, "workspace", AnnotationsLabels)
-            )
-        if not self._no_workspace_read_allowed(request):
-            return queryset.none()
-        return queryset
-
     def get_queryset(self):
-        if getattr(self, "action", None) == "restore":
-            # Same scoped archived queryset the archived list uses.
-            return self._scope_all_objects_to_request(
-                AnnotationsLabels.all_objects.select_related("project").filter(
-                    deleted=True
-                )
-            )
         query_params = self._get_validated_query_params()
         dataset_id = query_params.get("dataset")
         project_id = query_params.get("project_id")
@@ -207,18 +200,18 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         # ``AnnotationsLabels.all_objects`` bypasses that.
         include_archived = query_params.get("include_archived", False)
 
-        if archived is True:
-            queryset = self._scope_all_objects_to_request(
-                AnnotationsLabels.all_objects.select_related("project").filter(
-                    deleted=True
-                )
-            )
-        elif include_archived:
-            # Re-apply the mixin's workspace and organization scope here: this
-            # list starts from all_objects, not the mixin's get_queryset.
-            queryset = self._scope_all_objects_to_request(
-                AnnotationsLabels.all_objects.select_related("project")
-            )
+        if archived is True or include_archived:
+            queryset = AnnotationsLabels.all_objects.select_related("project")
+            if archived is True:
+                queryset = queryset.filter(deleted=True)
+            # Re-apply the mixin's organization filter manually since we
+            # bypassed its get_queryset: a caller with no organization owns
+            # no labels.
+            org = caller_organization(self.request)
+            if org is None:
+                queryset = queryset.none()
+            else:
+                queryset = queryset.filter(organization=org)
         else:
             # Get base queryset with automatic filtering from mixin
             queryset = super().get_queryset().select_related("project")
@@ -317,21 +310,31 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
     def perform_update(self, serializer):
         try:
             serializer.save()
-            return self._gm.success_response("Annotation label updated successfully")
         except ValidationError as e:
             raise serializers.ValidationError(e)  # noqa: B904
-        except Exception as e:
-            logger.exception(f"Error in annotation label updation: {str(e)}")
+
+    def update(self, request, *args, **kwargs):
+        try:
+            return super().update(request, *args, **kwargs)
+        except ANSWERED_BY_EXCEPTION_HANDLER:
+            raise
+        except Exception:
+            logger.exception(
+                "annotation_label_update_failed", label_id=kwargs.get("pk")
+            )
             return self._gm.internal_server_error_response(
                 get_error_message("ANNOTATION_LABEL_UPDATION_FAILED")
             )
 
-    def perform_destroy(self, instance):
+    def destroy(self, request, *args, **kwargs):
         try:
-            instance.delete()
-            return self._gm.success_response("Annotation label deleted successfully")
-        except Exception as e:
-            logger.exception(f"Error in annotation label deletion: {str(e)}")
+            return super().destroy(request, *args, **kwargs)
+        except ANSWERED_BY_EXCEPTION_HANDLER:
+            raise
+        except Exception:
+            logger.exception(
+                "annotation_label_delete_failed", label_id=kwargs.get("pk")
+            )
             return self._gm.internal_server_error_response(
                 get_error_message("ANNOTATION_LABEL_DELETION_FAILED")
             )
@@ -429,6 +432,8 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
             data = self.add_output_type(data)
 
             return self._gm.success_response(data)
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in listing annotation labels: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -445,19 +450,10 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         serializer = request.validated_serializer
 
         try:
-            serializer.save(organization=get_request_organization(request))
-        except serializers.ValidationError as exc:
-            # Serializer or model raised duplicate-label validation.
-            detail = exc.detail
-            logger.warning(f"Annotation label save failed: {detail}")
-            return self._gm.bad_request(f"Annotation label creation failed: {detail}")
-        except ValidationError as exc:
-            # AnnotationsLabels.save() calls full_clean() which raises Django's
-            # ValidationError on bad settings (e.g. numeric min >= max). Catch
-            # it here so the API returns 400 instead of bubbling up to a 500.
-            detail = exc.message_dict if hasattr(exc, "message_dict") else exc.messages
-            logger.warning(f"Annotation label save failed (model validation): {detail}")
-            return self._gm.bad_request(f"Annotation label creation failed: {detail}")
+            save_new_label(serializer, get_request_organization(request))
+        except LabelRefused as exc:
+            logger.warning("annotation_label_save_failed", error=str(exc))
+            return self._gm.bad_request(str(exc))
 
         return self._gm.success_response(serializer.data)
 
@@ -469,8 +465,12 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
     def restore(self, request, pk=None):
         """Restore a soft-deleted (archived) annotation label."""
         try:
-            label = self.get_object()
-        except Http404:
+            label = AnnotationsLabels.all_objects.get(
+                pk=pk,
+                deleted=True,
+                organization=get_request_organization(request),
+            )
+        except AnnotationsLabels.DoesNotExist:
             return self._gm.not_found("Label not found or not archived.")
 
         label.deleted = False
@@ -495,8 +495,12 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
     def _workspace_filter(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            # Every workspace for an organization Admin or Owner, else none.
-            return no_workspace_q(self.request)
+            try:
+                from tfc.utils.workspace_scope import empty_workspace_filter
+            except ImportError:
+                from model_hub._compat.workspace_scope import empty_workspace_filter
+
+            return empty_workspace_filter()
         if getattr(workspace, "is_default", False):
             return (
                 Q(**{field_name: workspace})
@@ -645,10 +649,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 logger.debug("emit_annotation_event_failed")
 
             return self._gm.success_response("Annotation created successfully")
-        except Http404:
-            transaction.set_rollback(True)
-            return self._gm.not_found("Dataset not found")
-        except (ValidationError, serializers.ValidationError):
+        except (Http404, NotFound, serializers.ValidationError):
+            raise
+        except ValidationError:
             transaction.set_rollback(True)
             return self._gm.bad_request(get_error_message("ANNOTATION_CREATION_FAILED"))
         except FeatureUnavailable:
@@ -888,7 +891,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 self.process_new_annotaion(annotation, added_labels, label_requirements)
 
             return self._gm.success_response("Annotation updated successfully")
-        except (ValidationError, serializers.ValidationError):
+        except (Http404, NotFound, serializers.ValidationError):
+            raise
+        except ValidationError:
             transaction.set_rollback(True)
             return self._gm.bad_request(
                 get_error_message("FAILED_TO_UPDATE_ANNOTATION")
@@ -1030,6 +1035,11 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                     get_error_message("NOT_AUTHORIZED_TO_UPDATE")
                 )
 
+            # Validate the complete batch before the first get_or_create or save.
+            validate_annotation_updates(
+                request, annotation, label_updates, response_fields_updates
+            )
+
             if not self._scoped_datasets().filter(id=annotation.dataset_id).exists():
                 return self._gm.not_found("Dataset not found")
 
@@ -1064,7 +1074,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 column_id = update.get("column_id")
                 time_taken = update.get("time_taken")
 
-                label = labels_by_id[str(label_id)]
+                label = annotation.labels.get(
+                    id=label_id, organization=annotation.organization, deleted=False
+                )
                 auto_annotate = label.settings.get("auto_annotate", False)
 
                 if label.type == AnnotationTypeChoices.CATEGORICAL.value:
@@ -1095,7 +1107,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
                 try:
                     column = Column.objects.get(
-                        id=column_id, dataset=annotation.dataset
+                        id=column_id, dataset=annotation.dataset, deleted=False
                     )
                 except Column.DoesNotExist:
                     return self._gm.not_found("Column not found")
@@ -1250,7 +1262,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
                 try:
                     column = Column.objects.get(
-                        id=column_id, dataset=annotation.dataset
+                        id=column_id, dataset=annotation.dataset, deleted=False
                     )
                 except Column.DoesNotExist:
                     return self._gm.not_found(
@@ -1266,6 +1278,8 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
             return self._gm.success_response({"message": "Cells updated successfully"})
 
+        except (Http404, NotFound):
+            raise
         except Exception as e:
             logger.exception(f"Error in cell updation: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -1335,10 +1349,8 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                     get_error_message("ONLY_OWNER_CAN_VIEW_TEAMS")
                 )
 
-            try:
-                row = Row.objects.get(id=row_id)
-            except Row.DoesNotExist:
-                return self._gm.bad_request(get_error_message("ROW_NOT_EXIST"))
+            dataset = annotation_dataset(request, annotation)
+            row = get_object_or_404(Row, id=row_id, dataset=dataset, deleted=False)
 
             cells = list(
                 Cell.objects.filter(
@@ -1372,6 +1384,8 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
         except Annotations.DoesNotExist:
             return self._gm.not_found(get_error_message("ANNOTATION_ID_NOT_EXIST"))
+        except (Http404, NotFound):
+            raise
         except Exception as e:
             logger.exception(f"Error in reseting the annotation: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -1463,7 +1477,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 cell = None
                 if can_annotate:
                     column = Column.objects.get(
-                        id=column_id, dataset=annotation.dataset
+                        id=column_id, dataset=annotation.dataset, deleted=False
                     )
                     cell, created = Cell.objects.get_or_create(
                         dataset=annotation.dataset, column=column, row=row
@@ -1573,9 +1587,21 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
             - If no columns available: (False, None)
         """
 
-        annotation = self.get_queryset().get(id=annotation_id)
-        row = Row.objects.get(id=row_id, dataset=annotation.dataset)
-        label = self._scoped_labels().get(id=label_id, annotation_label=annotation)
+        annotation = get_object_or_404(
+            Annotations.objects.filter(
+                self._workspace_filter(),
+                organization=self._request_organization(),
+                deleted=False,
+            ),
+            id=annotation_id,
+        )
+        dataset = annotation_dataset(self.request, annotation)
+        row = get_object_or_404(Row, id=row_id, dataset=dataset, deleted=False)
+        label = get_object_or_404(
+            self._scoped_labels().filter(annotation_label=annotation),
+            id=label_id,
+            organization=annotation.organization,
+        )
 
         if not annotation.assigned_users.filter(id=user_id).exists():
             return False, None
@@ -1594,7 +1620,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
         responses = annotation.responses
         if not cells:
             col = (
-                Column.objects.filter(source_id=source_id, dataset=annotation.dataset)
+                Column.objects.filter(
+                    source_id=source_id, dataset=dataset, deleted=False
+                )
                 .order_by("created_at")
                 .first()
             )
@@ -1604,7 +1632,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
         if len(cells) != responses:
             cols = list(
                 Column.objects.filter(
-                    source_id=source_id, dataset=annotation.dataset
+                    source_id=source_id, dataset=dataset, deleted=False
                 ).order_by("created_at")
             )
             if len(cells) < len(cols):
@@ -1711,20 +1739,23 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
         )
 
     def process_new_annotaion(self, annotation, labels, label_requirements):
+        labels = list(labels)
         for label in labels:
             if label.type == AnnotationTypeChoices.CATEGORICAL.value:
-                input_columns = label.settings.get("inputs", [])
-                if input_columns:
-                    for col_id in input_columns:
-                        if not Column.objects.filter(
+                for col_id in label.settings.get("inputs", []):
+                    if (
+                        not annotation.dataset_id
+                        or not Column.objects.filter(
                             id=col_id,
-                            dataset=annotation.dataset,
+                            dataset_id=annotation.dataset_id,
                             deleted=False,
-                        ).exists():
-                            raise ValidationError(
-                                "Input column does not belong to the annotation dataset"
-                            )
+                        ).exists()
+                    ):
+                        raise ValidationError(
+                            "Input column not found in annotation dataset"
+                        )
 
+        for label in labels:
             auto_annotate = label.settings.get("auto_annotate", False)
             responses = annotation.responses
             for response in range(responses):
@@ -1989,12 +2020,15 @@ class AnnotationSummaryView(APIView):
         """
 
         table = 1.0 * np.asarray(table)  # avoid integer division
+        if table.ndim != 2 or not table.size:
+            return np.nan
         n_sub, n_cat = table.shape
         n_total = table.sum()
         n_rater = table.sum(1)
         n_rat = n_rater.max()
-        # assume fully ranked
-        assert n_total == n_sub * n_rat
+        # Fleiss assumes equal, nontrivial reviewer populations per item.
+        if n_rat < 2 or not np.all(n_rater == n_rat):
+            return np.nan
 
         # marginal frequency  of categories
         p_cat = table.sum(0) / n_total
@@ -2005,6 +2039,8 @@ class AnnotationSummaryView(APIView):
 
         p_mean_exp = (p_cat * p_cat).sum()
 
+        if p_mean_exp == 1:
+            return np.nan
         kappa = (p_mean - p_mean_exp) / (1 - p_mean_exp)
         return kappa
 
@@ -2089,6 +2125,15 @@ class AnnotationSummaryView(APIView):
         df has columns: row_id, user_id, value (list of labels)
         categories is list of all possible categories
         """
+        # Multiselect values and repeated queue votes have no single-rater
+        # categorical interpretation; leave agreement unavailable.
+        if (
+            df.duplicated(["row_id", "user_id"]).any()
+            or not df["value"]
+            .map(lambda value: isinstance(value, list) and len(value) == 1)
+            .all()
+        ):
+            return None
         cat_index = {c: i for i, c in enumerate(categories)}
 
         # keep only rows where at least 2 annotators contributed
@@ -2110,24 +2155,26 @@ class AnnotationSummaryView(APIView):
         return counts
 
     def build_corpus(self, dataset_id, label, texts):
-        sentences = texts["value"].tolist()
-        vocab, top_20, min_len, max_len, avg_len = (
-            corpus_builder.build_annotation_corpus(sentences)
+        """Deterministic lexical statistics from this scope, with no NLP downloads.
+
+        Do not cache on label.metadata: that cache is mutable, dataset-wide and
+        cannot represent a split. Preserve the legacy text statistic shapes.
+        """
+        import re
+        from collections import Counter
+
+        sentences = [
+            re.findall(r"[^\W\d_]+", str(text).lower()) for text in texts["value"]
+        ]
+        lengths = [len(words) for words in sentences]
+        counts = Counter(word for words in sentences for word in words)
+        return (
+            sorted(counts),
+            [word for word, count in counts.most_common(20)],
+            min(lengths, default=0),
+            max(lengths, default=0),
+            sum(lengths) / len(lengths) if lengths else 0,
         )
-        existing_metadata = label.metadata
-        existing_metadata = label.metadata or {}
-        existing_metadata[str(dataset_id)] = {
-            "vocab": vocab,
-            "top_20": top_20,
-            "min_len": min_len,
-            "max_len": max_len,
-            "avg_len": avg_len,
-        }
-
-        label.metadata = existing_metadata
-        label.save(update_fields=["metadata"])
-
-        return vocab, top_20, min_len, max_len, avg_len
 
     def nan_to_none(self, obj):
         if isinstance(obj, float) and np.isnan(obj):
@@ -2138,14 +2185,23 @@ class AnnotationSummaryView(APIView):
             return [self.nan_to_none(x) for x in obj]
         return obj
 
-    @swagger_auto_schema(
-        responses={200: AnnotationSummaryResponseSerializer, **ERROR_RESPONSES},
+    @validated_request(
+        query_serializer=DatasetSummaryQuerySerializer,
+        responses={
+            200: AnnotationSummaryResponseSerializer,
+            **ERROR_RESPONSES,
+            409: ApiTextErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
     )
     def get(self, request, dataset_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            dataset, row_ids = resolve_dataset_summary_scope(request, dataset_id)
+        except APIException as exc:
+            return self._gm.custom_error_response(exc.status_code, exc.detail)
+
+        try:
+            organization = dataset.organization
 
             try:
                 try:
@@ -2162,8 +2218,6 @@ class AnnotationSummaryView(APIView):
             except ImportError:
                 pass
 
-            get_object_or_404(Dataset, id=dataset_id, organization=organization)
-
             # Score-only data path. Reads the unified Score model
             # (`source_type='dataset_row'`) instead of the legacy
             # ``model_hub_annotations`` + ``Cell.feedback_info['annotation']``
@@ -2174,7 +2228,7 @@ class AnnotationSummaryView(APIView):
             )
 
             summary_data = get_annotation_summary_data(
-                dataset_id, organization_id=organization.id
+                dataset_id, organization_id=organization.id, row_ids=row_ids
             )
             header_df = summary_data["header_data"]
             metric_df = summary_data["metric_calc"]
@@ -2182,18 +2236,12 @@ class AnnotationSummaryView(APIView):
             heatmap_df = summary_data["heatmap"]
             annotator_performance_df = summary_data["annotator_performance"]
             dataset_coverage_df = summary_data["dataset_annot_summary"]
-            dataset_coverage = round(
-                (
-                    dataset_coverage_df["fully_annotated_rows"].iloc[0]
-                    / dataset_coverage_df["not_deleted_rows"].iloc[0]
-                )
-                * 100,
-                2,
-            )
-
             total_rows = int(dataset_coverage_df["not_deleted_rows"].iloc[0])
             fully_annotated_rows = int(
                 dataset_coverage_df["fully_annotated_rows"].iloc[0]
+            )
+            dataset_coverage = (
+                round(fully_annotated_rows / total_rows * 100, 2) if total_rows else 0.0
             )
 
             dataset_coverage_df = dataset_coverage_df.map(
@@ -2222,17 +2270,18 @@ class AnnotationSummaryView(APIView):
                 try:
                     if r["type"] == "numeric":
                         metrics = metric_df[metric_df["label_id"] == r["label_id"]]
-                        # pivot to row_id × user_id
-                        wide = metrics.pivot(
-                            index="row_id", columns="user_id", values="value"
-                        )
-                        # ensure numeric
-                        wide = wide.apply(pd.to_numeric, errors="coerce")
-                        # compute user-user correlations (pairwise, ignoring NaN)
-                        user_corr = wide.corr(method="pearson")
-                        mask = np.triu(np.ones_like(user_corr), k=1).astype(bool)
-                        correlations = user_corr.where(mask).stack().dropna()
-                        average_correlation = correlations.mean()
+                        average_correlation = np.nan
+                        # Repeated legitimate queue votes are separate evidence.
+                        # Do not invent a single vote for a row/reviewer pair.
+                        if not metrics.duplicated(["row_id", "user_id"]).any():
+                            wide = metrics.pivot(
+                                index="row_id", columns="user_id", values="value"
+                            ).apply(pd.to_numeric, errors="coerce")
+                            user_corr = wide.corr(method="pearson")
+                            mask = np.triu(np.ones_like(user_corr), k=1).astype(bool)
+                            average_correlation = (
+                                user_corr.where(mask).stack().dropna().mean()
+                            )
                         if pd.notna(average_correlation):
                             agreements.append(average_correlation)
                         r["correlation"] = (
@@ -2288,7 +2337,9 @@ class AnnotationSummaryView(APIView):
                         r["mode_value"] = counts = {
                             k: v for k, v in counts.items() if k is not None
                         }
-                        r["mode_value"] = max(counts, key=counts.get)
+                        r["mode_value"] = (
+                            max(counts, key=counts.get) if counts else None
+                        )
                         total = sum(counts.values())
                         r["kappa"] = kappa
                         if total > 0:
@@ -2300,35 +2351,15 @@ class AnnotationSummaryView(APIView):
                         r.pop("cat_label_counts")
 
                     elif r["type"] == "text":
-                        try:
-                            label = AnnotationsLabels.objects.get(id=r["label_id"])
-                        except AnnotationsLabels.DoesNotExist:
-                            logger.warning("label_not_found", label_id=r["label_id"])
-                            continue
-
                         text_metrics = metric_df[metric_df["label_id"] == r["label_id"]]
-                        corpus = label.metadata.get(str(dataset_id))
-                        if not corpus:
-                            vocab, top_20, min_len, max_len, avg_len = (
-                                self.build_corpus(dataset_id, label, text_metrics)
-                            )
-                        else:
-                            vocab = corpus.get("vocab")
-                            top_20 = corpus.get("top_20")
-                            min_len = corpus.get("min_len")
-                            max_len = corpus.get("max_len")
-                            avg_len = corpus.get("avg_len")
-
-                        cosine_similarity, similarity_note = self.text_agreement(
-                            text_metrics
+                        vocab, top_20, min_len, max_len, avg_len = self.build_corpus(
+                            dataset_id, None, text_metrics
                         )
-                        if cosine_similarity is not None and pd.notna(
-                            cosine_similarity
-                        ):
-                            agreements.append(cosine_similarity)
-                        r["cosine_similarity"] = cosine_similarity
-                        if similarity_note:
-                            r["cosine_similarity_note"] = similarity_note
+                        # GET reads saved evidence; it must never run embeddings.
+                        r["cosine_similarity"] = None
+                        r["cosine_similarity_note"] = (
+                            "Persisted text agreement is unavailable."
+                        )
                         r["len_range"] = f"{min_len}-{max_len}"
                         r["avg_len"] = avg_len
                         r["vocab_size"] = len(vocab)
@@ -2349,9 +2380,7 @@ class AnnotationSummaryView(APIView):
             )
             result["annotators"] = annotator_performance_df.to_dict(orient="records")
             result["header"] = {
-                "dataset_coverage": (
-                    dataset_coverage.item() if dataset_coverage is not None else None
-                ),
+                "dataset_coverage": dataset_coverage,
                 "completion_eta": (
                     round(completion_eta_seconds.item(), 2)
                     if completion_eta_seconds is not None
@@ -2361,6 +2390,15 @@ class AnnotationSummaryView(APIView):
                     round(sum(agreements) / len(agreements), 2) if agreements else None
                 ),
             }
+            result["review"] = summary_data.get(
+                "review",
+                {
+                    "total_rows": total_rows,
+                    "reviewed_rows": int(metric_df["row_id"].nunique()),
+                    "annotators": int(metric_df["user_id"].nunique()),
+                },
+            )
+            result["judge_agreement"] = None
             return self._gm.success_response(self.nan_to_none(result))
         except Exception as e:
             logger.exception(f"ERROR IN ANNOTATION SUMMARY: {e}")

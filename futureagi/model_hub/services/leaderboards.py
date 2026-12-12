@@ -1,0 +1,317 @@
+"""Rank current assessed run values, following every source continuation."""
+
+import hashlib
+import json
+import re
+
+from django.core.serializers.json import DjangoJSONEncoder
+
+from model_hub.models.workspace_tags import ExperimentTag
+from model_hub.services.leaderboard_fields import SYSTEM, enrich, filter_fields, metric
+from model_hub.services.leaderboard_filter import compile_filter
+from model_hub.services.results_catalog import (
+    ResultsReadError,
+    known_number,
+    list_results_runs,
+)
+from model_hub.utils.workspace_scope import (
+    request_organization,
+    request_workspace,
+    scoped_dataset_queryset,
+)
+
+
+class BoardInvalid(ValueError):
+    def __init__(self, field, message):
+        self.errors = {field: message}
+        super().__init__(message)
+
+
+def read_sources(request, ids, *, allow_missing=False):
+    ids = list(dict.fromkeys(str(value) for value in ids))
+    datasets = {
+        str(d.id): d for d in scoped_dataset_queryset(request).filter(pk__in=ids)
+    }
+    if not allow_missing and set(ids) != set(datasets):
+        raise ResultsReadError("Dataset not found", 404)
+    runs = []
+    definitions = {
+        d["key"]: {**d, "kind": "system", "label": d["name"], "higher_is_better": False}
+        for d in SYSTEM
+    }
+    for dataset_id in ids:
+        if dataset_id not in datasets:
+            continue
+        offset, total = 0, None
+        seen = set()
+        while True:
+            page = list_results_runs(
+                request,
+                dataset_id,
+                {
+                    "include": ["metrics", "config"],
+                    "limit": 500,
+                    "offset": offset,
+                },
+            )
+            total = page["count"] if total is None else total
+            if total != page["count"]:
+                raise ResultsReadError("Runs changed while loading; retry", 409)
+            for definition in page["metric_defs"]:
+                key = definition["key"]
+                definitions.setdefault(
+                    key,
+                    {
+                        **definition,
+                        "kind": definition.get("kind", "eval"),
+                        "label": definition.get("name", key),
+                    },
+                )
+            enrich(datasets[dataset_id], page["results"])
+            for run in page["results"]:
+                if run["run_id"] in seen:
+                    raise ResultsReadError("Runs changed while loading; retry", 409)
+                seen.add(run["run_id"])
+                runs.append(
+                    {
+                        **run,
+                        "dataset_id": dataset_id,
+                        "dataset": datasets[dataset_id].name,
+                        "is_dataset_baseline": run["run_id"]
+                        == page.get("baseline_run_id"),
+                    }
+                )
+            if len(runs) > 10000:
+                raise ResultsReadError("Leaderboard exceeds 10000 runs", 409)
+            if not page["has_more"]:
+                if len(seen) != total:
+                    raise ResultsReadError("Incomplete run catalog; retry", 409)
+                break
+            if not page["results"] or page["next"] != offset + len(page["results"]):
+                raise ResultsReadError("Run catalog did not advance", 409)
+            offset = page["next"]
+    tags = {}
+    for experiment_id, name in (
+        ExperimentTag.objects.filter(
+            experiment_id__in=[
+                r["experiment_id"] for r in runs if r.get("experiment_id")
+            ],
+            tag__organization=request_organization(request),
+            tag__workspace=request_workspace(request),
+        )
+        .order_by("created_at", "id")
+        .values_list("experiment_id", "tag__name")
+    ):
+        tags.setdefault(str(experiment_id), []).append(name)
+    for run in runs:
+        run["filter_status"] = status_of(run)
+        run["tags"] = tags.get(str(run.get("experiment_id")), [])
+    return (
+        [{"id": key, "name": datasets[key].name} for key in ids if key in datasets],
+        runs,
+        definitions,
+    )
+
+
+def source_names(request, ids):
+    """The board's readable sources, without reading runs."""
+    ids = list(dict.fromkeys(str(value) for value in ids))
+    names = {
+        str(pk): name
+        for pk, name in scoped_dataset_queryset(request)
+        .filter(pk__in=ids)
+        .values_list("id", "name")
+    }
+    return [{"id": key, "name": names[key]} for key in ids if key in names]
+
+
+def visible_definition(definition, datasets):
+    """The definition as the caller may see it, and how many sources it hides.
+
+    A source the caller cannot read (deleted, moved, or not shared with them)
+    is counted, never named: its id is not the caller's to learn.
+    """
+    readable = {d["id"] for d in datasets}
+    shown = [i for i in definition["dataset_ids"] if i in readable]
+    return (
+        {**definition, "dataset_ids": shown},
+        len(definition["dataset_ids"]) - len(shown),
+    )
+
+
+def has_unshared_sources(request, ids):
+    """Whether a source still in this workspace is not shared with the caller."""
+    ids = list(dict.fromkeys(str(value) for value in ids))
+    present = scoped_dataset_queryset(request, enforce_access=False).filter(pk__in=ids)
+    return (
+        present.count() != scoped_dataset_queryset(request).filter(pk__in=ids).count()
+    )
+
+
+def status_of(run):
+    status = {
+        "completed": "Completed",
+        "partial": "PartialCompleted",
+        "running": "Running",
+        "failed": "Failed",
+        "draft": "Draft",
+        "queued": "Queued",
+        "cancelled": "Cancelled",
+    }.get(run.get("status"), run.get("status"))
+    progress = run.get("progress") or {}
+    ledger = (run.get("ledger") or {}).get("rows") or {}
+    errors = known_number(progress.get("errors"))
+    if errors is None:
+        errors = sum(
+            known_number(v) or 0 for v in (ledger.get("errored") or {}).values()
+        )
+    played = (
+        progress.get("done")
+        or progress.get("total")
+        or ledger.get("total")
+        or run.get("examples")
+        or 0
+    )
+    if status in {"Completed", "PartialCompleted"} and errors > 0:
+        return "Failed" if played > 0 and errors >= played else "PartialCompleted"
+    return status
+
+
+def prepare(data, sources):
+    datasets, runs, definitions = sources
+    data = {**data, "dataset_ids": [d["id"] for d in datasets]}
+    missing = [c["key"] for c in data["columns"] if c["key"] not in definitions]
+    if missing:
+        raise BoardInvalid("columns", f"These datasets have no {', '.join(missing)}.")
+    column = data["columns"][0]["key"]
+    sort = data.get("sort") or {
+        "column": column,
+        "dir": "asc"
+        if definitions[column].get("higher_is_better") is False
+        else "desc",
+    }
+    if sort["column"] not in [c["key"] for c in data["columns"]]:
+        raise BoardInvalid("sort", "Sort by one of the columns.")
+    try:
+        compile_filter(data["run_filter"], filter_fields({}, definitions))
+    except ValueError as exc:
+        raise BoardInvalid("run_filter", str(exc)) from exc
+    return {**data, "sort": sort}
+
+
+def definition_of(board):
+    return {
+        **board.definition,
+        "id": str(board.id),
+        "created_by": board.created_by,
+        "created_at": board.created_at,
+        "updated_at": board.updated_at,
+    }
+
+
+def page_info(count, query):
+    limit, offset = query.get("limit", 100), query.get("offset", 0)
+    return {
+        "count": count,
+        "limit": limit,
+        "offset": offset,
+        "next": offset + limit if offset + limit < count else None,
+    }
+
+
+def read_board(board, sources, query):
+    datasets, runs, definitions = sources
+    definition, unavailable = visible_definition(definition_of(board), datasets)
+    columns = [
+        {
+            **definitions[c["key"]],
+            "label": c.get("label") or definitions[c["key"]]["label"],
+        }
+        for c in definition["columns"]
+        if c["key"] in definitions
+    ]
+    error = None
+    try:
+        predicate = compile_filter(
+            definition["run_filter"], filter_fields({}, definitions)
+        )
+        matched = [r for r in runs if predicate(filter_fields(r, definitions))]
+    except ValueError as exc:
+        matched, error = [], str(exc)
+    rows, unranked, unfinished = [], [], 0
+    key = definition["sort"]["column"]
+    for run in matched:
+        if status_of(run) not in {"Completed", "PartialCompleted"}:
+            unfinished += 1
+            continue
+        row = {
+            field: run.get(field)
+            for field in (
+                "run_id",
+                "label",
+                "name",
+                "experiment_id",
+                "experiment_name",
+                "dataset_id",
+                "dataset",
+                "tags",
+                "status",
+                "created_at",
+            )
+        }
+        row.update(rank=None, values={}, n={})
+        for col in columns:
+            row["values"][col["key"]], row["n"][col["key"]] = metric(run, col["key"])
+        (rows if row["values"].get(key) is not None else unranked).append(row)
+
+    def tie(row):
+        label = tuple(
+            (1, int(p)) if p.isdigit() else (0, p.casefold())
+            for p in re.split(r"(\d+)", row["label"] or "")
+        )
+        return row["dataset"].casefold(), label, row["run_id"]
+
+    rows.sort(key=tie)
+    rows.sort(
+        key=lambda r: r["values"][key], reverse=definition["sort"]["dir"] == "desc"
+    )
+    unranked.sort(key=tie)
+    for rank, row in enumerate(rows, 1):
+        row["rank"] = rank
+    snapshot = revision(
+        [
+            definition,
+            datasets,
+            columns,
+            rows,
+            unranked,
+            unfinished,
+            len(matched),
+            error,
+        ],
+        query,
+    )
+    info = page_info(len(rows) + len(unranked), query)
+    page = (rows + unranked)[info["offset"] : info["offset"] + info["limit"]]
+    return {
+        "definition": definition,
+        "datasets": datasets,
+        "columns": columns,
+        "rows": [r for r in page if r["rank"] is not None],
+        "unranked": [r for r in page if r["rank"] is None],
+        "left_out": {"no_value": len(unranked), "not_finished": unfinished},
+        "matched": len(matched),
+        "filter_error": error,
+        **info,
+        "unavailable_dataset_count": unavailable,
+        "snapshot": snapshot,
+    }
+
+
+def revision(value, query):
+    """Reject changed continuations instead of mixing two live rankings."""
+    payload = json.dumps(value, cls=DjangoJSONEncoder, sort_keys=True).encode()
+    token = hashlib.sha256(payload).hexdigest()
+    if query.get("snapshot") not in (None, token):
+        raise ResultsReadError("Leaderboard changed while loading; retry", 409)
+    return token

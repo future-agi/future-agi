@@ -1,4 +1,5 @@
 # Removed ThreadPoolExecutor import to avoid gevent conflicts
+import hashlib
 import json
 import os
 import tempfile
@@ -17,6 +18,8 @@ from rest_framework.generics import CreateAPIView
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from analytics.utils import (
     MixpanelEvents,
@@ -41,15 +44,47 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetCreationProgressResponseSerializer,
     LocalFileDatasetCreateStartedResponseSerializer,
 )
+from model_hub.services.file_import_admission import (
+    READER_KEY,
+    read_previewed_json,
+    upload_reader,
+    worker_reader,
+)
+from model_hub.services.file_import_column_roles import (
+    ColumnRolesMappingError,
+    plan_column_roles,
+    publish_import_splits,
+)
+from model_hub.services.file_import_limits import (
+    MAX_FILE_SIZE_MB,
+    MAX_IMPORT_FILE_BYTES,
+    check_import_shape,
+    prepare_import_values,
+)
+from model_hub.services.file_import_transforms import (
+    OPTIONS_KEY,
+    validate_import_options,
+)
+from model_hub.services.file_media_dispatch import (
+    MEDIA_FAILURE_MESSAGE,
+    dispatch_import_media,
+    refresh_media_dispatch,
+)
+from model_hub.services.row_activity_writes import file_import_activity
 from model_hub.utils.file_reader import FileProcessor
 from model_hub.validators import dataset_validators
+from model_hub.views.utils.dataset_import_refusals import (
+    is_supported_import_file,
+    mapping_invalid_refusal,
+    too_large_refusal,
+    unsupported_file_refusal,
+)
 from model_hub.views.utils.dataset_limit import dataset_add_refusal
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
-from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.storage import (
@@ -82,8 +117,12 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        # Every workspace for an organization Admin or Owner, else none.
-        return no_workspace_q(request)
+        try:
+            from tfc.utils.workspace_scope import empty_workspace_filter
+        except ImportError:
+            from model_hub._compat.workspace_scope import empty_workspace_filter
+
+        return empty_workspace_filter()
 
     if getattr(workspace, "is_default", False):
         return (
@@ -108,6 +147,26 @@ def _request_dataset_queryset(request):
     )
 
 
+def _sanitize_json_value(value):
+    """Replace non-finite floats (NaN/Infinity) with None and strip NUL bytes."""
+    import math as _math
+
+    if isinstance(value, float):
+        return None if not _math.isfinite(value) else value
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {
+            (k.replace("\x00", "") if isinstance(k, str) else k): _sanitize_json_value(
+                v
+            )
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_sanitize_json_value(item) for item in value]
+    return value
+
+
 def normalize_cell_value(value):
     """
     Normalize a cell value by converting empty strings, NaN, and None to None.
@@ -117,25 +176,38 @@ def normalize_cell_value(value):
         value: The value to normalize (can be pandas Series, string, number, etc.)
 
     Returns:
-        Normalized value (None for empty/null values, str(value) otherwise)
+        Normalized value (JSON for structured values, None for empty/null
+        scalars, str(value) otherwise).
     """
+    # JSON/JSONL readers yield native containers. Serialize before pd.isna:
+    # lists produce an array of booleans there, and str(dict) is Python repr,
+    # not JSON. Empty containers are meaningful values, not missing cells.
+    if isinstance(value, (dict, list)):
+        sanitized = _sanitize_json_value(value)
+        return json.dumps(sanitized, ensure_ascii=False, allow_nan=False)
     try:
         # Check for NaN/None values first (works for pandas Series and regular values)
         if pd.isna(value):
             return None
         # Check for empty strings (after stripping)
-        if isinstance(value, str) and value.strip() == "":
-            return None
+        if isinstance(value, str):
+            cleaned = value.replace("\x00", "")
+            if cleaned.strip() == "":
+                return None
+            return cleaned
         # Convert to string for non-empty values
-        return str(value)
+        return str(value).replace("\x00", "")
     except (ValueError, TypeError):
         # If pd.isna fails (e.g., for certain pandas Series), try alternative approach
         if value is None or (hasattr(value, "__len__") and len(value) == 0):
             return None
-        if isinstance(value, str) and value.strip() == "":
-            return None
+        if isinstance(value, str):
+            cleaned = value.replace("\x00", "")
+            if cleaned.strip() == "":
+                return None
+            return cleaned
         # Convert to string for non-empty values
-        return str(value)
+        return str(value).replace("\x00", "")
 
 
 def upload_file_to_minio(file_obj, object_key, org_id=None):
@@ -233,170 +305,69 @@ def download_file_from_minio(file_url, original_filename=None):
         raise
 
 
+MEDIA_COLUMN_TYPES = {
+    DataTypeChoices.IMAGE.value,
+    DataTypeChoices.IMAGES.value,
+    DataTypeChoices.AUDIO.value,
+    DataTypeChoices.DOCUMENT.value,
+}
+IMPORT_BATCH_SIZE = 1000
+FILE_IMPORT_MAX_RETRIES = 2
+
+
 def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
-    """Handle bulk creation of cells for all columns - gevent-safe version"""
-    try:
-        close_old_connections()
+    """Write bounded batches in the caller's transaction; any failure propagates.
 
-        cells_to_create = []
-        error_columns = set()
-        completed_columns = set()
+    Never close connections here: doing so inside atomic() closes its connection.
+    Keep at most 1000 Cell instances, not a second copy of the entire import.
+    """
+    cells = []
+    completed_columns = []
+    for name, column_id in column_mapping.items():
+        column = Column.objects.get(id=column_id)
+        media = column.data_type in MEDIA_COLUMN_TYPES
+        for index, value in data[name].items():
+            cells.append(
+                Cell(
+                    dataset_id=dataset_id,
+                    column=column,
+                    row_id=row_mapping[index],
+                    value=str(value) if media else normalize_cell_value(value),
+                    value_infos=json.dumps(
+                        {"note": "Media upload will be processed separately"}
+                        if media
+                        else {}
+                    ),
+                    column_metadata={},
+                    status=CellStatus.RUNNING.value if media else CellStatus.PASS.value,
+                )
+            )
+            if len(cells) == IMPORT_BATCH_SIZE:
+                Cell.objects.bulk_create(cells, batch_size=IMPORT_BATCH_SIZE)
+                cells.clear()
+        if not media:
+            completed_columns.append(column_id)
+    if cells:
+        Cell.objects.bulk_create(cells, batch_size=IMPORT_BATCH_SIZE)
+    Column.objects.filter(id__in=completed_columns).update(
+        status=StatusType.COMPLETED.value
+    )
+    return len(completed_columns), 0
 
-        logger.info(
-            f"Processing {len(column_mapping)} columns for dataset {dataset_id}"
+
+def _resume_import_media_dispatch(dataset):
+    if (dataset.dataset_config or {}).get("file_media_dispatch_status") == "pending":
+        transaction.on_commit(
+            lambda: dispatch_import_media(
+                dataset.id, dataset.organization_id, process_media_uploads.delay
+            )
         )
 
-        # Process columns sequentially to avoid threading issues with gevent
-        for column_name, column_id in column_mapping.items():
-            try:
-                column = Column.objects.get(id=column_id)
-                values = data[column_name]
-                has_error = False
 
-                logger.info(
-                    f"Processing column {column_name} with {len(values)} values"
-                )
-
-                # Process cells in batches to avoid memory issues
-                batch_size = 500
-                for i in range(0, len(values), batch_size):
-                    batch_values = dict(list(values.items())[i : i + batch_size])
-
-                    for index, value in batch_values.items():
-                        try:
-                            value_infos = {}
-                            column_metadata = {}
-                            status = CellStatus.PASS.value
-
-                            # Handle image data type - temporarily store raw value to avoid threading issues
-                            if column.data_type == DataTypeChoices.IMAGE.value:
-                                # Store the raw value temporarily - will be processed later
-                                cell_value = str(value)
-                                status = CellStatus.RUNNING.value
-                                value_infos["note"] = (
-                                    "Image upload will be processed separately to avoid threading conflicts"
-                                )
-                                logger.info(
-                                    f"Storing raw image value for later processing: {len(str(value))} chars"
-                                )
-
-                            elif column.data_type == DataTypeChoices.AUDIO.value:
-                                # Store the raw value temporarily - will be processed later
-                                cell_value = str(value)
-                                status = CellStatus.RUNNING.value
-                                value_infos["note"] = (
-                                    "Audio upload will be processed separately to avoid threading conflicts"
-                                )
-                                logger.info(
-                                    f"Storing raw audio value for later processing: {len(str(value))} chars"
-                                )
-
-                            elif column.data_type == DataTypeChoices.DOCUMENT.value:
-                                # Store the raw value temporarily - will be processed later
-                                cell_value = str(value)
-                                status = CellStatus.RUNNING.value
-                                value_infos["note"] = (
-                                    "Document upload will be processed separately to avoid threading conflicts"
-                                )
-                                logger.info(
-                                    f"Storing raw document value for later processing: {len(str(value))} chars"
-                                )
-
-                            elif column.data_type == DataTypeChoices.IMAGES.value:
-                                # Store the raw comma-separated image URLs - will be processed later
-                                cell_value = str(value)
-                                status = CellStatus.RUNNING.value
-                                value_infos["note"] = (
-                                    "Multiple images upload will be processed separately to avoid threading conflicts"
-                                )
-                                logger.info(
-                                    f"Storing raw images value for later processing: {len(str(value))} chars"
-                                )
-                            else:
-                                # Handle pandas Series/arrays and regular values safely
-                                cell_value = normalize_cell_value(value)
-
-                            cells_to_create.append(
-                                Cell(
-                                    dataset_id=dataset_id,
-                                    column=column,
-                                    row_id=row_mapping[index],
-                                    value=cell_value,
-                                    value_infos=json.dumps(value_infos),
-                                    column_metadata=column_metadata,
-                                    status=status,
-                                )
-                            )
-
-                        except Exception:
-                            logger.exception(
-                                f"Error processing cell: {traceback.format_exc()}"
-                            )
-                            has_error = True
-
-                # Check if this is a media column that needs async processing
-                is_media_column = column.data_type in [
-                    DataTypeChoices.IMAGE.value,
-                    DataTypeChoices.AUDIO.value,
-                    DataTypeChoices.DOCUMENT.value,
-                    DataTypeChoices.IMAGES.value,
-                ]
-
-                if has_error:
-                    error_columns.add(column_id)
-                elif not is_media_column:
-                    # Only mark non-media columns as completed
-                    # Media columns will be marked completed after process_media_batch finishes
-                    completed_columns.add(column_id)
-
-            except Exception:
-                logger.exception(
-                    f"Error processing column {column_name}: {traceback.format_exc()}"
-                )
-                error_columns.add(column_id)
-
-        # Bulk create all cells in batches
-        if cells_to_create:
-            logger.info(f"Creating {len(cells_to_create)} cells in bulk")
-            batch_size = 1000
-            for i in range(0, len(cells_to_create), batch_size):
-                batch = cells_to_create[i : i + batch_size]
-                Cell.objects.bulk_create(batch, batch_size=batch_size)
-                logger.info(
-                    f"Created batch {i // batch_size + 1} of {(len(cells_to_create) + batch_size - 1) // batch_size}"
-                )
-
-        # Update column statuses
-        if completed_columns:
-            Column.objects.filter(id__in=list(completed_columns)).update(
-                status=StatusType.COMPLETED.value
-            )
-
-        if error_columns:
-            Column.objects.filter(id__in=list(error_columns)).update(
-                status=StatusType.PARTIAL_EXTRACTED.value
-            )
-
-        # Trigger embeddings task - temporarily disabled to avoid threading conflicts
-        # embedding_column_ids = list(error_columns) + list(completed_columns)
-        # if embedding_column_ids:
-        #     insert_embeddings_task.delay(dataset_id=dataset_id, column_ids=embedding_column_ids)
-        logger.info("Skipping embeddings task to avoid threading conflicts with gevent")
-
-        logger.info(
-            f"Completed processing: {len(completed_columns)} successful, {len(error_columns)} with errors"
-        )
-        return len(completed_columns), len(error_columns)
-
-    except Exception as e:
-        traceback.print_exc()
-        logger.exception(f"Error in bulk cell creation: {e}")
-        return 0, len(column_mapping)
-    finally:
-        close_old_connections()
-
-
-@temporal_activity(time_limit=3600 * 2, queue="tasks_l")
+@temporal_activity(
+    time_limit=3600 * 2, queue="tasks_l", max_retries=FILE_IMPORT_MAX_RETRIES
+)
+@file_import_activity
 def process_dataset_from_file(dataset_id, file_url, original_filename):
     """
     Celery task to process dataset creation from uploaded file in background
@@ -406,19 +377,40 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
 
         logger.info(f"Starting background processing for dataset {dataset_id}")
 
-        # Update dataset metadata to show processing started
-        dataset = Dataset.objects.get(id=dataset_id)
-        dataset_config = dataset.dataset_config or {}
-        dataset_config.update(
-            {
-                "file_processing_status": "processing",
-                "file_processing_started_at": pd.Timestamp.now().isoformat(),
-                "original_filename": original_filename,
-                "file_url": file_url,
-            }
-        )
-        dataset.dataset_config = dataset_config
-        dataset.save()
+        # Keep tenant filtering, but lock only Dataset: the default-workspace
+        # manager joins nullable workspace rows, which PostgreSQL cannot lock.
+        # Update dataset metadata to show processing started.
+        with transaction.atomic():
+            dataset = Dataset.objects.select_for_update(of=("self",)).get(id=dataset_id)
+            dataset_config = dataset.dataset_config or {}
+            if dataset_config.get("file_processing_status") == "completed":
+                _resume_import_media_dispatch(dataset)
+                return  # Redelivery must not recreate the published table.
+            # F32: only an upload the route admitted while ON uses the
+            # previewed reader (services/file_import_admission.py).
+            reader, refusal = worker_reader(dataset_config)
+            if refusal:
+                # Admitted, but the reader is off here: store no table.
+                dataset_config.update(
+                    {
+                        "file_processing_status": "failed",
+                        "file_processing_error": refusal,
+                        "file_processing_failed_at": pd.Timestamp.now().isoformat(),
+                    }
+                )
+                dataset.dataset_config = dataset_config
+                dataset.save(update_fields=["dataset_config"])
+                return
+            dataset_config.update(
+                {
+                    "file_processing_status": "processing",
+                    "file_processing_started_at": pd.Timestamp.now().isoformat(),
+                    "original_filename": original_filename,
+                    "file_url": file_url,
+                }
+            )
+            dataset.dataset_config = dataset_config
+            dataset.save(update_fields=["dataset_config"])
 
         # Download file from Minio to temporary location
         temp_file_path = download_file_from_minio(file_url, original_filename)
@@ -437,15 +429,28 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 def __getattr__(self, name):
                     return getattr(self.file_obj, name)
 
+            if os.path.getsize(temp_file_path) > MAX_IMPORT_FILE_BYTES:
+                raise ValueError(
+                    "File import exceeds 25 MiB. Split the file into smaller imports."
+                )
             with open(temp_file_path, "rb") as temp_file:
                 file_with_name = FileWithName(temp_file, original_filename)
-                data, error = FileProcessor.process_file(file_obj=file_with_name)
+                if reader is None:
+                    data, error = FileProcessor.process_file(file_obj=file_with_name)
+                    data_types = None
+                else:
+                    data, data_types, error = read_previewed_json(
+                        file_with_name,
+                        original_filename,
+                        dataset_config.get("file_import_options", {}),
+                    )
 
             if error:
                 logger.error(f"FileProcessor error: {error}")
                 raise Exception(f"File processing error: {error}")
 
             data.columns = data.columns.str.strip()
+            check_import_shape(data)
 
             # Strip whitespace and convert empty strings to None (pandas will convert to NaN)
             # This ensures empty cells are properly handled as null values instead of empty strings
@@ -457,6 +462,15 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
 
             data = data.map(process_value)
             data.reset_index(drop=True, inplace=True)
+            roles = dataset_config.get("column_roles", {})
+            # Preserve reader types by name: Ignore/Tags/Split remove columns.
+            types_by_name = (
+                dict(zip(data.columns, data_types, strict=True))
+                if data_types is not None
+                else None
+            )
+            role_plan = plan_column_roles(data, roles)
+            data = role_plan.frame
 
             # Create columns and rows in bulk
             columns_to_create = []
@@ -469,7 +483,13 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             # Prepare columns
             for column_name in data.columns:
                 column_id = uuid.uuid4()
-                data_type = determine_data_type(data[column_name])
+                # The previewed reader returns each column's type; FileProcessor
+                # frames are inferred, as before.
+                data_type = (
+                    determine_data_type(data[column_name])
+                    if types_by_name is None
+                    else types_by_name[column_name]
+                )
                 status = StatusType.RUNNING.value
                 if data_type in [
                     DataTypeChoices.IMAGE.value,
@@ -491,78 +511,74 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
 
                 column_order.append(str(column_id))
                 column_mapping[column_name] = str(column_id)
-                column_config[str(column_id)] = {"is_visible": True, "is_frozen": None}
+                column_config[str(column_id)] = {
+                    "is_visible": True,
+                    "is_frozen": None,
+                    **({"role": roles.get(column_name, "metadata")} if roles else {}),
+                }
 
                 # Prepare rows
 
             for i, index in enumerate(data.index):
                 row_id = uuid.uuid4()
-                rows_to_create.append(Row(id=row_id, dataset=dataset, order=i))
+                rows_to_create.append(
+                    Row(
+                        id=row_id,
+                        dataset=dataset,
+                        order=i,
+                        metadata=role_plan.row_metadata[i],
+                    )
+                )
                 row_mapping[index] = str(row_id)
 
-            # Bulk create columns and rows
+            values = prepare_import_values(
+                data, columns_to_create, MEDIA_COLUMN_TYPES, normalize_cell_value
+            )
+            # One publication point: no committed Row can precede its Cells.
+            # Bounds are enforced before this transaction (file_import_limits).
             with transaction.atomic():
-                Column.objects.bulk_create(columns_to_create)
-                Row.objects.bulk_create(rows_to_create)
-
-                # Update dataset configuration
+                dataset = Dataset.objects.select_for_update(of=("self",)).get(
+                    id=dataset_id
+                )
+                dataset_config = dataset.dataset_config or {}
+                if dataset_config.get("file_processing_status") == "completed":
+                    _resume_import_media_dispatch(dataset)
+                    return
+                Column.objects.bulk_create(
+                    columns_to_create, batch_size=IMPORT_BATCH_SIZE
+                )
+                Row.objects.bulk_create(rows_to_create, batch_size=IMPORT_BATCH_SIZE)
+                publish_import_splits(dataset, row_mapping, role_plan.split_names)
+                completed_cols, error_cols = handle_columns_bulk(
+                    str(dataset.id), values, column_mapping, row_mapping
+                )
                 dataset.column_order = column_order
                 dataset.column_config = column_config
-                dataset.save()
-
-            # Update progress
-            dataset_config.update(
-                {
-                    "file_processing_status": "creating_cells",
-                    "total_rows": len(data),
-                    "total_columns": len(data.columns),
-                }
-            )
-            dataset.dataset_config = dataset_config
-            dataset.save()
-
-            # Process cells in bulk
-            completed_cols, error_cols = handle_columns_bulk(
-                str(dataset.id), data.to_dict(), column_mapping, row_mapping
-            )
-
-            media_column_types = [
-                DataTypeChoices.IMAGE.value,
-                DataTypeChoices.IMAGES.value,
-                DataTypeChoices.AUDIO.value,
-                DataTypeChoices.DOCUMENT.value,
-            ]
-            has_media_cells = Cell.objects.filter(
-                dataset_id=dataset.id,
-                status=CellStatus.RUNNING.value,
-                column__data_type__in=media_column_types,
-            ).exists()
-            if has_media_cells:
-                # Start media upload processing in a separate task to avoid threading conflicts.
-                process_media_uploads.delay(str(dataset.id))
-            else:
-                logger.info(
-                    f"No media cells to process for dataset {dataset_id}; skipping media upload task"
+                dataset_config.update(
+                    {
+                        "file_processing_status": "completed",
+                        "file_processing_completed_at": pd.Timestamp.now().isoformat(),
+                        "total_rows": len(data),
+                        "total_columns": len(data.columns),
+                        "completed_columns": int(completed_cols),
+                        "error_columns": int(error_cols),
+                        "dataset_source_local": True,
+                    }
                 )
-
-            logger.info(
-                "Skipping recommendations to avoid threading conflicts with gevent"
-            )
-
-            # Update final status
-            dataset_config.update(
-                {
-                    "file_processing_status": "completed",
-                    "file_processing_completed_at": pd.Timestamp.now().isoformat(),
-                    "completed_columns": (
-                        int(completed_cols) if completed_cols is not None else 0
-                    ),
-                    "error_columns": int(error_cols) if error_cols is not None else 0,
-                    "dataset_source_local": True,
-                }
-            )
-            dataset.dataset_config = dataset_config
-            dataset.save()
+                dataset_config.pop("file_processing_error", None)
+                dataset_config.pop("file_processing_failed_at", None)
+                if (
+                    any(c.data_type in MEDIA_COLUMN_TYPES for c in columns_to_create)
+                    and row_mapping
+                ):
+                    # Commit the handoff intent with the complete table. A failed
+                    # on_commit callback propagates, but cannot undo publication.
+                    dataset_config["file_media_dispatch_status"] = "pending"
+                dataset.dataset_config = dataset_config
+                dataset.save(
+                    update_fields=["column_order", "column_config", "dataset_config"]
+                )
+                _resume_import_media_dispatch(dataset)
 
             logger.info(f"Successfully completed processing for dataset {dataset_id}")
 
@@ -572,25 +588,52 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 os.unlink(temp_file_path)
 
     except Exception as e:
-        logger.exception(f"Error processing dataset {dataset_id}: {str(e)}")
+        # Dispatch exceptions may contain private URLs. Record only their class;
+        # publication stays completed, with the bounded handoff state intact.
+        logger.error("dataset_processing_failed", error_class=type(e).__name__)
 
-        # Update dataset with error status
+        # A failed attempt is nonterminal while Temporal will retry it.
+        # Direct synchronous calls have no automatic retries.
         try:
-            dataset = Dataset.objects.get(id=dataset_id)
-            dataset_config = dataset.dataset_config or {}
-            dataset_config.update(
-                {
-                    "file_processing_status": "failed",
-                    "file_processing_error": str(e),
-                    "file_processing_failed_at": pd.Timestamp.now().isoformat(),
-                }
+            retrying = (
+                activity.in_activity()
+                and activity.info().attempt <= FILE_IMPORT_MAX_RETRIES
+                and not (isinstance(e, ApplicationError) and e.non_retryable)
             )
-            dataset.dataset_config = dataset_config
-            dataset.save()
+            with transaction.atomic():
+                dataset = Dataset.objects.select_for_update(of=("self",)).get(
+                    id=dataset_id
+                )
+                dataset_config = dataset.dataset_config or {}
+                # A competing retry may already have published successfully.
+                if dataset_config.get("file_processing_status") != "completed":
+                    public_error = (
+                        str(e)
+                        if isinstance(
+                            e, (ValueError, ApplicationError, ColumnRolesMappingError)
+                        )
+                        else "File processing failed."
+                    )
+                    dataset_config.update(
+                        {
+                            "file_processing_status": (
+                                "retrying" if retrying else "failed"
+                            ),
+                            "file_processing_error": public_error,
+                        }
+                    )
+                    if retrying:
+                        dataset_config.pop("file_processing_failed_at", None)
+                    else:
+                        dataset_config["file_processing_failed_at"] = (
+                            pd.Timestamp.now().isoformat()
+                        )
+                    dataset.dataset_config = dataset_config
+                    dataset.save(update_fields=["dataset_config"])
         except Exception as save_error:
             logger.exception(f"Error updating dataset status: {str(save_error)}")
 
-        # Re-raise for Celery retry mechanism
+        # Re-raise so Temporal applies the configured retry policy.
         raise
     finally:
         close_old_connections()
@@ -701,7 +744,8 @@ def process_media_batch(dataset_id, cell_ids):
 
             return
 
-        # Prepare serialized cell data to avoid DB access in threads
+        # Snapshot each staging revision before starting any uploads. The
+        # bulk receipt below leaves updated_at unchanged.
         serialized_cells = []
         cell_map = {}
         for cell in batch:
@@ -711,6 +755,7 @@ def process_media_batch(dataset_id, cell_ids):
                     "cell_value": cell.value,
                     "value_infos": cell.value_infos,
                     "data_type": cell.column.data_type,
+                    "cell_updated_at": cell.updated_at,
                 }
             )
 
@@ -736,15 +781,16 @@ def process_media_batch(dataset_id, cell_ids):
                 try:
                     result = future.result()
                     upload_results[str(result["cell_id"])] = result
-                except Exception as e:
-                    logger.error(
-                        f"Unexpected error in parallel upload for cell {cell_data['cell_id']}: {str(e)}"
+                except Exception:
+                    logger.exception(
+                        "unexpected_parallel_media_upload_error",
+                        cell_id=cell_data["cell_id"],
                     )
                     upload_results[str(cell_data["cell_id"])] = {
                         "cell_id": cell_data["cell_id"],
                         "success": False,
                         "status": CellStatus.ERROR.value,
-                        "value_infos": {"reason": str(e)},
+                        "value_infos": {"reason": "Media upload failed."},
                     }
 
         # Step 2: Update all cells in the batch using bulk operations (single DB transaction)
@@ -842,21 +888,42 @@ def process_media_batch(dataset_id, cell_ids):
         close_old_connections()
 
 
+_FILE_IMPORT_IMAGE_USAGE_NS = uuid.UUID("083187f1-3304-45ff-906f-4173ccde6d2f")
+
+
+def _file_import_image_usage_id(
+    dataset_id, cell_id, slot, staged_source, *, edit_revision=None
+):
+    if not dataset_id or not cell_id or edit_revision is None:
+        return None
+    source_digest = hashlib.sha256(staged_source.encode("utf-8")).hexdigest()
+    parts = [
+        str(dataset_id),
+        str(cell_id),
+        slot,
+        source_digest,
+        edit_revision.isoformat(),
+    ]
+    return str(uuid.uuid5(_FILE_IMPORT_IMAGE_USAGE_NS, json.dumps(parts)))
+
+
 def upload_cell_media(cell_data, dataset_id, org_id=None):
     """
     Thread-safe function to upload media files to S3.
     Does not access Django ORM to avoid thread-safety issues.
 
     Args:
-        cell_data: Dict containing cell_id, cell_value, value_infos, data_type
+        cell_data: Dict containing cell_id, cell_value, value_infos, data_type,
+            and the persisted cell_updated_at when available
         dataset_id: UUID of the dataset
 
     Returns:
         Dict containing upload results
     """
-    cell_id = cell_data["cell_id"]
+    cell_id = cell_data.get("cell_id")
     cell_value = cell_data["cell_value"]
     data_type = cell_data["data_type"]
+    revision = cell_data.get("cell_updated_at")
 
     value_infos = (
         json.loads(cell_data["value_infos"]) if cell_data["value_infos"] else {}
@@ -884,10 +951,15 @@ def upload_cell_media(cell_data, dataset_id, org_id=None):
         cell_value = normalized_value
 
         if data_type == DataTypeChoices.IMAGE.value:
-            # Process image upload
             image_key = f"images/{dataset_id}/{uuid.uuid4()}"
             image_url = upload_image_to_s3(
-                cell_value, os.getenv("S3_FOR_DATA"), image_key, org_id=org_id
+                cell_value,
+                os.getenv("S3_FOR_DATA"),
+                image_key,
+                org_id=org_id,
+                usage_event_id=_file_import_image_usage_id(
+                    dataset_id, cell_id, 0, cell_value, edit_revision=revision
+                ),
             )
             result["value"] = image_url
             result["status"] = CellStatus.PASS.value
@@ -937,21 +1009,28 @@ def upload_cell_media(cell_data, dataset_id, org_id=None):
             uploaded_urls = []
             upload_errors = []
 
+            # Each raw slot is part of this staged operation. Already saved
+            # storage URLs are returned without uploading again.
             for i, raw_url in enumerate(raw_urls):
                 try:
                     image_key = f"images/{dataset_id}/{uuid.uuid4()}"
                     image_url = upload_image_to_s3(
-                        raw_url, os.getenv("S3_FOR_DATA"), image_key, org_id=org_id
+                        raw_url,
+                        os.getenv("S3_FOR_DATA"),
+                        image_key,
+                        org_id=org_id,
+                        usage_event_id=_file_import_image_usage_id(
+                            dataset_id, cell_id, i, raw_url, edit_revision=revision
+                        ),
                     )
                     uploaded_urls.append(image_url)
-                except Exception as e:
-                    logger.error(
+                except Exception:
+                    logger.exception(
                         "image_upload_failed",
                         cell_id=cell_id,
                         image_index=i,
-                        error=str(e),
                     )
-                    upload_errors.append(f"Image {i}: {str(e)}")
+                    upload_errors.append(f"Image {i}: media upload failed")
 
             if uploaded_urls:
                 # Store as JSON array
@@ -974,15 +1053,17 @@ def upload_cell_media(cell_data, dataset_id, org_id=None):
             del value_infos["note"]
         result["value_infos"] = value_infos
 
-    except Exception as e:
-        logger.error(
-            f"Error uploading media for cell {cell_id} (type: {data_type}): {str(e)}"
+    except Exception:
+        logger.exception(
+            "cell_media_upload_failed",
+            cell_id=cell_id,
+            data_type=data_type,
         )
         result["status"] = CellStatus.ERROR.value
         result["success"] = False
         if not isinstance(value_infos, dict):
             value_infos = {}
-        value_infos["reason"] = str(e)
+        value_infos["reason"] = "Media upload failed."
         result["value_infos"] = value_infos
 
     return result
@@ -1013,7 +1094,7 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
             if not file:
                 return self._gm.bad_request(get_error_message("NO_FILE_UPLOADED"))
 
-            organization = getattr(request, "organization", None)
+            organization = _request_organization(request)
             workspace = getattr(request, "workspace", None)
             if (
                 organization is None
@@ -1021,13 +1102,47 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 or workspace.organization_id != organization.id
             ):
                 return self._gm.bad_request("An active workspace is required.")
-
+            # Enforce file size limit (aligned with UI: max 25 MB)
             try:
                 dataset_validators.validate_file_size(file)
-                data, error = FileProcessor.process_file(file_obj=file)
-                if error:
-                    return self._gm.bad_request(error)
+            except DRFValidationError as validation_err:
+                detail = (
+                    validation_err.detail[0]
+                    if isinstance(validation_err.detail, list)
+                    else validation_err.detail
+                )
+                return too_large_refusal(str(detail), MAX_FILE_SIZE_MB)
 
+            # Quick file validation and row count check. F32: a JSON/JSONL
+            # dialog upload admitted while ON uses the previewed reader
+            # (services/file_import_admission.py); every other upload uses
+            # FileProcessor, as before.
+            try:
+                import_options = validate_import_options(
+                    validated_data.get("import_options", {})
+                )
+                reader = upload_reader(request, file.name, source, import_options)
+            except ValueError as validation_err:
+                return self._gm.bad_request(str(validation_err))
+            if reader is None:
+                data, error = FileProcessor.process_file(file_obj=file)
+            else:
+                data, _, error = read_previewed_json(file, file.name, import_options)
+            if error:
+                if not is_supported_import_file(file.name):
+                    return unsupported_file_refusal(error)
+                return self._gm.bad_request(error)
+            try:
+                data.columns = data.columns.str.strip()
+                check_import_shape(data)
+                roles = validated_data.get("column_roles", {})
+                data = plan_column_roles(data, roles).frame
+            except ColumnRolesMappingError as mapping_err:
+                return mapping_invalid_refusal(str(mapping_err))
+            except ValueError as validation_err:
+                return self._gm.bad_request(str(validation_err))
+
+            try:
                 new_dataset_name = new_dataset_name or file.name
                 dataset = Dataset(
                     name=new_dataset_name,
@@ -1098,6 +1213,15 @@ class CreateDatasetFromLocalFileView(CreateAPIView):
                 "file_url": file_url,
                 "estimated_rows": rows_in_dataset,
                 "estimated_columns": data.shape[1],
+                # An omitted option must not change a legacy upload's config.
+                **(
+                    {OPTIONS_KEY: import_options}
+                    if reader is not None or "import_options" in request.data
+                    else {}
+                ),
+                **({"column_roles": roles} if "column_roles" in validated_data else {}),
+                # The worker's admission record; absent for every other upload.
+                **({READER_KEY: reader} if reader is not None else {}),
             }
             try:
                 dataset.save(force_insert=True)
@@ -1163,7 +1287,7 @@ class DatasetCreationProgressView(APIView):
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
-            dataset_config = dataset.dataset_config or {}
+            dataset_config = refresh_media_dispatch(dataset)
 
             # Check if this is a file-based dataset
             if not dataset_config.get("dataset_source_local"):
@@ -1175,7 +1299,12 @@ class DatasetCreationProgressView(APIView):
             status = dataset_config.get("file_processing_status", "unknown")
 
             # Determine if processing is still ongoing
-            is_processing = status in ["queued", "processing", "creating_cells"]
+            is_processing = status in [
+                "queued",
+                "processing",
+                "creating_cells",
+                "retrying",
+            ]
             is_completed = status == "completed"
             is_failed = status == "failed"
 
@@ -1186,6 +1315,20 @@ class DatasetCreationProgressView(APIView):
                 "is_processing": is_processing,
                 "is_completed": is_completed,
                 "is_failed": is_failed,
+                "media_dispatch_status": dataset_config.get(
+                    "file_media_dispatch_status"
+                ),
+                "media_dispatch_attempts": dataset_config.get(
+                    "file_media_dispatch_attempts", 0
+                ),
+                "media_dispatch_last_error_class": dataset_config.get(
+                    "file_media_dispatch_last_error_class"
+                ),
+                "media_processing_message": (
+                    MEDIA_FAILURE_MESSAGE
+                    if dataset_config.get("file_media_dispatch_status") == "failed"
+                    else None
+                ),
                 "original_filename": dataset_config.get("original_filename"),
                 "estimated_rows": dataset_config.get("estimated_rows"),
                 "estimated_columns": dataset_config.get("estimated_columns"),

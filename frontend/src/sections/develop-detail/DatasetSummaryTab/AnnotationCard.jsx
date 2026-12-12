@@ -7,10 +7,10 @@ import { useRunAnnotationsStore } from "../states";
 import AnnotatorPerformace from "./AnnotatorPerformace";
 import SvgColor from "src/components/svg-color";
 import AnnotationsChartsRenderer from "./AnnotationsChartsRenderer";
-import { useQuery } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
 import { useParams } from "react-router";
+import { camelizeKeys, useAnnotationSummary } from "./summaryApi";
 import AnnotationCardLoading from "./Loaders/AnnotationCardLoading";
+import SummaryReadError from "./SummaryReadError";
 
 // Utility function to convert seconds to human-readable format
 const formatTimeFromSeconds = (seconds) => {
@@ -75,32 +75,58 @@ const headerData = [
 ];
 
 const AnnotationCard = (props) => {
-  const { setCurrentTab, datasetId } = props;
+  const {
+    setCurrentTab,
+    datasetId,
+    summary,
+    splitIds,
+    version,
+    showHeader = true,
+    hideEmpty = false,
+  } = props;
   const { setOpenRunAnnotations } = useRunAnnotationsStore();
   const { dataset } = useParams();
 
   const activeDatasetId = datasetId || dataset;
 
-  const { data, isPending, isLoading } = useQuery({
-    queryKey: ["annotation-summary", activeDatasetId],
-    queryFn: () =>
-      axios.get(
-        endpoints.dataset.annotationSummary(activeDatasetId),
-        // {
-        //   ...(selectedColumns?.length > 0 && {
-        //     params: { column_ids: selectedColumns.join(",") },
-        //   }),
-        // }
-      ),
-    select: (e) => e?.data?.result || [],
-    enabled: Boolean(activeDatasetId),
+  // The API is snake_case (R6): camelize the keys the charts read, but keep
+  // each label's graph_data keys (they are label values, e.g. "Not sure").
+  const hasSummary = summary !== undefined;
+  const query = useAnnotationSummary(activeDatasetId, {
+    splitIds,
+    version,
+    enabled: !hasSummary,
   });
-
-  const { header, annotators, labels } = data || {
-    header: {},
-    annotators: [],
-    labels: [],
-  };
+  const raw = hasSummary ? summary : query.data;
+  const isPending = !hasSummary && query.isPending;
+  const isLoading = !hasSummary && query.isLoading;
+  const { header, annotators, labels } = useMemo(() => {
+    if (!raw) return { header: {}, annotators: [], labels: [] };
+    return {
+      header: camelizeKeys(raw.header ?? {}),
+      annotators: camelizeKeys(raw.annotators ?? []),
+      labels: (raw.labels ?? []).map((l) => {
+        const label = {
+          ...camelizeKeys({ ...l, graph_data: undefined }),
+          graphData: l.graph_data,
+        };
+        if (label.labelCoverage != null)
+          label.labelCoverage = `${label.labelCoverage}%`;
+        if (label.type === "star" && l.graph_data) {
+          const entries = Object.entries(l.graph_data);
+          const total = entries.reduce((s, [, n]) => s + n, 0);
+          const happy = (l.graph_data["4"] ?? 0) + (l.graph_data["5"] ?? 0);
+          if (total) {
+            label.satisfactionRate = `${Math.round((happy / total) * 100)}%`;
+            label.modeValue =
+              label.modeValue ??
+              `${entries.sort((a, b) => b[1] - a[1])[0][0]} stars`;
+          }
+        }
+        return label;
+      }),
+    };
+  }, [raw]);
 
   const isEmpty = useMemo(() => {
     if (
@@ -108,12 +134,22 @@ const AnnotationCard = (props) => {
       labels?.length > 0 ||
       header?.datasetCoverage ||
       header?.overallAgreement ||
-      header?.completionETA
+      header?.completionEta
     ) {
       return false;
     }
     return true;
   }, [header, annotators, labels]);
+
+  if (!hasSummary && query.isError) {
+    return (
+      <SummaryReadError
+        label="Annotations"
+        error={query.error}
+        onRetry={query.refetch}
+      />
+    );
+  }
 
   if (isPending || isLoading) {
     return <AnnotationCardLoading />;
@@ -122,7 +158,7 @@ const AnnotationCard = (props) => {
   return (
     <Box display={"flex"} gap={2} flexDirection={"column"} height="97%">
       <ShowComponent condition={!isEmpty}>
-        <Box display="flex" gap={2}>
+        <Box display={showHeader ? "flex" : "none"} gap={2}>
           {headerData.map((item) => {
             return (
               <Box
@@ -184,7 +220,7 @@ const AnnotationCard = (props) => {
         <AnnotationsChartsRenderer labels={labels} names={annotators} />
         <AnnotatorPerformace annotatorList={annotators} />
       </ShowComponent>
-      <ShowComponent condition={isEmpty}>
+      <ShowComponent condition={isEmpty && !hideEmpty}>
         <EmptyCard
           tab={"annotation"}
           setCurrentTab={setCurrentTab}
@@ -203,6 +239,12 @@ export default AnnotationCard;
 
 AnnotationCard.propTypes = {
   setCurrentTab: PropTypes.func,
+  summary: PropTypes.object,
+  splitIds: PropTypes.array,
+  version: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+  showHeader: PropTypes.bool,
+  // no empty state when the page already shows human review (judge reviews)
+  hideEmpty: PropTypes.bool,
   datasetId: PropTypes.string,
   selectedColumns: PropTypes.array,
   datasetIndex: PropTypes.number,

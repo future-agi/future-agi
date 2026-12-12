@@ -2,7 +2,6 @@
 
 import uuid
 from dataclasses import dataclass
-from typing import Optional
 
 import structlog
 from django.db.models import Q
@@ -28,7 +27,7 @@ class ServiceError:
 def _check_resource_limit(organization, workspace, api_call_type, config=None):
     """Check resource limits. Returns True if allowed, False if limit reached."""
     try:
-        from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+        from tfc.constants.api_calls import APICallStatusChoices
 
         try:
             from ee.usage.utils import log_and_deduct_cost_for_resource_request
@@ -174,9 +173,9 @@ def add_dataset_rows(*, dataset_id, rows, organization, workspace):
             SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
         ]
     )
-    col_map = {c.name: c for c in columns}
+    col_map = {c.name: c for c in columns}  # noqa: F841
 
-    last_row = Row.all_objects.filter(dataset=dataset).order_by("-created_at").first()
+    last_row = Row.all_objects.filter(dataset=dataset).order_by("-order").first()
     max_order = last_row.order if last_row else -1
 
     from model_hub.services.dataset_validators import validate_and_convert_cell_value
@@ -404,7 +403,7 @@ def delete_column(*, dataset_id, column_id, organization=None):
     ).values_list("id", flat=True)
 
     # Clean up column_order and column_config
-    columns_to_delete_strs = set(str(c) for c in columns_to_delete)
+    columns_to_delete_strs = {str(c) for c in columns_to_delete}
     if dataset.column_order:
         dataset.column_order = [
             c for c in dataset.column_order if c not in columns_to_delete_strs
@@ -780,7 +779,7 @@ def delete_datasets(*, dataset_ids, organization):
         organization=organization,
     )
 
-    found_ids = set(str(d) for d in datasets.values_list("id", flat=True))
+    found_ids = {str(d) for d in datasets.values_list("id", flat=True)}
     missing_ids = [did for did in dataset_ids if did not in found_ids]
     if missing_ids:
         return ServiceError(
@@ -832,7 +831,7 @@ def duplicate_rows(*, dataset_id, row_ids, num_copies, organization, workspace):
     ):
         return ServiceError("Row limit reached.", "RESOURCE_LIMIT")
 
-    last_row = Row.all_objects.filter(dataset=dataset).order_by("-created_at").first()
+    last_row = Row.all_objects.filter(dataset=dataset).order_by("-order").first()
     max_order = last_row.order if last_row else -1
 
     source_cells = Cell.objects.filter(
@@ -1146,9 +1145,7 @@ def merge_datasets(
             target_dataset.save(update_fields=["column_order", "column_config"])
 
     # Get max order in target
-    last_row = (
-        Row.all_objects.filter(dataset=target_dataset).order_by("-created_at").first()
-    )
+    last_row = Row.all_objects.filter(dataset=target_dataset).order_by("-order").first()
     current_order = (last_row.order if last_row else -1) + 1
 
     # Merge rows in batches
@@ -1283,9 +1280,7 @@ def add_rows_from_existing(
         return ServiceError("Row limit reached.", "RESOURCE_LIMIT")
 
     # Get max order in target
-    last_row = (
-        Row.all_objects.filter(dataset=target_dataset).order_by("-created_at").first()
-    )
+    last_row = Row.all_objects.filter(dataset=target_dataset).order_by("-order").first()
     current_order = (last_row.order if last_row else -1) + 1
 
     # Copy rows in batches
@@ -1445,11 +1440,14 @@ def create_dataset_from_file(
     # Create dataset
     import pandas as pd
 
+    # model_type is optional: None keeps the model default (GenerativeLLM);
+    # any explicit value is stored and validated as given.
+    optional_fields = {} if model_type is None else {"model_type": model_type}
     dataset = Dataset.objects.create(
         name=name,
         organization=organization,
         workspace=workspace,
-        model_type=model_type,
+        **optional_fields,
         source=DatasetSourceChoices.BUILD.value,
         dataset_config={
             "dataset_source_local": True,
@@ -1513,7 +1511,7 @@ def create_dataset_from_huggingface(
 
     from model_hub.constants import MAX_DATASET_NAME_LENGTH
     from model_hub.models.choices import SourceChoices, StatusType
-    from model_hub.models.develop_dataset import Column, Dataset, Row
+    from model_hub.models.develop_dataset import Column, Row
     from model_hub.serializers.develop_dataset import DatasetSerializer
     from model_hub.utils.utils import (
         get_data_type_huggingface,
@@ -1552,10 +1550,19 @@ def create_dataset_from_huggingface(
     # Get dataset info from HuggingFace
     import requests
 
-    from tfc.settings.settings import HUGGINGFACE_API_TOKEN
+    from model_hub.services.huggingface_access import (
+        ACCESS_TOKEN_NEEDED_MESSAGE,
+        HubAccessTokenNeeded,
+        hub_headers,
+        needs_access_token,
+        organization_hub_token,
+    )
 
+    hf_token = None
     try:
-        headers = {"Authorization": f"Bearer {HUGGINGFACE_API_TOKEN}"}
+        # The organization's saved Hugging Face key, or no token.
+        hf_token = organization_hub_token(organization.id)
+        headers = hub_headers(hf_token)
         api_url = (
             f"https://datasets-server.huggingface.co/size?dataset={hf_dataset_name}"
         )
@@ -1573,6 +1580,8 @@ def create_dataset_from_huggingface(
             )
         rows_in_dataset = num_rows if num_rows else int(split_info.get("num_rows", 0))
     except requests.exceptions.HTTPError as e:
+        if needs_access_token(e, hf_token):
+            return ServiceError(ACCESS_TOKEN_NEEDED_MESSAGE, "VALIDATION_ERROR")
         if e.response and e.response.status_code == 501:
             return ServiceError(
                 "Dataset contains arbitrary code and cannot be loaded.",
@@ -1597,6 +1606,8 @@ def create_dataset_from_huggingface(
             return ServiceError(
                 "Failed to preview dataset from HuggingFace.", "VALIDATION_ERROR"
             )
+    except HubAccessTokenNeeded as e:
+        return ServiceError(str(e), "VALIDATION_ERROR")
     except Exception as e:
         return ServiceError(
             f"Failed to preview dataset from HuggingFace: {e}", "VALIDATION_ERROR"

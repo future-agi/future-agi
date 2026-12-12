@@ -3,7 +3,6 @@ from channels.db import database_sync_to_async
 from django.db import close_old_connections
 
 from accounts.models import Organization
-
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -11,7 +10,6 @@ try:
 except ImportError:
     PromptGenerator = _ee_stub("PromptGenerator")
 
-logger = structlog.get_logger(__name__)
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
@@ -22,6 +20,8 @@ try:
 except ImportError:
     count_text_tokens = None
     log_and_deduct_cost_for_api_request = None
+
+logger = structlog.get_logger(__name__)
 
 
 async def improve_prompt_async(
@@ -112,7 +112,11 @@ async def improve_prompt_async(
             ):
                 await ws_manager.send_improve_prompt_error_message(
                     improve_id=improve_id,
-                    error="Insufficient credits",
+                    # PROPOSED copy; keep in sync with INSUFFICIENT_CREDITS.
+                    error=(
+                        "This request could not be completed. Try again later; "
+                        "if it keeps happening, contact your administrator."
+                    ),
                 )
                 return
 
@@ -151,7 +155,9 @@ async def improve_prompt_async(
             try:
                 from ee.usage.utils.event_properties import llm_usage_properties
             except ImportError:
-                llm_usage_properties = lambda obj: {}
+
+                def llm_usage_properties(obj):
+                    return {}
 
             actual_cost = 0
             if hasattr(prompt_generator, "llm") and prompt_generator.llm:

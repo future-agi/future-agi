@@ -27,26 +27,27 @@ from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from tfc.telemetry import wrap_for_thread
 
 logger = structlog.get_logger(__name__)
-from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
-from analytics.utils import (
+from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager  # noqa: E402
+from analytics.utils import (  # noqa: E402
     MixpanelEvents,
     MixpanelSources,
     get_mixpanel_properties,
     track_mixpanel_event,
 )
-from model_hub.models.choices import (
+from model_hub.models.choices import (  # noqa: E402
     CellStatus,
     DataTypeChoices,
     SourceChoices,
     StatusType,
 )
-from model_hub.models.develop_dataset import Cell, Column, Row
-from model_hub.models.develop_optimisation import OptimizationDataset
-from model_hub.models.run_prompt import RunPrompter
-from model_hub.serializers.develop_optimisation import OptimizationDetailSerializer
-from model_hub.utils.workspace_scope import scoped_optimization_queryset
-from model_hub.views.eval_runner import EvaluationRunner
-from tfc.constants.api_calls import APICallTypeChoices
+from model_hub.models.develop_dataset import Cell, Column, Row  # noqa: E402
+from model_hub.models.develop_optimisation import OptimizationDataset  # noqa: E402
+from model_hub.models.run_prompt import RunPrompter  # noqa: E402
+from model_hub.serializers.develop_optimisation import OptimizationDetailSerializer  # noqa: E402
+from model_hub.services import credit_ledger_port as credit_ledger  # noqa: E402
+from model_hub.utils.workspace_scope import scoped_optimization_queryset  # noqa: E402
+from model_hub.views.eval_runner import EvaluationRunner  # noqa: E402
+from tfc.constants.api_calls import APICallTypeChoices  # noqa: E402
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -522,6 +523,16 @@ class DevelopOptimizer:
 
             config: dict = self.model_config or {}
             time.time()
+
+            # One key (OK-E, R4-17): this legacy optimizer's model calls cannot
+            # be held and settled per call, so a Future AGI credits route is
+            # refused before any of them. BYOK runs are unchanged.
+            credit_ledger.refuse_legacy_managed_optimizer(
+                organization=self.dataset.organization,
+                workspace=self.dataset.workspace,
+                model_name=config["model_name"],
+                surface="develop-optimiser",
+            )
 
             model_manager = LiteLLMModelManager(config["model_name"])
             provider = model_manager.get_provider(

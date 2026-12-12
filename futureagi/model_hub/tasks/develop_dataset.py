@@ -1,8 +1,6 @@
 import asyncio
 import json
-import random
 import time
-import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import numpy as np
@@ -31,12 +29,12 @@ except ImportError:
 from tfc.telemetry import wrap_for_thread
 
 logger = structlog.get_logger(__name__)
-from model_hub.models.choices import (
+from model_hub.models.choices import (  # noqa: E402
     CellStatus,
     SourceChoices,
     StatusType,
 )
-from model_hub.models.develop_dataset import (
+from model_hub.models.develop_dataset import (  # noqa: E402
     Cell,
     Column,
     Dataset,
@@ -44,12 +42,12 @@ from model_hub.models.develop_dataset import (
     KnowledgeBaseFile,
     Row,
 )
-from model_hub.serializers.develop_dataset import ColumnSerializer
-from model_hub.utils.kb_helpers import is_kb_deleted_or_cancelled
-from model_hub.utils.kb_indexer import KB_TABLE_NAME, KBIndexer
-from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
-from tfc.temporal import temporal_activity
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from model_hub.serializers.develop_dataset import ColumnSerializer  # noqa: E402
+from model_hub.utils.kb_helpers import is_kb_deleted_or_cancelled  # noqa: E402
+from model_hub.utils.kb_indexer import KB_TABLE_NAME, KBIndexer  # noqa: E402
+from model_hub.utils.synthetic_task_manager import SyntheticTaskManager  # noqa: E402
+from tfc.constants.api_calls import APICallStatusChoices  # noqa: E402
+from tfc.temporal import temporal_activity  # noqa: E402
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -597,7 +595,7 @@ def create_synthetic_dataset(
                 try:
                     from ee.usage.utils.event_properties import llm_usage_properties
                 except ImportError:
-                    llm_usage_properties = lambda obj: {}
+                    llm_usage_properties = lambda obj: {}  # noqa: E731
 
                 actual_cost = getattr(agent, "cost", {}).get("total_cost", 0)
                 if not actual_cost and hasattr(agent, "llm"):
@@ -950,6 +948,20 @@ def remove_kb_files(files, org, kb_id):
                     logger.error(
                         f"Error updating file status for file {res.get('file_id')}: {str(e)}"
                     )
+
+        # Recount persisted, nondeleted files rather than subtracting requested
+        # bytes: failed removals still count, and retries must not reclaim twice.
+        for kb_file in kb_files_to_update:
+            size = 0
+            for metadata in kb_file.files.filter(deleted=False).values_list(
+                "metadata", flat=True
+            ):
+                if isinstance(metadata, str):
+                    metadata = json.loads(metadata)
+                size += (metadata or {}).get("size", 0)
+            kb_file.size = size
+            # remove_from_kb has saved the final status on a different instance.
+            kb_file.save(update_fields=["size"])
 
         return result
 

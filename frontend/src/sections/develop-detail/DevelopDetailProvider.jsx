@@ -2,11 +2,19 @@ import React, { useMemo, useRef, useCallback } from "react";
 import { DevelopDetailContext } from "./Context/DevelopDetailContext";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
+import { useParams } from "react-router-dom";
+import useProductionImportRefresh from "../common/AddData/useProductionImportRefresh";
+import {
+  datasetVersionsKey,
+  parseVersionParam,
+  versionByNumber,
+} from "src/api/develop/dataset-versions";
 import { withLiveGridApi } from "src/utils/gridApi";
 
 const DevelopDetailProvider = ({ children }) => {
   const gridApi = useRef(null);
   const queryClient = useQueryClient();
+  const { dataset } = useParams();
   const refetchTable = useRef(null);
 
   const setGridApi = useCallback((api) => {
@@ -19,12 +27,24 @@ const DevelopDetailProvider = ({ children }) => {
 
   const refreshGrid = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["dataset-detail"] });
-    if (typeof refetchTable?.current === "function") {
+    // refetch() ignores `enabled: false`. Under a `?version=` link it would
+    // read live rows, so it waits until the cached N1 list holds the version
+    // (as versionedQueryOptions resolves it); resolving or unavailable skip.
+    const asOfNumber = parseVersionParam(
+      new URLSearchParams(window.location.search).get("version"),
+    );
+    const versions = queryClient.getQueryData(datasetVersionsKey(dataset))?.data
+      ?.result?.versions;
+    const liveRowsHeld =
+      asOfNumber != null && !versionByNumber(versions, asOfNumber);
+    if (!liveRowsHeld && typeof refetchTable?.current === "function") {
       refetchTable.current();
     }
     withLiveGridApi(gridApi.current, (api) => api.refreshServerSide());
-  }, [queryClient]);
+  }, [queryClient, dataset]);
 
+  // hook(F33): refresh only the destination of a completed Observe import.
+  useProductionImportRefresh(refreshGrid);
   const contextValue = useMemo(
     () => ({
       gridApi,

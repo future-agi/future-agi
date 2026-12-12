@@ -16,7 +16,7 @@ vi.mock("src/utils/axios", () => ({
     annotation: { deleteAnnotations: "/model-hub/annotations/delete/" },
   },
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn(), MaterialDesignContent: "div" }));
 vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/utils/Mixpanel", () => ({
