@@ -89457,7 +89457,7 @@ export type simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse =
 
 export const getSimulateApiHarnessEnvironmentsImportedEvidenceSourcesUrl = (
   id: string,
-  params: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
+  params?: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -89479,11 +89479,12 @@ export const getSimulateApiHarnessEnvironmentsImportedEvidenceSourcesUrl = (
 };
 
 /**
- * Which Observe source IDs are already added or drafted in this environment.
+ * Which Observe source IDs, or rows of a dataset, are already added or
+drafted in this environment.
  */
 export const simulateApiHarnessEnvironmentsImportedEvidenceSources = async (
   id: string,
-  params: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
+  params?: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
   options?: RequestInit,
 ): Promise<simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse> => {
   return apiMutator<simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse>(

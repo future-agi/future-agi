@@ -38304,12 +38304,20 @@ export interface FailingCasesResponseApi {
   cases: FailingCaseRowApi[];
 }
 
+/**
+ * Each Observe source id, or dataset row id, the environment already added or drafted. Ids only.
+ */
 export type ImportedSourcesResponseApiStatuses = {
   [key: string]: "added" | "drafted";
 };
 
 export interface ImportedSourcesResponseApi {
+  /** Each Observe source id, or dataset row id, the environment already added or drafted. Ids only. */
   statuses: ImportedSourcesResponseApiStatuses;
+  /** More ids were asked, or more rows are added or drafted, than limit: the rest are left out. */
+  truncated: boolean;
+  /** The most one answer covers: 100 Observe ids asked, or 2000 dataset rows. */
+  limit: number;
 }
 
 export type EvidencePeekApiStartingState =
@@ -67679,11 +67687,18 @@ export type SimulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesParams = {
 };
 
 export type SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams = {
-  project_id: string;
   /**
-   * Comma-separated Observe session, call, or trace IDs (max 100).
+   * Observe sources: the project the ids are of. Not with dataset_id.
+   */
+  project_id?: string;
+  /**
+   * Comma-separated Observe session, call, or trace IDs (max 100). Not with dataset_id.
    */
   ids?: string;
+  /**
+   * Lists up to 2000 rows from this dataset already added or drafted in this environment. As in the Observe picker, editing a row's cells leaves its badge in place and you can't select it again. A later import may still accept the edited row as new. Not with project_id or ids.
+   */
+  dataset_id?: string;
 };
 
 export type SimulateApiHarnessEnvironmentsPeekEvidenceSourceParams = {

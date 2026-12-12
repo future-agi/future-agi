@@ -79607,22 +79607,30 @@
         "/simulate/api/harness-environments/{id}/evidence-sources/imported/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_imported_evidence_sources",
-                "description": "Which Observe source IDs are already added or drafted in this environment.",
+                "description": "Which Observe source IDs, or rows of a dataset, are already added or\ndrafted in this environment.",
                 "parameters": [
                     {
                         "name": "project_id",
                         "in": "query",
-                        "required": true,
+                        "description": "Observe sources: the project the ids are of. Not with dataset_id.",
+                        "required": false,
                         "type": "string",
                         "format": "uuid"
                     },
                     {
                         "name": "ids",
                         "in": "query",
-                        "description": "Comma-separated Observe session, call, or trace IDs (max 100).",
+                        "description": "Comma-separated Observe session, call, or trace IDs (max 100). Not with dataset_id.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "dataset_id",
+                        "in": "query",
+                        "description": "Lists up to 2000 rows from this dataset already added or drafted in this environment. As in the Observe picker, editing a row's cells leaves its badge in place and you can't select it again. A later import may still accept the edited row as new. Not with project_id or ids.",
                         "required": false,
                         "type": "string",
-                        "default": ""
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -221257,12 +221265,15 @@
         },
         "ImportedSourcesResponse": {
             "required": [
-                "statuses"
+                "statuses",
+                "truncated",
+                "limit"
             ],
             "type": "object",
             "properties": {
                 "statuses": {
                     "title": "Statuses",
+                    "description": "Each Observe source id, or dataset row id, the environment already added or drafted. Ids only.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string",
@@ -221271,6 +221282,16 @@
                             "drafted"
                         ]
                     }
+                },
+                "truncated": {
+                    "title": "Truncated",
+                    "description": "More ids were asked, or more rows are added or drafted, than limit: the rest are left out.",
+                    "type": "boolean"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "description": "The most one answer covers: 100 Observe ids asked, or 2000 dataset rows.",
+                    "type": "integer"
                 }
             }
         },
