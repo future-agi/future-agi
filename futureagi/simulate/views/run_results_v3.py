@@ -137,6 +137,7 @@ from simulate.services.scoring_status import (
     scoring_counts,
 )
 from simulate.services.test_executor import build_eval_configs_map
+from simulate.services.tool_call_ownership import build_call_tool_trace_identity
 from simulate.types import SubGoalVerdict, SubjectKind
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
@@ -1541,11 +1542,13 @@ def build_call_execution_detail(
         ).data
     )
     normalized = row[0]
+    call_identity = build_call_tool_trace_identity(call)
     actors = call_actors(call.call_metadata)
     data["transcript"] = transcript_turns(
         data.get("transcript") or [],
         actors,
         chat=call.simulation_call_type == CallExecution.SimulationCallType.TEXT,
+        call_identity=call_identity,
     )
     # A sub-goal check is a harness verdict too, but it belongs to the
     # scenario, not the eval list. Tag each metric so the UI can tell.

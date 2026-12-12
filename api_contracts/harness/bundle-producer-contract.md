@@ -271,16 +271,25 @@ calls = typed `evidence_missing`, scenario errored. There is no silent pass.
   does (open contract question, Azain).
 - `tool_trace`: the guest reads the world postgres table `_alk_tool_trace`
   (`name text, arguments jsonb, result jsonb, ok boolean, error text,
-  at double precision` — `at` is EPOCH SECONDS, not a timestamp). The
-  producer MUST therefore make the environment write it: create the table in
-  the schema migration AND instrument the tools API. The working pattern is a
-  bundle-carried ASGI shim (`shim/alk_shim.py` in the reference bundle):
-  build step copies it into the build tree (note: the reference bundle's
-  `cp /work/bundle/...` hardcodes the delivery path §1 says is pinned by no
-  frozen document — a producer cloning the pattern inherits that coupling,
-  loudly, as a `build_failed` if the path moves), run command boots
-  `uvicorn alk_shim:app`; it wraps the repo's app, records every non-health
-  call, and is fail-open (a recording failure never fails the tool call).
+  at double precision`; `at` is EPOCH SECONDS, not a timestamp). To keep
+  concurrent calls from cross-contaminating one another, `_alk_tool_trace`
+  and every emitted JSONL line in the `tool_trace` artifact SHOULD also carry
+  a per-call identifier: preferred `call_execution_id text` (the call's UUID
+  from `execution_manifest[].call_execution_id` or `begin_scenarios`), or
+  `binding_token text` / `alk_binding` (also sealed on the call's transcript
+  JSON), `trace_id text` (also sealed on the call's transcript JSON),
+  `provider_call_id text` (matching `call_connected` / `target_metrics`), or
+  `execution_key text`. The producer MUST therefore make the environment write
+  it: create the table in the schema migration AND instrument the tools API.
+  The working pattern is a bundle-carried ASGI shim (`shim/alk_shim.py` in the
+  reference bundle): build step copies it into the build tree (note: the
+  reference bundle's `cp /work/bundle/...` hardcodes the delivery path §1 says
+  is pinned by no frozen document: a producer cloning the pattern inherits
+  that coupling, loudly, as a `build_failed` if the path moves), run command
+  boots `uvicorn alk_shim:app`; it wraps the repo's app, records every
+  non-health call (propagating the active call's `call_execution_id` or
+  binding token from the request header/metadata onto each row), and is
+  fail-open (a recording failure never fails the tool call).
 
 ### 2.12 What the tool-trace reader tolerates — and silently mangles
 The column LIST in §2.11 is not enough; the reader degrades silently on type
@@ -288,7 +297,14 @@ drift (`call_runner.py:407-470`):
 - Before every dial the guest DELETEs all rows from `_alk_tool_trace`
   (`call_runner.py:407-410`, best-effort). The table must be writable by the
   world DB role the guest connects with, and setup-phase writes are NOT
-  evidence — they are wiped before the call starts.
+  evidence; they are wiped before the call starts. When multiple calls run
+  concurrently against the same world database or tool server, wiping or
+  reading the whole `_alk_tool_trace` table without filtering mixes calls
+  with overlapping timing; the runner MUST scope reads to the active call's
+  identifier (`call_execution_id` or `binding_token`) and stamp that
+  identifier on every JSONL line uploaded as `tool_trace`. Platform ingestion
+  filters rows by identifier whenever any trace row carries one, and never
+  assigns a row to another call by overlapping timing.
 - Per-row degradation on read, all silent: a non-string or empty `name` drops
   the row; non-dict `arguments` become `{}`; a non-numeric `at` becomes
   `0.0` — so authoring `at` as `timestamptz` "works" as a table but silently

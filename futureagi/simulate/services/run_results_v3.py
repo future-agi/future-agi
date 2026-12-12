@@ -73,6 +73,11 @@ from simulate.services.scoring_status import (
     normalize_eval_entry,
     scoring_input_from_call,
 )
+from simulate.services.tool_call_ownership import (
+    CallToolTraceIdentity,
+    build_call_tool_trace_identity,
+    filter_tool_calls_for_call,
+)
 from simulate.types import (
     SubGoalEntry,
     SubGoalUnscored,
@@ -336,10 +341,19 @@ def call_outcome(
 def function_calls(call: CallExecution) -> list[dict[str, Any]]:
     """Provider-recorded function calls without provider internals; a hosted call's world actors' actions follow the
     agent's calls, each with its `actor_id`."""
-    return recorded_calls(call.provider_call_data, call.call_metadata)
+    return recorded_calls(
+        call.provider_call_data,
+        call.call_metadata,
+        call_identity=build_call_tool_trace_identity(call),
+    )
 
 
-def recorded_calls(provider_data: object, metadata: object) -> list[dict[str, Any]]:
+def recorded_calls(
+    provider_data: object,
+    metadata: object,
+    *,
+    call_identity: CallToolTraceIdentity | None = None,
+) -> list[dict[str, Any]]:
     """`function_calls` from a call's stored provider data and metadata, so an earlier attempt's snapshot reads alike."""
     calls: list[dict[str, Any]] = []
     for payload in (provider_data if isinstance(provider_data, dict) else {}).values():
@@ -347,9 +361,25 @@ def recorded_calls(provider_data: object, metadata: object) -> list[dict[str, An
             payload.get("tool_calls"), list
         ):
             continue
-        calls.extend(item for item in payload["tool_calls"] if isinstance(item, dict))
-    actions = (metadata if isinstance(metadata, dict) else {}).get(WORLD_ACTIONS_KEY)
-    calls.extend(one for one in actions or [] if isinstance(one, dict))
+        provider_calls = [
+            item for item in payload["tool_calls"] if isinstance(item, dict)
+        ]
+        if call_identity is not None:
+            provider_calls = filter_tool_calls_for_call(
+                provider_calls, call_identity
+            ).kept
+        calls.extend(provider_calls)
+    actions = [
+        one
+        for one in (
+            (metadata if isinstance(metadata, dict) else {}).get(WORLD_ACTIONS_KEY)
+            or []
+        )
+        if isinstance(one, dict)
+    ]
+    if call_identity is not None:
+        actions = filter_tool_calls_for_call(actions, call_identity).kept
+    calls.extend(actions)
     return calls
 
 

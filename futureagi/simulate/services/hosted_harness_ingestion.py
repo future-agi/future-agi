@@ -62,6 +62,15 @@ from simulate.services.public_benchmark_runtime.grading import (
     _sanitize_verdict_value,
     sanitize_benchmark_verdict_payload,
 )
+from simulate.services.tool_call_ownership import (
+    HARNESS_BINDING_TOKEN_KEY,
+    HARNESS_PROVIDER_CALL_IDS_KEY,
+    HARNESS_TRACE_IDS_KEY,
+    CallToolTraceIdentity,
+    build_call_tool_trace_identity,
+    extract_transcript_identifiers,
+    filter_tool_calls_for_call,
+)
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
 from simulate.utils.test_execution_utils import is_fix_check_run
@@ -1299,19 +1308,6 @@ def _apply_receipt_to_call(
                 )
             )
             artifacts = _merge_recovered_call_artifacts(artifacts, recovered)
-        tool_trace = (
-            HostedHarnessArtifact.no_workspace_objects.filter(
-                job=job,
-                scenario_key=scenario_key,
-                kind="tool_trace",
-            )
-            .order_by("created_at")
-            .last()
-        )
-        if tool_trace is not None and all(
-            artifact.id != tool_trace.id for artifact in artifacts
-        ):
-            artifacts.append(tool_trace)
         visual_rows = list(
             HostedHarnessArtifact.no_workspace_objects.filter(
                 job=job,
@@ -1383,10 +1379,32 @@ def _apply_receipt_to_call(
             )
             call.transcript_available = True
             update_fields.append("transcript_available")
-        if tool_trace is not None:
+        connected_provider_call_ids = sorted(
+            _connected_provider_call_ids(job, scenario_key)
+        )
+        if connected_provider_call_ids:
+            metadata[HARNESS_PROVIDER_CALL_IDS_KEY] = connected_provider_call_ids
+        else:
+            metadata.pop(HARNESS_PROVIDER_CALL_IDS_KEY, None)
+        call_identity = build_call_tool_trace_identity(
+            call,
+            metadata=metadata,
+            receipt_body=body,
+            execution_key=scenario_key,
+            provider_call_ids=connected_provider_call_ids,
+        )
+        tool_trace, tool_calls = _select_and_read_hosted_tool_trace(
+            job, scenario_key, base_time, call_identity
+        )
+        if tool_trace is not None and tool_calls is not None:
+            if all(artifact.id != tool_trace.id for artifact in artifacts):
+                artifacts.append(tool_trace)
+            metadata["hosted_harness_artifacts"][tool_trace.kind] = _artifact_entry(
+                tool_trace
+            )
             provider_data = dict(call.provider_call_data or {})
             livekit_data = dict(provider_data.get("livekit") or {})
-            livekit_data["tool_calls"] = _read_hosted_tool_trace(tool_trace, base_time)
+            livekit_data["tool_calls"] = tool_calls
             provider_data["livekit"] = livekit_data
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
@@ -2459,21 +2477,37 @@ def _ingest_hosted_visual_artifacts(
         visual["surface_measurement_status"] = measurement_status
 
 
-def _read_hosted_tool_trace(
-    artifact: HostedHarnessArtifact, base_time: float | None
-) -> list[dict[str, Any]]:
-    """Read the sealed JSONL tool trace into the authorized call detail payload.
+def _connected_provider_call_ids(job: HostedHarnessJob, scenario_key: str) -> set[str]:
+    if not isinstance(job, HostedHarnessJob):
+        return set()
+    provider_call_ids: set[str] = set()
+    events = HostedHarnessEvent.no_workspace_objects.filter(
+        attempt__job=job,
+        accepted=True,
+        event_type="call_connected",
+    ).values_list("payload", flat=True)
+    for payload in events:
+        if (
+            isinstance(payload, dict)
+            and payload.get("scenario_key") == scenario_key
+            and isinstance(payload.get("provider_call_id"), str)
+            and payload["provider_call_id"].strip()
+        ):
+            provider_call_ids.add(payload["provider_call_id"].strip())
+    return provider_call_ids
 
-    A call's epoch ``at`` is rebased onto the transcript's clock, so the call
-    sits at its turn in the transcript and playback reaches it.
-    """
+
+def parse_hosted_tool_trace_rows(
+    artifact: HostedHarnessArtifact,
+) -> list[dict[str, Any]]:
+    """Read raw JSONL dict rows from a sealed tool_trace artifact."""
     response = None
     try:
         response = get_storage_client().get_object(
             UPLOAD_BUCKET_NAME, artifact.object_key
         )
         raw = _decode_artifact_text(response.read(), field="tool trace artifact")
-        calls: list[dict[str, Any]] = []
+        rows: list[dict[str, Any]] = []
         for line in _jsonl_lines(raw):
             if not line.strip():
                 continue
@@ -2482,15 +2516,99 @@ def _read_hosted_tool_trace(
             except json.JSONDecodeError:
                 continue
             if isinstance(value, dict):
-                calls.append(_rebased(value, base_time, field="tool trace artifact"))
-        # These calls are stored in provider_call_data. Malformed lines are skipped
-        # above; text Postgres cannot store is stored cleaned, as for the transcript,
-        # so it does not refuse the graded receipt. The sealed artifact is unchanged.
-        return cast(list[dict[str, Any]], storable_jsonb_strings(calls))
+                rows.append(value)
+        return rows
     finally:
         if response is not None:
             response.close()
             response.release_conn()
+
+
+def _select_and_read_hosted_tool_trace(
+    job: HostedHarnessJob,
+    scenario_key: str,
+    base_time: float | None,
+    call_identity: CallToolTraceIdentity,
+) -> tuple[HostedHarnessArtifact | None, list[dict[str, Any]] | None]:
+    scenario_artifacts = list(
+        HostedHarnessArtifact.no_workspace_objects.filter(
+            job=job,
+            scenario_key=scenario_key,
+            kind="tool_trace",
+        ).order_by("-created_at", "-id")
+    )
+    checked_ids: set[Any] = set()
+    latest_candidate: tuple[HostedHarnessArtifact, list[dict[str, Any]]] | None = None
+    for index, artifact in enumerate(scenario_artifacts):
+        checked_ids.add(artifact.id)
+        rows = parse_hosted_tool_trace_rows(artifact)
+        filtered = filter_tool_calls_for_call(
+            rows, call_identity, require_identified=False
+        )
+        if filtered.matched > 0:
+            calls = [
+                _rebased(value, base_time, field="tool trace artifact")
+                for value in filtered.kept
+            ]
+            return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
+        if index == 0:
+            latest_candidate = (artifact, filtered.kept)
+
+    # Scan sibling artifacts in the same job only for rows explicitly carrying this call's identifier.
+    other_artifacts = (
+        HostedHarnessArtifact.no_workspace_objects.filter(
+            job=job,
+            kind="tool_trace",
+        )
+        .exclude(id__in=checked_ids)
+        .order_by("-created_at", "-id")
+    )
+    for artifact in other_artifacts:
+        try:
+            rows = parse_hosted_tool_trace_rows(artifact)
+        except (HostedHarnessError, S3Error):
+            continue
+        filtered = filter_tool_calls_for_call(
+            rows, call_identity, require_identified=True
+        )
+        if filtered.matched > 0:
+            calls = [
+                _rebased(value, base_time, field="tool trace artifact")
+                for value in filtered.kept
+            ]
+            return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
+
+    if latest_candidate is not None:
+        artifact, kept = latest_candidate
+        calls = [
+            _rebased(value, base_time, field="tool trace artifact") for value in kept
+        ]
+        return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
+    return None, None
+
+
+def _read_hosted_tool_trace(
+    artifact: HostedHarnessArtifact,
+    base_time: float | None,
+    *,
+    call_identity: CallToolTraceIdentity | None = None,
+    require_identified: bool = False,
+) -> list[dict[str, Any]]:
+    """Read the sealed JSONL tool trace into the authorized call detail payload.
+
+    A call's epoch ``at`` is rebased onto the transcript's clock, so the call
+    sits at its turn in the transcript and playback reaches it.
+    """
+    rows = parse_hosted_tool_trace_rows(artifact)
+    if call_identity is not None:
+        rows = filter_tool_calls_for_call(
+            rows, call_identity, require_identified=require_identified
+        ).kept
+    calls = [_rebased(value, base_time, field="tool trace artifact") for value in rows]
+    # These calls are stored in provider_call_data. Malformed lines are skipped
+    # above; text Postgres cannot store is stored cleaned, as for the transcript,
+    # so it does not refuse the graded receipt. The sealed artifact is unchanged.
+    return cast(list[dict[str, Any]], storable_jsonb_strings(calls))
 
 
 _TARGET_TOKEN_FIELDS = {
@@ -2743,8 +2861,23 @@ def _ingest_hosted_transcript(
         # sealed artifact and the signed receipt stay as they were verified.
         payload = storable_jsonb_strings(payload)
         messages = payload.get("messages") if isinstance(payload, dict) else []
+        transcript_identity: CallToolTraceIdentity | None = None
         # Who else was in the call, who took part and when; a rerun without them clears it.
         if metadata is not None:
+            binding_token, transcript_trace_ids = extract_transcript_identifiers(
+                payload
+            )
+            if binding_token:
+                metadata[HARNESS_BINDING_TOKEN_KEY] = binding_token
+            else:
+                metadata.pop(HARNESS_BINDING_TOKEN_KEY, None)
+            if transcript_trace_ids:
+                metadata[HARNESS_TRACE_IDS_KEY] = transcript_trace_ids
+            else:
+                metadata.pop(HARNESS_TRACE_IDS_KEY, None)
+            transcript_identity = build_call_tool_trace_identity(
+                call, metadata=metadata
+            )
             record = _call_actor_record(
                 payload.get("call_actors") if isinstance(payload, dict) else None
             )
@@ -2755,7 +2888,9 @@ def _ingest_hosted_transcript(
             # World actors' actions are theirs, never the agent's tool calls; placed on the clock once it is known.
             world = payload.get("world_actors") if isinstance(payload, dict) else None
             actions = world.get("actions") if isinstance(world, dict) else None
-            actions = _entries(actions)
+            actions = filter_tool_calls_for_call(
+                _entries(actions), transcript_identity
+            ).kept
             if actions:
                 metadata[WORLD_ACTIONS_KEY] = actions
             else:
@@ -2774,6 +2909,10 @@ def _ingest_hosted_transcript(
                 )
                 if isinstance(world, dict) and isinstance(world.get(key), list)
             }
+            if "state_changes" in trial:
+                trial["state_changes"] = filter_tool_calls_for_call(
+                    trial["state_changes"], transcript_identity
+                ).kept
             # Whether the harness cut the list of shared records, as it sealed it beside the list.
             if isinstance(world, dict) and isinstance(
                 world.get("shared_records_truncated"), bool
@@ -2875,8 +3014,19 @@ def _ingest_hosted_transcript(
                     "speaker_role": str(message.get("role") or "unknown"),
                     "content": str(message.get("content") or ""),
                 }
-                if message.get("tool_calls"):
-                    segment["tool_calls"] = message["tool_calls"]
+                raw_tool_calls = message.get("tool_calls")
+                if isinstance(raw_tool_calls, list) and raw_tool_calls:
+                    kept_tool_calls = (
+                        filter_tool_calls_for_call(
+                            raw_tool_calls, transcript_identity
+                        ).kept
+                        if transcript_identity is not None
+                        else raw_tool_calls
+                    )
+                    if kept_tool_calls:
+                        segment["tool_calls"] = kept_tool_calls
+                elif raw_tool_calls:
+                    segment["tool_calls"] = raw_tool_calls
                 if segment["speaker_role"] == CallTranscript.SpeakerRole.ACTOR:
                     segment["actor"] = str(message.get("actor") or "")
                     segment["name"] = str(message.get("name") or "")

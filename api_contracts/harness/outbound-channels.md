@@ -338,6 +338,16 @@ use chunked transfer.
 assistant right). `transcript` = JSON array of
 `{speaker_role: "assistant"|"user"|"system"|"tool_calls"|
 "tool_call_result", content, start_time_ms?, end_time_ms?}`.
+`tool_trace` = JSONL where each object line represents one tool call and
+carries a per-call identifier tying it to its call execution: preferred
+`call_execution_id` (UUID from `execution_manifest` / `begin_scenarios`, or
+alias `fi.simulator.call_execution_id`), or `binding_token` / `alk_binding`
+(matching the call's transcript/metadata binding token), `trace_id` (matching
+the call's transcript/metadata trace ID), `provider_call_id` (matching
+`call_connected` / `target_metrics.provider_call_id`), or `execution_key`.
+When any row in a `tool_trace` artifact carries a call identifier, platform
+ingestion binds rows strictly by identifier and discards rows belonging to
+other calls regardless of timestamp overlap.
 
 **Budget = upload admission** (there is no retroactive dropping —
 uploads are immutable): `job.artifacts.max_artifact_bytes` is a

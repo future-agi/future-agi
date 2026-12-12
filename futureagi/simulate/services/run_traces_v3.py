@@ -463,4 +463,5 @@ def read_run_traces(
             call_execution_id=call_id or None,
         )
         for trace_id, has_root, name, start_time, status, latency_ms, call_id in rows
+        if str(call_id or "") == call_execution_id
     ]
