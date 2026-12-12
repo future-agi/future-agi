@@ -141,7 +141,9 @@ def test_synthetic_task_manager_marks_failure_with_error_message(settings):
     req_id = mgr.start_task(ds_id)
     assert mgr.get_task_info(ds_id)["status"] == "running"
 
-    ok = mgr.mark_failed(ds_id, req_id, MISSING_SYNTHETIC_CREDENTIALS_MESSAGE)
+    ok = mgr.mark_failed(
+        ds_id, error=MISSING_SYNTHETIC_CREDENTIALS_MESSAGE, request_uuid=req_id
+    )
     assert ok is True
     info = mgr.get_task_info(ds_id)
     assert info["status"] == "failed"

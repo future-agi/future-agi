@@ -1282,6 +1282,7 @@ class ReceiverTest(Workspace):
             "tfc/management/commands/bootstrap_install.py",
             "_seed_prompt_labels_after_migrate",
         ),
+        ("tracer/apps.py", "_encrypt_monitor_webhooks_after_migrate"),
     ]
 
     def test_the_projects_post_migrate_receivers_are_these(self):

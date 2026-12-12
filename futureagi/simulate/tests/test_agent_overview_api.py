@@ -1432,7 +1432,14 @@ def test_an_agent_its_tab_shows_no_environment_for_is_still_kept_while_one_tests
     adapted = _agent(organization, workspace, "Adapted only")
     adaptation = _environment(adapted, 1)
     HostedHarnessJob.all_objects.filter(id=adaptation.id).update(
-        payload={**adaptation.payload, "metadata": {"adaptation": {"mode": "run"}}}
+        state=HostedHarnessJob.State.COMPLETED,
+        payload={
+            **adaptation.payload,
+            "metadata": {
+                "adaptation": {"mode": "run"},
+                "adaptation_result": {"run": {"job_id": str(uuid.uuid4())}},
+            },
+        },
     )
     sibling = Workspace.objects.create(
         name="Sibling", organization=organization, is_active=True, created_by=user
@@ -1471,7 +1478,14 @@ def test_an_agent_reads_as_tested_wherever_the_server_keeps_it(
     adapted = _agent(organization, workspace, "Adapted only")
     adaptation = _environment(adapted, 1)
     HostedHarnessJob.all_objects.filter(id=adaptation.id).update(
-        payload={**adaptation.payload, "metadata": {"adaptation": {"mode": "run"}}}
+        state=HostedHarnessJob.State.COMPLETED,
+        payload={
+            **adaptation.payload,
+            "metadata": {
+                "adaptation": {"mode": "run"},
+                "adaptation_result": {"run": {"job_id": str(uuid.uuid4())}},
+            },
+        },
     )
     sibling = Workspace.objects.create(
         name="Sibling", organization=organization, is_active=True, created_by=user
@@ -2059,7 +2073,7 @@ def test_the_agent_tab_lists_every_build_of_the_agent_and_its_count_agrees(
 def test_an_adaptation_the_list_hides_is_not_counted_either(
     auth_client, organization, workspace
 ):
-    # An adaptation is followed as a job: only one in review and not yet done is listed. The
+    # Pending automatic adaptations and unfinished review adaptations are listed. The
     # agent's count follows the same rule, whether the adaptation holds the agent through a
     # test or through its version.
     agent = _agent(organization, workspace, "Adapted")
@@ -2085,7 +2099,7 @@ def test_an_adaptation_the_list_hides_is_not_counted_either(
         adaptation(3, {"mode": "review"}, State.FAILED, linked=False),
     ]
     for minutes, linked in ((4, True), (5, False)):
-        adaptation(minutes, {"mode": "run"}, State.RUNNING, linked=linked)
+        shown.append(adaptation(minutes, {"mode": "run"}, State.RUNNING, linked=linked))
         adaptation(minutes + 2, {}, State.RUNNING, linked=linked)
         adaptation(minutes + 4, {"mode": "review"}, State.COMPLETED, linked=linked)
 

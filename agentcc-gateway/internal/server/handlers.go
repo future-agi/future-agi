@@ -2755,6 +2755,9 @@ func isBlockedMetadataKey(key string) bool {
 		// for the calling key. Budgets charge rbac_team when the key names no
 		// team, so it must come from the plugin and never from the caller.
 		"rbac_",
+		// Account pool attribution is owned by the server/pool router; callers
+		// must never forge account_pool_id/scope/label via request metadata.
+		"account_pool_",
 	} {
 		if strings.HasPrefix(lower, prefix) {
 			return true

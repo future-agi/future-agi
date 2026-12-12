@@ -4695,6 +4695,253 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/account-pools/": {
+      get: {
+        operationId: "agentcc_account-pools_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolsListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_account-pools_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolMutationResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/analytics/": {
+      get: {
+        operationId: "agentcc_account-pools_analytics_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          range: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "7d",
+            },
+          },
+          scope: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              default: "all",
+            },
+          },
+          account_pool_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          api_key_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          user_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolsAnalyticsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/health/": {
+      get: {
+        operationId: "agentcc_account-pools_health_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolsHealthResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/oauth/client-config/": {
+      put: {
+        operationId: "agentcc_account-pools_oauth_client-config_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolOAuthClientConfigRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolOAuthClientConfigResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/oauth/exchange/": {
+      post: {
+        operationId: "agentcc_account-pools_oauth_exchange_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolOAuthExchangeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolMutationResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/oauth/start/": {
+      post: {
+        operationId: "agentcc_account-pools_oauth_start_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolOAuthStartRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolOAuthStartResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/policy/": {
+      get: {
+        operationId: "agentcc_account-pools_policy_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "agentcc_account-pools_policy_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolPolicyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/{account_id}/": {
+      patch: {
+        operationId: "agentcc_account-pools_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountPoolUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolMutationResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_account-pools_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolMutationResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/account-pools/{account_id}/oauth/refresh/": {
+      post: {
+        operationId: "agentcc_account-pools_oauth_refresh_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccountPoolMutationResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/analytics/attribution/": {
       get: {
         operationId: "agentcc_analytics_attribution",
@@ -8847,6 +9094,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/api/public/projects": {
+      get: {
+        operationId: "api_public_projects_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/LangfuseProjectsResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiDetailErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiDetailErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/api/public/traces": {
       get: {
         operationId: "api_public_traces_list",
@@ -9336,6 +9609,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/FalconErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -9379,6 +9655,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/FalconErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
           502: {
             $ref: "#/definitions/FalconErrorResponse",
           },
@@ -9405,6 +9684,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/FalconErrorResponse",
           },
           404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/FalconErrorResponse",
           },
           502: {
@@ -9455,6 +9737,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             type: "string",
           },
+          409: {
+            type: "string",
+          },
           502: {
             type: "string",
           },
@@ -9481,6 +9766,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/FalconErrorResponse",
           },
           404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/FalconErrorResponse",
           },
           502: {
@@ -45631,6 +45919,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-releases/fit/progress/{progress_id}/": {
+      get: {
+        operationId: "simulate_api_harness-releases_fit_fit_progress",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessReleaseFitProgress",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-source-reviews/": {
       post: {
         operationId: "simulate_api_harness-source-reviews_create",
@@ -70192,6 +70497,430 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AccountPoolCreateRequest: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        auth_type: {
+          title: "Auth type",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          default: "personal",
+        },
+        owner_user_id: {
+          title: "Owner user id",
+          type: "string",
+        },
+        credentials: {
+          title: "Credentials",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        oauth_provider: {
+          title: "Oauth provider",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolMutationResponse: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+        },
+        account: {
+          $ref: "#/definitions/AccountPoolItem",
+        },
+      },
+    },
+    AccountPoolOAuthClientConfigRequest: {
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        client_id: {
+          title: "Client id",
+          type: "string",
+        },
+        client_secret: {
+          title: "Client secret",
+          type: "string",
+        },
+        redirect_uri: {
+          title: "Redirect uri",
+          type: "string",
+        },
+        auth_url: {
+          title: "Auth url",
+          type: "string",
+        },
+        token_url: {
+          title: "Token url",
+          type: "string",
+        },
+        scopes: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    AccountPoolOAuthClientConfigResponse: {
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        client_id: {
+          title: "Client id",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolOAuthExchangeRequest: {
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        state: {
+          title: "State",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          default: "personal",
+        },
+        redirect_uri: {
+          title: "Redirect uri",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolOAuthStartRequest: {
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          default: "personal",
+        },
+        redirect_uri: {
+          title: "Redirect uri",
+          type: "string",
+        },
+        auth_url: {
+          title: "Auth url",
+          type: "string",
+        },
+        token_url: {
+          title: "Token url",
+          type: "string",
+        },
+        scopes: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    AccountPoolOAuthStartResponse: {
+      type: "object",
+      properties: {
+        authorization_url: {
+          title: "Authorization url",
+          type: "string",
+        },
+        state: {
+          title: "State",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolPolicyRequest: {
+      type: "object",
+      properties: {
+        strategy: {
+          title: "Strategy",
+          type: "string",
+        },
+        allow_personal_accounts: {
+          title: "Allow personal accounts",
+          type: "boolean",
+        },
+        allow_workspace_accounts: {
+          title: "Allow workspace accounts",
+          type: "boolean",
+        },
+        require_admin_approval: {
+          title: "Require admin approval",
+          type: "boolean",
+        },
+        fallback_to_byok: {
+          title: "Fallback to byok",
+          type: "boolean",
+        },
+        fallback_to_credits: {
+          title: "Fallback to credits",
+          type: "boolean",
+        },
+        allow_shared_codex_subscriptions: {
+          title: "Allow shared codex subscriptions",
+          type: "boolean",
+        },
+      },
+    },
+    AccountPoolPolicyResponse: {
+      type: "object",
+      properties: {
+        strategy: {
+          title: "Strategy",
+          type: "string",
+        },
+        allow_personal_accounts: {
+          title: "Allow personal accounts",
+          type: "boolean",
+        },
+        allow_workspace_accounts: {
+          title: "Allow workspace accounts",
+          type: "boolean",
+        },
+        require_admin_approval: {
+          title: "Require admin approval",
+          type: "boolean",
+        },
+        fallback_to_byok: {
+          title: "Fallback to byok",
+          type: "boolean",
+        },
+        fallback_to_credits: {
+          title: "Fallback to credits",
+          type: "boolean",
+        },
+        allow_shared_codex_subscriptions: {
+          title: "Allow shared codex subscriptions",
+          type: "boolean",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolUpdateRequest: {
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        auth_type: {
+          title: "Auth type",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+        models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        oauth_provider: {
+          title: "Oauth provider",
+          type: "string",
+        },
+        priority: {
+          title: "Priority",
+          type: "integer",
+        },
+        weight: {
+          title: "Weight",
+          type: "integer",
+        },
+        daily_token_cap: {
+          title: "Daily token cap",
+          type: "integer",
+          minimum: 0,
+        },
+        monthly_usd_cap: {
+          title: "Monthly usd cap",
+          type: "number",
+          minimum: 0,
+        },
+        strategy: {
+          title: "Strategy",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolsAnalyticsResponse: {
+      required: [
+        "range",
+        "scope",
+        "summary",
+        "by_account",
+        "by_user",
+        "by_api_key",
+        "recent_logs",
+      ],
+      type: "object",
+      properties: {
+        range: {
+          title: "Range",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          minLength: 1,
+        },
+        summary: {
+          $ref: "#/definitions/AccountPoolsAnalyticsSummary",
+        },
+        by_account: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolsAnalyticsByAccount",
+          },
+        },
+        by_user: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolsAnalyticsByUser",
+          },
+        },
+        by_api_key: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolsAnalyticsByApiKey",
+          },
+        },
+        recent_logs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolsAnalyticsLog",
+          },
+        },
+      },
+    },
+    AccountPoolsHealthResponse: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+        },
+        accounts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolItem",
+          },
+          default: [],
+        },
+      },
+    },
+    AccountPoolsListResponse: {
+      type: "object",
+      properties: {
+        accounts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccountPoolItem",
+          },
+          default: [],
+        },
+        rehydrated: {
+          title: "Rehydrated",
+          type: "boolean",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+        },
+      },
+    },
     AccountsAccessTokenResponse: {
       required: ["access"],
       type: "object",
@@ -91908,6 +92637,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -91917,6 +92647,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -91926,6 +92657,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -91935,6 +92667,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -91944,6 +92677,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -91953,6 +92687,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -91962,6 +92697,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -91971,6 +92707,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -91980,6 +92717,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -91989,6 +92727,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -91998,6 +92737,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92007,6 +92747,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92016,6 +92757,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92025,6 +92767,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
           },
         },
         model_map: {
@@ -92032,6 +92775,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -93645,6 +94389,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         failure: {
           title: "Failure",
+          type: "object",
+          "x-nullable": true,
+        },
+        retry: {
+          title: "Retry",
+          description:
+            "For a failed adaptation: the request that starts it again (POST harness-adaptations/ with a new idempotency_key). Null otherwise.",
           type: "object",
           "x-nullable": true,
         },
@@ -97942,6 +98693,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessReleaseFitProgress: {
+      required: ["steps", "done", "total", "current", "failed"],
+      type: "object",
+      properties: {
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessReleaseFitStep",
+          },
+        },
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        current: {
+          title: "Current",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        failed: {
+          title: "Failed",
+          type: "boolean",
+        },
+      },
+    },
     HarnessReleaseFitRequest: {
       required: ["suite_id", "agent_version_id"],
       type: "object",
@@ -97969,6 +98750,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
             "x-nullable": true,
           },
+        },
+        progress_id: {
+          title: "Progress id",
+          description:
+            "An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, dashes or underscores.",
+          type: "string",
+          pattern: "^[A-Za-z0-9_-]{1,64}$",
+          maxLength: 64,
+          minLength: 1,
         },
       },
     },
@@ -98409,18 +99199,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         held_back: {
           title: "Held back",
           description:
-            "Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.",
+            "Selected scenarios held back by the ready release's binding proof, or by blocked tools or readiness when the run would be refused.",
           type: "integer",
           minimum: 0,
         },
         scenario_keys: {
           description:
-            "The scenarios a run of the split would run, in suite order; absent without a split.",
+            "The scenarios a split or ready-release run would run, in suite order.",
           type: "array",
           items: {
             type: "string",
             minLength: 1,
           },
+        },
+        selection: {
+          $ref: "#/definitions/HarnessRunPlanSelection",
         },
         trials: {
           title: "Trials",
@@ -104989,6 +105782,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/LangfuseIngestionEvent",
           },
         },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          "x-nullable": true,
+        },
       },
     },
     LangfuseIngestionResponse: {
@@ -105005,6 +105803,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/LangfuseIngestionError",
+          },
+        },
+      },
+    },
+    LangfuseProjectsResponse: {
+      required: ["data"],
+      type: "object",
+      properties: {
+        data: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/LangfuseProjectItem",
           },
         },
       },
@@ -106069,6 +106879,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           default: "",
         },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          default: "",
+          maxLength: 500,
+        },
+        oauth_client_secret: {
+          title: "Oauth client secret",
+          type: "string",
+          default: "",
+          "x-nullable": true,
+        },
       },
     },
     MCPConnectorDetailResponse: {
@@ -106179,6 +107001,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         auth_header_value: {
           title: "Auth header value",
           type: "string",
+        },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          maxLength: 500,
+        },
+        oauth_client_secret: {
+          title: "Oauth client secret",
+          type: "string",
+          "x-nullable": true,
         },
         is_active: {
           title: "Is active",
@@ -128884,20 +129716,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -129014,9 +129832,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {
@@ -129651,20 +130483,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -129781,9 +130599,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {
@@ -131971,6 +132803,388 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "email",
           minLength: 1,
+        },
+      },
+    },
+    AccountPoolItem: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        auth_type: {
+          title: "Auth type",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+        },
+        owner_user_id: {
+          title: "Owner user id",
+          type: "string",
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+        models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        discovered_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        models_verified: {
+          title: "Models verified",
+          type: "boolean",
+          default: false,
+        },
+        models_status: {
+          title: "Models status",
+          type: "string",
+        },
+        oauth_provider: {
+          title: "Oauth provider",
+          type: "string",
+        },
+        owner_name: {
+          title: "Owner name",
+          type: "string",
+        },
+        owner_email: {
+          title: "Owner email",
+          type: "string",
+        },
+        priority: {
+          title: "Priority",
+          type: "integer",
+        },
+        weight: {
+          title: "Weight",
+          type: "integer",
+        },
+        daily_token_cap: {
+          title: "Daily token cap",
+          type: "integer",
+        },
+        monthly_usd_cap: {
+          title: "Monthly usd cap",
+          type: "number",
+        },
+        needs_reconnect: {
+          title: "Needs reconnect",
+          type: "boolean",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      default: {
+        models: [],
+        user_models: [],
+        discovered_models: [],
+        models_verified: false,
+        created_at: null,
+      },
+    },
+    AccountPoolsAnalyticsByAccount: {
+      required: [
+        "account_pool_id",
+        "label",
+        "provider",
+        "scope",
+        "requests",
+        "tokens",
+        "cost_usd",
+        "error_rate_pct",
+        "top_model",
+      ],
+      type: "object",
+      properties: {
+        account_pool_id: {
+          title: "Account pool id",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+        },
+        requests: {
+          title: "Requests",
+          type: "integer",
+        },
+        tokens: {
+          title: "Tokens",
+          type: "integer",
+        },
+        cost_usd: {
+          title: "Cost usd",
+          type: "number",
+        },
+        error_rate_pct: {
+          title: "Error rate pct",
+          type: "number",
+        },
+        top_model: {
+          title: "Top model",
+          type: "string",
+        },
+      },
+    },
+    AccountPoolsAnalyticsByApiKey: {
+      required: [
+        "api_key_id",
+        "name",
+        "key_prefix",
+        "requests",
+        "tokens",
+        "cost_usd",
+        "error_rate_pct",
+        "account_count",
+      ],
+      type: "object",
+      properties: {
+        api_key_id: {
+          title: "Api key id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        key_prefix: {
+          title: "Key prefix",
+          type: "string",
+        },
+        requests: {
+          title: "Requests",
+          type: "integer",
+        },
+        tokens: {
+          title: "Tokens",
+          type: "integer",
+        },
+        cost_usd: {
+          title: "Cost usd",
+          type: "number",
+        },
+        error_rate_pct: {
+          title: "Error rate pct",
+          type: "number",
+        },
+        account_count: {
+          title: "Account count",
+          type: "integer",
+        },
+      },
+    },
+    AccountPoolsAnalyticsByUser: {
+      required: [
+        "user_id",
+        "email",
+        "name",
+        "requests",
+        "tokens",
+        "cost_usd",
+        "error_rate_pct",
+        "account_count",
+      ],
+      type: "object",
+      properties: {
+        user_id: {
+          title: "User id",
+          type: "string",
+          minLength: 1,
+        },
+        email: {
+          title: "Email",
+          type: "string",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        requests: {
+          title: "Requests",
+          type: "integer",
+        },
+        tokens: {
+          title: "Tokens",
+          type: "integer",
+        },
+        cost_usd: {
+          title: "Cost usd",
+          type: "number",
+        },
+        error_rate_pct: {
+          title: "Error rate pct",
+          type: "number",
+        },
+        account_count: {
+          title: "Account count",
+          type: "integer",
+        },
+      },
+    },
+    AccountPoolsAnalyticsLog: {
+      required: [
+        "id",
+        "timestamp",
+        "account_pool_id",
+        "account_label",
+        "provider",
+        "model",
+        "user_id",
+        "api_key_id",
+        "status_code",
+        "total_tokens",
+        "cost_usd",
+        "latency_ms",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        timestamp: {
+          title: "Timestamp",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        account_pool_id: {
+          title: "Account pool id",
+          type: "string",
+          minLength: 1,
+        },
+        account_label: {
+          title: "Account label",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+        },
+        user_id: {
+          title: "User id",
+          type: "string",
+        },
+        api_key_id: {
+          title: "Api key id",
+          type: "string",
+        },
+        status_code: {
+          title: "Status code",
+          type: "integer",
+        },
+        total_tokens: {
+          title: "Total tokens",
+          type: "integer",
+        },
+        cost_usd: {
+          title: "Cost usd",
+          type: "number",
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "integer",
+        },
+      },
+    },
+    AccountPoolsAnalyticsSummary: {
+      required: [
+        "total_requests",
+        "total_tokens",
+        "cached_tokens",
+        "total_cost_usd",
+        "error_count",
+        "error_rate_pct",
+        "avg_latency_ms",
+        "unique_users",
+        "unique_api_keys",
+      ],
+      type: "object",
+      properties: {
+        total_requests: {
+          title: "Total requests",
+          type: "integer",
+        },
+        total_tokens: {
+          title: "Total tokens",
+          type: "integer",
+        },
+        cached_tokens: {
+          title: "Cached tokens",
+          type: "integer",
+        },
+        total_cost_usd: {
+          title: "Total cost usd",
+          type: "number",
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+        },
+        error_rate_pct: {
+          title: "Error rate pct",
+          type: "number",
+        },
+        avg_latency_ms: {
+          title: "Avg latency ms",
+          type: "number",
+        },
+        unique_users: {
+          title: "Unique users",
+          type: "integer",
+        },
+        unique_api_keys: {
+          title: "Unique api keys",
+          type: "integer",
         },
       },
     },
@@ -142711,6 +143925,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         account_exists: {
           title: "Account exists",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        public_signup_open: {
+          title: "Public signup open",
           type: "boolean",
           "x-nullable": true,
         },
@@ -156152,6 +157371,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessReleaseFitStep: {
+      required: ["key", "label", "state", "detail"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          enum: ["agent", "map", "count"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["pending", "running", "done", "skipped", "failed"],
+        },
+        detail: {
+          title: "Detail",
+          description: "What the step found, or why it failed.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     HarnessReleaseFitCase: {
       required: ["key", "title"],
       type: "object",
@@ -156908,6 +158155,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    HarnessRunPlanSelection: {
+      description:
+        "For ready-release environments, runnable cases and the binding proof's held-back reasons.",
+      required: ["requested", "running", "held_back", "reasons"],
+      type: "object",
+      properties: {
+        requested: {
+          title: "Requested",
+          type: "integer",
+          minimum: 0,
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+          minimum: 0,
+        },
+        held_back: {
+          $ref: "#/definitions/HarnessRunHeldBack",
+        },
+        reasons: {
+          title: "Reasons",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },
@@ -160254,6 +161530,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Timestamp",
           type: "string",
         },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          "x-nullable": true,
+        },
       },
     },
     LangfuseIngestionError: {
@@ -160288,6 +161569,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "integer",
+        },
+      },
+    },
+    LangfuseProjectItem: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -160857,6 +162154,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Auth header name",
           type: "string",
           maxLength: 100,
+        },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          maxLength: 500,
+        },
+        has_oauth_client_secret: {
+          title: "Has oauth client secret",
+          type: "boolean",
+          readOnly: true,
         },
         is_active: {
           title: "Is active",

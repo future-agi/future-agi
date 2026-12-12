@@ -72,6 +72,7 @@ def _classify_single_provider_error(error):
     """Classify a single exception instance into safe backend-authored copy."""
     from agentic_eval.core_evals.run_prompt.litellm_models import (
         InvalidCustomModelKeyError,
+        InvalidProviderKeyError,
         MissingProviderKeyError,
         UnavailableModelError,
         provider_key_error_message,
@@ -83,7 +84,7 @@ def _classify_single_provider_error(error):
     except ImportError:
         ModelRouteError = None
 
-    if isinstance(error, (MissingProviderKeyError, InvalidCustomModelKeyError)):
+    if isinstance(error, (MissingProviderKeyError, InvalidProviderKeyError, InvalidCustomModelKeyError)):
         return provider_key_error_message(error)
     if isinstance(error, UnavailableModelError):
         return unavailable_model_message(getattr(error, "model_name", None))

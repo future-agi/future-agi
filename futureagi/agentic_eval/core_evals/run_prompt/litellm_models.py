@@ -1,4 +1,5 @@
 import os
+from typing import Any
 
 import structlog
 
@@ -96,22 +97,240 @@ def provider_key_error_message(error):
     return missing_provider_key_message(error.provider)
 
 
+_GATEWAY_UNPREFIXED_PROVIDERS = {
+    "openai": "openai",
+    "anthropic": "anthropic",
+}
+_GATEWAY_PREFIX_TO_CATALOG_PREFIX = {
+    "google": ("gemini", "gemini/"),
+    "gemini": ("gemini", "gemini/"),
+    "vertex": ("vertex_ai", "vertex_ai/"),
+    "vertex_ai": ("vertex_ai", "vertex_ai/"),
+}
+
+
 class LiteLLMModelManager:
-    def __init__(self, model_name, organization_id=None, exclude_providers=None):
+    def __init__(
+        self,
+        model_name,
+        organization_id=None,
+        exclude_providers=None,
+        workspace_id=None,
+    ):
         if exclude_providers is None:
             exclude_providers = []
         self.model_name = model_name
         self.organization_id = organization_id
-        self.models = AVAILABLE_MODELS
+        self.workspace_id = workspace_id
+        self.models: list[Any] = [m for m in AVAILABLE_MODELS if isinstance(m, dict)]
         self.exclude_providers = exclude_providers
         # The provider of the credentials get_api_key last returned.
         self.credential_provider: str | None = None
+        # Canonical model name resolved by get_provider / get_api_key when
+        # a provider-prefixed gateway alias or OpenRouter fallback is matched.
+        self.resolved_model_name: str | None = None
         # The saved provider key entry the last get_api_key call resolved to;
         # None when it used a custom model's credentials.
         self.api_key_entry = None
         if organization_id:
+            self._merge_discovered_models(organization_id, workspace_id=workspace_id)
             self._add_custom_models(organization_id)
         self._remove_failed_models()
+
+    def _excluded_provider_set(self) -> set[str]:
+        if not self.exclude_providers:
+            return set()
+        if isinstance(self.exclude_providers, str):
+            return {self.exclude_providers.strip().lower()}
+        return {str(p).strip().lower() for p in self.exclude_providers if p}
+
+    def _merge_discovered_models(self, organization_id, workspace_id=None):
+        """Merge live discovered provider models and prune stale bundled entries
+        for any provider backed by an authoritative synced catalog."""
+        try:
+            from django.core.exceptions import ImproperlyConfigured
+            from django.db import DatabaseError
+
+            from model_hub.services.gateway_provider_keys import (
+                get_discovered_models_snapshot,
+            )
+        except ImportError:
+            return
+
+        try:
+            discovered, authoritative_providers = get_discovered_models_snapshot(
+                organization_id,
+                workspace_id=workspace_id,
+                exclude_providers=self.exclude_providers,
+            )
+        except (
+            DatabaseError,
+            ImproperlyConfigured,
+            LookupError,
+            OSError,
+            RuntimeError,
+        ):
+            return
+
+        if not discovered and not authoritative_providers:
+            return
+
+        existing_by_name = {
+            m.get("model_name"): m for m in self.models if isinstance(m, dict)
+        }
+        merged: list[Any] = []
+        seen: set[str] = set()
+
+        for model in self.models:
+            if not isinstance(model, dict):
+                continue
+            provider = str(model.get("providers") or "").strip().lower()
+            if provider in authoritative_providers:
+                continue
+            name = model.get("model_name")
+            if name:
+                seen.add(name)
+            merged.append(model)
+
+        for entry in discovered:
+            name = entry.get("model_name")
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            bundled = existing_by_name.get(name)
+            if bundled is not None:
+                enriched = {**bundled, **entry}
+                for key in (
+                    "best_for",
+                    "use_case",
+                    "cutoff",
+                    "rate_limits",
+                    "latency",
+                ):
+                    if bundled.get(key) and key not in entry:
+                        enriched[key] = bundled[key]
+                if bundled.get("pricing") and not entry.get("pricing"):
+                    enriched["pricing"] = bundled["pricing"]
+                merged.append(enriched)
+            else:
+                merged.append(entry)
+
+        self.models = merged
+
+    def _org_has_provider_credentials(
+        self, organization_id, provider: str, workspace_id=None
+    ) -> bool:
+        if not organization_id or not provider:
+            return False
+        effective_ws = workspace_id or self._resolve_default_workspace_id(
+            organization_id
+        )
+        if (
+            self._find_api_key_entry(organization_id, effective_ws, provider)
+            is not None
+        ):
+            return True
+        try:
+            from model_hub.services.gateway_provider_keys import (
+                lookup_gateway_provider_credential,
+            )
+
+            gw_key, gw_cfg = lookup_gateway_provider_credential(
+                organization_id, provider, workspace_id=effective_ws
+            )
+            return bool(gw_key or gw_cfg)
+        except (ImportError, OSError, RuntimeError, ValueError):
+            return False
+
+    def resolve_model_alias(
+        self, model_name, organization_id=None, workspace_id=None
+    ) -> tuple[str, str] | None:
+        """Resolve ``model_name`` against the catalog, gateway-prefixed aliases
+        (e.g. ``openai/gpt-4o-mini``), and OpenRouter slugs.
+
+        Returns ``(provider, canonical_model_name)`` or ``None`` if unmatched.
+        """
+        if not isinstance(model_name, str) or not model_name.strip():
+            return None
+
+        excluded = self._excluded_provider_set()
+        org_id = organization_id or self.organization_id
+        ws_id = workspace_id or self.workspace_id
+
+        for model in self.models:
+            if model_name == model.get("model_name"):
+                provider_name = model.get("providers")
+                if isinstance(provider_name, str) and provider_name:
+                    return provider_name, model_name
+
+        if (
+            model_name.startswith("openrouter/")
+            and "/" in model_name[len("openrouter/") :]
+            and "openrouter" not in excluded
+        ):
+            return "openrouter", model_name
+
+        if "/" not in model_name:
+            return None
+
+        prefix, rest = model_name.split("/", 1)
+        prefix_lower = prefix.strip().lower()
+        rest = rest.strip()
+        if not prefix_lower or not rest:
+            return None
+
+        matched_provider: str | None = None
+        matched_name: str | None = None
+
+        if prefix_lower in _GATEWAY_UNPREFIXED_PROVIDERS:
+            expected = _GATEWAY_UNPREFIXED_PROVIDERS[prefix_lower]
+            for model in self.models:
+                if (
+                    model.get("model_name") == rest
+                    and str(model.get("providers") or "").lower() == expected
+                ):
+                    matched_provider = expected
+                    matched_name = rest
+                    break
+        elif prefix_lower in _GATEWAY_PREFIX_TO_CATALOG_PREFIX:
+            expected, cat_prefix = _GATEWAY_PREFIX_TO_CATALOG_PREFIX[prefix_lower]
+            candidate = f"{cat_prefix}{rest}"
+            for model in self.models:
+                if (
+                    model.get("model_name") == candidate
+                    and str(model.get("providers") or "").lower() == expected
+                ):
+                    matched_provider = expected
+                    matched_name = candidate
+                    break
+
+        openrouter_candidate = f"openrouter/{model_name}"
+        has_openrouter_catalog = any(
+            m.get("model_name") == openrouter_candidate for m in self.models
+        )
+
+        if matched_provider and matched_name:
+            if (
+                org_id
+                and "openrouter" not in excluded
+                and not self._org_has_provider_credentials(
+                    org_id, matched_provider, ws_id
+                )
+                and self._org_has_provider_credentials(org_id, "openrouter", ws_id)
+            ):
+                return "openrouter", openrouter_candidate
+            return matched_provider, matched_name
+
+        if "openrouter" not in excluded and (
+            has_openrouter_catalog
+            or (
+                org_id
+                and self._org_has_provider_credentials(org_id, "openrouter", ws_id)
+            )
+        ):
+            return "openrouter", openrouter_candidate
+
+        return None
 
     def _add_custom_models(self, organization_id):
         custom_models = CustomAIModel.objects.filter(
@@ -259,9 +478,34 @@ class LiteLLMModelManager:
             self.credential_provider = custom_models.provider
             return credentials
         if not provider:
-            provider = self.get_provider(self.model_name)
+            provider = self.get_provider(
+                self.model_name,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+            )
 
-        credentials = self.get_provider_api_key(organization_id, provider, workspace_id)
+        try:
+            credentials = self.get_provider_api_key(
+                organization_id, provider, workspace_id
+            )
+        except MissingProviderKeyError:
+            if (
+                provider != "openrouter"
+                and "openrouter" not in self._excluded_provider_set()
+                and isinstance(self.model_name, str)
+                and "/" in self.model_name
+                and not self.model_name.startswith("openrouter/")
+                and self._org_has_provider_credentials(
+                    organization_id, "openrouter", workspace_id
+                )
+            ):
+                provider = "openrouter"
+                self.resolved_model_name = f"openrouter/{self.model_name}"
+                credentials = self.get_provider_api_key(
+                    organization_id, provider, workspace_id
+                )
+            else:
+                raise
         self.credential_provider = provider
         return credentials
 
@@ -378,19 +622,15 @@ class LiteLLMModelManager:
         ).first()
 
     def get_provider(self, model_name, organization_id=None, workspace_id=None):
-        provider = None
-
-        for model in self.models:
-            if model_name == model.get("model_name"):
-                provider = model.get("providers")
-                return provider
-
-        if (
-            isinstance(model_name, str)
-            and model_name.startswith("openrouter/")
-            and "/" in model_name[len("openrouter/") :]
-        ):
-            return "openrouter"
+        resolved = self.resolve_model_alias(
+            model_name,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+        )
+        if resolved is not None:
+            provider, canonical_name = resolved
+            self.resolved_model_name = canonical_name
+            return provider
 
         try:
             custom_models = CustomAIModel.objects.get(
