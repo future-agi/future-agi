@@ -149,6 +149,17 @@ function renderBuiltinCell(colKey, log, ctx) {
             label={String(log.status_code ?? "-")}
             role={CHIP_ROLE[getStatusChipColor(log.status_code)]}
           />
+          {log.metadata?.metadata_error && (
+            <Tooltip title={log.metadata.metadata_error}>
+              <Typography
+                variant="caption"
+                color="warning.main"
+                display="block"
+              >
+                Metadata error
+              </Typography>
+            </Tooltip>
+          )}
         </TableCell>
       );
     case "latencyMs":

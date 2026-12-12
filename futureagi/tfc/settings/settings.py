@@ -315,6 +315,8 @@ if has_ee("ee.usage"):
     INSTALLED_APPS.append("ee.usage")
 if has_ee("ee.licensing"):
     INSTALLED_APPS.append("ee.licensing")
+if has_ee("ee.cloud") and is_cloud_env():
+    INSTALLED_APPS.append("ee.cloud")
 if has_ee("ee.cloud.control_plane") and is_cloud_env():
     INSTALLED_APPS.append("ee.cloud.control_plane.apps.CloudControlPlaneConfig")
 
@@ -2221,9 +2223,21 @@ ACCOUNT_REACTIVATE_UNSOURCED = os.getenv(
     "ACCOUNT_REACTIVATE_UNSOURCED", "false"
 ).lower() in ("true", "1", "yes")
 
-# Integration encryption key (Fernet) for storing external platform credentials
+# Integration encryption key(s) (Fernet) for storing external platform credentials.
+# Supports multi-key rotation (newest key first): INTEGRATION_ENCRYPTION_KEYS
+# (comma-separated), comma-separated INTEGRATION_ENCRYPTION_KEY, or
+# INTEGRATION_ENCRYPTION_KEY + INTEGRATION_ENCRYPTION_PREVIOUS_KEYS.
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
-if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
+INTEGRATION_ENCRYPTION_KEYS = os.getenv("INTEGRATION_ENCRYPTION_KEYS", "")
+INTEGRATION_ENCRYPTION_PREVIOUS_KEYS = os.getenv(
+    "INTEGRATION_ENCRYPTION_PREVIOUS_KEYS", ""
+)
+INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+if (
+    not INTEGRATION_ENCRYPTION_KEY
+    and not INTEGRATION_ENCRYPTION_KEYS
+    and env_type == "local"
+):
     # Generate a throwaway key for local dev so the app starts without config.
     # Data encrypted with this key is lost on restart — production MUST set
     # INTEGRATION_ENCRYPTION_KEY as an env var.
@@ -2233,6 +2247,7 @@ if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
     INTEGRATION_ENCRYPTION_KEY = base64.urlsafe_b64encode(
         _secrets.token_bytes(32)
     ).decode()
+    INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
 ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true"
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
@@ -2293,6 +2308,8 @@ else:
             "LOCATION": os.getenv("REDIS_CACHE_URL", f"{REDIS_URL}"),
             "OPTIONS": {
                 "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                # Never use unsigned pickle serialization for Redis cache values.
+                "SERIALIZER": "tfc.utils.redis_serializer.SignedSafeCacheSerializer",
                 "SOCKET_CONNECT_TIMEOUT": REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS,
                 "SOCKET_TIMEOUT": REDIS_CACHE_SOCKET_TIMEOUT_SECONDS,
             },
@@ -2341,10 +2358,47 @@ GRPC_FRAMEWORK = {
     ],
 }
 
+
 # WebAuthn / Passkeys
-WEBAUTHN_RP_ID = os.getenv("WEBAUTHN_RP_ID", "localhost")
+def _normalize_webauthn_origin(raw_url: str) -> str:
+    raw = (raw_url or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return raw
+
+
+def _resolve_webauthn_settings():
+    primary_raw = (
+        os.getenv("WEBAUTHN_ORIGIN", "").strip()
+        or os.getenv("FRONTEND_URL", "").strip()
+        or os.getenv("APP_URL", "").strip()
+        or "http://localhost:3000"
+    )
+    primary_origin = _normalize_webauthn_origin(primary_raw) or "http://localhost:3000"
+    parsed_primary = urlsplit(primary_origin)
+    default_rp_id = parsed_primary.hostname or "localhost"
+    rp_id = os.getenv("WEBAUTHN_RP_ID", "").strip() or default_rp_id
+
+    allowed: list[str] = []
+    for candidate in [
+        primary_origin,
+        _normalize_webauthn_origin(os.getenv("FRONTEND_URL", "")),
+        _normalize_webauthn_origin(os.getenv("APP_URL", "")),
+        *(
+            _normalize_webauthn_origin(item)
+            for item in os.getenv("WEBAUTHN_ALLOWED_ORIGINS", "").split(",")
+        ),
+    ]:
+        if candidate and candidate not in allowed:
+            allowed.append(candidate)
+    return rp_id, primary_origin, allowed
+
+
+WEBAUTHN_RP_ID, WEBAUTHN_ORIGIN, WEBAUTHN_ALLOWED_ORIGINS = _resolve_webauthn_settings()
 WEBAUTHN_RP_NAME = os.getenv("WEBAUTHN_RP_NAME", "FutureAGI")
-WEBAUTHN_ORIGIN = os.getenv("WEBAUTHN_ORIGIN", "http://localhost:3031")
 
 # 2FA challenge token TTLs (seconds)
 TWO_FACTOR_CHALLENGE_TTL = 300  # 5 minutes

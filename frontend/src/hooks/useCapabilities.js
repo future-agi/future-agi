@@ -1,8 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
+import { useContext } from "react";
+import {
+  QueryClient,
+  QueryClientContext,
+  useQuery,
+} from "@tanstack/react-query";
 import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 export const CAPABILITIES_QUERY_KEY = ["capabilities"];
+
+const NOOP_QUERY_CLIENT = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+});
 
 /**
  * Canonical feature ids, mirrored from the backend capability registry
@@ -22,6 +31,14 @@ export const CAPABILITY = Object.freeze({
   INSTANT_EVAL: "instant_eval",
   INSIGHTS: "insights",
   FIX_MY_AGENT: "fix_my_agent",
+  AUDIT_LOGS: "audit_logs",
+  SCIM: "scim",
+  PROJECT_RBAC: "project_rbac",
+  CUSTOM_ROLES: "custom_roles",
+  DATA_MASKING: "data_masking",
+  EXTENDED_RETENTION: "extended_retention",
+  CUSTOM_BRAND: "custom_brand",
+  DEDICATED_SUPPORT: "dedicated_support",
 });
 
 export function useCapabilities() {
@@ -84,4 +101,28 @@ export function useFeatureLocked(featureId) {
 export function useFeatureDenied(featureId) {
   const { allowed, isLoading, isError } = useFeatureAllowed(featureId);
   return !isLoading && !isError && !allowed;
+}
+
+/**
+ * Confirmed explicit denial (`features[featureId].allowed === false`), safe
+ * even when mounted outside a QueryClientProvider (e.g. isolated unit tests).
+ * Uses the shared QueryClient cache whenever present.
+ */
+export function useOptionalFeatureDenied(featureId) {
+  const client = useContext(QueryClientContext);
+  const { data, isLoading, isError } = useQuery(
+    {
+      queryKey: CAPABILITIES_QUERY_KEY,
+      queryFn: () => axios.get(apiPath("/api/capabilities/")),
+      select: (res) => res.data,
+      staleTime: Infinity,
+      retry: 1,
+      enabled: Boolean(client),
+    },
+    client ?? NOOP_QUERY_CLIENT,
+  );
+  if (!client || isLoading || isError) {
+    return false;
+  }
+  return data?.features?.[featureId]?.allowed === false;
 }

@@ -1374,7 +1374,7 @@ def serialize_job(
             else None
         ),
     }
-    runtime = {}
+    runtime: dict[str, Any] = {}
     if attempt:
         if attempt.provider_ref and not customer_view:
             runtime["sandbox_id"] = attempt.provider_ref
@@ -3526,6 +3526,9 @@ class HostedHarnessProvider:
                 return Response(
                     serialize_job(composition), status=status.HTTP_202_ACCEPTED
                 )
+            from simulate.services.ready_agent_reading import ensure_ready_agent_contract
+
+            ensure_ready_agent_contract(agent_version)
             resolved_secrets = resolve_adaptation_agent(
                 organization,
                 agent_version,
@@ -5688,23 +5691,10 @@ class HostedHarnessProvider:
             create_selected_harness_run,
             requested_scenario_keys,
         )
+        from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
-        base_url = str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip(
-            "/"
-        )
-        if not base_url:
-            raise HostedHarnessError(
-                "public_base_url_missing",
-                "HARNESS_PUBLIC_BASE_URL is required to rerun a hosted harness job",
-                status_code=503,
-            )
-        if not base_url.startswith("https://"):
-            raise HostedHarnessError(
-                "public_base_url_invalid",
-                "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
-                status_code=503,
-            )
+        base_url = _public_base_url(None, status_code=503)
         job = (
             HostedHarnessJob.no_workspace_objects.filter(
                 id=job_id, organization=organization, workspace=workspace
