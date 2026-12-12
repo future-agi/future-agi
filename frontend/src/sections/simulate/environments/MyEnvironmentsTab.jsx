@@ -73,7 +73,11 @@ export default function MyEnvironmentsTab({
   const { showDeleteRefusal, unlockConfirm } = useDeleteRefusal();
 
   const onOpen = (env) =>
-    navigate(paths.dashboard.simulate.environments.detail(env.id));
+    navigate(
+      env.adapting
+        ? paths.dashboard.simulate.environments.workspaceTab(env.id, "runs")
+        : paths.dashboard.simulate.environments.detail(env.id),
+    );
   const onRun = (env) =>
     env.design
       ? onOpen(env)

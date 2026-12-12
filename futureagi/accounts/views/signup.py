@@ -40,6 +40,7 @@ from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
+    SOS_ORIGIN,
     AuthToken,
     AuthTokenType,
 )
@@ -56,6 +57,8 @@ from accounts.serializers.contracts import (
     AccountsStringResultResponseSerializer,
     AccountsTokenPairResponseSerializer,
     AccountsUserProfileResponseSerializer,
+    ChangePasswordRequestSerializer,
+    ChangePasswordResponseSerializer,
     LogoutRequestSerializer,
     PasswordResetConfirmRequestSerializer,
     PasswordResetInitiateRequestSerializer,
@@ -475,6 +478,36 @@ def _signup_rate_limit_enabled() -> bool:
     return True
 
 
+def _is_sos_access_session(request) -> bool:
+    """Return True when the bearer token belongs to an SOS support session."""
+    raw_header = request.META.get("HTTP_AUTHORIZATION", "")
+    if not raw_header.startswith("Bearer "):
+        return False
+    token = raw_header[len("Bearer ") :].strip()
+    if not token:
+        return False
+    try:
+        decrypted = decrypt_message(token)
+    except (AuthenticationFailed, ValueError, TypeError):
+        return False
+    token_id = decrypted.get("id")
+    if not token_id:
+        return False
+    return AuthToken.objects.filter(
+        id=token_id,
+        auth_type=AuthTokenType.ACCESS.value,
+        auth_origin=SOS_ORIGIN,
+    ).exists()
+
+
+CHANGE_PASSWORD_MAX_ATTEMPTS = 5
+CHANGE_PASSWORD_WINDOW_SECONDS = 15 * 60
+
+
+def _change_password_attempt_key(user_id) -> str:
+    return f"change_password_failures:{user_id}"
+
+
 @swagger_auto_schema(
     method="post",
     request_body=SignupRequestSerializer,
@@ -547,13 +580,16 @@ def user_signup(request):
                 return refused
 
         # An existing account reserves its mailbox, including a legacy spelling.
+        # Return a uniform response without confirming account existence.
         if User.objects.using("default").filter(email__iexact=email).exists():
             _refund_signup_slots(reserved_slots)
-            if oss_open_mode:
-                # Open-mode OSS returns the exact same response for known and
-                # unknown emails so public sign-up cannot enumerate accounts.
+            if oss_open_mode or not oss_mode:
+                # Open-mode OSS and Cloud return the exact same response for known
+                # and unknown emails so public sign-up cannot enumerate accounts.
                 return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
-            return _gm.bad_request("User with this email already exists.")
+            return _gm.bad_request(
+                "Unable to complete sign-up with the provided details."
+            )
 
         # Allowlist fields to prevent hidden-parameter attacks
         if oss_mode:
@@ -1111,6 +1147,158 @@ def reset_password_confirm(request, uidb64, token):
         if "binascii" in str(type(e).__module__) or "Incorrect padding" in str(e):
             return _gm.bad_request("Invalid reset link.")
         logger.exception("Error during password reset confirmation")
+        return _gm.internal_server_error_response("An unexpected error occurred.")
+
+
+@swagger_auto_schema(
+    method="post",
+    request_body=ChangePasswordRequestSerializer,
+    responses={
+        200: ChangePasswordResponseSerializer,
+        **_THROTTLED_ERROR_RESPONSES,
+        429: AccountsErrorResponseSerializer,
+    },
+)
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges])
+@validated_api_request(
+    request_serializer=ChangePasswordRequestSerializer,
+    responses={
+        200: ChangePasswordResponseSerializer,
+        **_THROTTLED_ERROR_RESPONSES,
+        429: AccountsErrorResponseSerializer,
+    },
+    document=False,
+    reject_unknown_fields=True,
+)
+def change_password(request):
+    """Change the signed-in user's password after verifying their current password."""
+    current_password = request.validated_data.get("current_password")
+    new_password = request.validated_data.get("new_password")
+    repeat_password = request.validated_data.get("repeat_password")
+
+    if _is_sos_access_session(request):
+        return _gm.forbidden_response(
+            "Password cannot be changed during a support session."
+        )
+
+    if new_password != repeat_password:
+        return _gm.bad_request("Passwords do not match.")
+
+    attempt_key = _change_password_attempt_key(request.user.pk)
+    try:
+        failures = cache.get(attempt_key) or 0
+    except _CACHE_UNAVAILABLE_ERRORS as exc:
+        if _cache_transport_category(exc) is None:
+            raise
+        logger.warning(
+            "auth_rate_limit_cache_unavailable",
+            component="change_password_rate_limit",
+            fallback="service_unavailable",
+            **_cache_unavailable_metadata(exc),
+        )
+        return _gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            login_service_unavailable_result(),
+        )
+
+    if failures >= CHANGE_PASSWORD_MAX_ATTEMPTS:
+        return _gm.custom_error_response(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            {
+                "error": (
+                    "Too many incorrect password attempts. Please try again later."
+                ),
+                "error_code": "CHANGE_PASSWORD_RATE_LIMITED",
+            },
+        )
+
+    try:
+        with transaction.atomic():
+            user = User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
+
+            if (
+                not user.is_active
+                or _signs_in_with_sso(user)
+                or not user.has_usable_password()
+            ):
+                return _gm.forbidden_response(
+                    "Password cannot be changed for this account."
+                )
+
+            if not check_password(current_password, user.password):
+                try:
+                    cache.add(attempt_key, 0, CHANGE_PASSWORD_WINDOW_SECONDS)
+                    cache.incr(attempt_key)
+                except ValueError:
+                    cache.set(attempt_key, 1, CHANGE_PASSWORD_WINDOW_SECONDS)
+                except _CACHE_UNAVAILABLE_ERRORS as exc:
+                    if _cache_transport_category(exc) is None:
+                        raise
+                return _gm.bad_request("Current password is incorrect.")
+
+            try:
+                validate_password(new_password, user=user)
+            except ValidationError as exc:
+                return _gm.bad_request("\n".join(exc.messages))
+
+            if check_password(new_password, user.password):
+                return _gm.bad_request(
+                    "New password cannot be the same as the old password."
+                )
+
+            invalidate_challenges(user)
+
+            user.password = make_password(new_password)
+            user.save(update_fields=["password"])
+
+            # Retire all existing sessions (refresh first, then access) before
+            # minting a fresh pair for this caller.
+            refresh_ids = list(
+                AuthToken.objects.filter(
+                    user=user, is_active=True, auth_type=AuthTokenType.REFRESH.value
+                ).values_list("id", flat=True)
+            )
+            AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
+
+            access_ids = list(
+                AuthToken.objects.filter(
+                    user=user, is_active=True, auth_type=AuthTokenType.ACCESS.value
+                ).values_list("id", flat=True)
+            )
+            AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+
+            tokens = issue_tokens(user, accept_invites=False)
+
+            transaction.on_commit(
+                partial(clear_signin_pair, user.email, get_auth_peer(request))
+            )
+
+        for refresh_id in refresh_ids:
+            cache.delete(f"refresh_token_{refresh_id}")
+        for access_id in access_ids:
+            cache.delete(f"access_token_{access_id}")
+        cache.delete(attempt_key)
+        clear_account_limits(user)
+        cache.delete_many(
+            [
+                *account_attempt_keys(user.email),
+                *login_attempt_keys(user.email, get_auth_peer(request)),
+            ]
+        )
+        invalidate_challenges(user)
+
+        return _gm.success_response(
+            {
+                "message": "Password changed successfully.",
+                "access": tokens["access"],
+                "refresh": tokens["refresh"],
+            }
+        )
+    except User.DoesNotExist:
+        return _gm.bad_request("User does not exist.")
+    except Exception:
+        logger.exception("Error during password change")
         return _gm.internal_server_error_response("An unexpected error occurred.")
 
 

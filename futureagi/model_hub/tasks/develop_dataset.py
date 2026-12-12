@@ -633,8 +633,10 @@ def create_synthetic_dataset(
         if not isinstance(e, KnowledgeBaseUnavailable):
             try:
                 task_manager = SyntheticTaskManager()
-                task_manager.mark_failed(str(dataset_id), request_uuid, user_error)
-            except (OSError, RuntimeError, ValueError, TypeError) as task_err:
+                task_manager.mark_failed(
+                    str(dataset_id), error=user_error, request_uuid=request_uuid
+                )
+            except (OSError, RuntimeError, TypeError, ValueError) as task_err:
                 logger.error(
                     "synthetic_task_mark_failed_error",
                     dataset_id=str(dataset_id),

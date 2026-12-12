@@ -57,8 +57,8 @@ class TestTokenBasedPricing:
         assert pricing is not None
         assert "input_per_1M_tokens" in pricing
         assert "output_per_1M_tokens" in pricing
-        assert pricing["input_per_1M_tokens"] == 5
-        assert pricing["output_per_1M_tokens"] == 15
+        assert pricing["input_per_1M_tokens"] == 2.5
+        assert pricing["output_per_1M_tokens"] == 10.0
 
     def test_gpt4o_mini_pricing_lookup(self):
         """Test that gpt-4o-mini pricing is found correctly."""
@@ -67,8 +67,8 @@ class TestTokenBasedPricing:
         assert pricing is not None
         assert "input_per_1M_tokens" in pricing
         assert "output_per_1M_tokens" in pricing
-        assert pricing["input_per_1M_tokens"] == 2
-        assert pricing["output_per_1M_tokens"] == 4
+        assert pricing["input_per_1M_tokens"] == 0.15
+        assert pricing["output_per_1M_tokens"] == 0.6
 
     def test_calculate_cost_llm_model(self):
         """Test cost calculation for LLM model with token usage."""
@@ -84,11 +84,11 @@ class TestTokenBasedPricing:
         assert "completion_cost" in result
         assert "pricing_source" in result
 
-        # gpt-4o: $5/1M input, $15/1M output
-        # prompt_cost = 1000/1M * 5 = 0.005
-        # completion_cost = 500/1M * 15 = 0.0075
-        expected_prompt = round((1000 / 1_000_000) * 5, 6)
-        expected_completion = round((500 / 1_000_000) * 15, 6)
+        # gpt-4o: $2.50/1M input, $10.00/1M output
+        # prompt_cost = 1000/1M * 2.5 = 0.0025
+        # completion_cost = 500/1M * 10 = 0.005
+        expected_prompt = round((1000 / 1_000_000) * 2.5, 6)
+        expected_completion = round((500 / 1_000_000) * 10.0, 6)
 
         assert result["prompt_cost"] == expected_prompt
         assert result["completion_cost"] == expected_completion
@@ -1053,3 +1053,38 @@ class TestEdgeCases:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "-m", "unit"])
+
+
+class TestGatewayLitellmPricingParity:
+    """Ensure core flagship model list prices stay within 1% of gateway litellm.json."""
+
+    def test_flagship_models_match_gateway_litellm_within_one_percent(self):
+        import json
+        from pathlib import Path
+
+        litellm_path = (
+            Path(__file__).resolve().parents[5]
+            / "agentcc-gateway"
+            / "internal"
+            / "modeldb"
+            / "litellm.json"
+        )
+        if not litellm_path.exists():
+            pytest.skip("agentcc-gateway litellm.json not present in checkout")
+
+        gw = json.loads(litellm_path.read_text())
+        for model_name in ("gpt-4o-mini", "gpt-4o", "o3"):
+            gw_entry = gw.get(model_name)
+            assert gw_entry is not None, f"{model_name} missing from litellm.json"
+            fa_pricing = get_model_pricing(model_name)
+            assert fa_pricing is not None, f"{model_name} missing from AVAILABLE_MODELS"
+            gw_in = float(gw_entry["input_cost_per_token"]) * 1_000_000
+            gw_out = float(gw_entry["output_cost_per_token"]) * 1_000_000
+            fa_in = float(fa_pricing["input_per_1M_tokens"])
+            fa_out = float(fa_pricing["output_per_1M_tokens"])
+            assert abs(fa_in - gw_in) / max(gw_in, 1e-9) <= 0.01, (
+                f"{model_name} input drift: FA={fa_in} vs gateway={gw_in}"
+            )
+            assert abs(fa_out - gw_out) / max(gw_out, 1e-9) <= 0.01, (
+                f"{model_name} output drift: FA={fa_out} vs gateway={gw_out}"
+            )

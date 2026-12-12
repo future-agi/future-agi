@@ -388,14 +388,20 @@ export async function runCatalogResultTypes(
       const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
       if (rejected) throw rejected.reason;
     };
-    // Start the multi-choice UI flow in slot 0 while slot 1 creates the API-only templates one at a time.
+    // Start the multi-choice UI flow in slot 0 while slot 1 creates the API-only templates
+    // and binds each config as soon as projectId settles (still capped at 2 concurrent writes).
     const templateOrder = [...families.filter(f => f.key === 'multi'), ...families.filter(f => f.key !== 'multi')];
-    await settleTuple([waitForSeedsSettled(), runPool(templateOrder, 2, createTemplate)]);
-    await runPool(families, 2, async f => {
-      f.configId = await createConfig(f.templateId, f.name, { answer: f.attribute, marker: 'eval3_marker' });
-      await attach(`binding-${f.key}`, { templateId: f.templateId, configId: f.configId, projectId,
-        modelId: mockModel.id, model: mockModel.model });
-    });
+    const seedsReady = waitForSeedsSettled();
+    await settleTuple([
+      seedsReady,
+      runPool(templateOrder, 2, async f => {
+        await createTemplate(f);
+        await seedsReady;
+        f.configId = await createConfig(f.templateId, f.name, { answer: f.attribute, marker: 'eval3_marker' });
+        await attach(`binding-${f.key}`, { templateId: f.templateId, configId: f.configId, projectId,
+          modelId: mockModel.id, model: mockModel.model });
+      }),
+    ]);
 
     await test.step('backend check 1: exact definition, task and source/config scope', async () => {
       await runPool(families, 4, async f => {
@@ -472,7 +478,7 @@ export async function runCatalogResultTypes(
     const openDetails = new WeakMap<Page, { spanId: string; body: DetailBody }>();
     let detailNavigation = 0;
     const inspectDetail = async (targetPage: Page, f: Family, seed: SeededTrace, childName: string, expected: TypedValue | null,
-      explanation: string | null, soft = false, reuseOpenDetail = false) => {
+      explanation: string | null, soft = false, reuseOpenDetail = false, reuseSpanTable = false) => {
       const check = soft ? expect.soft : expect;
       if (!reuseOpenDetail) {
         openDetails.delete(targetPage);
@@ -480,7 +486,7 @@ export async function runCatalogResultTypes(
         const target = { family: f.key, configId: f.configId, projectId, traceId: seed.traceId, spanId: seed.spanIds[1] };
         const detailPath = `/tracer/trace/${seed.traceId}/`;
         const reads = new Map<Request, NativeRead>();
-        let active = true, stage = SPAN_LIST, actionAt = Date.now();
+        let active = true, stage = reuseSpanTable ? detailPath : SPAN_LIST, actionAt = Date.now();
         // E4 receipt pattern, scoped to this navigation; never retain credentials.
         const onRequest = (outgoing: Request) => {
           const url = new URL(outgoing.url()), method = outgoing.method();
@@ -539,20 +545,32 @@ export async function runCatalogResultTypes(
         targetPage.on('request', onRequest);
         targetPage.on('requestfailed', onFailed);
         try {
-          // Both branches have rejection consumers; a 503 is captured before a row wait.
-          const [list] = await Promise.all([
-            targetPage.waitForResponse(r => matches(r, SPAN_LIST, actionAt), { timeout: UI_READY })
-              .then(r => capture(r, 'list')),
-            targetPage.goto(spanURL(), { waitUntil: 'domcontentloaded' }),
-          ]);
-          const body = list as SpanListBody;
-          expect(body.status).toBe(true);
-          expect(Array.isArray(body.result.table)).toBe(true);
-          expect(Array.isArray(body.result.config)).toBe(true);
-          expect(typeof body.result.metadata.total_rows).toBe('number');
-          for (const row of body.result.table) {
-            expect(row.project_id).toBe(projectId);
-            for (const value of [row.trace_id, row.span_id, row.span_name]) expect(typeof value).toBe('string');
+          if (reuseSpanTable) {
+            // Dismiss the prior span's detail drawer (scoped away from the app's
+            // permanent navigation drawer) and select the next row on the
+            // already-proven Spans table without a redundant full SPA reload.
+            const openDrawer = targetPage.locator('.MuiDrawer-paper:visible').filter({
+              has: targetPage.getByRole('tab', { name: 'Evals', exact: true }),
+            });
+            await openDrawer.getByRole('tab', { name: 'Evals', exact: true }).focus();
+            await targetPage.keyboard.press('Escape');
+            await expect(openDrawer).toHaveCount(0, { timeout: UI_READY });
+          } else {
+            // Both branches have rejection consumers; a 503 is captured before a row wait.
+            const [list] = await Promise.all([
+              targetPage.waitForResponse(r => matches(r, SPAN_LIST, actionAt), { timeout: UI_READY })
+                .then(r => capture(r, 'list')),
+              targetPage.goto(spanURL(), { waitUntil: 'domcontentloaded' }),
+            ]);
+            const body = list as SpanListBody;
+            expect(body.status).toBe(true);
+            expect(Array.isArray(body.result.table)).toBe(true);
+            expect(Array.isArray(body.result.config)).toBe(true);
+            expect(typeof body.result.metadata.total_rows).toBe('number');
+            for (const row of body.result.table) {
+              expect(row.project_id).toBe(projectId);
+              for (const value of [row.trace_id, row.span_id, row.span_name]) expect(typeof value).toBe('string');
+            }
           }
           stage = detailPath; actionAt = Date.now();
           const [detail] = await Promise.all([
@@ -864,7 +882,7 @@ export async function runCatalogResultTypes(
       await targetPage.goto(traceURL(), { waitUntil: 'domcontentloaded' });
       await expect.poll(async () => (await targetTraceCells.allTextContents()).map(t => t.trim()).sort(), { timeout: UI_READY })
         .toEqual([...rootNames].sort());
-      for (const job of jobs) {
+      for (const [jobIndex, job] of jobs.entries()) {
         const f = job.family;
         if (job.verifyGraph) {
           await test.step(`UI: select ${f.key} as the real graph metric`, async () => {
@@ -883,11 +901,13 @@ export async function runCatalogResultTypes(
             if (selection.label === 'both') positiveByKey.set(f.key, { family: f, params, ids: seeds.map(s => s.traceId).sort() });
           }, { timeout: UI_READY });
         }
-        // Clear, then reload: no filter persistence claim, and resets the trace
-        // tab cleanly (including graph metric state) before the next family.
-        await targetPage.reload({ waitUntil: 'domcontentloaded' });
-        await expect.poll(async () => (await targetTraceCells.allTextContents()).map(t => t.trim()).sort(), { timeout: UI_READY })
-          .toEqual([...rootNames].sort());
+        if (jobIndex < jobs.length - 1) {
+          // Reload only when graph metric state must reset; otherwise applySelection
+          // already cleared filters via Clear all, so wait for the unfiltered rows.
+          if (job.verifyGraph) await targetPage.reload({ waitUntil: 'domcontentloaded' });
+          await expect.poll(async () => (await targetTraceCells.allTextContents()).map(t => t.trim()).sort(), { timeout: UI_READY })
+            .toEqual([...rootNames].sort());
+        }
       }
     };
     if (mode === 'scores') {
@@ -1037,7 +1057,8 @@ export async function runCatalogResultTypes(
         (async () => {
           for (const i of [0, 1]) for (const [index, f] of families.entries()) {
             await test.step(`UI: ${invalidNames[i]} shows ${f.key} as Error`, () =>
-              inspectDetail(extraPage, f, invalidSeeds[i], invalidNames[i], null, null, true, index > 0), { timeout: UI_READY });
+              inspectDetail(extraPage, f, invalidSeeds[i], invalidNames[i], null, null, true, index > 0, i > 0 && index === 0),
+              { timeout: UI_READY });
           }
         })(),
       ]);

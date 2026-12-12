@@ -1,3 +1,4 @@
+import MetadataEnforcementField from "./MetadataEnforcementField";
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -18,10 +19,11 @@ import {
 import Iconify from "src/components/iconify";
 import { useCreateApiKey } from "./hooks/useApiKeys";
 
-const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
+const CreateKeyDialog = ({ open, onClose, gatewayId, onCreated }) => {
   const [step, setStep] = useState("form"); // "form" | "success"
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("");
+  const [metadataEnforcement, setMetadataEnforcement] = useState("off");
   const [allowedModels, setAllowedModels] = useState([]);
   const [allowedProviders, setAllowedProviders] = useState([]);
   const [createdKey, setCreatedKey] = useState("");
@@ -33,6 +35,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
     setStep("form");
     setName("");
     setOwner("");
+    setMetadataEnforcement("off");
     setAllowedModels([]);
     setAllowedProviders([]);
     setCreatedKey("");
@@ -50,13 +53,24 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
         gateway_id: gatewayId,
         name,
         owner,
+        metadata_enforcement: metadataEnforcement,
         allowed_models: allowedModels,
         allowed_providers: allowedProviders,
       },
       {
         onSuccess: (result) => {
-          setCreatedKey(result?.key || "");
+          const secret = result?.key || "";
+          setCreatedKey(secret);
           setStep("success");
+          if (onCreated && secret) {
+            onCreated({
+              secret,
+              allowedModels: result?.allowed_models ?? allowedModels,
+              allowedProviders: result?.allowed_providers ?? allowedProviders,
+              requestedModels: allowedModels,
+              requestedProviders: allowedProviders,
+            });
+          }
         },
       },
     );
@@ -154,6 +168,10 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
             onChange={(e) => setOwner(e.target.value)}
             placeholder="e.g., team-backend"
           />
+          <MetadataEnforcementField
+            value={metadataEnforcement}
+            onChange={setMetadataEnforcement}
+          />
           <Autocomplete
             multiple
             freeSolo
@@ -233,6 +251,7 @@ CreateKeyDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   gatewayId: PropTypes.string,
+  onCreated: PropTypes.func,
 };
 
 export default CreateKeyDialog;

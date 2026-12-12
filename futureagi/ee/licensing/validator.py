@@ -9,13 +9,6 @@ from typing import Any
 import jwt
 import structlog
 
-from tfc.licensing.types import (
-    DenialReason,
-    LicenseSnapshot,
-    LicenseState,
-    LicenseType,
-)
-
 from ee.licensing.keyring import (
     ALLOWED_ALGORITHMS,
     REQUIRED_AUDIENCE,
@@ -24,6 +17,12 @@ from ee.licensing.keyring import (
     get_clock_skew_seconds,
     get_key,
     has_any_keys,
+)
+from tfc.licensing.types import (
+    DenialReason,
+    LicenseSnapshot,
+    LicenseState,
+    LicenseType,
 )
 
 logger = structlog.get_logger(__name__)

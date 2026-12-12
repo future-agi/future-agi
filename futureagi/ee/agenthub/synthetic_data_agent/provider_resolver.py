@@ -73,16 +73,13 @@ def _lookup_org_byok_key(
     if not organization_id:
         return None
     try:
+        from django.core.exceptions import ImproperlyConfigured
         from django.db import DatabaseError
 
         from model_hub.models.api_key import ApiKey
-        from model_hub.utils import custom_model_credentials
-    except (ImportError, AttributeError):
+        from model_hub.utils.model_endpoints import refuse_platform_values
+    except ImportError:
         return None
-
-    refuse_platform_values = getattr(
-        custom_model_credentials, "refuse_platform_values", None
-    )
 
     try:
         base_qs = ApiKey.objects.filter(
@@ -108,27 +105,52 @@ def _lookup_org_byok_key(
         for row in candidates:
             try:
                 key_val = row.actual_key
-            except (ValueError, TypeError, AttributeError, RuntimeError) as exc:
+            except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
                 logger.debug(
-                    "synthetic_byok_key_decrypt_skipped",
+                    "synthetic_byok_key_read_failed",
                     provider=provider,
                     error_type=type(exc).__name__,
                 )
                 continue
             if not isinstance(key_val, str) or not key_val.strip():
                 continue
-            if callable(refuse_platform_values):
-                try:
-                    refuse_platform_values(key_val)
-                except (ValueError, TypeError, RuntimeError) as exc:
-                    logger.debug(
-                        "synthetic_byok_platform_key_refused",
-                        provider=provider,
-                        error_type=type(exc).__name__,
-                    )
-                    continue
+            try:
+                refuse_platform_values(key_val)
+            except ValueError as exc:
+                logger.debug(
+                    "synthetic_byok_key_rejected",
+                    provider=provider,
+                    error_type=type(exc).__name__,
+                )
+                continue
             return key_val.strip()
-    except (DatabaseError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
+
+        from model_hub.services.gateway_provider_keys import (
+            lookup_gateway_provider_credential,
+        )
+
+        gw_plain_key, _gw_cfg = lookup_gateway_provider_credential(
+            organization_id, provider, workspace_id=workspace_id
+        )
+        if isinstance(gw_plain_key, str) and gw_plain_key.strip():
+            try:
+                refuse_platform_values(gw_plain_key)
+                return gw_plain_key.strip()
+            except ValueError as exc:
+                logger.debug(
+                    "synthetic_gateway_byok_key_rejected",
+                    provider=provider,
+                    error_type=type(exc).__name__,
+                )
+    except (
+        DatabaseError,
+        ImproperlyConfigured,
+        LookupError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ) as exc:
         logger.warning(
             "synthetic_byok_key_lookup_failed",
             provider=provider,
@@ -160,9 +182,7 @@ def resolve_synthetic_llm_config(
        Anthropic) and then deployment environment keys.
     3. Explicit non-Vertex provider without ``api_key`` -> check org/workspace
        BYOK key, then provider env var, then fallback providers.
-    4. If nothing is configured -> raise ``SyntheticDataCredentialsError`` for
-       the default Vertex request; an explicit non-Vertex provider passes
-       through so the LLM client resolves its own credentials.
+    4. If nothing is configured -> raise ``SyntheticDataCredentialsError``.
     """
     explicit_key = (
         api_key.strip() if isinstance(api_key, str) and api_key.strip() else None
@@ -262,17 +282,5 @@ def resolve_synthetic_llm_config(
                 max_tokens=min(max_tokens, max_cap),
                 source="env_fallback",
             )
-
-    if requested_provider and requested_provider != "vertex_ai":
-        # An explicitly requested provider with no key anywhere: let the LLM
-        # client resolve its own credentials instead of failing at construction.
-        return ResolvedSyntheticLLM(
-            provider=requested_provider,
-            model_name=model_name,
-            api_key=None,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            source="explicit_provider",
-        )
 
     raise SyntheticDataCredentialsError(MISSING_SYNTHETIC_CREDENTIALS_MESSAGE)

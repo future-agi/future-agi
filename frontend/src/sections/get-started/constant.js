@@ -4,12 +4,20 @@ const docLinks = {
   experimentOverview:
     "https://docs.futureagi.com/docs/dataset/features/experiments",
   evaluateOverview: "https://docs.futureagi.com/docs/evaluation",
+  gatewayOverview: "https://docs.futureagi.com/docs/gateway",
+  consoleOverview: "https://docs.futureagi.com/docs/console",
+  sandboxesOverview: "https://docs.futureagi.com/docs/sandboxes",
+  deploymentsOverview: "https://docs.futureagi.com/docs/deployments",
 };
 
 const navigationLinks = {
   dataset: "/dashboard/develop",
-  experiment: "/dashboard/develop",
+  experiment: "/dashboard/develop?tab=experiments",
   evaluate: "/dashboard/evaluations",
+  gateway: "/dashboard/gateway",
+  console: "/dashboard/console",
+  sandboxes: "/dashboard/sandboxes",
+  deployments: "/dashboard/deployments",
 };
 
 export const featureCardList = [
@@ -42,6 +50,45 @@ export const featureCardList = [
     buttonTitle: "Try evaluations",
     learnMoreLink: docLinks.evaluateOverview,
     actionLink: navigationLinks.evaluate,
+  },
+  {
+    title: "AI Gateway",
+    description:
+      "Connect model providers, manage virtual keys, enforce budgets and guardrails, and inspect traffic logs from one unified gateway.",
+    icon: "solar:server-path-linear",
+    buttonTitle: "Open AI Gateway",
+    learnMoreLink: docLinks.gatewayOverview,
+    actionLink: navigationLinks.gateway,
+  },
+  {
+    title: "Omega Console",
+    description:
+      "Launch and collaborate with hosted AI agents connected to your workspace tools, knowledge, and approvals.",
+    icon: "solar:cpu-bolt-linear",
+    buttonTitle: "Open Console",
+    learnMoreLink: docLinks.consoleOverview,
+    actionLink: navigationLinks.console,
+    omegaProduct: "console",
+  },
+  {
+    title: "Sandboxes",
+    description:
+      "Run isolated agent execution environments for reproducible testing, code execution, and tool verification.",
+    icon: "solar:box-minimalistic-linear",
+    buttonTitle: "Open Sandboxes",
+    learnMoreLink: docLinks.sandboxesOverview,
+    actionLink: navigationLinks.sandboxes,
+    omegaProduct: "sandboxes",
+  },
+  {
+    title: "Deployments",
+    description:
+      "Ship versioned agents to production with health checks, traffic controls, and instant rollbacks.",
+    icon: "solar:rocket-2-linear",
+    buttonTitle: "Open Deployments",
+    learnMoreLink: docLinks.deploymentsOverview,
+    actionLink: navigationLinks.deployments,
+    omegaProduct: "deployments",
   },
 ];
 

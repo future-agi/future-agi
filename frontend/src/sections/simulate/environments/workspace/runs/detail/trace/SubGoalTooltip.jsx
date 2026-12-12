@@ -20,18 +20,20 @@ export function SubGoalTooltipContent({
   citedTurn = null,
   subtitle = null,
   passCounts = null,
+  verdictLabel = null,
 }) {
   const resolvedVerdict = resolveSubGoalVerdict({
     verdict,
   });
   const isPending = resolvedVerdict === SUB_GOAL_VERDICT.PENDING;
-  const verdictText = formatSubGoalVerdictLabel(
-    resolvedVerdict,
-    unscoredResult,
-    passCounts,
-  );
+  // A label the row gives (a flaky sub-goal over several trials) wins.
+  const verdictText =
+    verdictLabel?.text ||
+    formatSubGoalVerdictLabel(resolvedVerdict, unscoredResult, passCounts);
   const verdictColor =
-    SUB_GOAL_TOOLTIP_COPY.verdictColor[resolvedVerdict] || "text.secondary";
+    verdictLabel?.color ||
+    SUB_GOAL_TOOLTIP_COPY.verdictColor[resolvedVerdict] ||
+    "text.secondary";
   const trimmedReason = typeof reason === "string" ? reason.trim() : "";
   const bodyText = subGoalTooltipBodyText({
     verdict: resolvedVerdict,
@@ -117,6 +119,10 @@ SubGoalTooltipContent.propTypes = {
     passed: PropTypes.number,
     total: PropTypes.number,
   }),
+  verdictLabel: PropTypes.shape({
+    text: PropTypes.string,
+    color: PropTypes.string,
+  }),
 };
 
 export default function SubGoalTooltip({
@@ -128,6 +134,7 @@ export default function SubGoalTooltip({
   citedTurn = null,
   subtitle = null,
   passCounts = null,
+  verdictLabel = null,
   children,
 }) {
   return (
@@ -145,6 +152,7 @@ export default function SubGoalTooltip({
           citedTurn={citedTurn}
           subtitle={subtitle}
           passCounts={passCounts}
+          verdictLabel={verdictLabel}
         />
       }
     >
@@ -164,6 +172,10 @@ SubGoalTooltip.propTypes = {
   passCounts: PropTypes.shape({
     passed: PropTypes.number,
     total: PropTypes.number,
+  }),
+  verdictLabel: PropTypes.shape({
+    text: PropTypes.string,
+    color: PropTypes.string,
   }),
   children: PropTypes.node.isRequired,
 };

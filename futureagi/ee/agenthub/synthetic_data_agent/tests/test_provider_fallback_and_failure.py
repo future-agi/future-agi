@@ -1,4 +1,4 @@
-"""Regression tests for DE#9: self-hosted / BYOK synthetic-data provider fallback
+"""Regression tests for self-hosted / BYOK synthetic-data provider fallback
 and terminal failure reporting (no infinite 0% completed hang).
 """
 

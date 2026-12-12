@@ -3474,7 +3474,7 @@ class GetDatasetTableView(APIView):
                 has_more = end < total_rows
                 next_page_index = current_page + 1 if has_more else None
                 next_cursor = None
-            response_data = {
+            response_data: dict[str, Any] = {
                 "metadata": {
                     "dataset_name": dataset.name,
                     "total_rows": total_rows,
@@ -3507,14 +3507,55 @@ class GetDatasetTableView(APIView):
                 # repeatable-read transaction is open. These cache-backed
                 # advisory fields are irrelevant to the GT importer.
                 task_manager = SyntheticTaskManager()
-                response_data["synthetic_dataset_percentage"] = (
-                    task_manager.get_progress(dataset_id=dataset.id, request_uuid=None)
-                )
+                task_info = task_manager.get_task_info(str(dataset.id))
+                if getattr(dataset, "status", None) == StatusType.FAILED.value or (
+                    isinstance(task_info, dict) and task_info.get("status") == "failed"
+                ):
+                    response_data["synthetic_dataset_percentage"] = 100.0
+                    task_error = (
+                        task_info.get("error") if isinstance(task_info, dict) else None
+                    )
+                    if task_error and task_error not in error_messages:
+                        error_messages.append(task_error)
+                else:
+                    response_data["synthetic_dataset_percentage"] = (
+                        task_manager.get_progress(
+                            dataset_id=str(dataset.id), request_uuid=None
+                        )
+                    )
                 response_data["synthetic_regenerate"] = (
                     task_manager.operation_regenerate_key(
-                        op="get", dataset_id=dataset.id
+                        op="get", dataset_id=str(dataset.id)
                     )
                 )
+                if dataset.synthetic_dataset_config:
+                    task_failed = (
+                        isinstance(task_info, dict)
+                        and task_info.get("status") == "failed"
+                    )
+                    config_failed = (
+                        dataset_config.get("synthetic_generation_status") == "failed"
+                    )
+                    dataset_failed = (
+                        getattr(dataset, "status", None) == StatusType.FAILED.value
+                    )
+                    if task_failed or config_failed or dataset_failed:
+                        response_data["synthetic_dataset_status"] = "failed"
+                        response_data["synthetic_dataset_error"] = (
+                            (
+                                task_info.get("error")
+                                if isinstance(task_info, dict)
+                                else None
+                            )
+                            or dataset_config.get("synthetic_generation_error")
+                            or "Synthetic data generation failed. Check your configured LLM provider credentials and retry."
+                        )
+                    elif synthetic_progress == 100 or synthetic_progress == 100.0:
+                        response_data["synthetic_dataset_status"] = "completed"
+                        response_data["synthetic_dataset_error"] = None
+                    else:
+                        response_data["synthetic_dataset_status"] = "running"
+                        response_data["synthetic_dataset_error"] = None
 
             exact_checkpoint()
             if snapshot_bound:
@@ -5235,6 +5276,8 @@ class DeleteColumnView(APIView):
 
             return self._gm.success_response("Column deleted successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in deleting the column: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -17177,30 +17220,44 @@ class ExistingKnowledgeBaseView(APIView):
                 if error is not None:
                     table_rows[-1]["error"] = error
 
+            kb_obj = kb.first()
+            active_kb_files = kb_obj.files.filter(deleted=False)
+            processing_files = active_kb_files.filter(
+                status=StatusType.PROCESSING.value
+            ).count()
+            deleting_files = active_kb_files.filter(
+                status=StatusType.DELETING.value
+            ).count()
+            failed_files = active_kb_files.filter(
+                status__in=[StatusType.FAILED.value, StatusType.ERROR.value]
+            ).count()
+            completed_files = active_kb_files.filter(
+                status=StatusType.COMPLETED.value
+            ).count()
+
             count = 0
-            kb_status = StatusType.COMPLETED.value
-            processing_files = (
-                kb.first()
-                .files.filter(status=StatusType.PROCESSING.value, deleted=False)
-                .all()
-                .count()
-            )
-            deleting_files = (
-                kb.first()
-                .files.filter(status=StatusType.DELETING.value, deleted=False)
-                .all()
-                .count()
-            )
-            if processing_files > 0:
-                count = processing_files
-                kb_status = StatusType.PROCESSING.value
             if deleting_files > 0:
                 count = deleting_files
                 kb_status = StatusType.DELETING.value
+            elif processing_files > 0:
+                count = processing_files
+                kb_status = StatusType.PROCESSING.value
+            elif failed_files > 0 and completed_files == 0:
+                count = failed_files
+                kb_status = StatusType.FAILED.value
+            elif failed_files > 0 and completed_files > 0:
+                count = failed_files
+                kb_status = StatusType.PARTIAL_COMPLETED.value
+            elif completed_files > 0:
+                kb_status = StatusType.COMPLETED.value
+            else:
+                kb_status = (
+                    kb_obj.status if kb_obj is not None else None
+                ) or StatusType.NOT_STARTED.value
 
             response = {
                 "table_data": table_rows,
-                "last_updated": kb.first().updated_at,
+                "last_updated": kb_obj.updated_at,
                 "status": kb_status,
                 "status_count": count,
                 "total_rows": len(data),

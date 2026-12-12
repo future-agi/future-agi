@@ -258,7 +258,7 @@ class SyntheticTaskManager:
             return False
 
     def mark_failed(
-        self, dataset_id: str, request_uuid: str | None, error: str
+        self, dataset_id: str, error: str, request_uuid: str | None = None
     ) -> bool:
         """Record a terminal failure with an actionable error message so polling stops."""
         try:
@@ -273,9 +273,15 @@ class SyntheticTaskManager:
                 "",
                 request_uuid,
             ):
+                logger.warning(
+                    "synthetic_task_mark_failed_uuid_mismatch",
+                    dataset_id=str(dataset_id),
+                )
                 return False
+
             task_data["status"] = "failed"
             task_data["error"] = str(error)[:1000]
+            task_data["progress"] = 100.0
             task_data["last_updated"] = str(int(time.time()))
             cache.set(task_key, task_data, timeout=86400)
             logger.info(
@@ -284,9 +290,9 @@ class SyntheticTaskManager:
                 error=task_data["error"],
             )
             return True
-        except (OSError, RuntimeError, ValueError, TypeError) as e:
-            logger.error(
-                "synthetic_task_mark_failed_cache_error",
+        except (OSError, RuntimeError, TypeError, ValueError) as e:
+            logger.exception(
+                "synthetic_task_mark_failed_error",
                 dataset_id=str(dataset_id),
                 error=str(e),
             )
