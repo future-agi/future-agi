@@ -87,7 +87,7 @@ from simulate.temporal.types.agent_fix import (
     AgentFixVerifyLook,
 )
 from simulate.temporal.workflows.agent_fix_verify_workflow import AgentFixVerifyWorkflow
-from simulate.tests.test_agent_fix_api import BASE
+from simulate.tests.test_agent_fix_api import BASE, _connect_github
 from simulate.tests.test_agent_fix_api import browser_client as browser_client
 from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_services import (
@@ -1468,6 +1468,17 @@ class TestStaleRecheckAndDisposition:
                 return_value="https://github.com/acme/bot/pull/99",
             ) as open_pr,
         ):
+            with pytest.raises(HostedHarnessError) as disconnected:
+                open_pull_request(winner, user=user)
+            assert disconnected.value.code == "github_installation_not_connected"
+            assert disconnected.value.status_code == 422
+            provider.credential.assert_not_called()
+            push_mock.assert_not_called()
+            open_pr.assert_not_called()
+
+            _connect_github(
+                environment.organization_id, environment.workspace_id, "123"
+            )
             url = open_pull_request(winner, user=user)
         assert url == "https://github.com/acme/bot/pull/99"
         push_mock.assert_called_once()
