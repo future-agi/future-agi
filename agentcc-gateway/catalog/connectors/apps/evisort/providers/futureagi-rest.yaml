@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "evisort"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/evisort/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Workday Evisort API key"
+      help: "API credential from your Workday Evisort developer settings."
+      helpUrl: "https://developer.evisort.com/"
+  verify:
+    tool: "list_evi_documents"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.evisort.com/"
+    format: "openapi-3"
+    sha256: "fdf88eedd03e36b4ea122c47be60d1c077aedbae8ecb89b901ee9bcf0d35ad13"
+    licence: "Vendor API specification at evisort.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.evisort.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

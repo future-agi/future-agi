@@ -1,0 +1,670 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://quix.io/docs",
+    "sha256": "000f5708d86c3d22989b9f6ba5815e7437e7078cdc46d5ab3106551d68a82abb"
+  },
+  "tools": [
+    {
+      "name": "list_quix_deployments",
+      "title": "List Quix quix deployments",
+      "description": "Retrieve a paginated list of quix deployments from Quix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quix deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quix_deployment",
+      "title": "Get Quix quix deployment",
+      "description": "Fetch full details for one Quix quix deployment by quix_deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/{quix_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quix_deployment_id": {
+            "type": "string",
+            "description": "Quix quix deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "quix_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_quix_deployment",
+      "title": "Create Quix quix deployment",
+      "description": "Create a new quix deployment record in Quix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Service deployment name"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "replicas": {
+            "type": "integer",
+            "description": "Replica count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "name",
+          "application_id",
+          "replicas"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_quix_deployment",
+      "title": "Update Quix quix deployment",
+      "description": "Update fields on an existing Quix quix deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/deployments/{quix_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quix_deployment_id": {
+            "type": "string",
+            "description": "Quix quix deployment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Service deployment name"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "replicas": {
+            "type": "integer",
+            "description": "Replica count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "quix_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_quix_deployment",
+      "title": "Delete Quix quix deployment",
+      "description": "Permanently delete a quix deployment from Quix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/deployments/{quix_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quix_deployment_id": {
+            "type": "string",
+            "description": "Quix quix deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "quix_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stream_topics",
+      "title": "List Quix stream topics",
+      "description": "Retrieve a paginated list of stream topics from Quix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stream topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stream_topic",
+      "title": "Get Quix stream topic",
+      "description": "Fetch full details for one Quix stream topic by stream_topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/topics/{stream_topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_topic_id": {
+            "type": "string",
+            "description": "Quix stream topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "stream_topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stream_topic",
+      "title": "Create Quix stream topic",
+      "description": "Create a new stream topic record in Quix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Topic name"
+          },
+          "partitions": {
+            "type": "integer",
+            "description": "Partition count"
+          },
+          "retention_minutes": {
+            "type": "integer",
+            "description": "Message retention minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "name",
+          "partitions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stream_topic",
+      "title": "Delete Quix stream topic",
+      "description": "Permanently delete a stream topic from Quix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/topics/{stream_topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_topic_id": {
+            "type": "string",
+            "description": "Quix stream topic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "stream_topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_quix_workspaces",
+      "title": "List Quix quix workspaces",
+      "description": "Retrieve a paginated list of quix workspaces from Quix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quix workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quix_workspace",
+      "title": "Get Quix quix workspace",
+      "description": "Fetch full details for one Quix quix workspace by quix_workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{quix_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quix_workspace_id": {
+            "type": "string",
+            "description": "Quix quix workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "quix_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_quix_workspace",
+      "title": "Create Quix quix workspace",
+      "description": "Create a new quix workspace record in Quix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "broker_type": {
+            "type": "string",
+            "description": "Managed or BYOB broker"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "name",
+          "broker_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_quix_workspace",
+      "title": "Update Quix quix workspace",
+      "description": "Update fields on an existing Quix quix workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/{quix_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quix_workspace_id": {
+            "type": "string",
+            "description": "Quix quix workspace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "broker_type": {
+            "type": "string",
+            "description": "Managed or BYOB broker"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "quix_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stream_metrics",
+      "title": "List Quix stream metrics",
+      "description": "Retrieve a paginated list of stream metrics from Quix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stream metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stream_metric",
+      "title": "Get Quix stream metric",
+      "description": "Fetch full details for one Quix stream metric by stream_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics/topics/{stream_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "stream_metric_id": {
+            "type": "string",
+            "description": "Quix stream metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "workspace_id",
+          "stream_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_stream_metrics",
+      "title": "Search Quix stream metrics",
+      "description": "Search and filter Quix stream metrics by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics/topics/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for stream metrics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "workspace_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restart_quix_deployment",
+      "title": "Restart Quix deployment",
+      "description": "Perform a rolling restart on a Python stream processor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments/{deployment_id}/restart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_topic_message",
+      "title": "Publish Quix topic message",
+      "description": "Write a test JSON event into a Quix streaming topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/topics/{topic_name}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_name": {
+            "type": "string",
+            "description": "Topic name"
+          },
+          "key": {
+            "type": "string",
+            "description": "Partition key"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Event JSON body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://portal-api.platform.quix.io",
+        "required": [
+          "topic_name",
+          "key",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

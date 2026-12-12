@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "plausible"
+version: "1.0.0"
+name: "Plausible Analytics"
+description: "Privacy-friendly, cookie-free web analytics for traffic, goals, and funnels."
+vendor:
+  name: "Plausible Insights"
+  domains:
+    - "plausible.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "web-analytics"
+  - "privacy-analytics"
+  - "traffic"
+tags:
+  - "plausible"
+  - "web-analytics"
+  - "gdpr"
+  - "traffic"
+docsUrl: "https://plausible.io/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://plausible.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

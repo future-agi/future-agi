@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.canopyservicing.com/",
+    "sha256": "6a3b566905226645e982a992b7eff9c792c672979cb790e2cbe44b143a580b0b"
+  },
+  "tools": [
+    {
+      "name": "list_canopy_accounts",
+      "title": "List Canopy Servicing canopy accounts",
+      "description": "Retrieve a paginated list of canopy accounts from Canopy Servicing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/DELINQUENT/CHARGED_OFF"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canopy accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canopy_account",
+      "title": "Get Canopy Servicing canopy account",
+      "description": "Fetch full details for one Canopy Servicing canopy account by canopy_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{canopy_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/DELINQUENT/CHARGED_OFF"
+          },
+          "canopy_account_id": {
+            "type": "string",
+            "description": "Canopy Servicing canopy account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "canopy_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_canopy_account",
+      "title": "Create Canopy Servicing canopy account",
+      "description": "Create a new canopy account record in Canopy Servicing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/DELINQUENT/CHARGED_OFF"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Credit product UUID"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Borrower UUID"
+          },
+          "credit_limit_cents": {
+            "type": "integer",
+            "description": "Credit limit cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "product_id",
+          "customer_id",
+          "credit_limit_cents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_canopy_account",
+      "title": "Update Canopy Servicing canopy account",
+      "description": "Update fields on an existing Canopy Servicing canopy account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{canopy_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/DELINQUENT/CHARGED_OFF"
+          },
+          "canopy_account_id": {
+            "type": "string",
+            "description": "Canopy Servicing canopy account identifier"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Credit product UUID"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Borrower UUID"
+          },
+          "credit_limit_cents": {
+            "type": "integer",
+            "description": "Credit limit cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "canopy_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_canopy_line_items",
+      "title": "List Canopy Servicing canopy line items",
+      "description": "Retrieve a paginated list of canopy line items from Canopy Servicing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/line-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/POSTED/VOIDED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canopy line items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canopy_line_item",
+      "title": "Get Canopy Servicing canopy line item",
+      "description": "Fetch full details for one Canopy Servicing canopy line item by canopy_line_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/line-items/{canopy_line_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/POSTED/VOIDED"
+          },
+          "canopy_line_item_id": {
+            "type": "string",
+            "description": "Canopy Servicing canopy line item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "canopy_line_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_canopy_line_item",
+      "title": "Create Canopy Servicing canopy line item",
+      "description": "Create a new canopy line item record in Canopy Servicing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/line-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/POSTED/VOIDED"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "line_item_type": {
+            "type": "string",
+            "description": "PURCHASE/FEE/PAYMENT/CREDIT"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Signed minor units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "account_id",
+          "line_item_type",
+          "amount_cents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_canopy_line_item",
+      "title": "Update Canopy Servicing canopy line item",
+      "description": "Update fields on an existing Canopy Servicing canopy line item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/line-items/{canopy_line_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/POSTED/VOIDED"
+          },
+          "canopy_line_item_id": {
+            "type": "string",
+            "description": "Canopy Servicing canopy line item identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "line_item_type": {
+            "type": "string",
+            "description": "PURCHASE/FEE/PAYMENT/CREDIT"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Signed minor units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "canopy_line_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_canopy_statements",
+      "title": "List Canopy Servicing canopy statements",
+      "description": "Retrieve a paginated list of canopy statements from Canopy Servicing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/statements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cycle_end_date": {
+            "type": "string",
+            "description": "Cycle end YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canopy statements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canopy_statement",
+      "title": "Get Canopy Servicing canopy statement",
+      "description": "Fetch full details for one Canopy Servicing canopy statement by canopy_statement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/statements/{canopy_statement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cycle_end_date": {
+            "type": "string",
+            "description": "Cycle end YYYY-MM-DD"
+          },
+          "canopy_statement_id": {
+            "type": "string",
+            "description": "Canopy Servicing canopy statement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "canopy_statement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_canopy_statements",
+      "title": "Search Canopy Servicing canopy statements",
+      "description": "Search and filter Canopy Servicing canopy statements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/statements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cycle_end_date": {
+            "type": "string",
+            "description": "Cycle end YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for canopy statements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_canopy_policies",
+      "title": "List Canopy Servicing canopy policies",
+      "description": "Retrieve a paginated list of canopy policies from Canopy Servicing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active relief policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canopy policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canopy_policy",
+      "title": "Get Canopy Servicing canopy policy",
+      "description": "Fetch full details for one Canopy Servicing canopy policy by canopy_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/policies/{canopy_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active relief policies"
+          },
+          "canopy_policy_id": {
+            "type": "string",
+            "description": "Canopy Servicing canopy policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "canopy_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_canopy_policy",
+      "title": "Create Canopy Servicing canopy policy",
+      "description": "Create a new canopy policy record in Canopy Servicing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active relief policies"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "policy_type": {
+            "type": "string",
+            "description": "FORBEARANCE/HARDSHIP/PROMO_APR"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Policy expiry"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "account_id",
+          "policy_type",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_canopy_policy",
+      "title": "Delete Canopy Servicing canopy policy",
+      "description": "Permanently delete a canopy policy from Canopy Servicing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/policies/{canopy_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active relief policies"
+          },
+          "canopy_policy_id": {
+            "type": "string",
+            "description": "Canopy Servicing canopy policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "canopy_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "waive_canopy_fee",
+      "title": "Waive Canopy Late or Interest Fee",
+      "description": "Issue an audited fee or interest waiver credit on a borrower account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/waivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "line_item_id": {
+            "type": "string",
+            "description": "Target fee item UUID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Waiver reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "account_id",
+          "line_item_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_canopy_payoff",
+      "title": "Get Canopy Real-Time Payoff",
+      "description": "Calculate real-time interest accrual and payoff amount for a credit line.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/payoff"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canopyservicing.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

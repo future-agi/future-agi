@@ -5,7 +5,8 @@ point and no build. The sandbox writes files and exits; the platform reads them.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+import os
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -622,19 +623,69 @@ def read_version(
     )
 
 
+def _scrub_reading_value(value: Any, secrets: Iterable[str]) -> Any:
+    """Recursively redact any leaked sandbox/platform secret strings from collected reading documents."""
+    tokens = [s for s in secrets if isinstance(s, str) and len(s) >= 6]
+    if not tokens:
+        return value
+    if isinstance(value, str):
+        scrubbed = value
+        for token in tokens:
+            if token in scrubbed:
+                scrubbed = scrubbed.replace(token, "[REDACTED]")
+        return scrubbed
+    if isinstance(value, list):
+        return [_scrub_reading_value(item, tokens) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_scrub_reading_value(item, tokens) for item in value)
+    if isinstance(value, dict):
+        return {k: _scrub_reading_value(v, tokens) for k, v in value.items()}
+    return value
+
+
+def _all_reading_secrets(run: SandboxRun) -> tuple[str, ...]:
+    vals = list(run.secret_values or ())
+    for env_key in (
+        "AGENTCC_INTERNAL_API_KEY",
+        "AGENTCC_HARNESS_API_KEY",
+        "AGENTCC_API_KEY",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+    ):
+        v = str(os.environ.get(env_key) or "").strip()
+        if v and v not in vals:
+            vals.append(v)
+    return tuple(vals)
+
+
 def _collected(
     run: SandboxRun,
 ) -> tuple[dict | None, dict | None, dict | None, dict | None]:
+    secrets = _all_reading_secrets(run)
     try:
         reading = collect_reading(run.sandbox)
     except ReadingResultInvalid as error:
         failure = _crashed(run) if run.exit_code else _invalid(error)
-        return failure, None, None, _spend(run.sandbox)
+        return _scrub_reading_value(failure, secrets), None, None, _spend(run.sandbox)
     if reading.failure is not None:
-        return reading.failure, None, None, _spend(run.sandbox)
+        return (
+            _scrub_reading_value(reading.failure, secrets),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
     if run.exit_code:
-        return _crashed(run), None, None, _spend(run.sandbox)
-    return None, reading.agent, reading.contract, _spend(run.sandbox)
+        return (
+            _scrub_reading_value(_crashed(run), secrets),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
+    return (
+        None,
+        _scrub_reading_value(reading.agent, secrets),
+        _scrub_reading_value(reading.contract, secrets),
+        _spend(run.sandbox),
+    )
 
 
 def hosted_reading_agent(

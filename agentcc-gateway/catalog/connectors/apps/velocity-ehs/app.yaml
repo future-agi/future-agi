@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "velocity-ehs"
+version: "1.0.0"
+name: "VelocityEHS"
+description: "Manage chemical Safety Data Sheets (SDS), OSHA 300 incident logs, and ergonomics in VelocityEHS."
+vendor:
+  name: "VelocityEHS"
+  domains:
+    - "ehs.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ehs"
+  - "chemical-safety"
+  - "compliance"
+tags:
+  - "velocityehs"
+  - "sds"
+  - "osha-300"
+  - "ergonomics"
+docsUrl: "https://developer.ehs.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.ehs.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,727 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.nomic.ai",
+    "sha256": "14eae2228590fd7480f0386b51c362e7b1a0603212614f8e977ed0c604df1aaf"
+  },
+  "tools": [
+    {
+      "name": "list_atlas_datasets",
+      "title": "List Nomic atlas datasets",
+      "description": "Retrieve a paginated list of atlas datasets from Nomic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum atlas datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_atlas_dataset",
+      "title": "Get Nomic atlas dataset",
+      "description": "Fetch full details for one Nomic atlas dataset by atlas_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{atlas_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "atlas_dataset_id": {
+            "type": "string",
+            "description": "Nomic atlas dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "atlas_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_atlas_dataset",
+      "title": "Create Nomic atlas dataset",
+      "description": "Create a new atlas dataset record in Nomic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/project"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Atlas dataset name"
+          },
+          "modality": {
+            "type": "string",
+            "description": "text or image"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Public visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_name",
+          "modality"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_atlas_dataset",
+      "title": "Update Nomic atlas dataset",
+      "description": "Update fields on an existing Nomic atlas dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/project/{atlas_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "atlas_dataset_id": {
+            "type": "string",
+            "description": "Nomic atlas dataset identifier"
+          },
+          "project_name": {
+            "type": "string",
+            "description": "Atlas dataset name"
+          },
+          "modality": {
+            "type": "string",
+            "description": "text or image"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Public visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "atlas_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_atlas_dataset",
+      "title": "Delete Nomic atlas dataset",
+      "description": "Permanently delete a atlas dataset from Nomic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/project/{atlas_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "atlas_dataset_id": {
+            "type": "string",
+            "description": "Nomic atlas dataset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "atlas_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_atlas_indices",
+      "title": "List Nomic atlas indices",
+      "description": "Retrieve a paginated list of atlas indices from Nomic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project_id}/index"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Atlas project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum atlas indices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_atlas_index",
+      "title": "Get Nomic atlas index",
+      "description": "Fetch full details for one Nomic atlas index by atlas_index_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project_id}/index/{atlas_index_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Atlas project UUID"
+          },
+          "atlas_index_id": {
+            "type": "string",
+            "description": "Nomic atlas index identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_id",
+          "atlas_index_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_atlas_index",
+      "title": "Create Nomic atlas index",
+      "description": "Create a new atlas index record in Nomic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/project/{project_id}/index"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Atlas project UUID"
+          },
+          "index_name": {
+            "type": "string",
+            "description": "Projection index name"
+          },
+          "indexed_field": {
+            "type": "string",
+            "description": "Text field to embed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_id",
+          "index_name",
+          "indexed_field"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_atlas_index",
+      "title": "Update Nomic atlas index",
+      "description": "Update fields on an existing Nomic atlas index.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/project/{project_id}/index/{atlas_index_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Atlas project UUID"
+          },
+          "atlas_index_id": {
+            "type": "string",
+            "description": "Nomic atlas index identifier"
+          },
+          "index_name": {
+            "type": "string",
+            "description": "Projection index name"
+          },
+          "indexed_field": {
+            "type": "string",
+            "description": "Text field to embed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_id",
+          "atlas_index_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_topic_clusters",
+      "title": "List Nomic topic clusters",
+      "description": "Retrieve a paginated list of topic clusters from Nomic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project_id}/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Atlas project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum topic clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_topic_cluster",
+      "title": "Get Nomic topic cluster",
+      "description": "Fetch full details for one Nomic topic cluster by topic_cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project_id}/topics/{topic_cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Atlas project UUID"
+          },
+          "topic_cluster_id": {
+            "type": "string",
+            "description": "Nomic topic cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_id",
+          "topic_cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_topic_clusters",
+      "title": "Search Nomic topic clusters",
+      "description": "Search and filter Nomic topic clusters by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project_id}/topics/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Atlas project UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for topic clusters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_atlas_tags",
+      "title": "List Nomic atlas tags",
+      "description": "Retrieve a paginated list of atlas tags from Nomic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Atlas project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum atlas tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_atlas_tag",
+      "title": "Get Nomic atlas tag",
+      "description": "Fetch full details for one Nomic atlas tag by atlas_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project_id}/tags/{atlas_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Atlas project UUID"
+          },
+          "atlas_tag_id": {
+            "type": "string",
+            "description": "Nomic atlas tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_id",
+          "atlas_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_atlas_tag",
+      "title": "Create Nomic atlas tag",
+      "description": "Create a new atlas tag record in Nomic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/project/{project_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Atlas project UUID"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "Data slice tag"
+          },
+          "datum_ids": {
+            "type": "array",
+            "description": "Point IDs to tag",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_id",
+          "tag_name",
+          "datum_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_atlas_tag",
+      "title": "Delete Nomic atlas tag",
+      "description": "Permanently delete a atlas tag from Nomic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/project/{project_id}/tags/{atlas_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Atlas project UUID"
+          },
+          "atlas_tag_id": {
+            "type": "string",
+            "description": "Nomic atlas tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "project_id",
+          "atlas_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "embed_nomic_text",
+      "title": "Embed text with Nomic Embed",
+      "description": "Compute Matryoshka text embeddings using nomic-embed-text-v1.5.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/embedding/text"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "nomic-embed-text-v1.5"
+          },
+          "texts": {
+            "type": "array",
+            "description": "Input texts",
+            "items": {
+              "type": "string"
+            }
+          },
+          "task_type": {
+            "type": "string",
+            "description": "search_document or search_query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "model",
+          "texts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_atlas_neighbors",
+      "title": "Search Atlas vector neighbors",
+      "description": "Run approximate nearest-neighbor vector search across an Atlas map.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/query/topk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projection_id": {
+            "type": "string",
+            "description": "Atlas projection ID"
+          },
+          "query_vector": {
+            "type": "array",
+            "description": "Embedding float vector",
+            "items": {
+              "type": "string"
+            }
+          },
+          "k": {
+            "type": "integer",
+            "description": "Top-k results"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-atlas.nomic.ai",
+        "required": [
+          "projection_id",
+          "query_vector",
+          "k"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

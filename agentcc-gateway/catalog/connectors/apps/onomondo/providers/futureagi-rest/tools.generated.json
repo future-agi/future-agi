@@ -1,0 +1,705 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://onomondo.com/docs/api/",
+    "sha256": "e913687365d7653f31cd5f0f7383f46fa1395e81375d4d7de23e861529e66bd2"
+  },
+  "tools": [
+    {
+      "name": "list_ono_sims",
+      "title": "List Onomondo ono sims",
+      "description": "Retrieve a paginated list of ono sims from Onomondo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ono sims per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ono_sim",
+      "title": "Get Onomondo ono sim",
+      "description": "Fetch full details for one Onomondo ono sim by sim_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sims/{sim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sim_id": {
+            "type": "string",
+            "description": "Onomondo ono sim identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "sim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ono_sims",
+      "title": "Search Onomondo ono sims",
+      "description": "Search and filter Onomondo ono sims by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sims/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ono sims"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ono_sim",
+      "title": "Update Onomondo ono sim",
+      "description": "Update fields on an existing Onomondo ono sim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sims/{sim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sim_id": {
+            "type": "string",
+            "description": "Onomondo ono sim identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "SIM asset label"
+          },
+          "activated": {
+            "type": "boolean",
+            "description": "Activation state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "sim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloud_connectors",
+      "title": "List Onomondo cloud connectors",
+      "description": "Retrieve a paginated list of cloud connectors from Onomondo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloud connectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloud_connector",
+      "title": "Get Onomondo cloud connector",
+      "description": "Fetch full details for one Onomondo cloud connector by connector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connectors/{connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connector_id": {
+            "type": "string",
+            "description": "Onomondo cloud connector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloud_connector",
+      "title": "Create Onomondo cloud connector",
+      "description": "Create a new cloud connector record in Onomondo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/connectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "HTTPS or MQTT cloud connector name"
+          },
+          "connector_type": {
+            "type": "string",
+            "description": "https, aws, or azure"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "name",
+          "connector_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cloud_connector",
+      "title": "Update Onomondo cloud connector",
+      "description": "Update fields on an existing Onomondo cloud connector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/connectors/{connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connector_id": {
+            "type": "string",
+            "description": "Onomondo cloud connector identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "HTTPS or MQTT cloud connector name"
+          },
+          "connector_type": {
+            "type": "string",
+            "description": "https, aws, or azure"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloud_connector",
+      "title": "Delete Onomondo cloud connector",
+      "description": "Permanently delete a cloud connector from Onomondo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/connectors/{connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connector_id": {
+            "type": "string",
+            "description": "Onomondo cloud connector identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_network_whitelists",
+      "title": "List Onomondo network whitelists",
+      "description": "Retrieve a paginated list of network whitelists from Onomondo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/network-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum network whitelists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_network_whitelist",
+      "title": "Get Onomondo network whitelist",
+      "description": "Fetch full details for one Onomondo network whitelist by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/network-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Onomondo network whitelist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_network_whitelist",
+      "title": "Create Onomondo network whitelist",
+      "description": "Create a new network whitelist record in Onomondo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/network-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Allowed MNO carrier list name"
+          },
+          "mcc_mnc_codes": {
+            "type": "array",
+            "description": "Approved carrier PLMN codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "name",
+          "mcc_mnc_codes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_network_whitelist",
+      "title": "Update Onomondo network whitelist",
+      "description": "Update fields on an existing Onomondo network whitelist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/network-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Onomondo network whitelist identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Allowed MNO carrier list name"
+          },
+          "mcc_mnc_codes": {
+            "type": "array",
+            "description": "Approved carrier PLMN codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_network_whitelist",
+      "title": "Delete Onomondo network whitelist",
+      "description": "Permanently delete a network whitelist from Onomondo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/network-lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Onomondo network whitelist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sim_tags",
+      "title": "List Onomondo sim tags",
+      "description": "Retrieve a paginated list of sim tags from Onomondo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sim tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sim_tag",
+      "title": "Get Onomondo sim tag",
+      "description": "Fetch full details for one Onomondo sim tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Onomondo sim tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sim_tag",
+      "title": "Create Onomondo sim tag",
+      "description": "Create a new sim tag record in Onomondo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Fleet grouping tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sim_tag",
+      "title": "Delete Onomondo sim tag",
+      "description": "Permanently delete a sim tag from Onomondo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Onomondo sim tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sim_network_logs",
+      "title": "Fetch Onomondo signaling logs",
+      "description": "Inspect live attach, PDP activation, and roaming carrier logs for a SIM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sims/{sim_id}/network-logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sim_id": {
+            "type": "string",
+            "description": "Onomondo SIM ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "sim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clear_sim_location",
+      "title": "Clear Onomondo SIM network latch",
+      "description": "Trigger HLR Cancel Location to force an IoT SIM onto a stronger carrier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sims/{sim_id}/clear-location"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sim_id": {
+            "type": "string",
+            "description": "Onomondo SIM ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.onomondo.com",
+        "required": [
+          "sim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

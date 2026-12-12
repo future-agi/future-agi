@@ -5549,17 +5549,17 @@ def reused_credentials_differ(
 
     differs = False
     for alias, submitted_val in submitted_map.items():
-        stored_val: str | None = (
+        existing_val: str | None = (
             resolved_secrets[alias]
             if alias in resolved_secrets
             else resolved_secrets.get(alias.upper())
         )
-        if stored_val is None:
+        if existing_val is None:
             differs = True
             break
         if not hmac.compare_digest(
             submitted_val.encode("utf-8"),
-            str(stored_val).encode("utf-8"),
+            str(existing_val).encode("utf-8"),
         ):
             differs = True
             break

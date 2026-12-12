@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "foxglove"
+version: "1.0.0"
+name: "Foxglove"
+description: "Ingest, search, and stream ROS 2 / MCAP robotics recordings, LiDAR topics, and events in Foxglove."
+vendor:
+  name: "Foxglove Technologies"
+  domains:
+    - "foxglove.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "robotics"
+  - "autonomous-vehicles"
+  - "observability"
+tags:
+  - "foxglove"
+  - "mcap"
+  - "ros2"
+  - "lidar"
+docsUrl: "https://docs.foxglove.dev/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.foxglove.dev/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

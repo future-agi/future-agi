@@ -656,8 +656,17 @@ class TestPublicBenchmarkReleaseFit:
         assert body["unmeasured"] == []
 
     def test_fit_still_rejects_unread_code_agent_on_toolless_benchmark(
-        self, auth_client, organization, workspace, user, storage, monkeypatch
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        storage,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
     ):
+        from simulate.tasks import harness_agent_versions as tasks
+
         locked_import = _create_locked_benchmark_release(
             organization,
             workspace,
@@ -677,14 +686,28 @@ class TestPublicBenchmarkReleaseFit:
             contract=None,
         )
 
-        response = auth_client.post(
-            FIT_URL,
-            {"suite_id": str(suite.id), "agent_version_id": str(unread_agent.id)},
-            format="json",
+        assert (
+            unread_agent.harness_runtime.preflight_status
+            == HarnessAgentVersionRuntime.PreflightStatus.PENDING
         )
+        scheduled = []
+        monkeypatch.setattr(
+            tasks,
+            "schedule_agent_contract_reading",
+            lambda version_id, **kwargs: scheduled.append(version_id),
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                FIT_URL,
+                {"suite_id": str(suite.id), "agent_version_id": str(unread_agent.id)},
+                format="json",
+            )
 
         assert response.status_code == 409, response.content
-        assert response.json()["error"] == "agent_tools_unavailable"
+        body = response.json()
+        assert body["error"] == "agent_reading_pending"
+        assert body["retryable"] is True
+        assert scheduled == []
 
 
 # ---------------------------------------------------------------------------

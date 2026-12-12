@@ -66,7 +66,7 @@ x-backend-env: &backend-env
   FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.65.0}
   # x-release-please-end
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
-  FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
+  FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-true}
   FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
   FUTURE_AGI_TELEMETRY_BUFFER_DIR: ${FUTURE_AGI_TELEMETRY_BUFFER_DIR:-/data/telemetry}
   # The next three are forwarded so staging/test installs can redirect the
@@ -425,6 +425,7 @@ services:
     environment:
       <<: *backend-env
       SERVICE_TYPE: temporal-worker
+      AUTO_START_BILLING_CONSUMER: ${AUTO_START_BILLING_CONSUMER:-true}
       TEMPORAL_ALL_QUEUES: ${TEMPORAL_ALL_QUEUES:-true}
       TEMPORAL_EXCLUDED_QUEUES: ${TEMPORAL_EXCLUDED_QUEUES:-simulation_runner}
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-50}
@@ -636,6 +637,8 @@ services:
     environment:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
+      GATEWAY_POOL_MASTER_KEY: ${GATEWAY_POOL_MASTER_KEY:-}
+      GATEWAY_POOL_STORE_PATH: ${GATEWAY_POOL_STORE_PATH:-/tmp/account-pools.json}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
       # Load UI-created keys and org settings from the backend, and send
       # request logs to it (AGENTCC_WEBHOOK_SECRET, as the backend has it).

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "teamwork-desk"
+version: "1.0.0"
+name: "Teamwork Desk"
+description: "Customer support helpdesk with shared inboxes, happiness ratings, and help docs."
+vendor:
+  name: "Teamwork"
+  domains:
+    - "teamwork.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "customer-support"
+  - "happiness"
+tags:
+  - "helpdesk"
+  - "inboxes"
+  - "happiness"
+  - "docs"
+docsUrl: "https://apidocs.teamwork.com/docs/desk/v1"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.teamwork.com/docs/desk/v1"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

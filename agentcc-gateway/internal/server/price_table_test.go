@@ -72,21 +72,21 @@ func TestPriceTableNameComesFromTheProvider(t *testing.T) {
 	check("after the org's first request")
 }
 
-// The table lists gemini-4-argon only as "gemini/…" and "vertex_ai/…". A
+// The table lists deep-research-max-preview-04-2026 only as "gemini/…" and "vertex_ai/…". A
 // Gemini provider named "google" prices it, through the whole handler chain.
 func TestChatCostOnAGeminiProviderOfAnyName(t *testing.T) {
 	db := testModelDBPtr()
-	if _, ok := db.Load().Get("gemini-4-argon"); ok {
-		t.Fatal("the table now lists gemini-4-argon bare; pick a model it lists only under a provider")
+	if _, ok := db.Load().Get("deep-research-max-preview-04-2026"); ok {
+		t.Fatal("the table now lists deep-research-max-preview-04-2026 bare; pick a model it lists only under a provider")
 	}
-	entry, ok := db.Load().Get("gemini/gemini-4-argon")
+	entry, ok := db.Load().Get("gemini/deep-research-max-preview-04-2026")
 	if !ok {
-		t.Fatal("the table no longer lists gemini/gemini-4-argon")
+		t.Fatal("the table no longer lists gemini/deep-research-max-preview-04-2026")
 	}
 	want := 1000*entry.Pricing.InputPerToken + 100*entry.Pricing.OutputPerToken
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1beta/models/gemini-4-argon:generateContent" {
+		if r.URL.Path != "/v1beta/models/deep-research-max-preview-04-2026:generateContent" {
 			http.Error(w, "unexpected path "+r.URL.Path, http.StatusNotFound)
 			return
 		}
@@ -98,17 +98,17 @@ func TestChatCostOnAGeminiProviderOfAnyName(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "price-table", Key: "sk-agentcc-price-table", Owner: "test-org", KeyType: "internal"}}
-	cfg.Providers["google"] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "test-key", APIFormat: "gemini", Models: []string{"gemini-4-argon"}}
+	cfg.Providers["google"] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "test-key", APIFormat: "gemini", Models: []string{"deep-research-max-preview-04-2026"}}
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
 		t.Fatalf("creating registry: %v", err)
 	}
 	cost := costplugin.New(true, db.Load, nil, nil)
 	srv := New(cfg, "", registry, pipeline.NewEngine(cost), nil, nil, nil, nil, db, nil, nil)
-	cost.SetPriceTables(srv.ServedPriceTableName)
+	cost.SetPriceTables(srv.PriceTableName)
 	srv.ready.Store(true)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(`{"model":"gemini-4-argon","messages":[{"role":"user","content":"hi"}]}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(`{"model":"deep-research-max-preview-04-2026","messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("Authorization", "Bearer sk-agentcc-price-table")
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

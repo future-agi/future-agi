@@ -1134,6 +1134,20 @@ count_applied_migrations() {
   $DC logs --tail 2000 "$APP_SVC" 2>/dev/null | grep -ac 'Applying ' || true
 }
 
+count_bootstrap_failures() {
+  $DC logs --tail 2000 "$APP_SVC" 2>/dev/null \
+    | grep -acE 'exited: bootstrap \(exit status [1-9]|bootstrap: retrying in [0-9]+s|retrying in 30s' \
+    || true
+}
+
+last_bootstrap_failure_line() {
+  $DC logs --tail 400 "$APP_SVC" 2>/dev/null \
+    | grep -aE 'FAILED:|Traceback \(most recent call last\):' \
+    | tail -n 1 \
+    | sed 's/^[[:space:]]*//' \
+    || true
+}
+
 last_bootstrap_failure() {
   # Fail fast on the first `[bootstrap] FAILED:` line (or the concrete exception
   # line of an unhandled Python traceback in bootstrap, never a bare `Traceback`
@@ -1216,8 +1230,10 @@ hard_deadline=$(( $(date +%s) + ready_max ))
 ready_since=0
 last_ready_signature=""
 last_migrations_applied=$(count_applied_migrations)
+first_bootstrap_failures=$(count_bootstrap_failures)
 pending_gate="$GATE_CONTAINERS"
 first_app_restarts=""
+first_backend_restarts=""
 declare -a catalog_jobs=(
   property-catalog-kafka-volume-init
   property-catalog-runtime-volume-init
@@ -1274,6 +1290,19 @@ while true; do
         fi
       done
     fi
+
+    if [[ -z "$fatal_reason" ]]; then
+      snapshot=$(compose_service_snapshot backend)
+      IFS='|' read -r container_id status exit_code restart_count health started_at <<<"$snapshot"
+      ready_signature+="backend:${container_id}:${restart_count}:${started_at};"
+      [[ -z "$first_backend_restarts" && "$restart_count" =~ ^[0-9]+$ ]] && first_backend_restarts="$restart_count"
+      if [[ "$status" == "dead" || "$status" == "exited" ]]; then
+        fatal_reason="The backend container stopped (status=$status exit_code=$exit_code)"
+      elif [[ "$restart_count" =~ ^[0-9]+$ && -n "$first_backend_restarts" ]] \
+           && (( restart_count - first_backend_restarts >= 2 )); then
+        fatal_reason="The backend container keeps restarting ($((restart_count - first_backend_restarts)) restarts during this install)"
+      fi
+    fi
   else
     # One app container runs every process under a supervisor. It exiting,
     # or restarting over and over (restart: unless-stopped), is fatal.
@@ -1298,6 +1327,17 @@ while true; do
     backend_healthy=0
     all_ready=0
     pending_gate="${pending_gate:-backend /health/ on port ${backend_port}}"
+  fi
+
+  # Detect a crash-looping standalone bootstrap inside the running app container
+  # instead of waiting until the full timeout and reporting a slow host.
+  if [[ -z "$fatal_reason" ]] && (( DISTRIBUTED == 0 && backend_healthy == 0 )); then
+    bootstrap_failures=$(count_bootstrap_failures)
+    if (( bootstrap_failures - first_bootstrap_failures >= 2 )); then
+      failure_hint=$(last_bootstrap_failure_line)
+      fatal_reason="App bootstrap is crash-looping ($((bootstrap_failures - first_bootstrap_failures)) failed attempts during this install)"
+      [[ -n "$failure_hint" ]] && fatal_reason="${fatal_reason}: ${failure_hint}"
+    fi
   fi
 
   # The distributed stack gates on the frontend container above; the default

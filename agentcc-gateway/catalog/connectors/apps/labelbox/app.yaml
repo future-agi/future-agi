@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "labelbox"
+version: "1.0.0"
+name: "Labelbox"
+description: "Data-centric AI factory for multimodal labeling, ontologies, and model evals."
+vendor:
+  name: "Labelbox"
+  domains:
+    - "labelbox.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-labeling"
+  - "training-data"
+  - "model-eval"
+tags:
+  - "labelbox"
+  - "annotations"
+  - "ontologies"
+  - "catalog"
+docsUrl: "https://docs.labelbox.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.labelbox.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

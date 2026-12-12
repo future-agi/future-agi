@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.process.st",
+    "sha256": "d481fd3c19a1228e44d2df7188501c6490f66b08eca6d136784a239d61c2f515"
+  },
+  "tools": [
+    {
+      "name": "list_ps_workflows",
+      "title": "List Process Street ps workflows",
+      "description": "Retrieve a paginated list of ps workflows from Process Street.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ps workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ps_workflow",
+      "title": "Get Process Street ps workflow",
+      "description": "Fetch full details for one Process Street ps workflow by ps_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.1/workflows/{ps_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ps_workflow_id": {
+            "type": "string",
+            "description": "Process Street ps workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "ps_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ps_workflows",
+      "title": "Search Process Street ps workflows",
+      "description": "Search and filter Process Street ps workflows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.1/workflows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ps workflows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ps_workflow_runs",
+      "title": "List Process Street ps workflow runs",
+      "description": "Retrieve a paginated list of ps workflow runs from Process Street.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.1/workflow-runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ps workflow runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ps_workflow_run",
+      "title": "Get Process Street ps workflow run",
+      "description": "Fetch full details for one Process Street ps workflow run by ps_workflow_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.1/workflow-runs/{ps_workflow_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ps_workflow_run_id": {
+            "type": "string",
+            "description": "Process Street ps workflow run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "ps_workflow_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ps_workflow_run",
+      "title": "Create Process Street ps workflow run",
+      "description": "Create a new ps workflow run record in Process Street.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1.1/workflow-runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow template ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Checklist run title"
+          },
+          "form_fields": {
+            "type": "array",
+            "description": "Initial form field values",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "workflow_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ps_workflow_run",
+      "title": "Update Process Street ps workflow run",
+      "description": "Update fields on an existing Process Street ps workflow run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1.1/workflow-runs/{ps_workflow_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ps_workflow_run_id": {
+            "type": "string",
+            "description": "Process Street ps workflow run identifier"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow template ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Checklist run title"
+          },
+          "form_fields": {
+            "type": "array",
+            "description": "Initial form field values",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "ps_workflow_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ps_workflow_run",
+      "title": "Delete Process Street ps workflow run",
+      "description": "Permanently delete a ps workflow run from Process Street.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1.1/workflow-runs/{ps_workflow_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ps_workflow_run_id": {
+            "type": "string",
+            "description": "Process Street ps workflow run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "ps_workflow_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ps_tasks",
+      "title": "List Process Street ps tasks",
+      "description": "Retrieve a paginated list of ps tasks from Process Street.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.1/workflow-runs/{workflow_run_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "description": "Workflow run ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ps tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "workflow_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ps_task",
+      "title": "Get Process Street ps task",
+      "description": "Fetch full details for one Process Street ps task by ps_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.1/workflow-runs/{workflow_run_id}/tasks/{ps_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "description": "Workflow run ID"
+          },
+          "ps_task_id": {
+            "type": "string",
+            "description": "Process Street ps task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "workflow_run_id",
+          "ps_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ps_task",
+      "title": "Create Process Street ps task",
+      "description": "Create a new ps task record in Process Street.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1.1/workflow-runs/{workflow_run_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "description": "Workflow run ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "Completed or NotCompleted"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "workflow_run_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ps_task",
+      "title": "Update Process Street ps task",
+      "description": "Update fields on an existing Process Street ps task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1.1/workflow-runs/{workflow_run_id}/tasks/{ps_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "description": "Workflow run ID"
+          },
+          "ps_task_id": {
+            "type": "string",
+            "description": "Process Street ps task identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Completed or NotCompleted"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "workflow_run_id",
+          "ps_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ps_datasets",
+      "title": "List Process Street ps datasets",
+      "description": "Retrieve a paginated list of ps datasets from Process Street.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.1/data-sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ps datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ps_dataset",
+      "title": "Get Process Street ps dataset",
+      "description": "Fetch full details for one Process Street ps dataset by ps_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.1/data-sets/{ps_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ps_dataset_id": {
+            "type": "string",
+            "description": "Process Street ps dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "ps_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ps_dataset",
+      "title": "Create Process Street ps dataset",
+      "description": "Create a new ps dataset record in Process Street.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1.1/data-sets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Data set name"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Record schema fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "name",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ps_dataset",
+      "title": "Update Process Street ps dataset",
+      "description": "Update fields on an existing Process Street ps dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1.1/data-sets/{ps_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ps_dataset_id": {
+            "type": "string",
+            "description": "Process Street ps dataset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Data set name"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Record schema fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "ps_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "complete_ps_task",
+      "title": "Complete Process Street task",
+      "description": "Check off a checklist step and optionally populate form outputs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1.1/workflow-runs/{workflow_run_id}/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "description": "Workflow run ID"
+          },
+          "task_id": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "Completed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "workflow_run_id",
+          "task_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_ps_step",
+      "title": "Approve Process Street gate",
+      "description": "Approve or reject a gated approval task inside an active SOP run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1.1/workflow-runs/{workflow_run_id}/tasks/{task_id}/approval"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_run_id": {
+            "type": "string",
+            "description": "Workflow run ID"
+          },
+          "task_id": {
+            "type": "string",
+            "description": "Approval task ID"
+          },
+          "decision": {
+            "type": "string",
+            "description": "Approved or Rejected"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.process.st",
+        "required": [
+          "workflow_run_id",
+          "task_id",
+          "decision"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

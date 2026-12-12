@@ -15,6 +15,7 @@ from tfc.utils.api_serializers import (
 )
 from tfc.utils.email import email_delivery_configured
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.signup_mode import is_oss_public_signup_open
 from tfc.views.setup_checks import _account_exists
 from tracer.utils.sdk_urls import sdk_urls
 
@@ -141,6 +142,10 @@ class DeploymentInfoView(APIView):
                     if (cloud and is_prod_cloud_env(deployment))
                     else sdk_urls(deployment if cloud else "")
                 ),
+                # On self-hosted OSS installs, expose whether public sign-up is
+                # explicitly opened via SIGNUP_MODE=open / OSS_ALLOW_PUBLIC_SIGNUP=true
+                # so login/register views stay in sync with POST /accounts/signup/.
+                "public_signup_open": (None if cloud else is_oss_public_signup_open()),
                 # On self-hosted installs, expose whether an active user already
                 # exists (yes/no only) so login/setup hide first-run signup once
                 # installation is complete.

@@ -459,6 +459,19 @@ HOSTED_AGENT = "hosted_agent"
 MCP_CLIENT = "mcp_client"
 HOSTED_AGENT_CONFIG = ("name", "instructions", "model")
 HOSTED_AGENT_MODELS = ("vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash")
+_HOSTED_AGENT_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+
+
+def is_valid_hosted_agent_model(value: object) -> bool:
+    """Accept curated hosted models and self-hosted gateway/BYOK model IDs."""
+    if not isinstance(value, str):
+        return False
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    return cleaned in HOSTED_AGENT_MODELS or bool(
+        _HOSTED_AGENT_MODEL_RE.fullmatch(cleaned)
+    )
 
 
 def names_agent_version(agent, metadata) -> bool:
@@ -809,9 +822,9 @@ class HarnessAgentSerializer(serializers.Serializer):
                     "config": f"a hosted agent's config is exactly {', '.join(HOSTED_AGENT_CONFIG)}"
                 }
             )
-        if config["model"] not in HOSTED_AGENT_MODELS:
+        if not is_valid_hosted_agent_model(config["model"]):
             raise serializers.ValidationError(
-                {"config": f"model must be one of {', '.join(HOSTED_AGENT_MODELS)}"}
+                {"config": "model must be a valid non-empty model identifier"}
             )
         if len(config["instructions"]) > TARGET_SYSTEM_PROMPT_MAX_CHARS:
             raise serializers.ValidationError(

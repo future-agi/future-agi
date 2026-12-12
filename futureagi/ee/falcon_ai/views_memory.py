@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ai_tools.base import ToolContext
 from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai.models import FalconMemory
 from ee.falcon_ai.serializers_contracts import (
@@ -15,11 +16,24 @@ from ee.falcon_ai.serializers_memory import (
     FalconMemoryCreateSerializer,
     FalconMemorySerializer,
 )
+from ee.falcon_ai.tools.context.memory_access import memory_write_denial
 from ee.falcon_ai.workspace_scope import scoped_workspace
 from tfc.utils.base_viewset import reads_every_workspace, without_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 _gm = GeneralMethods()
+
+WRITE_REQUIRED = "Workspace write access is required to change shared memories."
+
+
+def _memory_write_refusal(request, organization, workspace):
+    """The save and delete tools' writer check, applied to a REST request."""
+    context = ToolContext(
+        user=request.user, organization=organization, workspace=workspace
+    )
+    if memory_write_denial(context) is None:
+        return None
+    return _gm.forbidden_response(WRITE_REQUIRED)
 
 
 class MemoryListView(FalconAILicenseRequired, APIView):
@@ -69,6 +83,10 @@ class MemoryListView(FalconAILicenseRequired, APIView):
         if not workspace:
             return _gm.forbidden_response("Organization and workspace context required")
 
+        refusal = _memory_write_refusal(request, organization, workspace)
+        if refusal is not None:
+            return refusal
+
         serializer = FalconMemoryCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -116,6 +134,11 @@ class MemoryDeleteView(FalconAILicenseRequired, APIView):
             ):
                 return _gm.not_found("Memory not found")
             return _gm.forbidden_response("Organization and workspace context required")
+
+        # Before the lookup, so a read-only caller gets one answer for any id.
+        refusal = _memory_write_refusal(request, organization, workspace)
+        if refusal is not None:
+            return refusal
 
         try:
             memory = FalconMemory.objects.get(

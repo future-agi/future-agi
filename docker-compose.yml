@@ -62,7 +62,7 @@ services:
       FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.65.0}
       # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
-      FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
+      FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-true}
       FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
       # Root-only (bin/start); /tmp is writable by the code-evals sandbox.
       FUTURE_AGI_TELEMETRY_BUFFER_DIR: ${FUTURE_AGI_TELEMETRY_BUFFER_DIR:-/data/telemetry}
@@ -206,6 +206,7 @@ services:
       # Billing usage events (collector and Django): only Future AGI Cloud
       # drains the usage:events stream; here it would only fill Redis.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
+      AUTO_START_BILLING_CONSUMER: ${AUTO_START_BILLING_CONSUMER:-true}
       # Blank restricts no organization, so "-" and not ":-". The date is the
       # settings.py default.
       RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: ${RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF-2026-10-28T00:00:00Z}
@@ -234,6 +235,8 @@ services:
       # Empty: bin/start makes one for this start (the gateway and the API
       # it posts request logs to both run in this container).
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
+      GATEWAY_POOL_MASTER_KEY: ${GATEWAY_POOL_MASTER_KEY:-}
+      GATEWAY_POOL_STORE_PATH: ${GATEWAY_POOL_STORE_PATH:-/tmp/account-pools.json}
       # The gateway loads UI-created keys and org settings from the API with
       # the admin token, and posts its request logs there.
       AGENTCC_CONTROL_PLANE_URL: http://127.0.0.1:8000

@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.signnow.com/docs/signnow/reference",
+    "sha256": "b9eb8a41946034c643135cef0701ebc64495451bc5f5a59c71396f47510e7507"
+  },
+  "tools": [
+    {
+      "name": "list_sn_documents",
+      "title": "List airSlate SignNow sn documents",
+      "description": "Retrieve a paginated list of sn documents from airSlate SignNow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sn documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sn_document",
+      "title": "Get airSlate SignNow sn document",
+      "description": "Fetch full details for one airSlate SignNow sn document by sn_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/documents/{sn_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "sn_document_id": {
+            "type": "string",
+            "description": "airSlate SignNow sn document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "sn_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sn_document",
+      "title": "Create airSlate SignNow sn document",
+      "description": "Create a new sn document record in airSlate SignNow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "document_name": {
+            "type": "string",
+            "description": "Uploaded PDF name"
+          },
+          "file_url": {
+            "type": "string",
+            "description": "Source document URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "document_name",
+          "file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sn_document",
+      "title": "Delete airSlate SignNow sn document",
+      "description": "Permanently delete a sn document from airSlate SignNow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/documents/{sn_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "sn_document_id": {
+            "type": "string",
+            "description": "airSlate SignNow sn document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "sn_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sn_doc_groups",
+      "title": "List airSlate SignNow sn doc groups",
+      "description": "Retrieve a paginated list of sn doc groups from airSlate SignNow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/documentgroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sn doc groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sn_doc_group",
+      "title": "Get airSlate SignNow sn doc group",
+      "description": "Fetch full details for one airSlate SignNow sn doc group by sn_doc_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/documentgroups/{sn_doc_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed"
+          },
+          "sn_doc_group_id": {
+            "type": "string",
+            "description": "airSlate SignNow sn doc group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "sn_doc_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sn_doc_group",
+      "title": "Create airSlate SignNow sn doc group",
+      "description": "Create a new sn doc group record in airSlate SignNow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/documentgroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "Document packet title"
+          },
+          "document_ids": {
+            "type": "array",
+            "description": "Member document IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "group_name",
+          "document_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sn_doc_group",
+      "title": "Delete airSlate SignNow sn doc group",
+      "description": "Permanently delete a sn doc group from airSlate SignNow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/documentgroups/{sn_doc_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed"
+          },
+          "sn_doc_group_id": {
+            "type": "string",
+            "description": "airSlate SignNow sn doc group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "sn_doc_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sn_signing_links",
+      "title": "List airSlate SignNow sn signing links",
+      "description": "Retrieve a paginated list of sn signing links from airSlate SignNow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/link"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sn signing links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sn_signing_link",
+      "title": "Get airSlate SignNow sn signing link",
+      "description": "Fetch full details for one airSlate SignNow sn signing link by sn_signing_link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/link/{sn_signing_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sn_signing_link_id": {
+            "type": "string",
+            "description": "airSlate SignNow sn signing link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "sn_signing_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sn_signing_link",
+      "title": "Create airSlate SignNow sn signing link",
+      "description": "Create a new sn signing link record in airSlate SignNow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/link"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Target document ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sn_signing_link",
+      "title": "Update airSlate SignNow sn signing link",
+      "description": "Update fields on an existing airSlate SignNow sn signing link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/link/{sn_signing_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sn_signing_link_id": {
+            "type": "string",
+            "description": "airSlate SignNow sn signing link identifier"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Target document ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "sn_signing_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sn_templates",
+      "title": "List airSlate SignNow sn templates",
+      "description": "Retrieve a paginated list of sn templates from airSlate SignNow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sn templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sn_template",
+      "title": "Get airSlate SignNow sn template",
+      "description": "Fetch full details for one airSlate SignNow sn template by sn_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/templates/{sn_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "sn_template_id": {
+            "type": "string",
+            "description": "airSlate SignNow sn template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "sn_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sn_template",
+      "title": "Create airSlate SignNow sn template",
+      "description": "Create a new sn template record in airSlate SignNow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Source document UUID"
+          },
+          "document_name": {
+            "type": "string",
+            "description": "Template display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "document_id",
+          "document_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sn_template",
+      "title": "Delete airSlate SignNow sn template",
+      "description": "Permanently delete a sn template from airSlate SignNow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/templates/{sn_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "sn_template_id": {
+            "type": "string",
+            "description": "airSlate SignNow sn template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "sn_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_sn_field_invite",
+      "title": "Send SignNow Signing Invite",
+      "description": "Dispatch a role-based electronic signature invitation email.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/document/{document_id}/invite"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "SignNow document ID"
+          },
+          "to": {
+            "type": "array",
+            "description": "Signer role mappings",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from_email": {
+            "type": "string",
+            "description": "Sender email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "document_id",
+          "to",
+          "from_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sn_doc_history",
+      "title": "Fetch SignNow Audit History",
+      "description": "Retrieve timestamped IP, signer view, and signing events.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/document/{document_id}/historyfull"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "SignNow document ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.signnow.com",
+        "required": [
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

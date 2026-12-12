@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "google-forms"
+version: "1.0.0"
+name: "Google Forms"
+description: "Create Google Forms, inspect questions, update items, and read submitted responses via the."
+vendor:
+  name: "Google Forms"
+  domains:
+    - "googleapis.com"
+    - "google.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "productivity"
+  - "forms"
+tags:
+  - "forms"
+  - "productivity"
+docsUrl: "https://developers.google.com/forms/api/reference/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.google.com/forms/api/reference/rest"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developers.google.com/forms/api/reference/rest"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

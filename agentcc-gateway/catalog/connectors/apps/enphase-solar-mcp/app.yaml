@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "enphase-solar-mcp"
+version: "1.0.0"
+name: "Enphase Solar MCP"
+description: "Monitor rooftop microinverter solar output, IQ Battery storage, and telemetry via Enphase MCP."
+vendor:
+  name: "Enphase Energy"
+  domains:
+    - "enphase.com"
+    - "enphaseenergy.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "energy-iot"
+  - "solar"
+  - "microinverters"
+tags:
+  - "enphase"
+  - "iq-battery"
+  - "pv"
+  - "mcp"
+docsUrl: "https://developer-v4.enphase.com/docs.html"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer-v4.enphase.com/docs.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

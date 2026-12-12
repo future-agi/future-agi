@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "crazy-egg"
+version: "1.0.0"
+name: "Crazy Egg"
+description: "Website click heatmaps, confetti reports, scrollmaps, and UX snapshot tracking."
+vendor:
+  name: "Crazy Egg"
+  domains:
+    - "crazyegg.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "heatmaps"
+  - "ux-analytics"
+  - "cro"
+tags:
+  - "crazy-egg"
+  - "heatmaps"
+  - "scrollmaps"
+  - "snapshots"
+docsUrl: "https://support.crazyegg.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.crazyegg.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,749 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.flutterwave.com/reference/introduction",
+    "sha256": "21a76d61c0932ee3d41b5b2241697af40ebb1fee517998e7cbe7016c02949032"
+  },
+  "tools": [
+    {
+      "name": "list_flw_charges",
+      "title": "List Flutterwave flw charges",
+      "description": "Retrieve a paginated list of flw charges from Flutterwave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/charges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "successful/failed/pending"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flw charges per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flw_charge",
+      "title": "Get Flutterwave flw charge",
+      "description": "Fetch full details for one Flutterwave flw charge by flw_charge_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/charges/{flw_charge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "successful/failed/pending"
+          },
+          "flw_charge_id": {
+            "type": "string",
+            "description": "Flutterwave flw charge identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "flw_charge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flw_charge",
+      "title": "Create Flutterwave flw charge",
+      "description": "Create a new flw charge record in Flutterwave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/charges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "successful/failed/pending"
+          },
+          "tx_ref": {
+            "type": "string",
+            "description": "Unique merchant reference"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Charge amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "NGN/KES/GHS/USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "tx_ref",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flw_charge",
+      "title": "Update Flutterwave flw charge",
+      "description": "Update fields on an existing Flutterwave flw charge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/charges/{flw_charge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "successful/failed/pending"
+          },
+          "flw_charge_id": {
+            "type": "string",
+            "description": "Flutterwave flw charge identifier"
+          },
+          "tx_ref": {
+            "type": "string",
+            "description": "Unique merchant reference"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Charge amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "NGN/KES/GHS/USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "flw_charge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flw_transfers",
+      "title": "List Flutterwave flw transfers",
+      "description": "Retrieve a paginated list of flw transfers from Flutterwave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/SUCCESSFUL/FAILED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flw transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flw_transfer",
+      "title": "Get Flutterwave flw transfer",
+      "description": "Fetch full details for one Flutterwave flw transfer by flw_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/transfers/{flw_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/SUCCESSFUL/FAILED"
+          },
+          "flw_transfer_id": {
+            "type": "string",
+            "description": "Flutterwave flw transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "flw_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flw_transfer",
+      "title": "Create Flutterwave flw transfer",
+      "description": "Create a new flw transfer record in Flutterwave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/SUCCESSFUL/FAILED"
+          },
+          "account_bank": {
+            "type": "string",
+            "description": "Destination bank code"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "Recipient account number"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Transfer amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "account_bank",
+          "account_number",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flw_transfer",
+      "title": "Update Flutterwave flw transfer",
+      "description": "Update fields on an existing Flutterwave flw transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/transfers/{flw_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NEW/SUCCESSFUL/FAILED"
+          },
+          "flw_transfer_id": {
+            "type": "string",
+            "description": "Flutterwave flw transfer identifier"
+          },
+          "account_bank": {
+            "type": "string",
+            "description": "Destination bank code"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "Recipient account number"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Transfer amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "flw_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flw_virtual_cards",
+      "title": "List Flutterwave flw virtual cards",
+      "description": "Retrieve a paginated list of flw virtual cards from Flutterwave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/virtual-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/blocked/terminated"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flw virtual cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flw_virtual_card",
+      "title": "Get Flutterwave flw virtual card",
+      "description": "Fetch full details for one Flutterwave flw virtual card by flw_virtual_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/virtual-cards/{flw_virtual_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/blocked/terminated"
+          },
+          "flw_virtual_card_id": {
+            "type": "string",
+            "description": "Flutterwave flw virtual card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "flw_virtual_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flw_virtual_card",
+      "title": "Create Flutterwave flw virtual card",
+      "description": "Create a new flw virtual card record in Flutterwave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/virtual-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/blocked/terminated"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Card currency USD/NGN"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Initial funding amount"
+          },
+          "billing_name": {
+            "type": "string",
+            "description": "Cardholder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "currency",
+          "amount",
+          "billing_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flw_virtual_card",
+      "title": "Delete Flutterwave flw virtual card",
+      "description": "Permanently delete a flw virtual card from Flutterwave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/virtual-cards/{flw_virtual_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/blocked/terminated"
+          },
+          "flw_virtual_card_id": {
+            "type": "string",
+            "description": "Flutterwave flw virtual card identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "flw_virtual_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flw_bill_payments",
+      "title": "List Flutterwave flw bill payments",
+      "description": "Retrieve a paginated list of flw bill payments from Flutterwave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "airtime/power/cable"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flw bill payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flw_bill_payment",
+      "title": "Get Flutterwave flw bill payment",
+      "description": "Fetch full details for one Flutterwave flw bill payment by flw_bill_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/bills/{flw_bill_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "airtime/power/cable"
+          },
+          "flw_bill_payment_id": {
+            "type": "string",
+            "description": "Flutterwave flw bill payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "flw_bill_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flw_bill_payment",
+      "title": "Create Flutterwave flw bill payment",
+      "description": "Create a new flw bill payment record in Flutterwave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "airtime/power/cable"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "customer": {
+            "type": "string",
+            "description": "Meter or phone number"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Bill amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "country",
+          "customer",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flw_bill_payment",
+      "title": "Update Flutterwave flw bill payment",
+      "description": "Update fields on an existing Flutterwave flw bill payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/bills/{flw_bill_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "airtime/power/cable"
+          },
+          "flw_bill_payment_id": {
+            "type": "string",
+            "description": "Flutterwave flw bill payment identifier"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "customer": {
+            "type": "string",
+            "description": "Meter or phone number"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Bill amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "flw_bill_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_flw_transaction",
+      "title": "Verify Flutterwave Transaction",
+      "description": "Verify completion and settlement fee for a Flutterwave transaction.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/transactions/{tx_id}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tx_id": {
+            "type": "string",
+            "description": "Flutterwave transaction ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "tx_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_flw_fx_rate",
+      "title": "Fetch Flutterwave FX Rate",
+      "description": "Query real-time cross-currency conversion rate on Flutterwave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/transfers/rates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "description": "Source amount"
+          },
+          "destination_currency": {
+            "type": "string",
+            "description": "Target currency"
+          },
+          "source_currency": {
+            "type": "string",
+            "description": "Source currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flutterwave.com",
+        "required": [
+          "amount",
+          "destination_currency",
+          "source_currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

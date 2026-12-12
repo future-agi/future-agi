@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "tipalti"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/tipalti/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Tipalti API key"
+      help: "API credential from your Tipalti developer settings."
+      helpUrl: "https://documentation.tipalti.com/reference/rest-api-overview"
+  verify:
+    tool: "list_tipalti_payees"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://documentation.tipalti.com/reference/rest-api-overview"
+    format: "openapi-3"
+    sha256: "cc49f4f664d66fa3d8f0b958a34ea373d6a20e0ad3b8de3ec6cec7e56058c7dd"
+    licence: "Vendor API specification at tipalti.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://documentation.tipalti.com/reference/rest-api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

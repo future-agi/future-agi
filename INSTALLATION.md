@@ -147,6 +147,39 @@ printf '%s\n' "$PASSWORD" | docker compose exec -T app python manage.py create_u
 
 On Helm: `kubectl -n futureagi exec -it deploy/futureagi-backend -c backend -- python manage.py create_user`.
 
+### Controlling public sign-up on self-hosted installs
+
+Once the first administrator account exists, self-hosted OSS closes public sign-up by default (`POST /accounts/signup/` returns `403` with `SIGNUP_CLOSED`) so only invited users can join. To keep public sign-up open on a self-hosted instance, set one of these environment variables in `.env` (or Helm `config.extraEnv`) and restart the backend:
+
+- `SIGNUP_MODE=open` (default: closed once the first account exists; any value other than `open`, such as `closed` or `invite_only`, keeps sign-up closed)
+- `OSS_ALLOW_PUBLIC_SIGNUP=true` (legacy boolean fallback used only when `SIGNUP_MODE` is unset; accepts `true`, `1`, or `yes`)
+
+When open mode is enabled outside `ENV_TYPE=local`, public sign-ups return a uniform response for known and unknown emails and remain subject to per-IP and per-domain daily caps (`SIGNUP_MAX_PER_IP_PER_DAY`, `SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY`).
+#### Bootstrap a rollout operator without SQL or `manage.py shell`
+
+Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
+`manage.py shell` is refused by design. Use the audited management commands
+`create_user` and `omega_rollout` instead (no direct SQL needed):
+
+```bash
+# 1. Create an active superuser approver and a rollout operator account:
+printf '%s\n' "$APPROVER_PASS" | docker compose exec -T app python manage.py create_user \
+  --email approver@example.com --name "Approver" --superuser
+printf '%s\n' "$OPERATOR_PASS" | docker compose exec -T app python manage.py create_user \
+  --email operator@example.com --name "Operator" --staff
+
+# 2. Grant rollout-operator permission (dual-party audited; --by != --email):
+docker compose exec -T app python manage.py omega_rollout grant-operator \
+  --email operator@example.com --by approver@example.com --reason "initial rollout operator"
+
+# 3. Inspect or change product rollout admission:
+docker compose exec -T app python manage.py omega_rollout status
+docker compose exec -T app python manage.py omega_rollout allow all \
+  --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
+```
+
+> **Security warning (`--staff` & `ADMIN_REQUIRE_2FA`):** `--staff` grants Django admin and SOS user-impersonation access (`is_staff=True`). Reserve `--staff` strictly for break-glass/support operators rather than ordinary rollout operators, and set `ADMIN_REQUIRE_2FA=true` in production so every privileged admin/staff session requires two-factor authentication.
+
 ### Reset a password
 
 With [email](#email) configured, "Forgot password" on the sign-in page emails
@@ -256,6 +289,23 @@ under emulation (Rosetta 2 on Docker Desktop 4.16+; `qemu-user-static` on
 Linux). That works, but it is slower and the first boot can take 20+ minutes.
 `bin/install` warns when this happens. `./bin/install --from-source` always
 builds native images.
+
+### Hosted Simulate / RL environments
+
+Running, customizing, or designing hosted Simulate RL environments requires a
+sandbox-reachable public `https://` callback URL so isolated sandboxes can report
+results back to the platform:
+
+- Set `HARNESS_PUBLIC_BASE_URL=https://api.your-domain.example` in `.env` (or, on
+  self-hosted installs without `CLOUD_DEPLOYMENT`, configure a public `https://`
+  `FI_API_PUBLIC_URL` or `BASE_URL`, which Simulate automatically uses as a
+  trusted fallback).
+- For local development without a public hostname, point
+  `HARNESS_PUBLIC_BASE_URL` at an HTTPS tunnel forwarding to the backend API.
+- While no public `https://` callback URL is configured, environment run-plan
+  preflight checks report the environment as not runnable (`public_base_url_missing`
+  or `public_base_url_invalid`) and launch endpoints return HTTP `400` with
+  configuration guidance instead of failing at runtime.
 
 ### Download size
 

@@ -1,0 +1,163 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://serper.dev/playground",
+    "sha256": "49f19222fdb30b906d7ff2acc91f9cd93247c73e2f10ba31cceeb14d28f9ef76"
+  },
+  "tools": [
+    {
+      "name": "search_google_web",
+      "title": "Search Google Web via Serper",
+      "description": "Retrieve structured organic Google SERP results, knowledge graph, and People Also Ask.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "num": {
+            "type": "integer",
+            "description": "Result count",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "gl": {
+            "type": "string",
+            "description": "Country code (e.g. us)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "q"
+        ],
+        "x-origin": "https://google.serper.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_google_news",
+      "title": "Search Google News via Serper",
+      "description": "Query structured Google News articles via Serper POST /news.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/news"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "News query"
+          },
+          "num": {
+            "type": "integer",
+            "description": "Result count",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "q"
+        ],
+        "x-origin": "https://google.serper.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_google_scholar",
+      "title": "Search Google Scholar via Serper",
+      "description": "Search academic papers and citation counts via Serper POST /scholar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/scholar"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Scholar query"
+          },
+          "num": {
+            "type": "integer",
+            "description": "Result count",
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "q"
+        ],
+        "x-origin": "https://google.serper.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_google_places",
+      "title": "Search Google Places via Serper",
+      "description": "Query local business listings and ratings via Serper POST /places.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/places"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Place query"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "q"
+        ],
+        "x-origin": "https://google.serper.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

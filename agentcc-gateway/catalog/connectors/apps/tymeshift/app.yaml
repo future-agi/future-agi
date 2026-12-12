@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tymeshift"
+version: "1.0.0"
+name: "Tymeshift"
+description: "Customer service workforce management automating agent forecasting, shift schedules, and adherence."
+vendor:
+  name: "Zendesk"
+  domains:
+    - "tymeshift.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "support-wfm"
+  - "scheduling"
+  - "cx"
+tags:
+  - "wfm"
+  - "zendesk-wfm"
+  - "shifts"
+  - "forecasting"
+docsUrl: "https://developers.tymeshift.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.tymeshift.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
