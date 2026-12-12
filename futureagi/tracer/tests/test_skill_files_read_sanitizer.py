@@ -2,8 +2,9 @@
 
 import json
 import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -225,6 +226,104 @@ def test_historical_attributes_are_scrubbed_before_copy_and_display(as_text):
         {ORDINAL_KEY: [1], "eval_attributes": source},
     )
     assert merged == {**expected, "eval_attributes": expected}
+
+
+def _inserted_rows(client, table):
+    for call in client.insert.call_args_list:
+        target, rows = call.args
+        if target == table:
+            for row in rows:
+                yield dict(zip(call.kwargs["column_names"], row, strict=True))
+
+
+@pytest.mark.slow
+def test_backfill_scrubs_file_evidence_across_a_full_batch_and_dead_letters():
+    from tracer.services.clickhouse.v2 import backfill
+
+    batch_size = backfill._build_argparser().parse_args([]).batch_size
+    assert batch_size == 50_000
+    total = batch_size + 1
+    hour = datetime(2026, 11, 1, 12, tzinfo=UTC)
+    project_id = "44444444-4444-4444-8444-444444444444"
+    # Missing trace IDs fail before attribute conversion, including the page tail.
+    failures = {1, batch_size // 2, batch_size}
+    private = {"fi.skill.files_read.path": PATHS[0], ORDINAL_KEY: "[1]"}
+    evaluation = {"label": "useful"}
+    resource = {"service.name": "worker"}
+    event = {"name": "read", "attributes": {"size": 12}}
+    nonspan = {**private, ORDINAL_KEY: [1]}
+    fields = {
+        "project_id": project_id,
+        "start_time": hour,
+        "eval_attributes": json.dumps({**evaluation, **private}),
+        "resource_attributes": json.dumps({**resource, **nonspan}),
+        "span_events": json.dumps(
+            [{**event, "attributes": {**event["attributes"], **nonspan}}]
+        ),
+    }
+
+    def span(i):
+        return {
+            **fields,
+            "id": f"{i:016x}",
+            "trace_id": None if i in failures else "02" * 16,
+            "span_attributes": {"sequence": i, "normal": "kept", **private},
+        }
+
+    pg, http, bulk = MagicMock(), MagicMock(), MagicMock()
+    cursor = pg.cursor.return_value.__enter__.return_value
+    cursor.fetchall.side_effect = (
+        [span(i) for i in range(1, batch_size + 1)],
+        [span(total)],
+    )
+    result = backfill._process_window(
+        pg,
+        http,
+        bulk,
+        project_id=project_id,
+        hour_bucket=hour,
+        batch_size=batch_size,
+        worker_id="worker",
+        run_id="test",
+        dry_run=False,
+    )
+
+    first, second = cursor.execute.call_args_list
+    assert first.args[1]["batch_size"] == second.args[1]["batch_size"] == batch_size
+    assert second.args[1]["last_id"] == f"{batch_size:016x}"
+    sizes = [len(call.args[1]) for call in bulk.insert.call_args_list]
+    assert sizes == [batch_size - len(failures), 1]
+    dead = list(_inserted_rows(http, "spans_v2_dead_letter"))
+    assert result["status"] == "completed"
+    assert result["rows_inserted"] == sum(sizes)
+    assert result["dead_letter_count"] == len(dead) == len(failures)
+    assert sum(sizes) + len(dead) == result["rows_in_pg"] == total
+
+    expected = (i for i in range(1, total + 1) if i not in failures)
+    for i, row in zip(expected, _inserted_rows(bulk, "spans"), strict=True):
+        assert row["id"] == f"{i:016x}"
+        payload = str(row)
+        assert "fi.skill.files_read" not in payload
+        assert PATHS[0] not in payload
+        assert row["attrs_string"] == {"normal": "kept"}
+        assert row["attrs_number"] == {"sequence": i}
+        assert row["attrs_bool"] == {}
+        assert json.loads(row["attributes_extra"]) == {"eval_attributes": evaluation}
+        assert json.loads(row["resource_attrs"]) == resource
+        assert json.loads(row["span_events"]) == [event]
+
+    assert {row["pg_id"] for row in dead} == {f"{i:016x}" for i in failures}
+    for row in dead:
+        assert row["error_class"] == "ADAPTER_FAIL"
+        assert "fi.skill.files_read" not in row["raw_pg_row"]
+        assert PATHS[0] not in row["raw_pg_row"]
+        raw = json.loads(row["raw_pg_row"])
+        assert raw["id"] == row["pg_id"]
+        sequence = int(row["pg_id"], 16)
+        assert raw["span_attributes"] == {"sequence": sequence, "normal": "kept"}
+        assert raw["eval_attributes"] == evaluation
+        assert raw["resource_attributes"] == resource
+        assert raw["span_events"] == [event]
 
 
 @pytest.mark.parametrize("path", PATHS)
