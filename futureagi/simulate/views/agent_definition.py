@@ -1315,8 +1315,13 @@ class EditAgentDefinitionView(APIView):
             detail = first.get("msg") if isinstance(first, dict) else str(error)
             return self._gm.bad_request(f"Invalid epoch constraints: {detail}")
         except Exception as e:
+            logger.error(
+                "update_agent_definition_failed",
+                agent_id=str(agent_id),
+                error_type=type(e).__name__,
+            )
             return self._gm.internal_server_error_response(
-                f"Failed to update agent definition: {str(e)}"
+                "Failed to update agent definition"
             )
 
 
