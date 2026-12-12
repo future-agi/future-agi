@@ -1048,7 +1048,7 @@ def create_composition(
             str(entry["key"]) for entry in suite.manifest.get("scenarios") or []
         },
     )
-    HarnessAgentBinding.no_workspace_objects.get_or_create(
+    binding_row, created = HarnessAgentBinding._base_manager.get_or_create(
         organization=organization,
         digest=binding["digest"],
         defaults={
@@ -1058,6 +1058,10 @@ def create_composition(
             "document": binding,
         },
     )
+    if not created and binding_row.deleted:
+        binding_row.deleted = False
+        binding_row.deleted_at = None
+        binding_row.save(update_fields=["deleted", "deleted_at", "updated_at"])
     payload["metadata"]["release_composition"] = {
         "environment": [
             {
