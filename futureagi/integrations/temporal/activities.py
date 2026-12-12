@@ -513,12 +513,14 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                     # Transform and upsert
                     from tracer.models.observation_span import ObservationSpan
 
-                    _had_spans_before = ObservationSpan.no_workspace_objects.using(
-                        "default"
-                    ).filter(
-                        project=connection.project,
-                        trace__external_id=trace_summary["id"],
-                    ).exists()
+                    _had_spans_before = (
+                        ObservationSpan.no_workspace_objects.using("default")
+                        .filter(
+                            project=connection.project,
+                            trace__external_id=trace_summary["id"],
+                        )
+                        .exists()
+                    )
                     upserted = upsert_langfuse_trace(
                         assembled_trace=full_trace,
                         transformer=transformer,

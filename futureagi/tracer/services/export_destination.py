@@ -254,7 +254,7 @@ class StorageExportDestination(ExportDestination):
                     "private_export_policy_unreadable_after_enforcement",
                     error_class=type(unreadable.error).__name__,
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - sanitize storage/policy errors via _refuse without leaking bucket details
                 self._refuse(exc)
         stream = BytesIO(content) if isinstance(content, bytes) else content
         metadata = self._put_metadata(path)
@@ -984,7 +984,7 @@ class SnowflakeExportDestination(_WarehouseBudget, ExportDestination):
         run(f"ALTER TABLE {self.target} ADD COLUMN IF NOT EXISTS {typed}")
         try:
             self._sweep_stale_stages(run)
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort stale stage housekeeping must not abort load
             # Housekeeping must never fail a load; the next run sweeps again.
             logger.warning("snowflake_stage_sweep_failed")
         placeholders = ", ".join("?" for _ in columns)
@@ -1021,7 +1021,7 @@ class SnowflakeExportDestination(_WarehouseBudget, ExportDestination):
             # drop ignores the job deadline: it is cleanup, not work.
             try:
                 run(f"DROP TABLE IF EXISTS {stage}", check_deadline=False)
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort stage table cleanup in finally; never mask load outcome
                 logger.warning("snowflake_stage_cleanup_failed")
 
     def url(self, path: str) -> None:

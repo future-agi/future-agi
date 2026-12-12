@@ -8,7 +8,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // logs to and the secret it signs them with (FormatLogsWebhookURL in
 // agentcc-gateway/internal/plugins/logging/flusher.go, GatewayWebhookView), the
 // list endpoint the Request Logs table calls, the picker's placeholder, and the
-// Application column's place in that table (RequestTable.jsx COLUMNS).
+// Application column's AG Grid cell selector (RequestTable.jsx / columnModel.js).
 //
 // The traffic is delivered on that webhook rather than by calling the gateway
 // itself: a key minted by an org may only use providers the org configured
@@ -20,7 +20,7 @@ const LOGS_WEBHOOK_PATH = '/agentcc/webhook/logs/';
 const WEBHOOK_SECRET =
   process.env.AGENTCC_WEBHOOK_SECRET || 'e2e-agentcc-webhook-secret';
 const REQUEST_LOGS_PATH = '/agentcc/request-logs/';
-const APPLICATION_CELL = 'tbody tr td:nth-child(4)';
+const APPLICATION_CELL = '.ag-center-cols-container .ag-row [col-id="builtin:application"]';
 // Ingestion is synchronous, but the poll keeps a slow runner from flaking.
 const LOG_VISIBLE = POLL.ASYNC_JOB;
 // Browser-side waits, sized like the other flows: the local stack slows
@@ -165,6 +165,12 @@ test(
 
     await test.step('UI: filter Request Logs down to one application', async () => {
       await page.goto('/dashboard/gateway/logs', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('.ag-center-cols-container .ag-row')).toHaveCount(3, { timeout: UI_READY });
+      // Application is hidden in the default column layout (columnModel.js DEFAULT_HIDDEN).
+      await page.getByRole('button', { name: 'Columns' }).click();
+      await page.getByRole('dialog', { name: 'Choose columns' })
+        .getByRole('checkbox', { name: 'Application' }).check();
+      await page.keyboard.press('Escape');
       await expect(applicationCells).toHaveCount(3, { timeout: UI_READY });
 
       const filtered = page.waitForResponse(

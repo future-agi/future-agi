@@ -605,7 +605,7 @@ def score_dataset_for_task(
                 else {"value": eval_result},
             }
             newly_scored += 1
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate per-row scorer failures so remaining rows still run
             failed_set.add(row_id)
             scored_set.discard(row_id)
             row_results[row_id] = {

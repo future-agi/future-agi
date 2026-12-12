@@ -25,7 +25,8 @@ PRIVATE_RULE = '**/.futureagi-updates/'
 # present its Dockerfile.cloud and Dockerfile.ee build from the overlay root, so
 # the overlay's own .dockerignore must carry the private rule too.
 CONTEXTS = ('.', 'futureagi', 'frontend', 'agentcc-gateway', 'fi-collector',
-            'services/omega-gateway',
+            'services/omega-gateway', 'services/omega-hub-checker',
+            'services/omega-hub-checker/runner',
             'futureagi/model_serving', 'futureagi/code-executor', 'deploy/standalone',
             'deploy/tests/update_e2e/fakeapp', 'futureagi/ee/cloud',
             # Skills E2E images: the J6 guest fixture and the native and TypeScript

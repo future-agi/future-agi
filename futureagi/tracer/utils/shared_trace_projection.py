@@ -353,7 +353,7 @@ def _redaction_mode(project_id):
 def _policy_mode(project_id):
     try:
         return _redaction_mode(project_id)
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed to hide_io if privacy policy lookup fails
         logger.warning("shared_trace_privacy_policy_unavailable")
         return "hide_io"
 
@@ -365,7 +365,7 @@ def _projected(value, mode, project):
             if not pii_scrubber._ensure_engines():
                 raise pii_scrubber.PIIScrubError("PII engines unavailable.")
             return project(value, _Masker())
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - fail closed to hide_io if PII masking fails; never expose raw error
             # Never the value: a scrub error message may quote it.
             logger.warning(
                 "shared_trace_pii_mask_failed", error_type=type(exc).__name__

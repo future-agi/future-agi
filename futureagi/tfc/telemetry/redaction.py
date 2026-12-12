@@ -79,7 +79,7 @@ def capture_span_values(span, payload):
         values = find_checkout_values(payload)
         if values:
             span._checkout_redaction_values = tuple(set(previous) | set(values))
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail-closed telemetry capture boundary; marks span to drop on export
         span._checkout_redaction_values = None
 
 
@@ -227,7 +227,7 @@ class CheckoutRedactingSpanProcessor(SpanProcessor):
             from .checkout_output import remember_scope, scope_values
 
             remember_scope(redacted, (*captured, *scope_values(span)))
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail-closed telemetry redaction boundary; drop span rather than export unredacted
             # Fail closed: drop the span rather than export it unredacted.
             logger.warning("checkout_span_redaction_failed")
             return
