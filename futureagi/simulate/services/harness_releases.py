@@ -25,6 +25,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -922,12 +923,19 @@ def _environment_chain(
 
 
 def _admitted_parallelism(payload: dict[str, Any]) -> int:
+    """The width ``_composition_width`` admits, without its reason."""
+    return _composition_width(payload)[0]
+
+
+def _composition_width(payload: dict[str, Any]) -> tuple[int, str | None]:
     """The most worlds this deployment admits for a composition's runs: the parallelism flag,
     certified templates and the sandbox's resources, as admission would clamp a request for 8. A
     release world is a fresh database clone with no fixed ports, so its scenarios can always run
-    side by side; voice runs also stay within the sandbox's CPU units."""
+    side by side; voice runs also stay within the sandbox's CPU units. Returns the width and,
+    when a suite of several scenarios is held to one by misconfiguration (flag_off or
+    image_not_certified), that reason."""
     from simulate.services.harness_capacity import configured_capacity
-    from simulate.services.hosted_harness import clamp_parallelism
+    from simulate.services.hosted_harness import _guard_admission
     from simulate.services.hosted_sandbox import sandbox_runtime_policy
 
     runtime = payload["runtime"]
@@ -938,13 +946,21 @@ def _admitted_parallelism(payload: dict[str, Any]) -> int:
         capacity = configured_capacity(widest)
     except ValueError as exc:
         raise _error("composition_invalid", str(exc)) from exc
-    admitted, _ = clamp_parallelism(
+    admitted, reason = _guard_admission(
         8, capacity.snapshot_digest or sandbox_runtime_policy().digest
     )
-    admitted = min(admitted, capacity.parallelism)
+    if capacity.parallelism < admitted:
+        admitted, reason = capacity.parallelism, capacity.limited_by
+    held = (
+        reason
+        if admitted == 1
+        and reason in ("flag_off", "image_not_certified")
+        and int(payload.get("scenario_count") or 1) > 1
+        else None
+    )
     if MODALITY.get(payload["agent"]["connector"]) == "voice":
         admitted = min(admitted, capacity.cpu_units)
-    return max(1, admitted)
+    return max(1, admitted), held
 
 
 # One transaction: a retried call must never find the idempotent job without its scenarios.
@@ -1014,8 +1030,9 @@ def create_composition(
     if not serializer.is_valid():
         raise _error("composition_invalid", json.dumps(serializer.errors, default=str))
     payload = serializer.validated_data
+    held_by = None
     if not parallelism:
-        payload["runtime"]["parallelism"] = _admitted_parallelism(payload)
+        payload["runtime"]["parallelism"], held_by = _composition_width(payload)
     connector = payload["agent"]["connector"]
     if (connector, payload["agent"].get("mode")) not in COMPOSABLE:
         raise _error(
@@ -1166,6 +1183,19 @@ def create_composition(
         from simulate.services.harness_release_locks import inherit_release_lock
 
         inherit_release_lock(job)
+    if held_by:
+        # Its runs inherit this width, so a composition held to one world is where the team
+        # is told; logged only once it is committed, never for a refused or replayed request.
+        transaction.on_commit(
+            partial(
+                logger.error,
+                "harness_parallelism_clamped",
+                composition_id=str(job.id),
+                requested=min(8, len(personas)),
+                admitted=1,
+                reason=held_by,
+            )
+        )
     return job
 
 

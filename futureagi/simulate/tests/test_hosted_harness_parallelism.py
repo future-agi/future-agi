@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 import pytest
 from django.test import override_settings
 from django.utils import timezone
+from structlog.testing import capture_logs
 
 from simulate.models import (
     HostedHarnessAttempt,
@@ -1266,3 +1267,152 @@ def test_a_run_s_trials_are_counted_by_their_execution_keys(organization):
         )
 
     assert serialize_job(job)["status"]["active_scenarios"] == 2
+
+
+# ── Alert when a run that asked for W>1 is held to one world (TH-14737) ───────
+
+
+def _clamp_logs(organization, key, payload, snapshot_digest=None):
+    job, _ = create_hosted_job(organization, payload, idempotency_key=key)
+    with capture_logs() as logs:
+        register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest=snapshot_digest,
+        )
+    return job, [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+
+
+def _two_cpu_payload():
+    payload = _payload(parallelism=4)
+    payload["runtime"] = {**payload["runtime"], "cpu_units": 2}
+    return payload
+
+
+@pytest.mark.parametrize(
+    ("flag", "digests", "max_slots", "digest", "payload", "reason"),
+    [
+        (False, ["sha256:good"], 8, "sha256:good", None, "flag_off"),
+        (True, ["sha256:good"], 8, "sha256:other", None, "image_not_certified"),
+        (True, ["sha256:good"], 1, "sha256:good", None, "slot_limit"),
+        (True, ["sha256:good"], 8, "sha256:good", "two_cpu", "sandbox_capacity"),
+    ],
+)
+@pytest.mark.django_db
+def test_width_one_clamp_alerts_once_with_its_reason(
+    organization, flag, digests, max_slots, digest, payload, reason
+):
+    with override_settings(
+        HARNESS_PARALLELISM_ENABLED=flag,
+        HARNESS_PARALLEL_SNAPSHOT_DIGESTS=digests,
+        HARNESS_MAX_WORLD_SLOTS=max_slots,
+        HARNESS_RESOURCE_PROFILES=[],
+        ALK_DAYTONA_DOCKERFILE="",
+    ):
+        body = _two_cpu_payload() if payload == "two_cpu" else _payload(parallelism=4)
+        job, alerts = _clamp_logs(organization, f"alert-{reason}", body, digest)
+        assert len(alerts) == 1
+        # Error level: the deployed Sentry integration turns ERROR records into
+        # issues and keeps WARNING records as breadcrumbs only.
+        assert alerts[0]["log_level"] == "error"
+        assert alerts[0]["job_id"] == str(job.id)
+        assert alerts[0]["requested"] == 4
+        assert alerts[0]["admitted"] == 1
+        assert alerts[0]["reason"] == reason
+        # A retry that keeps the same clamp does not alert again.
+        with capture_logs() as again:
+            register_attempt(
+                job.id,
+                endpoint_base_url="https://platform.example",
+                snapshot_digest=digest,
+            )
+        assert not [e for e in again if e["event"] == "harness_parallelism_clamped"]
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=False,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=[],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_width_one_request_does_not_alert(organization):
+    _, alerts = _clamp_logs(organization, "alert-w1", _payload(parallelism=1))
+    assert alerts == []
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=False,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=[],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_one_scenario_suite_does_not_alert(organization):
+    _, alerts = _clamp_logs(
+        organization, "alert-one", _payload(parallelism=4, scenario_count=1)
+    )
+    assert alerts == []
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=True,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=["sha256:good"],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_admitted_above_one_does_not_alert(organization):
+    _, alerts = _clamp_logs(
+        organization, "alert-admit", _payload(parallelism=4), "sha256:good"
+    )
+    assert alerts == []
+
+
+_UNCERTIFIED_PROFILE = {
+    "name": "p4",
+    "connectors": ["vapi"],
+    "cpu_units": 4,
+    "memory_mb": 8192,
+    "disk_gb": 10,
+    "max_parallelism": 4,
+    "snapshot_name": "snap",
+    "snapshot_digest": "sha256:uncertified",
+}
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=True,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=["sha256:good"],
+    HARNESS_RESOURCE_PROFILES=[_UNCERTIFIED_PROFILE],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_uncertified_profile_alerts_as_image_not_certified(organization):
+    # The registered image is certified, but the sandbox profile the run is sized on
+    # is not, so configured_capacity holds it to one world and says why.
+    _, alerts = _clamp_logs(
+        organization, "alert-profile", _payload(parallelism=4), "sha256:good"
+    )
+    assert [a["reason"] for a in alerts] == ["image_not_certified"]
+
+
+@pytest.mark.parametrize(("flag", "alerts_expected"), [(False, 1), (True, 0)])
+@pytest.mark.django_db
+def test_two_scenarios_asking_for_four_alert_only_when_held_to_one(
+    organization, flag, alerts_expected
+):
+    with override_settings(
+        HARNESS_PARALLELISM_ENABLED=flag,
+        HARNESS_PARALLEL_SNAPSHOT_DIGESTS=["sha256:good"],
+        HARNESS_RESOURCE_PROFILES=[],
+        ALK_DAYTONA_DOCKERFILE="",
+    ):
+        job, alerts = _clamp_logs(
+            organization,
+            f"alert-two-{flag}",
+            _payload(parallelism=4, scenario_count=2),
+            "sha256:good",
+        )
+    job.refresh_from_db()
+    assert job.payload["metadata"]["parallelism_clamped"]["admitted"] == (
+        2 if flag else 1
+    )
+    assert len(alerts) == alerts_expected

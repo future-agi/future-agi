@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import structlog
@@ -80,6 +80,7 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
         runtime["disk_gb"] = disk_gb
     enabled = getattr(settings, "HARNESS_PARALLELISM_ENABLED", False)
     unpinned = policy.permits_unpinned_parallelism
+    requested = int(runtime.get("parallelism") or 1)
     if not enabled:
         runtime["parallelism"] = 1
     profiles = getattr(settings, "HARNESS_RESOURCE_PROFILES", [])
@@ -112,14 +113,28 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
         aliases = {str(key).upper() for key in (agent.get("secret_refs") or {})}
         if "LIVEKIT_URL" in aliases or "livekit_url" in config_keys:
             connector = "livekit"
+    scenario_count = int(payload.get("scenario_count") or 1)
+    ceiling = getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8)
     capacity = select_capacity(
         runtime,
-        scenario_count=int(payload.get("scenario_count") or 1),
+        scenario_count=scenario_count,
         connector=connector,
         profiles=profiles,
-        ceiling=getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8),
+        ceiling=ceiling,
         dockerfile=unpinned,
     )
+    if capacity.parallelism < min(requested, scenario_count, ceiling):
+        if not enabled:
+            limited_by = "flag_off"
+        elif (
+            profiles
+            and not unpinned
+            and capacity.snapshot_digest not in allowed_digests
+        ):
+            limited_by = "image_not_certified"
+        else:
+            limited_by = "sandbox_capacity"
+        capacity = replace(capacity, limited_by=limited_by)
     if not policy.supports_runtime_selection and (
         (capacity.snapshot_name and capacity.snapshot_name != policy.name)
         or (capacity.snapshot_digest and capacity.snapshot_digest != policy.digest)
@@ -146,6 +161,9 @@ class SandboxCapacity:
     parallelism: int
     snapshot_name: str | None = None
     snapshot_digest: str | None = None
+    # Why fewer worlds than asked for were offered: flag_off, image_not_certified or
+    # sandbox_capacity. None when the request (bounded by its scenarios) fits.
+    limited_by: str | None = field(default=None, compare=False)
 
 
 def _resource_slots(cpu_units: int, memory_mb: int) -> int:

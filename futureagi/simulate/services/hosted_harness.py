@@ -276,6 +276,24 @@ def parallelism_w_gt_1_enabled(snapshot_digest: str | None) -> bool:
     return digest in allowlist
 
 
+def _guard_admission(
+    requested: int | None, snapshot_digest: str | None
+) -> tuple[int, str | None]:
+    """The W>1 guard's decision for a request: ``(admitted, reason)``, where reason
+    says why fewer worlds were admitted (flag_off, image_not_certified, slot_limit)
+    and is None when the request is admitted as asked."""
+    value = requested or 1
+    if value > 1 and not parallelism_w_gt_1_enabled(snapshot_digest):
+        reason = (
+            "image_not_certified"
+            if getattr(settings, "HARNESS_PARALLELISM_ENABLED", False)
+            else "flag_off"
+        )
+        return 1, reason
+    admitted = min(value, getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8), 8)
+    return admitted, ("slot_limit" if admitted != value else None)
+
+
 def clamp_parallelism(
     requested: int | None, snapshot_digest: str | None
 ) -> tuple[int, bool]:
@@ -286,21 +304,32 @@ def clamp_parallelism(
     unchanged. The caller preserves the requested value separately so a later
     rerun re-evaluates against the then-current flag/digest.
     """
-    value = requested or 1
-    if value > 1 and not parallelism_w_gt_1_enabled(snapshot_digest):
-        return 1, True
-    admitted = min(value, getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8), 8)
-    return admitted, admitted != value
+    admitted, reason = _guard_admission(requested, snapshot_digest)
+    return admitted, reason is not None
 
 
 def admitted_slots(payload: Mapping[str, Any], snapshot_digest: str | None) -> int:
     """The worlds a job with this payload is granted on this image: its request, clamped by
     the W>1 guard and by the sandbox capacity the gateway selects."""
+    return admission(payload, snapshot_digest)[0]
+
+
+def admission(
+    payload: Mapping[str, Any], snapshot_digest: str | None
+) -> tuple[int, str | None]:
+    """``admitted_slots`` with the reason the guard or the sandbox gave for any cut."""
     from simulate.services.harness_capacity import configured_capacity
 
     requested = (payload.get("runtime") or {}).get("parallelism") or 1
-    admitted, _ = clamp_parallelism(requested, snapshot_digest)
-    return min(admitted, configured_capacity(payload).parallelism)
+    admitted, reason = _guard_admission(requested, snapshot_digest)
+    capacity = configured_capacity(payload)
+    if capacity.parallelism < admitted:
+        admitted, reason = capacity.parallelism, capacity.limited_by
+    # A run with fewer scenarios than it asked worlds for needs no more worlds than
+    # scenarios, so only a cut below that is a real limit.
+    if admitted >= min(requested, int(payload.get("scenario_count") or 1)):
+        reason = None
+    return admitted, reason
 
 
 def launch_snapshot_digest(payload: Mapping[str, Any]) -> str:
@@ -3591,7 +3620,7 @@ def _apply_parallelism_admission(
     requested = runtime.get("parallelism") or 1
     # The marker describes the Run's admission. An in-run re-run or a relaunch of lost
     # calls runs fewer of the Run's calls, and running fewer calls is no clamp.
-    admitted = admitted_slots(job.payload, snapshot_digest)
+    admitted, reason = admission(job.payload, snapshot_digest)
     clamped = admitted != requested
     metadata = dict(job.payload.get("metadata") or {})
     changed = False
@@ -3600,6 +3629,16 @@ def _apply_parallelism_admission(
         if metadata.get("parallelism_clamped") != marker:
             metadata["parallelism_clamped"] = marker
             changed = True
+            if requested > 1 and admitted == 1 and reason:
+                # Error level so the deployed Sentry integration raises one issue
+                # (grouped by event, with a count) instead of a breadcrumb.
+                logger.error(
+                    "harness_parallelism_clamped",
+                    job_id=str(job.id),
+                    requested=requested,
+                    admitted=admitted,
+                    reason=reason,
+                )
     elif "parallelism_clamped" in metadata:
         metadata.pop("parallelism_clamped")
         changed = True

@@ -1295,3 +1295,133 @@ class TestModelCall:
             harness_fit._ask_model("task", {})
 
         assert time.monotonic() - began < 1.4
+
+
+def _compose_alerts(capture, organization, workspace, archives, keys, key, letter="a"):
+    from structlog.testing import capture_logs
+
+    suite = _suite(archives, _environment(organization), keys, letter=letter)
+    with capture_logs() as logs, capture(execute=True):
+        job = _hosted(organization, workspace, suite, key=key)
+    return job, [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+
+
+@pytest.mark.django_db
+class TestCompositionWidthAlert:
+    """Runs inherit the width a composition stores, so a composition that misconfiguration
+    holds to one world is where the team is told (TH-14737)."""
+
+    @pytest.fixture(autouse=True)
+    def _lane(self, settings):
+        settings.HARNESS_RESOURCE_PROFILES = []
+        settings.ALK_DAYTONA_DOCKERFILE = "/hosted/Dockerfile"
+
+    def test_flag_off_alerts_once_with_the_suite_width(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = False
+        job, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two", "three"],
+            "compose-alert-off",
+        )
+        assert len(alerts) == 1
+        assert alerts[0]["log_level"] == "error"
+        assert alerts[0]["reason"] == "flag_off"
+        assert alerts[0]["composition_id"] == str(job.id)
+        # What the suite could use, not the probe width.
+        assert alerts[0]["requested"] == 3
+        assert alerts[0]["admitted"] == 1
+
+    def test_flag_on_does_not_alert(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-on",
+        )
+        assert alerts == []
+
+    def test_uncertified_image_alerts_as_image_not_certified(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.ALK_DAYTONA_DOCKERFILE = ""
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["sha256:good"]
+        settings.HARNESS_RESOURCE_PROFILES = [
+            {
+                "name": "p4",
+                "connectors": ["hosted_agent", "vapi", "retell_chat"],
+                "cpu_units": 4,
+                "memory_mb": 8192,
+                "disk_gb": 10,
+                "max_parallelism": 4,
+                "snapshot_name": "snap",
+                "snapshot_digest": "sha256:uncertified",
+            }
+        ]
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-image",
+        )
+        assert [a["reason"] for a in alerts] == ["image_not_certified"]
+
+    def test_a_replayed_or_refused_compose_does_not_alert(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+        monkeypatch,
+    ):
+        from structlog.testing import capture_logs
+
+        settings.HARNESS_PARALLELISM_ENABLED = False
+        suite = _suite(archives, _environment(organization), ["one", "two"])
+        with capture_logs(), django_capture_on_commit_callbacks(execute=True):
+            _hosted(organization, workspace, suite, key="compose-alert-replay")
+        # The same request again is a replay: no second alert.
+        with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
+            _hosted(organization, workspace, suite, key="compose-alert-replay")
+        assert not [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+
+        # A request refused after its width is worked out leaves no composition and no alert.
+        def refuse(*_args, **_kwargs):
+            raise releases._error("compose_unsupported", "refused for the test")
+
+        monkeypatch.setattr(releases, "_check_modality", refuse)
+        with (
+            capture_logs() as logs,
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(HostedHarnessError, match="refused for the test"),
+        ):
+            _hosted(organization, workspace, suite, key="compose-alert-refused")
+        assert not [e for e in logs if e["event"] == "harness_parallelism_clamped"]
