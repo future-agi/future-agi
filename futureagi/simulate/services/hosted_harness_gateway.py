@@ -7973,7 +7973,13 @@ class HostedHarnessGateway:
         completed = attempt.terminal_stage == "completed"
 
         def results_missing() -> bool:
-            return bool(executions_without_result(attempt.job, attempt.attempt_number))
+            return bool(
+                executions_without_result(
+                    attempt.job,
+                    attempt.attempt_number,
+                    platform_receipts_settle=True,
+                )
+            )
 
         try:
             if not (results_missing() if completed else in_flight()):
