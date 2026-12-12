@@ -376,6 +376,7 @@ _POLL_RESULT_FIELDS = (
     "model_name",
     "output_type",
     "value",
+    "data",
     "error_message",
     "metadata",
     "error_localizer_enabled",
@@ -462,6 +463,8 @@ class StandaloneEvalView_v2(APIView):
                     "error_localizer_enabled": evaluation.error_localizer_enabled,
                 },
             }
+            if isinstance(evaluation.data, dict) and "children" in evaluation.data:
+                response_data["result"]["data"] = evaluation.data
 
             if evaluation.error_localizer_enabled and evaluation.error_localizer:
                 response_data["result"]["error_localizer"] = {
@@ -898,10 +901,13 @@ class ConfigureEvaluationsView(APIView):
             platform = request.validated_data.get("platform")
             custom_eval_name = request.validated_data.get("custom_eval_name")
 
-            credentials = request.data.copy()
-            credentials.pop("eval_config", None)
-            credentials.pop("platform", None)
-            credentials.pop("custom_eval_name", None)
+            raw_credentials = request.data.copy()
+            raw_credentials.pop("eval_config", None)
+            raw_credentials.pop("platform", None)
+            raw_credentials.pop("custom_eval_name", None)
+            credentials = ExternalEvalConfig.filter_allowed_credentials(
+                platform, raw_credentials
+            )
 
             serializer = ConfigureEvaluationsSerializer(
                 data=eval_config, context={"request": request}

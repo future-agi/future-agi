@@ -16,7 +16,6 @@ const docsButton = (
     sx={{
       px: 2.5,
       typography: "body2",
-      textTransform: "none",
       borderColor: "divider",
       color: "text.primary",
     }}

@@ -20,7 +20,7 @@ import Section from "src/components/section";
 import MetricStrip from "src/components/metric-strip";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
-import { seriesColorList } from "src/theme/data-colors";
+import { monoSeriesColors } from "src/theme/data-colors";
 import { useAnalyticsErrors } from "./hooks/useAnalyticsErrors";
 import { REQUEST_DIMENSION_OPTIONS } from "../constants/requestTags";
 import { computeGranularity } from "../utils/analyticsHelpers";
@@ -40,8 +40,12 @@ const TOP_N = 10;
 // Helpers
 // ---------------------------------------------------------------------------
 
-function getChartColors(theme, count = TOP_N) {
-  return seriesColorList(theme, count);
+function getChartColors(theme, count) {
+  const palette = monoSeriesColors(theme);
+  return Array.from(
+    { length: Math.max(count, 1) },
+    (_, index) => palette[index % palette.length],
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -114,7 +118,7 @@ function buildBreakdownBarOptions(theme, categories) {
       toolbar: { show: false },
       fontFamily: theme.typography.fontFamily,
     },
-    colors: getChartColors(theme, Math.max(categories.length, TOP_N)),
+    colors: getChartColors(theme, categories.length),
     plotOptions: {
       bar: {
         horizontal: true,

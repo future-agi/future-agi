@@ -609,6 +609,7 @@ export function fixtureLaunchOptions(sourceRunId) {
       scenarios_min: 3,
       cases_min: 12,
       variations_per_case: 3,
+      variations_per_case_max: 6,
       verified_cases_min: 6,
       scenarios_max: 200,
     },

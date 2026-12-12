@@ -173,7 +173,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             {
                 "error": "Invalid credentials",
                 "error_code": "LOGIN_INVALID_CREDENTIALS",
-                "remaining_attempts": remaining,
             }
         )
 
@@ -327,11 +326,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 OrganizationInvite,
             )
 
-            OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=_login_org,
-                status=InviteStatus.PENDING,
-            ).update(status=InviteStatus.ACCEPTED, accepted_by=user)
+            OrganizationInvite.pending_for(user).filter(organization=_login_org).update(
+                status=InviteStatus.ACCEPTED, accepted_by=user
+            )
 
             response = Response(tokens, status=status.HTTP_200_OK)
 

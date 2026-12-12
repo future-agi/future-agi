@@ -66,8 +66,11 @@ const INPUTS: [Record<TraceKey, Verdict>, Record<TraceKey, Verdict>] = [FIRST, S
 // is 30 minutes and _generate_time_buckets steps one minute.
 const PRESET = '30m', PRESET_LABEL = '30 mins', GRANULARITY = 'minute';
 const MINUTE_MS = 60_000, WINDOW_MS = 30 * MINUTE_MS;
-// Task 1 starts in the first 10 s of a UTC minute, so its few seconds of results share one minute.
-const FRESH_MINUTE_MS = 10_000;
+// Task 1 evaluates 2 spans (~10s on CI); starting within the first 35s of a UTC
+// minute still leaves ~25s headroom to keep both results in one minute while
+// cutting average wall-clock minute waits before tasks 1 and 2 (MAX_ATTEMPTS = 2
+// catches any rare slow-runner rollover cleanly).
+const FRESH_MINUTE_MS = 35_000;
 // Runner and stack share one clock; the pad covers scheduling slack at a minute boundary.
 const CLOCK_PAD_MS = 1_000;
 // At most one re-seed: a second attempt with every name minted again.
@@ -209,13 +212,10 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
       name: templateName, eval_type: 'llm', model: JUDGE_MODEL, output_type: 'pass_fail', pass_threshold: 0.5,
       instructions: `Reply with exactly this JSON: {"result": "{{output}}", "explanation": "${verdict} saw {{output}}"}`,
     })).result.id;
-    const configIds: string[] = [];
-    for (const [index, attribute] of MAPPED.entries()) {
-      configIds.push((await actor.api.post<Created>(EVAL_CONFIG_CREATE, {
-        project: projectId, eval_template: templateId, name: configNames[index], model: JUDGE_MODEL,
-        mapping: { output: attribute }, config: { mapping: { output: attribute } }, error_localizer: false,
-      })).result.id);
-    }
+    const configIds = await Promise.all(MAPPED.map(async (attribute, index) => (await actor.api.post<Created>(EVAL_CONFIG_CREATE, {
+      project: projectId, eval_template: templateId, name: configNames[index], model: JUDGE_MODEL,
+      mapping: { output: attribute }, config: { mapping: { output: attribute } }, error_localizer: false,
+    })).result.id));
     const seed: Seed = { attempt, suffix, projectName, templateName, configNames, verdict, projectId, traces, templateId, configIds };
     await attach(`attempt-${attempt}-seeded-ids`, { ...seed, organizationId: actor.organizationId, workspaceId: actor.workspaceId });
     return seed;

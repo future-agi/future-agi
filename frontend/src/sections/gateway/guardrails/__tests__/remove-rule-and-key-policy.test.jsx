@@ -1,4 +1,5 @@
 import React from "react";
+import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
@@ -60,6 +61,10 @@ function RemoveRuleHarness({ initialGuardrails }) {
     </div>
   );
 }
+
+RemoveRuleHarness.propTypes = {
+  initialGuardrails: PropTypes.object,
+};
 
 describe("Round-3 Guardrails UI: Remove rule & key-scoped policy isolation", () => {
   beforeEach(() => {

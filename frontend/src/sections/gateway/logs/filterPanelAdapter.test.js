@@ -33,6 +33,7 @@ describe("request log filter adapter", () => {
       "cost",
       "user_id",
       "session_id",
+      "metadata_error",
       "is_error",
       "cache_hit",
       "guardrail_triggered",
@@ -118,4 +119,14 @@ describe("request log filter adapter", () => {
       },
     ]);
   });
+});
+
+describe("metadata error filters", () => {
+  it.each(["true", "false"])(
+    "round trips %s without losing no-error selection",
+    (value) => {
+      const panel = toPanelValue({ metadataError: value });
+      expect(fromPanelValue(panel)).toEqual({ metadataError: value });
+    },
+  );
 });

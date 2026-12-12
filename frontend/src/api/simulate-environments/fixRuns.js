@@ -12,6 +12,7 @@ import axios, { endpoints } from "src/utils/axios";
 
 import { fetchRunCalls, mapCallRow } from "./runCalls";
 import { isDesignEnvId } from "./designEnvironment";
+import { invalidateCodingAgentBrief } from "./codingAgentBriefKey";
 import { environmentVersionsKey } from "./versions";
 
 // Fix my agent v0 (agent-fix-runs).
@@ -70,6 +71,9 @@ export const workspaceFixRunsKey = ({
 export const refreshFixRuns = (queryClient, envId) => {
   queryClient.invalidateQueries({ queryKey: fixRunsKey(envId) });
   queryClient.invalidateQueries({ queryKey: WORKSPACE_FIX_RUNS_KEY });
+  // Mark cached coding-agent briefs stale without storming an open drawer on
+  // progress ticks; the next open reads fresh attempts, locks and blocker state.
+  invalidateCodingAgentBrief(queryClient, { refetchType: "none" });
 };
 
 // A finished fix is read again while its winner's evals grade: it ships once they have.

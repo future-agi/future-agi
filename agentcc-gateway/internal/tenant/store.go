@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
@@ -15,10 +16,11 @@ import (
 // It maps organization IDs to their merged OrgConfig. All methods are safe
 // for concurrent use.
 type Store struct {
-	mu         sync.RWMutex
-	configs    map[string]*OrgConfig
-	configHash map[string][32]byte // SHA-256 of serialized config per org
-	onChange   func(orgID string)  // optional callback fired when an org config changes
+	metadataWarnings map[string]bool
+	mu               sync.RWMutex
+	configs          map[string]*OrgConfig
+	configHash       map[string][32]byte // SHA-256 of serialized config per org
+	onChange         func(orgID string)  // optional callback fired when an org config changes
 
 	// redactors caches the per-org privacy.Redactor built from configs.
 	// It lives here rather than in the plugins that use it so that every
@@ -35,9 +37,10 @@ type Store struct {
 // NewStore creates a new empty tenant config store.
 func NewStore() *Store {
 	return &Store{
-		configs:    make(map[string]*OrgConfig),
-		configHash: make(map[string][32]byte),
-		redactors:  make(map[string]*privacy.Redactor),
+		configs:          make(map[string]*OrgConfig),
+		metadataWarnings: make(map[string]bool),
+		configHash:       make(map[string][32]byte),
+		redactors:        make(map[string]*privacy.Redactor),
 	}
 }
 
@@ -79,6 +82,7 @@ func (s *Store) GetWithHash(orgID string) (*OrgConfig, [32]byte, bool) {
 // It fires no onChange; the caller notifies (see SetOnChange).
 func (s *Store) Set(orgID string, cfg *OrgConfig) {
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 	s.configs[orgID] = cfg
 	s.configHash[orgID] = hashConfig(cfg)
 	delete(s.redactors, orgID)
@@ -89,6 +93,7 @@ func (s *Store) Set(orgID string, cfg *OrgConfig) {
 // It fires no onChange; the caller notifies (see SetOnChange).
 func (s *Store) Delete(orgID string) {
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 	delete(s.configs, orgID)
 	delete(s.configHash, orgID)
 	delete(s.redactors, orgID)
@@ -134,6 +139,7 @@ func (s *Store) LoadBulk(configs map[string]*OrgConfig) (removed []string) {
 	}
 
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 	defer s.mu.Unlock()
 	for orgID := range s.configs {
 		if _, kept := configs[orgID]; !kept {
@@ -182,6 +188,7 @@ func (s *Store) mergeBulk(parsedConfigs map[string]*OrgConfig, allOrgIDs map[str
 	}
 
 	s.mu.Lock()
+	clear(s.metadataWarnings)
 
 	// Track orgs that actually changed so we can fire onChange outside the lock.
 	var changed []string
@@ -321,4 +328,36 @@ func (s *Store) GetProviderConfig(orgID, providerName string) *ProviderConfig {
 		return nil
 	}
 	return cfg.Providers[providerName]
+}
+
+// MetadataSchema returns only the org's synced schema; it never borrows another org's.
+func (s *Store) MetadataSchema(orgID string) *MetadataSchema {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	if cfg := s.configs[orgID]; cfg != nil && cfg.MetadataSchema != nil {
+		schema := cfg.MetadataSchema
+		s.mu.RUnlock()
+		return schema
+	}
+	warned := s.metadataWarnings[orgID]
+	s.mu.RUnlock()
+	if warned {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Config may have synced while acquiring the write lock.
+	if cfg := s.configs[orgID]; cfg != nil && cfg.MetadataSchema != nil {
+		return cfg.MetadataSchema
+	}
+	if !s.metadataWarnings[orgID] {
+		slog.Warn("metadata enforcement is off because the organization schema has not synced", "org_id", orgID)
+		if s.metadataWarnings == nil {
+			s.metadataWarnings = make(map[string]bool)
+		}
+		s.metadataWarnings[orgID] = true
+	}
+	return nil
 }
