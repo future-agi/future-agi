@@ -109,7 +109,7 @@ def install_bedrock_bearer_auth_guard() -> None:
             return orig_get_credentials(self, *args, **kwargs)
 
         setattr(_guarded_get_credentials, _GUARD_ATTR, True)
-        setattr(BaseAWSLLM, "get_credentials", _guarded_get_credentials)
+        BaseAWSLLM.get_credentials = _guarded_get_credentials
 
     orig_completion = BedrockConverseLLM.completion
     if not getattr(orig_completion, _GUARD_ATTR, False):
@@ -133,4 +133,4 @@ def install_bedrock_bearer_auth_guard() -> None:
                 return orig_completion(self, *args, **kwargs)
 
         setattr(_guarded_completion, _GUARD_ATTR, True)
-        setattr(BedrockConverseLLM, "completion", _guarded_completion)
+        BedrockConverseLLM.completion = _guarded_completion
