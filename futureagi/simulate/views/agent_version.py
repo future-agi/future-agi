@@ -470,6 +470,10 @@ class RestoreAgentVersionView(APIView):
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
         except HostedHarnessError as e:
             return _error_response(e.message, e.status_code, code=e.code)
+        except CredentialsNeedReentry as error:
+            return _error_response(
+                error.message, status.HTTP_400_BAD_REQUEST, code=error.code
+            )
         except ValueError as e:
             return _error_response(str(e), status.HTTP_400_BAD_REQUEST)
         except Exception as e:

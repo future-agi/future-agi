@@ -3777,24 +3777,40 @@ def _refuse_misdirected_endpoint_key(
     to the agent's own endpoint.
 
     The job's own ``config.url`` names where the key would go. It must be https,
-    and for an agent whose definition has an endpoint URL (one connected on the
-    Agents page) it must be that endpoint (scheme, host and port). The error is
-    static: it names neither the key nor a URL.
+    and it must be the endpoint (scheme, host and port) of the agent version the
+    key is read from: its definition's endpoint URL (an agent connected on the
+    Agents page), else the version's own ``config.url`` (an agent a build made).
+    The version is the one the values were read from: the pending child or the
+    pin (``version_id``), else the environment's version, which
+    ``environment_credential_values`` reads for a job pinned to none. A job with
+    neither has only the https check. The error is static: it names neither the
+    key nor a URL.
     """
-    from simulate.models import AgentVersion
+    from simulate.models import AgentVersion, HarnessAgentVersionRuntime
     from simulate.services.agent_definition import (
+        ENDPOINT_CONNECTORS,
         ENDPOINT_KEY_ENV_NAMES,
+        config_endpoint,
         same_endpoint,
     )
 
     agent = job.payload.get("agent") or {}
     connector = str(agent.get("connector") or "").strip().lower()
-    if connector not in {"http", "chat_endpoint"}:
+    if connector not in ENDPOINT_CONNECTORS:
         return
     if not any(resolved_secrets.get(name) for name in ENDPOINT_KEY_ENV_NAMES):
         return
-    config = agent.get("config") or {}
-    url = str(config.get("url") or config.get("endpoint_url") or "").strip()
+    url = config_endpoint(agent)
+    if version_id is None and job.environment_id is not None:
+        # As environment_credential_values finds it, after the checks above, so
+        # a job that sends no endpoint key costs no query.
+        version_id = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                id=job.environment_id, organization_id=job.organization_id
+            )
+            .values_list("agent_version_id", flat=True)
+            .first()
+        )
     expected = ""
     if version_id is not None:
         stored = (
@@ -3803,6 +3819,14 @@ def _refuse_misdirected_endpoint_key(
             .first()
         )
         expected = str(stored or "").strip()
+        if not expected:
+            expected = config_endpoint(
+                HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                    agent_version_id=version_id
+                )
+                .values_list("agent_payload", flat=True)
+                .first()
+            )
     misdirected = bool(expected) and not same_endpoint(url, expected)
     if not url.startswith("https://") or misdirected:
         raise HostedHarnessError(

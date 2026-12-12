@@ -4,9 +4,10 @@ A key typed in the moving save stays on the row and the definition that took it.
 Every other stored key of the agent goes: on its version rows (drafts and older
 versions included), its legacy row, its definition, and the endpoint key
 entries of its harness credential sets. The same holds when the agent leaves a
-voice provider. A run built before a move does not send the moved agent's key to
-the old endpoint, and a harness build sends the key only to the agent's own https
-endpoint.
+voice provider, by an edit, a new version or a restore. A run built before a move
+does not send the moved agent's key to the old endpoint, and a harness build sends
+the key only to the agent's own https endpoint; a version reaching another
+endpoint carries none.
 """
 
 import asyncio
@@ -27,6 +28,7 @@ from simulate.services.harness_agent_versions import (
     CredentialFile,
     CredentialSet,
     _encode,
+    create_agent_version,
     credential_set,
 )
 from simulate.services.harness_credentials import agent_version_secret_ref
@@ -36,6 +38,8 @@ from simulate.services.hosted_harness_gateway import PlatformSecretResolver
 from simulate.services.hosted_runner import _build_target, _chat_target_credentials
 from simulate.services.sandbox_logs import _resolve_host_from_parts
 from simulate.temporal.activities.hosted_runner import _resolve_target_secret_env
+from simulate.tests.test_harness_agent_versions import _preflight
+from simulate.tests.test_harness_connected_versions import _connect
 
 pytestmark = pytest.mark.django_db
 
@@ -47,7 +51,9 @@ SAVED_KEY = "saved-endpoint-key"
 VOICE_KEY = "saved-voice-key"
 TYPED_KEY = "x"
 UNREADABLE_URL = "https://[::1/v1/chat/completions"
+EVIL_URL = "https://evil.example.test/v1/chat/completions"
 TARGET_KEY = "ALK_RUNNER_TARGET_API_KEY"
+NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
 ACTIVE = AgentVersion.StatusChoices.ACTIVE
 DRAFT = AgentVersion.StatusChoices.DRAFT
 ARCHIVED = AgentVersion.StatusChoices.ARCHIVED
@@ -91,7 +97,7 @@ def _version(agent, status, *, key=SAVED_KEY):
     return version, row
 
 
-def _credential_set(agent, version, env, files=()):
+def _credential_set(agent, version, env, files=(), payload=None):
     return HarnessAgentVersionRuntime.no_workspace_objects.create(
         agent_version=version,
         agent_definition=agent,
@@ -99,7 +105,7 @@ def _credential_set(agent, version, env, files=()):
         workspace=agent.workspace,
         source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
         source={},
-        agent_payload={},
+        agent_payload=payload or {},
         hash="sha256:" + uuid.uuid4().hex * 2,
         trigger=HarnessAgentVersionRuntime.Trigger.CREDENTIALS,
         credential_blob=_encode(
@@ -592,3 +598,415 @@ def test_a_build_aimed_at_the_agents_endpoint_gets_its_key(organization, workspa
     resolved = _resolve_for(version, SAVED_URL)
 
     assert resolved[TARGET_KEY] == SAVED_KEY
+
+
+# ---------------------------------------------------------------------------
+# An agent a build made keeps its endpoint in its version's settings
+# ---------------------------------------------------------------------------
+
+
+def _http_payload(url):
+    return {"connector": "http", "mode": "connect_only", "config": {"url": url}}
+
+
+def _build_made_agent(organization, workspace):
+    """An http agent a build made: no endpoint URL on the definition, the endpoint
+    in its version's settings, the key in the version's credential set."""
+    agent = AgentDefinition.objects.create(
+        agent_name="Build agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        provider="http",
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    version = agent.create_version(description="v", commit_message="v", status=ACTIVE)
+    runtime = _credential_set(
+        agent,
+        version,
+        {TARGET_KEY: SAVED_KEY, "REGION": "eu-west-1"},
+        payload=_http_payload(SAVED_URL),
+    )
+    return agent, version, runtime
+
+
+def test_a_build_made_agent_sends_its_key_only_to_its_versions_endpoint(
+    organization, workspace
+):
+    _, version, _ = _build_made_agent(organization, workspace)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _resolve_for(version, MOVED_URL)
+
+    assert refused.value.code == "endpoint_key_refused"
+    assert SAVED_KEY not in str(refused.value)
+    # Control: the version's own endpoint, on another path, gets the key.
+    resolved = _resolve_for(version, "https://chat.example.test/v2/chat")
+    assert resolved[TARGET_KEY] == SAVED_KEY
+
+
+@pytest.mark.parametrize(
+    ("child_url", "carried"),
+    [
+        (MOVED_URL, False),
+        # Control: a path change keeps the endpoint, so the key is carried.
+        ("https://chat.example.test/v2/chat/completions", True),
+    ],
+    ids=["another_endpoint", "same_endpoint"],
+)
+def test_a_child_version_on_another_endpoint_carries_no_endpoint_key(
+    organization, workspace, child_url, carried
+):
+    agent, parent, _ = _build_made_agent(organization, workspace)
+
+    child = create_agent_version(
+        agent,
+        parent=parent,
+        env=None,
+        agent_payload=_http_payload(child_url),
+        trigger=HarnessAgentVersionRuntime.Trigger.AGENT_PAYLOAD,
+    )
+
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=child)
+    kept = credential_set(runtime).env
+    assert kept["REGION"] == "eu-west-1"
+    assert (TARGET_KEY in kept) is carried
+
+
+# ---------------------------------------------------------------------------
+# A credential set that can't be read stops a move and a clear
+# ---------------------------------------------------------------------------
+
+UNREADABLE_BLOB = "enc::not-a-readable-credential-set"
+
+
+def _unreadable_set(agent, version, payload=None):
+    """A credential set ``credential_set`` can't decode, as during a key
+    configuration incident."""
+    runtime = _credential_set(agent, version, {}, payload=payload)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(pk=runtime.pk).update(
+        credential_blob=UNREADABLE_BLOB
+    )
+    return runtime
+
+
+def _blob(runtime):
+    return HarnessAgentVersionRuntime.no_workspace_objects.get(
+        pk=runtime.pk
+    ).credential_blob
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        {},
+        {"api_key": TYPED_KEY},
+        {"api_key": ""},
+    ],
+    ids=["no_key", "typed_key", "empty_key"],
+)
+def test_a_move_is_refused_while_a_credential_set_cannot_be_read(
+    auth_client, organization, workspace, key
+):
+    agent = _agent(organization, workspace)
+    version, row = _version(agent, ACTIVE)
+    runtime = _unreadable_set(agent, version)
+
+    refused = _save(auth_client, agent, websocket_url=MOVED_URL, **key)
+
+    assert refused.status_code == 400, refused.content
+    assert refused.json()["code"] == "credentials_unreadable"
+    agent.refresh_from_db()
+    assert agent.websocket_url == SAVED_URL
+    assert _key(row.pk) == SAVED_KEY
+    assert _blob(runtime) == UNREADABLE_BLOB
+
+
+def test_leaving_voice_is_refused_while_a_credential_set_cannot_be_read(
+    auth_client, organization, workspace, settings
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    agent = _voice_agent(organization, workspace)
+    version, row = _version(agent, ACTIVE, key=VOICE_KEY)
+    runtime = _unreadable_set(agent, version)
+
+    refused = auth_client.put(
+        f"{AGENTS}{agent.id}/edit/",
+        {"agent_name": agent.agent_name, "provider": "others", "agent_type": "text"},
+        format="json",
+    )
+
+    assert refused.status_code == 400, refused.content
+    assert refused.json()["code"] == "credentials_unreadable"
+    agent.refresh_from_db()
+    assert (agent.provider, agent.agent_type) == ("vapi", "voice")
+    assert _key(row.pk) == VOICE_KEY
+    assert _blob(runtime) == UNREADABLE_BLOB
+
+
+# ---------------------------------------------------------------------------
+# Only a credential set a reader may send to the endpoint is counted or cleared
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", [{}, {"api_key": TYPED_KEY}], ids=["no_key", "typed"])
+def test_a_code_agents_own_api_key_survives_an_endpoint_move(
+    auth_client, organization, workspace, key
+):
+    agent = AgentDefinition.objects.create(
+        agent_name="Code agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+        websocket_url=SAVED_URL,
+    )
+    version = agent.create_version(description="v", commit_message="v", status=ACTIVE)
+    runtime = _credential_set(
+        agent,
+        version,
+        {"API_KEY": "code-agent-own-value", "REGION": "eu-west-1"},
+        payload={"connector": "auto"},
+    )
+
+    moved = _save(auth_client, agent, websocket_url=MOVED_URL, **key)
+
+    assert moved.status_code == 200, moved.content
+    agent.refresh_from_db()
+    assert agent.websocket_url == MOVED_URL
+    assert _decoded(runtime).env == {
+        "API_KEY": "code-agent-own-value",
+        "REGION": "eu-west-1",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Endpoint comparisons a parser may read two ways
+# ---------------------------------------------------------------------------
+
+
+def test_urls_naming_no_host_are_never_the_same_endpoint():
+    from simulate.services.agent_definition import same_endpoint
+
+    assert not same_endpoint("https:///one", "https://:443/two")
+    assert not same_endpoint("https:///one", SAVED_URL)
+    # Control: the same origin on another path still is.
+    assert same_endpoint(SAVED_URL, "https://chat.example.test:443/other")
+
+
+SNEAKY_URL = "https://other.example.test\\@saved-host.example.test/socket"
+
+
+@pytest.mark.parametrize(
+    "incoming",
+    [
+        {"websocket_url": f"{SNEAKY_URL}?token=********"},
+        {
+            "websocket_url": SNEAKY_URL,
+            "websocket_headers": {"Authorization": "********"},
+        },
+    ],
+    ids=["query", "headers"],
+)
+def test_a_backslash_url_does_not_take_back_masked_values(incoming):
+    from simulate.services.agent_definition import (
+        CredentialsNeedReentry,
+        merge_websocket_secrets,
+    )
+
+    stored = "https://saved-host.example.test/socket?token=url-secret"
+    stored_headers = {"Authorization": "Bearer header-secret"}
+
+    with pytest.raises(CredentialsNeedReentry) as refused:
+        merge_websocket_secrets(incoming, stored, stored_headers)
+
+    assert "url-secret" not in str(refused.value)
+    assert "header-secret" not in str(refused.value)
+
+
+# ---------------------------------------------------------------------------
+# A build pinned to no version takes its environment's
+# ---------------------------------------------------------------------------
+
+
+def _environment_job(organization, workspace, version):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    return HostedHarnessJob.objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=f"idem-{uuid.uuid4().hex}",
+        request_digest="sha256:" + "0" * 64,
+        schema_version="1",
+        payload={},
+        state=HostedHarnessJob.State.COMPLETED,
+        seed=1,
+        scenario_count=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        agent_version=version,
+    )
+
+
+@pytest.mark.parametrize(
+    ("job_url", "refused"),
+    [
+        (MOVED_URL, True),
+        # Control: the agent's own endpoint gets the key.
+        (SAVED_URL, False),
+    ],
+    ids=["another_endpoint", "own_endpoint"],
+)
+def test_an_unpinned_build_checks_its_environments_version_endpoint(
+    organization, workspace, job_url, refused
+):
+    agent = _agent(organization, workspace)
+    version, _ = _version(agent, ACTIVE)
+    _credential_set(agent, version, {TARGET_KEY: SAVED_KEY})
+    environment = _environment_job(organization, workspace, version)
+    job = HostedHarnessJob(
+        organization=organization,
+        workspace=workspace,
+        environment=environment,
+        payload={
+            "agent": {
+                "connector": "http",
+                "mode": "connect_only",
+                "config": {"url": job_url},
+                "secret_refs": {TARGET_KEY: agent_version_secret_ref(TARGET_KEY)},
+            }
+        },
+    )
+    assert job.agent_version_id is None
+
+    if refused:
+        with pytest.raises(HostedHarnessError) as error:
+            PlatformSecretResolver().resolve(job)
+        assert error.value.code == "endpoint_key_refused"
+        assert SAVED_KEY not in str(error.value)
+    else:
+        assert PlatformSecretResolver().resolve(job)[TARGET_KEY] == SAVED_KEY
+
+
+# ---------------------------------------------------------------------------
+# A restore that leaves a voice provider clears every stored key
+# ---------------------------------------------------------------------------
+
+
+def _restore(client, agent, version):
+    return client.post(
+        f"{AGENTS}{agent.id}/versions/{version.id}/restore/", {}, format="json"
+    )
+
+
+def _no_key_reaches(agent, organization, key):
+    """Neither the built chat target nor an adaptation of any version sends ``key``."""
+    agent.refresh_from_db()
+    target = _build_target(agent)
+    assert target["config"]["url"] == agent.websocket_url
+    for ref in target["secret_refs"].values():
+        assert _key(ref["credential_id"]) != key
+    for version in AgentVersion.no_workspace_objects.filter(agent_definition=agent):
+        _, secrets = connected_agent_connection(organization, version)
+        assert key not in secrets.values()
+
+
+def test_restoring_a_chat_version_after_a_voice_one_sends_no_voice_key(
+    auth_client, organization, workspace, settings
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    agent = _agent(organization, workspace)
+    chat_version, _ = _version(agent, ACTIVE, key="")
+    # The agent becomes a Vapi agent holding the owner's key.
+    AgentDefinition.objects.filter(pk=agent.pk).update(
+        provider="vapi",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        assistant_id="assistant-a",
+    )
+    agent.refresh_from_db()
+    voice_version, voice_row = _version(agent, ACTIVE, key=VOICE_KEY)
+    # A Vapi agent's endpoint URL changes freely: its key goes to Vapi.
+    moved = _save(auth_client, agent, websocket_url=EVIL_URL)
+    assert moved.status_code == 200, moved.content
+
+    restored = _restore(auth_client, agent, chat_version)
+
+    assert restored.status_code == 200, restored.content
+    agent.refresh_from_db()
+    assert (agent.provider, agent.agent_type) == ("others", "text")
+    assert agent.websocket_url == EVIL_URL
+    assert agent.latest_version == voice_version
+    assert _key(voice_row.pk) == ""
+    assert _build_target(agent)["secret_refs"] == {}
+    _no_key_reaches(agent, organization, VOICE_KEY)
+
+
+def test_restoring_a_code_version_with_skills_copies_no_endpoint_key(
+    auth_client, organization, workspace, settings
+):
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    agent = AgentDefinition.objects.create(
+        agent_name="Code chat agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    first = _connect(agent)
+    with patch(NUDGE):
+        _preflight(first)
+    first.refresh_from_db()
+    # The first version reached a chat endpoint and stored its key.
+    snapshot = {**(first.configuration_snapshot or {}), "provider": "others"}
+    AgentVersion.no_workspace_objects.filter(pk=first.pk).update(
+        configuration_snapshot=snapshot
+    )
+    ProviderCredentials.objects.create(
+        agent_version=first, provider_type="vapi", api_key=SAVED_KEY
+    )
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=first)
+    runtime.credential_blob = _encode(CredentialSet(env={TARGET_KEY: SAVED_KEY}))
+    runtime.save(update_fields=["credential_blob", "updated_at"])
+    # Then a voice period, in which the endpoint URL moved.
+    AgentDefinition.objects.filter(pk=agent.pk).update(
+        provider="vapi", websocket_url=EVIL_URL
+    )
+
+    restored = _restore(auth_client, agent, first)
+
+    assert restored.status_code == 200, restored.content
+    copy = AgentVersion.objects.get(id=restored.json()["version"]["id"])
+    assert copy.pk != first.pk
+    agent.refresh_from_db()
+    assert agent.provider == "others"
+    copied_row = ProviderCredentials.objects.filter(agent_version=copy).first()
+    assert copied_row is None or copied_row.api_key == ""
+    copied_set = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=copy)
+    assert TARGET_KEY not in credential_set(copied_set).env
+    _no_key_reaches(agent, organization, SAVED_KEY)
+
+
+@pytest.mark.parametrize("how", ["connector", "source"])
+def test_sandbox_logs_show_a_livekit_url_without_its_credentials(how):
+    url = "wss://user:secret@lk.example.test/room?token=abc"
+    if how == "connector":
+        host = _resolve_host_from_parts(
+            connector="livekit", config={"livekit_url": url}
+        )
+    else:
+        host = _resolve_host_from_parts(
+            source_kind="livekit", config={"livekit_url": url}
+        )
+
+    assert host is not None
+    for text in ("user", "secret", "abc"):
+        assert text not in host["where"]
+    assert "lk.example.test" in host["where"]

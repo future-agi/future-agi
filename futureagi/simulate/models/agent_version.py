@@ -292,6 +292,7 @@ class AgentVersion(BaseModel):
         """Restore configuration, never historical secrets, ownership or status."""
         from simulate.models.agent_definition import AgentDefinition
         from simulate.services.voice_binding import (
+            STORAGE,
             lock_source,
             logical,
             workspace_scope_q,
@@ -325,6 +326,7 @@ class AgentVersion(BaseModel):
         # the same destination; never move it or copy a key from history.
         provider = snapshot.get("provider")
         assistant = snapshot.get("assistant_id")
+        previous_provider = agent.provider
         current = (logical(agent.provider), agent.assistant_id or "")
         if current != (logical(provider), assistant or ""):
             agent.api_key = ""
@@ -417,4 +419,14 @@ class AgentVersion(BaseModel):
                 )
                 copy_version_skills(version, restored_version)
                 self._restored_version = restored_version
+        if (
+            logical(previous_provider) in STORAGE
+            and logical(agent.provider) not in STORAGE
+        ):
+            # The agent leaves a voice provider, whose endpoint URL could change
+            # freely: no key it stores may reach that URL now. Cleared once the
+            # restored version is written, so a key it copied goes too.
+            from simulate.services.agent_definition import clear_moved_endpoint_keys
+
+            clear_moved_endpoint_keys(agent, keep_definition_key=False)
         return agent

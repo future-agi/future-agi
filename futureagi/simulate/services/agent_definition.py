@@ -22,6 +22,12 @@ ENDPOINT_KEY_NEEDS_REENTRY = (
 )
 STORED_KEY_NEEDS_HTTPS = "This endpoint must use https to receive a stored key."
 ENDPOINT_URL_UNREADABLE = "The endpoint URL can't be read. Enter it again."
+CREDENTIALS_UNREADABLE = (
+    "The agent's stored credentials can't be read right now, so its endpoint and "
+    "keys were left unchanged. Try again later."
+)
+# The connectors that reach an agent through an HTTP chat endpoint.
+ENDPOINT_CONNECTORS = frozenset({"http", "chat_endpoint"})
 # The names a harness credential set holds a chat endpoint's key under.
 ENDPOINT_KEY_ENV_NAMES = ("ALK_RUNNER_TARGET_API_KEY", "API_KEY", "api_key")
 
@@ -98,11 +104,12 @@ def _endpoint(url: str) -> tuple[str, str | None, int | str | None]:
 
 def _ambiguous_url(url: str) -> bool:
     """Whether parsers may disagree on where a URL connects: it holds a backslash
-    or userinfo (``user:pass@``), or does not parse."""
+    or userinfo (``user:pass@``), names no host, or does not parse."""
     if "\\" in url:
         return True
     try:
-        return "@" in urlsplit(url).netloc
+        parts = urlsplit(url)
+        return "@" in parts.netloc or not parts.hostname
     except ValueError:
         return True
 
@@ -110,9 +117,9 @@ def _ambiguous_url(url: str) -> bool:
 def same_endpoint(url: str | None, other: str | None) -> bool:
     """Whether two URLs reach the same endpoint: the same scheme, host and port.
 
-    A path change does not count. A URL holding a backslash or userinfo is the
-    same endpoint only as exactly the same text, since parsers disagree on where
-    it connects.
+    A path change does not count. A URL holding a backslash or userinfo, or
+    naming no host, is the same endpoint only as exactly the same text, since
+    parsers disagree on where it connects.
     """
     first, second = str(url or "").strip(), str(other or "").strip()
     if not first or not second:
@@ -167,7 +174,12 @@ def _restore_headers(
 def _moved(url: str, stored_url: str) -> bool:
     """Whether ``url`` connects somewhere other than ``stored_url``. A URL that
     can't be read counts as moved, so the save that replaces it goes through the
-    re-entry rules instead of failing."""
+    re-entry rules instead of failing. So does a backslash in either URL, which
+    parsers read as different hosts, unless the text is the same."""
+    if url == stored_url:
+        return False
+    if "\\" in url or "\\" in stored_url:
+        return True
     try:
         return _destination(url) != _destination(stored_url)
     except CredentialsNeedReentry:
@@ -223,14 +235,34 @@ def _agent_credential_rows(agent: AgentDefinition) -> QuerySet[ProviderCredentia
     )
 
 
+def serves_endpoint_key(agent: AgentDefinition, runtime: Any) -> bool:
+    """Whether a reader may send this version's credential set to an endpoint URL
+    under the endpoint key names (``ENDPOINT_KEY_ENV_NAMES``).
+
+    True for every version of an OpenAI-compatible chat endpoint agent (provider
+    "others"), whose sets an adaptation reads (``connected_agent_connection``),
+    and for a version that reaches its agent through an HTTP chat endpoint
+    (connector http or chat_endpoint), which a harness build's resolver serves.
+    Any other version (a code agent's, say) may hold API_KEY for its own use.
+    """
+    if str(agent.provider or "").strip().lower() == "others":
+        return True
+    payload = getattr(runtime, "agent_payload", None)
+    payload = payload if isinstance(payload, Mapping) else {}
+    connector = str(payload.get("connector") or "").strip().lower()
+    return connector in ENDPOINT_CONNECTORS
+
+
 def _credential_sets_with_endpoint_keys(
-    agent: AgentDefinition, *, lock: bool = False
+    agent: AgentDefinition, *, lock: bool = False, unreadable: bool = False
 ) -> Iterator[tuple[Any, Any, list[str]]]:
     """Each harness credential set of the agent's versions that holds an endpoint
-    key, with its decoded set and the names it holds the key under.
+    key a reader may send (``serves_endpoint_key``), with its decoded set and the
+    names it holds the key under.
 
-    A set that can't be decoded is passed over and stays as it is, unread: no run
-    can read a key from it either while it can't be decoded.
+    A set that can't be decoded is passed over and stays as it is, unread. With
+    ``unreadable`` it is yielded too, with no set and every endpoint key name,
+    since it may hold a key once it can be read again.
     """
     from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.harness_agent_versions import credential_set
@@ -249,23 +281,47 @@ def _credential_sets_with_endpoint_keys(
     if lock:
         runtimes = runtimes.select_for_update(of=("self",))
     for runtime in runtimes:
+        if not serves_endpoint_key(agent, runtime):
+            continue
         try:
             secret_set = credential_set(runtime)
         except HostedHarnessError:
+            if unreadable:
+                yield runtime, None, list(ENDPOINT_KEY_ENV_NAMES)
             continue
         held = [name for name in ENDPOINT_KEY_ENV_NAMES if name in secret_set.env]
         if held:
             yield runtime, secret_set, held
 
 
+def _refuse_unreadable_credential_sets(agent: AgentDefinition) -> None:
+    """Refuse to move the agent's endpoint, or clear its keys, while a credential
+    set a reader may send can't be decoded: it can't be cleared, and its key would
+    reach the new endpoint once it can be read again. Nothing is written."""
+    found = _credential_sets_with_endpoint_keys(agent, unreadable=True)
+    if any(secret_set is None for _, secret_set, _ in found):
+        raise CredentialsNeedReentry(CREDENTIALS_UNREADABLE, "credentials_unreadable")
+
+
 def _endpoint_key_stored(agent: AgentDefinition) -> bool:
     """Whether the agent holds a key: on itself, on any of its credential rows, or
-    in any of its versions' harness credential sets."""
+    in any of its versions' harness credential sets a reader may send. A set that
+    can't be read counts as holding one."""
     if str(agent.api_key or "").strip():
         return True
     if _agent_credential_rows(agent).exclude(api_key="").exists():
         return True
-    return next(_credential_sets_with_endpoint_keys(agent), None) is not None
+    found = _credential_sets_with_endpoint_keys(agent, unreadable=True)
+    return next(found, None) is not None
+
+
+def config_endpoint(agent_payload: Any) -> str:
+    """The endpoint URL a harness agent's settings name: ``config.url``."""
+    payload = agent_payload if isinstance(agent_payload, Mapping) else {}
+    config = payload.get("config")
+    if not isinstance(config, Mapping):
+        return ""
+    return str(config.get("url") or config.get("endpoint_url") or "").strip()
 
 
 def fresh_endpoint_key(incoming: Mapping[str, Any]) -> str:
@@ -297,13 +353,15 @@ def refuse_moved_endpoint_key(
 
     Returns whether the save moves the endpoint, so that once it is written the
     keys stored for the old endpoint are cleared (``clear_moved_endpoint_keys``).
-    An empty key leaves none.
+    An empty key leaves none. While a credential set that could hold a key can't
+    be read, no move is accepted, key typed or not.
     """
     if "websocket_url" not in incoming:
         return False
     new_url = str(incoming.get("websocket_url") or "").strip()
     if not new_url or same_endpoint(new_url, agent.websocket_url):
         return False
+    _refuse_unreadable_credential_sets(agent)
     if (
         not fresh_endpoint_key(incoming)
         and not _sends_no_key(incoming)
@@ -323,12 +381,17 @@ def clear_moved_endpoint_keys(
     ``_agent_credential_rows``) except ``keep_row_id``, the row that took the key
     typed in this save; the definition's own key unless ``keep_definition_key``
     (this save set it to the typed key); and the endpoint key entries of every
-    harness credential set of its versions. Every other entry and file of a
-    credential set is kept as it is; a set that can't be decoded stays unread
-    and unchanged. Runs in the save's transaction.
+    harness credential set a reader may send (``serves_endpoint_key``). Every
+    other entry and file of a set is kept as it is. While such a set can't be
+    decoded, nothing is cleared and ``CredentialsNeedReentry`` is raised, so the
+    caller's transaction rolls the save back; the set itself is never touched.
+    Runs in the save's transaction.
     """
     from simulate.services.harness_agent_versions import _encode
 
+    sets = list(_credential_sets_with_endpoint_keys(agent, lock=True, unreadable=True))
+    if any(secret_set is None for _, secret_set, _ in sets):
+        raise CredentialsNeedReentry(CREDENTIALS_UNREADABLE, "credentials_unreadable")
     rows = _agent_credential_rows(agent).exclude(api_key="")
     if keep_row_id is not None:
         rows = rows.exclude(pk=keep_row_id)
@@ -338,9 +401,7 @@ def clear_moved_endpoint_keys(
         definition.exclude(Q(api_key="") | Q(api_key__isnull=True)).update(api_key="")
         if agent.api_key:
             agent.api_key = ""
-    for runtime, secret_set, held in _credential_sets_with_endpoint_keys(
-        agent, lock=True
-    ):
+    for runtime, secret_set, held in sets:
         for name in held:
             del secret_set.env[name]
         runtime.credential_blob = _encode(secret_set)

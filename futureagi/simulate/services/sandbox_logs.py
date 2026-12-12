@@ -370,11 +370,13 @@ def _resolve_host_from_parts(
             }
         label = _PLATFORM_LABELS[conn]
         if conn in {"livekit", "livekit_bridge"}:
-            where = str(
-                cfg.get("livekit_url")
-                or cfg.get("agent_name")
-                or src.get("livekit_url")
-                or ""
+            where = _shown_url(
+                str(
+                    cfg.get("livekit_url")
+                    or cfg.get("agent_name")
+                    or src.get("livekit_url")
+                    or ""
+                )
             )
         else:
             where = str(
@@ -402,11 +404,13 @@ def _resolve_host_from_parts(
             return {"kind": "platform", "label": label, "where": where}
 
     if src_kind == "livekit":
-        where = str(
-            cfg.get("livekit_url")
-            or src.get("livekit_url")
-            or cfg.get("agent_name")
-            or ""
+        where = _shown_url(
+            str(
+                cfg.get("livekit_url")
+                or src.get("livekit_url")
+                or cfg.get("agent_name")
+                or ""
+            )
         )
         return {"kind": "platform", "label": "LiveKit", "where": where}
 
