@@ -326,3 +326,77 @@ func TestNativeInspectionProtoEnumsExtraFieldsAndCharsets(t *testing.T) {
 		t.Errorf("view.Extra[gemini_extra_fields] = %q, want %q", raw, testAWSKey)
 	}
 }
+
+func nativeInlineContent(t *testing.T, mime, data string) json.RawMessage {
+	t.Helper()
+	body := `{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"` + mime + `","data":"` + data + `"}}]}]}`
+	view, err := gemini.NativeInspectionRequest([]byte(body))
+	if err != nil {
+		t.Fatalf("NativeInspectionRequest: %v", err)
+	}
+	if len(view.Messages) != 1 {
+		t.Fatalf("got %d messages, want one", len(view.Messages))
+	}
+	return view.Messages[0].Content
+}
+
+func TestNativeInlineTextAtAndAboveDecodeLimit(t *testing.T) {
+	page := strings.Repeat("page", 1<<18) // Exactly 1 MiB.
+	for _, tc := range []struct {
+		name string
+		enc  *base64.Encoding
+	}{
+		{"padded", base64.StdEncoding},
+		{"unpadded", base64.RawStdEncoding},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			full := nativeInlineContent(t, "text/plain", tc.enc.EncodeToString([]byte(page)))
+			if got := contentStr(t, full); got != page {
+				t.Fatalf("at limit: got %d bytes, want the complete %d-byte page", len(got), len(page))
+			}
+
+			data := tc.enc.EncodeToString([]byte(page + "."))
+			partial := nativeInlineContent(t, "text/plain", data)
+			var parts []struct {
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				ImageURL struct {
+					URL string `json:"url"`
+				} `json:"image_url"`
+			}
+			if err := json.Unmarshal(partial, &parts); err != nil {
+				t.Fatalf("above limit: expected multipart fallback: %v", err)
+			}
+			if len(parts) != 2 || parts[0].Type != "text" || parts[0].Text != page {
+				t.Fatal("above limit: expected the bounded printable prefix")
+			}
+			wantURL := "data:text/plain;base64," + data
+			if parts[1].Type != "image_url" || parts[1].ImageURL.URL != wantURL {
+				t.Fatal("above limit: expected the complete original inline data in the fallback")
+			}
+		})
+	}
+}
+
+func TestNativeInlineTextKeepsDistinctCharsetReadings(t *testing.T) {
+	for _, tc := range []struct {
+		charset string
+		plain   string
+		want    string
+	}{
+		{"utf-16", "blue", "blue\n\u6c62\u6575"},
+		{"utf-16be", "blue", "blue\n\u626c\u7565"},
+		{"latin-1", "café", "café\ncaf\u00c3\u00a9"},
+		{"iso-8859-1", "coffee", "coffee"},
+		{"utf-8", "coffee", "coffee"},
+	} {
+		t.Run(tc.charset, func(t *testing.T) {
+			params := "charset=" + tc.charset
+			data := base64.StdEncoding.EncodeToString([]byte(tc.plain))
+			raw := nativeInlineContent(t, "text/plain; "+params, data)
+			if got, want := contentStr(t, raw), params+"\n"+tc.want; got != want {
+				t.Fatalf("inline text = %q, want %q", got, want)
+			}
+		})
+	}
+}

@@ -789,7 +789,7 @@ func decodeUTF16(b []byte, charset string) (string, bool) {
 }
 
 // inlineDataInspectText extracts inspectable text from an inlineData part.
-// The second result reports whether the payload yielded printable text.
+// The second result is true only for a complete, printable payload.
 func inlineDataInspectText(d *geminiInlineData) (string, bool) {
 	if d == nil {
 		return "", false
@@ -800,16 +800,24 @@ func inlineDataInspectText(d *geminiInlineData) (string, bool) {
 	}
 	printable := false
 	if d.Data != "" {
-		if decoded, ok := decodeBase64Capped(d.Data, maxInlineInspectDecodedBytes); ok {
+		decoded, truncated, err := decodeBase64Capped(d.Data, maxInlineInspectDecodedBytes)
+		if err == nil {
 			charset := ""
 			if isTextInlineMime(d.MimeType) {
 				charset = mimeCharset(d.MimeType)
 			}
-			if text, ok := decodeInlineBytesByCharset(decoded, charset); ok {
-				pieces = append(pieces, text)
-				printable = true
+			text, ok := decodeInlineBytesByCharset(decoded, charset)
+			// A charset label can give printable UTF-8 bytes a different
+			// meaning. Preserve both readings, without duplicating equal text.
+			if charset != "" && string(decoded) != text && isPrintableUTF8(decoded) {
+				pieces = append(pieces, string(decoded))
 			}
-		} else if isPrintableUTF8([]byte(d.Data)) {
+			if ok {
+				pieces = append(pieces, text)
+				// Keep the usual unsupported-data fallback for a partial read.
+				printable = !truncated
+			}
+		} else if !truncated && isPrintableUTF8([]byte(d.Data)) {
 			pieces = append(pieces, d.Data)
 			printable = true
 		}
@@ -818,14 +826,21 @@ func inlineDataInspectText(d *geminiInlineData) (string, bool) {
 }
 
 // decodeBase64Capped decodes standard or URL-safe base64 (padded or unpadded)
-// in a single pass chosen by alphabet, capping decoded output at maxBytes.
-func decodeBase64Capped(raw string, maxBytes int) ([]byte, bool) {
+// in a single pass. A successful prefix decode still reports truncation.
+func decodeBase64Capped(raw string, maxBytes int) (decoded []byte, truncated bool, err error) {
 	s := strings.TrimSpace(raw)
-	if s == "" {
-		return nil, false
-	}
 	if strings.ContainsAny(s, "\r\n") {
 		s = strings.NewReplacer("\r", "", "\n", "").Replace(s)
+	}
+	if maxBytes > 0 {
+		// Padding contributes no decoded bytes. The raw encoding length
+		// includes the final one or two bytes of a partial quantum.
+		limit := base64.RawStdEncoding.EncodedLen(maxBytes)
+		unpadded := strings.TrimSuffix(strings.TrimSuffix(s, "="), "=")
+		if len(unpadded) > limit {
+			s = s[:limit]
+			truncated = true
+		}
 	}
 	isURL := strings.ContainsAny(s, "-_")
 	hasPad := strings.HasSuffix(s, "=")
@@ -840,27 +855,8 @@ func decodeBase64Capped(raw string, maxBytes int) ([]byte, bool) {
 	default:
 		enc = base64.RawStdEncoding
 	}
-	if maxBytes > 0 {
-		// 4 base64 chars produce 3 decoded bytes. Truncate on a 4-char
-		// boundary and use the unpadded encoding when we cut off padding.
-		maxEncoded := (maxBytes / 3) * 4
-		if maxEncoded > 0 && len(s) > maxEncoded {
-			s = s[:maxEncoded]
-			if isURL {
-				enc = base64.RawURLEncoding
-			} else {
-				enc = base64.RawStdEncoding
-			}
-		}
-	}
-	b, err := enc.DecodeString(s)
-	if err != nil {
-		return nil, false
-	}
-	if maxBytes > 0 && len(b) > maxBytes {
-		b = b[:maxBytes]
-	}
-	return b, true
+	decoded, err = enc.DecodeString(s)
+	return decoded, truncated, err
 }
 
 // isPrintableUTF8 reports whether b is non-empty valid UTF-8 with no control
