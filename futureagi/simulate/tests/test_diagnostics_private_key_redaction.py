@@ -372,13 +372,15 @@ def test_alk_source_bridge_redacts_private_key_and_tokens_before_stderr_tail(
                 upload_file=lambda _d, _p: None,
                 download_file=lambda _p, _t: b"",
             ),
-            process=SimpleNamespace(exec=lambda _c, env=None, timeout=0: run_obj),
+            process=SimpleNamespace(
+                exec=lambda _c, env=None, timeout=0, _r=run_obj: _r
+            ),
             delete=lambda: None,
         )
         provider = SimpleNamespace(
             runtime_name="test-runtime",
             create_timeout_seconds=5,
-            create=lambda _spec, timeout: sandbox,
+            create=lambda _spec, timeout, _s=sandbox: _s,
         )
         monkeypatch.setattr(
             alk_source_bridge, "get_sandbox_provider", lambda _p=provider: _p
