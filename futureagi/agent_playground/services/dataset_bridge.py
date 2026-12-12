@@ -16,7 +16,10 @@ from django.utils import timezone
 from agent_playground.models.choices import GraphVersionStatus, PortDirection
 from agent_playground.models.graph_dataset import GraphDataset
 from agent_playground.models.graph_version import GraphVersion
-from agent_playground.utils.graph import get_exposed_ports_for_versions
+from agent_playground.utils.graph import (
+    get_exposed_ports_for_versions,
+    get_linked_only_input_names,
+)
 from agent_playground.utils.graph_validation import validate_version_for_activation
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Row
@@ -98,6 +101,8 @@ def sync_dataset_columns(
 
     dataset = graph_dataset.dataset
     needed_names = _get_exposed_input_display_names(version.id)
+    # A port that mirrors a graph this graph may not use gets no column.
+    needed_names -= get_linked_only_input_names([version.id])
     if not needed_names:
         return
 

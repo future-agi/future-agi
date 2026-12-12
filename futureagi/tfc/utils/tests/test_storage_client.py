@@ -556,6 +556,7 @@ EARLIER_PRIVATE_PREFIXES = (
 # around the agent.
 ADDED_PRIVATE_PREFIXES = (
     "code-archives/",
+    "falcon-ai/",
     "harness-environments/",
     "harness-authoring/",
     "harness-sealed/",

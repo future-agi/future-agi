@@ -25,6 +25,11 @@ from tfc.utils.api_contracts import (
     validated_request,
 )
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tfc.utils.base_viewset import (
+    no_rows_q,
+    reads_every_workspace,
+    withholds_workspace_rows,
+)
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -60,6 +65,9 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     organization = _get_request_organization(request)
     scope = Q(**{f"{project_prefix}organization": organization})
 
+    if not workspace and withholds_workspace_rows(request):
+        # A request that reads no workspace rows reads no project.
+        return no_rows_q()
     if workspace:
         workspace_field = f"{project_prefix}workspace"
         if getattr(workspace, "is_default", False):
@@ -84,6 +92,9 @@ def _annotation_label_workspace_scope_q(request):
     organization = _get_request_organization(request)
     scope = Q(organization=organization)
 
+    if not workspace and withholds_workspace_rows(request):
+        # A request that reads no workspace rows reads no label.
+        return no_rows_q()
     if workspace:
         if getattr(workspace, "is_default", False):
             scope &= (
@@ -93,6 +104,10 @@ def _annotation_label_workspace_scope_q(request):
             )
         else:
             scope &= Q(workspace=workspace)
+    elif not reads_every_workspace(request):
+        # No workspace resolved: only an organization Admin or Owner reads
+        # the organization's labels; anyone else matches nothing.
+        scope &= Q(pk__in=[])
 
     return scope
 
@@ -173,6 +188,9 @@ class TraceAnnotationView(ModelViewSet):
         params: dict = {"organization_id": str(organization.id)}
 
         workspace = getattr(request, "workspace", None)
+        if not workspace and withholds_workspace_rows(request):
+            # A request that reads no workspace rows reads no annotation.
+            return []
         if workspace:
             params["workspace_id"] = str(workspace.id)
             if getattr(workspace, "is_default", False):
