@@ -25,7 +25,8 @@ func TestAdminRevokeWithoutRedis(t *testing.T) {
 		revoked        bool
 	}{
 		{"held", "synthetic-person-id", false, false, http.StatusServiceUnavailable, "revocation_not_broadcast", true},
-		{"absent", "synthetic-absent-id", false, false, http.StatusServiceUnavailable, "revocation_not_broadcast", false},
+		// Not held here, and the broadcaster has no Redis client: the id broadcast fails.
+		{"absent", "synthetic-absent-id", false, false, http.StatusServiceUnavailable, "key_not_held_not_broadcast", false},
 		{"config", "cfg_1", false, false, http.StatusConflict, "config_key_not_revocable", false},
 		{"missing_id", "", false, false, http.StatusBadRequest, "missing_key_id", false},
 		{"unauthorized", "synthetic-person-id", false, true, http.StatusUnauthorized, "", false},

@@ -314,6 +314,26 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 	}
 	revoked, keyHash := h.keyStore.RevokeWithIdentity(keyID)
 
+	// A replica that does not hold the key has no credential identity to persist.
+	// With the credential broadcaster it sends the revocation by id, so a replica
+	// that holds the key revokes it, and says whether that broadcast went out.
+	// Both answers stay 503: neither is durable success, and a caller that does not
+	// know these codes keeps treating them as a failure. A replica that holds the
+	// key (revoked here, even on a retry) takes the path below.
+	if !revoked {
+		if _, ok := h.revocationPublisher.(keyRevocationCredentialPublisher); ok {
+			if pub, ok := h.revocationPublisher.(keyRevocationErrorPublisher); ok {
+				code, message := "key_not_held_id_broadcast", "key not held here; revocation sent by id"
+				if pub.PublishWithError(r.Context(), keyID) != nil {
+					code, message = "key_not_held_not_broadcast", "key not held here; revocation not broadcast"
+				}
+				models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeServer,
+					Code: code, Message: message})
+				return
+			}
+		}
+	}
+
 	// Broadcast revocation to all other replicas via Redis pub/sub, even when
 	// this replica does not hold the key: the replica that created it may be
 	// the only one that does until the next sync. Unknown IDs are a no-op there.
