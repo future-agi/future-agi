@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.workspace import WorkspaceMembership
+from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai._ssrf_compat import (
     check_endpoint_url,
     guarded_httpx_client,
@@ -280,7 +281,7 @@ def _release_deleted_name(workspace_id, name):
         old.save(update_fields=["name", "updated_at"])
 
 
-class MCPConnectorListView(FalconCredentialAPIView):
+class MCPConnectorListView(FalconAILicenseRequired, FalconCredentialAPIView):
     """List and create MCP connectors."""
 
     permission_classes = [IsAuthenticated]
@@ -373,7 +374,7 @@ class MCPConnectorListView(FalconCredentialAPIView):
         )
 
 
-class MCPConnectorDetailView(FalconCredentialAPIView):
+class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
     """Get, update, or delete an MCP connector."""
 
     permission_classes = [IsAuthenticated]
@@ -502,7 +503,7 @@ class MCPConnectorDetailView(FalconCredentialAPIView):
         return Response({"status": True}, status=status.HTTP_204_NO_CONTENT)
 
 
-class MCPConnectorDiscoverView(APIView):
+class MCPConnectorDiscoverView(FalconAILicenseRequired, APIView):
     """Discover tools from an external MCP server."""
 
     permission_classes = [IsAuthenticated]
@@ -550,7 +551,7 @@ class MCPConnectorDiscoverView(APIView):
             )
 
 
-class MCPConnectorTestView(APIView):
+class MCPConnectorTestView(FalconAILicenseRequired, APIView):
     """Test connection to an external MCP server."""
 
     permission_classes = [IsAuthenticated]
@@ -592,7 +593,7 @@ class MCPConnectorTestView(APIView):
             )
 
 
-class MCPConnectorAuthenticateView(FalconCredentialAPIView):
+class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIView):
     """Initiate or re-initiate authentication for a connector.
 
     For OAuth connectors, returns the authorization URL to open in a browser.
@@ -721,7 +722,7 @@ class MCPConnectorAuthenticateView(FalconCredentialAPIView):
         )
 
 
-class MCPConnectorToolsView(FalconCredentialAPIView):
+class MCPConnectorToolsView(FalconAILicenseRequired, FalconCredentialAPIView):
     """Enable or disable specific tools on a connector."""
 
     permission_classes = [IsAuthenticated]

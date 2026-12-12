@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import React, { useState, useEffect } from "react";
 import {
+  Alert,
   Dialog,
   DialogTitle,
   DialogContent,
@@ -30,6 +31,23 @@ import {
   keywordConfigNeedsJson,
   selectedConfigErrors,
 } from "./guardrailChecks";
+
+const isCloudFutureAgiHost = (rawUrl) => {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    return host === "futureagi.com" || host.endsWith(".futureagi.com");
+  } catch {
+    return false;
+  }
+};
+
+const isSelfHostedOrigin = () => {
+  if (typeof window === "undefined" || !window.location?.hostname) return false;
+  const host = window.location.hostname.toLowerCase();
+  return host !== "futureagi.com" && !host.endsWith(".futureagi.com");
+};
 
 const CREDENTIAL_MASK = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
 const CREDENTIAL_KEYS = new Set(["api_key", "secret_key", "access_key"]);
@@ -494,20 +512,37 @@ const GuardrailCheckDialog = ({
           />
         );
 
-      default: // text
+      default: { // text
+        const showSelfHostCloudWarning =
+          key === "base_url" &&
+          providerMeta?.provider === "futureagi" &&
+          isSelfHostedOrigin() &&
+          isCloudFutureAgiHost(value);
         return (
-          <TextField
-            key={key}
-            label={label}
-            value={value}
-            onChange={(e) => handleFieldChange(key, e.target.value)}
-            required={required}
-            fullWidth
-            size="small"
-            placeholder={placeholder || field.defaultValue}
-            helperText={helperText}
-          />
+          <Stack key={key} spacing={1}>
+            <TextField
+              label={label}
+              value={value}
+              onChange={(e) => handleFieldChange(key, e.target.value)}
+              required={required}
+              fullWidth
+              size="small"
+              placeholder={placeholder || field.defaultValue}
+              helperText={helperText}
+            />
+            {showSelfHostCloudWarning && (
+              <Alert
+                severity="warning"
+                data-testid="selfhost-cloud-base-url-warning"
+              >
+                This Base URL points to Future AGI Cloud (*.futureagi.com) from
+                a self-hosted installation. Leave Base URL empty to use this
+                platform&apos;s own API.
+              </Alert>
+            )}
+          </Stack>
         );
+      }
     }
   };
 

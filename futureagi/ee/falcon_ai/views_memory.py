@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ai_tools.base import ToolContext
+from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai.models import FalconMemory
 from ee.falcon_ai.serializers_contracts import (
     FalconErrorResponseSerializer,
@@ -35,7 +36,7 @@ def _memory_write_refusal(request, organization, workspace):
     return _gm.forbidden_response(WRITE_REQUIRED)
 
 
-class MemoryListView(APIView):
+class MemoryListView(FalconAILicenseRequired, APIView):
     """List and create workspace memories."""
 
     permission_classes = [IsAuthenticated]
@@ -107,7 +108,7 @@ class MemoryListView(APIView):
         )
 
 
-class MemoryDeleteView(APIView):
+class MemoryDeleteView(FalconAILicenseRequired, APIView):
     """Delete a workspace memory."""
 
     permission_classes = [IsAuthenticated]
