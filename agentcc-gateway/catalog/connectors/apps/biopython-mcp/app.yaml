@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "biopython-mcp"
+version: "1.0.0"
+name: "Biopython Local MCP"
+description: "Parse local FASTA/FASTQ/GenBank files, translate ORFs, and run pairwise alignments via Biopython."
+vendor:
+  name: "Open Bioinformatics Foundation"
+  domains:
+    - "biopython.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "bioinformatics"
+  - "genomics"
+  - "mcp-local"
+tags:
+  - "biopython"
+  - "fasta"
+  - "genbank"
+  - "stdio"
+docsUrl: "https://biopython.org/wiki/Documentation"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://biopython.org/wiki/Documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,757 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.vimeo.com/api/reference",
+    "sha256": "6a3694d625f201eb856babc0e0d4df8687a9205cc91b77084d66d4162d060997"
+  },
+  "tools": [
+    {
+      "name": "list_showcase_albums",
+      "title": "List Vimeo showcase albums",
+      "description": "Retrieve a paginated list of showcase albums from Vimeo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/me/albums"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum showcase albums per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_showcase_album",
+      "title": "Get Vimeo showcase album",
+      "description": "Fetch full details for one Vimeo showcase album by album_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/me/albums/{album_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "album_id": {
+            "type": "string",
+            "description": "Vimeo showcase album identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "album_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_showcase_album",
+      "title": "Create Vimeo showcase album",
+      "description": "Create a new showcase album record in Vimeo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/me/albums"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Vimeo showcase title"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "Showcase view privacy setting"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_showcase_album",
+      "title": "Delete Vimeo showcase album",
+      "description": "Permanently delete a showcase album from Vimeo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/me/albums/{album_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "album_id": {
+            "type": "string",
+            "description": "Vimeo showcase album identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "album_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_video_chapters",
+      "title": "List Vimeo video chapters",
+      "description": "Retrieve a paginated list of video chapters from Vimeo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/videos/{video_id}/chapters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vimeo video numeric ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum video chapters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_video_chapter",
+      "title": "Get Vimeo video chapter",
+      "description": "Fetch full details for one Vimeo video chapter by chapter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/videos/{video_id}/chapters/{chapter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vimeo video numeric ID"
+          },
+          "chapter_id": {
+            "type": "string",
+            "description": "Vimeo video chapter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "video_id",
+          "chapter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_video_chapter",
+      "title": "Create Vimeo video chapter",
+      "description": "Create a new video chapter record in Vimeo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/videos/{video_id}/chapters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vimeo video numeric ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Chapter marker heading"
+          },
+          "timecode": {
+            "type": "integer",
+            "description": "Start offset in seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "video_id",
+          "title",
+          "timecode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_video_chapter",
+      "title": "Update Vimeo video chapter",
+      "description": "Update fields on an existing Vimeo video chapter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/videos/{video_id}/chapters/{chapter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vimeo video numeric ID"
+          },
+          "chapter_id": {
+            "type": "string",
+            "description": "Vimeo video chapter identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Chapter marker heading"
+          },
+          "timecode": {
+            "type": "integer",
+            "description": "Start offset in seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "video_id",
+          "chapter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_video_chapter",
+      "title": "Delete Vimeo video chapter",
+      "description": "Permanently delete a video chapter from Vimeo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/videos/{video_id}/chapters/{chapter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vimeo video numeric ID"
+          },
+          "chapter_id": {
+            "type": "string",
+            "description": "Vimeo video chapter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "video_id",
+          "chapter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_live_simulcasts",
+      "title": "List Vimeo live simulcasts",
+      "description": "Retrieve a paginated list of live simulcasts from Vimeo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/me/live_events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum live simulcasts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_live_simulcast",
+      "title": "Get Vimeo live simulcast",
+      "description": "Fetch full details for one Vimeo live simulcast by live_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/me/live_events/{live_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "live_event_id": {
+            "type": "string",
+            "description": "Vimeo live simulcast identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "live_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_live_simulcast",
+      "title": "Create Vimeo live simulcast",
+      "description": "Create a new live simulcast record in Vimeo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/me/live_events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Live stream event title"
+          },
+          "automatically_title_stream": {
+            "type": "boolean",
+            "description": "Auto-title recorded VOD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_live_simulcast",
+      "title": "Update Vimeo live simulcast",
+      "description": "Update fields on an existing Vimeo live simulcast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/me/live_events/{live_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "live_event_id": {
+            "type": "string",
+            "description": "Vimeo live simulcast identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Live stream event title"
+          },
+          "automatically_title_stream": {
+            "type": "boolean",
+            "description": "Auto-title recorded VOD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "live_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_live_simulcast",
+      "title": "Delete Vimeo live simulcast",
+      "description": "Permanently delete a live simulcast from Vimeo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/me/live_events/{live_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "live_event_id": {
+            "type": "string",
+            "description": "Vimeo live simulcast identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "live_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_text_tracks",
+      "title": "List Vimeo text tracks",
+      "description": "Retrieve a paginated list of text tracks from Vimeo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/videos/{video_id}/texttracks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vimeo video ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum text tracks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_text_track",
+      "title": "Get Vimeo text track",
+      "description": "Fetch full details for one Vimeo text track by track_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/videos/{video_id}/texttracks/{track_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vimeo video ID"
+          },
+          "track_id": {
+            "type": "string",
+            "description": "Vimeo text track identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "video_id",
+          "track_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_text_track",
+      "title": "Create Vimeo text track",
+      "description": "Create a new text track record in Vimeo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/videos/{video_id}/texttracks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vimeo video ID"
+          },
+          "language": {
+            "type": "string",
+            "description": "ISO language code"
+          },
+          "track_type": {
+            "type": "string",
+            "description": "subtitles or captions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "video_id",
+          "language",
+          "track_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_text_track",
+      "title": "Delete Vimeo text track",
+      "description": "Permanently delete a text track from Vimeo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/videos/{video_id}/texttracks/{track_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vimeo video ID"
+          },
+          "track_id": {
+            "type": "string",
+            "description": "Vimeo text track identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "video_id",
+          "track_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_vimeo_analytics",
+      "title": "Fetch Vimeo engagement metrics",
+      "description": "Retrieve plays, finishes, and average watch duration for a video.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/videos/{video_id}/analytics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vimeo video ID"
+          },
+          "dimension": {
+            "type": "string",
+            "description": "Breakdown dimension such as country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_embed_domain_whitelist",
+      "title": "Whitelist Vimeo embed domain",
+      "description": "Authorize an external domain to embed a domain-restricted Vimeo video.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/videos/{video_id}/privacy/domains/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Vimeo video ID"
+          },
+          "domain_name": {
+            "type": "string",
+            "description": "Allowed embed hostname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vimeo.com",
+        "required": [
+          "video_id",
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

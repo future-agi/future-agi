@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "d-id"
+version: "1.0.0"
+name: "D-ID"
+description: "Create photorealistic presenter clips, WebRTC avatar streams, and interactive AI agents on D-ID."
+vendor:
+  name: "D-ID"
+  domains:
+    - "d-id.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "ai-video"
+  - "avatars"
+  - "streaming"
+tags:
+  - "did"
+  - "talking-heads"
+  - "expressive-avatars"
+  - "webrtc"
+docsUrl: "https://docs.d-id.com/reference/api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.d-id.com/reference/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

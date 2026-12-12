@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "things-network"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/things-network/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "The Things Stack API key"
+      help: "API credential from your The Things Stack developer settings."
+      helpUrl: "https://www.thethingsindustries.com/docs/reference/api/"
+  verify:
+    tool: "list_lora_apps"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.thethingsindustries.com/docs/reference/api/"
+    format: "openapi-3"
+    sha256: "0a8593b6553e8cd6919e9eeaeeabf86ea0da72de0af2ea9a14a0444f4e7ec3f4"
+    licence: "Vendor API specification at thethingsindustries.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.thethingsindustries.com/docs/reference/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

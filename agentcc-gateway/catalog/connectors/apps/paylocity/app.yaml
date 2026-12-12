@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "paylocity"
+version: "1.0.0"
+name: "Paylocity"
+description: "Modern cloud payroll, HRIS employee records, pay entries, and onboarding."
+vendor:
+  name: "Paylocity"
+  domains:
+    - "paylocity.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "payroll"
+  - "hris"
+  - "benefits"
+tags:
+  - "paylocity"
+  - "payroll"
+  - "onboarding"
+  - "benefits"
+docsUrl: "https://developer.paylocity.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.paylocity.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,808 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.google.com/google-ads/api/docs/start",
+    "sha256": "6bed89073964e2fae4b5a1ce0546a4bf6bb84c247ce6744948267dc962034b99"
+  },
+  "tools": [
+    {
+      "name": "list_gads_campaigns",
+      "title": "List Google Ads gads campaigns",
+      "description": "Retrieve a paginated list of gads campaigns from Google Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v18/customers/{customer_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gads campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gads_campaign",
+      "title": "Get Google Ads gads campaign",
+      "description": "Fetch full details for one Google Ads gads campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v18/customers/{customer_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Google Ads gads campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gads_campaign",
+      "title": "Create Google Ads gads campaign",
+      "description": "Create a new gads campaign record in Google Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v18/customers/{customer_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign name"
+          },
+          "advertising_channel_type": {
+            "type": "string",
+            "description": "SEARCH, DISPLAY, or PERFORMANCE_MAX"
+          },
+          "campaign_budget": {
+            "type": "string",
+            "description": "Budget resource name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "name",
+          "advertising_channel_type",
+          "campaign_budget"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gads_campaign",
+      "title": "Update Google Ads gads campaign",
+      "description": "Update fields on an existing Google Ads gads campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v18/customers/{customer_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Google Ads gads campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign name"
+          },
+          "advertising_channel_type": {
+            "type": "string",
+            "description": "SEARCH, DISPLAY, or PERFORMANCE_MAX"
+          },
+          "campaign_budget": {
+            "type": "string",
+            "description": "Budget resource name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gads_campaign",
+      "title": "Delete Google Ads gads campaign",
+      "description": "Permanently delete a gads campaign from Google Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v18/customers/{customer_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Google Ads gads campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gads_ad_groups",
+      "title": "List Google Ads gads ad groups",
+      "description": "Retrieve a paginated list of gads ad groups from Google Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v18/customers/{customer_id}/adGroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gads ad groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gads_ad_group",
+      "title": "Get Google Ads gads ad group",
+      "description": "Fetch full details for one Google Ads gads ad group by ad_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v18/customers/{customer_id}/adGroups/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Google Ads gads ad group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gads_ad_group",
+      "title": "Create Google Ads gads ad group",
+      "description": "Create a new gads ad group record in Google Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v18/customers/{customer_id}/adGroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad group title"
+          },
+          "campaign": {
+            "type": "string",
+            "description": "Parent campaign resource"
+          },
+          "cpc_bid_micros": {
+            "type": "integer",
+            "description": "Max CPC micros"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "name",
+          "campaign"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gads_ad_group",
+      "title": "Update Google Ads gads ad group",
+      "description": "Update fields on an existing Google Ads gads ad group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v18/customers/{customer_id}/adGroups/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Google Ads gads ad group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad group title"
+          },
+          "campaign": {
+            "type": "string",
+            "description": "Parent campaign resource"
+          },
+          "cpc_bid_micros": {
+            "type": "integer",
+            "description": "Max CPC micros"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_keyword_criteria",
+      "title": "List Google Ads keyword criteria",
+      "description": "Retrieve a paginated list of keyword criteria from Google Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v18/customers/{customer_id}/adGroupCriteria"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum keyword criteria per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_keyword_criterion",
+      "title": "Get Google Ads keyword criterion",
+      "description": "Fetch full details for one Google Ads keyword criterion by criterion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v18/customers/{customer_id}/adGroupCriteria/{criterion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "criterion_id": {
+            "type": "string",
+            "description": "Google Ads keyword criterion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "criterion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_keyword_criterion",
+      "title": "Create Google Ads keyword criterion",
+      "description": "Create a new keyword criterion record in Google Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v18/customers/{customer_id}/adGroupCriteria"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "ad_group": {
+            "type": "string",
+            "description": "Ad group resource"
+          },
+          "text": {
+            "type": "string",
+            "description": "Keyword phrase"
+          },
+          "match_type": {
+            "type": "string",
+            "description": "EXACT, PHRASE, or BROAD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "ad_group",
+          "text",
+          "match_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_keyword_criterion",
+      "title": "Delete Google Ads keyword criterion",
+      "description": "Permanently delete a keyword criterion from Google Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v18/customers/{customer_id}/adGroupCriteria/{criterion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "criterion_id": {
+            "type": "string",
+            "description": "Google Ads keyword criterion identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "criterion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conversion_actions",
+      "title": "List Google Ads conversion actions",
+      "description": "Retrieve a paginated list of conversion actions from Google Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v18/customers/{customer_id}/conversionActions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conversion actions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conversion_action",
+      "title": "Get Google Ads conversion action",
+      "description": "Fetch full details for one Google Ads conversion action by action_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v18/customers/{customer_id}/conversionActions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "action_id": {
+            "type": "string",
+            "description": "Google Ads conversion action identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_conversion_action",
+      "title": "Create Google Ads conversion action",
+      "description": "Create a new conversion action record in Google Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v18/customers/{customer_id}/conversionActions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Conversion goal title"
+          },
+          "category": {
+            "type": "string",
+            "description": "PURCHASE, LEAD, or SIGNUP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "name",
+          "category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_conversion_action",
+      "title": "Update Google Ads conversion action",
+      "description": "Update fields on an existing Google Ads conversion action.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v18/customers/{customer_id}/conversionActions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "action_id": {
+            "type": "string",
+            "description": "Google Ads conversion action identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Conversion goal title"
+          },
+          "category": {
+            "type": "string",
+            "description": "PURCHASE, LEAD, or SIGNUP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_google_ads_gaql",
+      "title": "Run Google Ads GAQL report query",
+      "description": "Execute a Google Ads Query Language read query for campaign spend and ROAS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v18/customers/{customer_id}/googleAds:searchStream"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "GAQL SELECT query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upload_gads_click_conversions",
+      "title": "Upload Google Ads offline conversions",
+      "description": "Upload offline GCLID purchase or qualified-lead conversions into Google Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v18/customers/{customer_id}/:uploadClickConversions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Google Ads customer id parameter"
+          },
+          "conversions": {
+            "type": "array",
+            "description": "Click conversion objects",
+            "items": {
+              "type": "string"
+            }
+          },
+          "partial_failure": {
+            "type": "boolean",
+            "description": "Allow partial success"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://googleads.googleapis.com",
+        "required": [
+          "customer_id",
+          "conversions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

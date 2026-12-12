@@ -1,0 +1,680 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.supportbee.com/api",
+    "sha256": "f4d2cc86a47e584093d74adc1a598ca8467f1b74f40f4f8f106303b7918b2541"
+  },
+  "tools": [
+    {
+      "name": "list_sb_tickets",
+      "title": "List SupportBee sb tickets",
+      "description": "Retrieve a paginated list of sb tickets from SupportBee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sb tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sb_ticket",
+      "title": "Get SupportBee sb ticket",
+      "description": "Fetch full details for one SupportBee sb ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "SupportBee sb ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sb_ticket",
+      "title": "Create SupportBee sb ticket",
+      "description": "Create a new sb ticket record in SupportBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "requester_email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "content": {
+            "type": "string",
+            "description": "Ticket text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "subject",
+          "requester_email",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sb_ticket",
+      "title": "Update SupportBee sb ticket",
+      "description": "Update fields on an existing SupportBee sb ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "SupportBee sb ticket identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "requester_email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "content": {
+            "type": "string",
+            "description": "Ticket text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sb_ticket",
+      "title": "Delete SupportBee sb ticket",
+      "description": "Permanently delete a sb ticket from SupportBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "SupportBee sb ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sb_labels",
+      "title": "List SupportBee sb labels",
+      "description": "Retrieve a paginated list of sb labels from SupportBee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sb labels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sb_label",
+      "title": "Get SupportBee sb label",
+      "description": "Fetch full details for one SupportBee sb label by label_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/labels/{label_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_name": {
+            "type": "string",
+            "description": "SupportBee sb label identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "label_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sb_label",
+      "title": "Create SupportBee sb label",
+      "description": "Create a new sb label record in SupportBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ticket label"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sb_label",
+      "title": "Delete SupportBee sb label",
+      "description": "Permanently delete a sb label from SupportBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/labels/{label_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_name": {
+            "type": "string",
+            "description": "SupportBee sb label identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "label_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sb_snippets",
+      "title": "List SupportBee sb snippets",
+      "description": "Retrieve a paginated list of sb snippets from SupportBee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/snippets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sb snippets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sb_snippet",
+      "title": "Get SupportBee sb snippet",
+      "description": "Fetch full details for one SupportBee sb snippet by snippet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/snippets/{snippet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snippet_id": {
+            "type": "string",
+            "description": "SupportBee sb snippet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "snippet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sb_snippet",
+      "title": "Create SupportBee sb snippet",
+      "description": "Create a new sb snippet record in SupportBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/snippets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Snippet title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Snippet text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "name",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sb_snippet",
+      "title": "Update SupportBee sb snippet",
+      "description": "Update fields on an existing SupportBee sb snippet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/snippets/{snippet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snippet_id": {
+            "type": "string",
+            "description": "SupportBee sb snippet identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Snippet title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Snippet text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "snippet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sb_groups",
+      "title": "List SupportBee sb groups",
+      "description": "Retrieve a paginated list of sb groups from SupportBee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sb groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sb_group",
+      "title": "Get SupportBee sb group",
+      "description": "Fetch full details for one SupportBee sb group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "SupportBee sb group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sb_group",
+      "title": "Create SupportBee sb group",
+      "description": "Create a new sb group record in SupportBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Support team group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sb_group",
+      "title": "Update SupportBee sb group",
+      "description": "Update fields on an existing SupportBee sb group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "SupportBee sb group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Support team group name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reply_supportbee_ticket",
+      "title": "Reply to SupportBee ticket",
+      "description": "Send an email reply directly to the customer on a SupportBee ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tickets/{ticket_id}/replies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "integer",
+            "description": "Ticket ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Reply plain text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "ticket_id",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "archive_supportbee_ticket",
+      "title": "Archive SupportBee ticket",
+      "description": "Archive a resolved customer support ticket out of the active inbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tickets/{ticket_id}/archive"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "integer",
+            "description": "Ticket ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.supportbee.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

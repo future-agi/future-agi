@@ -16,6 +16,7 @@ import {
 import { useEnvironmentsStore } from "src/sections/simulate/environments/store/useEnvironmentsStore";
 import {
   AWAITING_APPROVAL_STAGE,
+  AWAITING_USER_INPUT_STAGE,
   ENV_STATUS,
   PARKED_REFETCH_MS,
 } from "src/sections/simulate/environments/myEnvironments.constants";
@@ -26,6 +27,7 @@ import {
 } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import { usePrebuiltEnvironments } from "./prebuilt";
 import { keepChat } from "./chatHistory";
+import { automaticRunOutcome } from "./automaticRun";
 import { conversationInFlight } from "./conversationProjection";
 import { environmentVersionsKey, refreshDrafts } from "./versions";
 import { useDesignBuild } from "./designBuild";
@@ -58,6 +60,15 @@ export const SAVE_GRACE_MS = 60000;
 const lastBusyAt = new Map();
 
 export const jobRefetchInterval = (data, now = Date.now()) => {
+  // Sealing an automatic adaptation and recording its run are separate writes.
+  // Keep its Runs tab live through that gap, including after reload.
+  const metadata = data?.job?.metadata;
+  if (
+    metadata?.adaptation?.mode === "run" &&
+    (data?.status?.state || data?.status?.stage) === "completed" &&
+    !automaticRunOutcome(data)
+  )
+    return REFETCH_MS;
   const conversationId = data?.conversation?.conversation_id;
   if (conversationInFlight(data?.conversation)) {
     if (conversationId) lastBusyAt.set(conversationId, now);
@@ -65,12 +76,15 @@ export const jobRefetchInterval = (data, now = Date.now()) => {
   }
   const busyAt = conversationId ? lastBusyAt.get(conversationId) : undefined;
   if (busyAt !== undefined && now - busyAt < SAVE_GRACE_MS) return REFETCH_MS;
+  const stage = data?.status?.stage;
   if (
-    data?.status?.stage === AWAITING_APPROVAL_STAGE &&
-    !data?.job?.metadata?.design
+    !data?.status?.cancel_requested_at &&
+    (stage === AWAITING_USER_INPUT_STAGE ||
+      stage === ENV_STATUS.NEEDS_INPUT ||
+      (stage === AWAITING_APPROVAL_STAGE && !data?.job?.metadata?.design))
   )
     return PARKED_REFETCH_MS;
-  return terminalStages.has(data?.status?.stage) ? false : REFETCH_MS;
+  return terminalStages.has(stage) ? false : REFETCH_MS;
 };
 
 // Shared react-query config for the single harness-job poll. The build page's
@@ -106,9 +120,31 @@ const readNewer = async (envId, { conversation_id, events: held }) => {
   }
 };
 
-const readHarnessJob = async (envId, held) => {
-  if (!held?.conversation?.events?.length) return getHarnessJob(envId);
+// A design's progress comes from its whole chat, but a plain read holds only the
+// newest events, so a design's first read takes the rest from the start. A finished
+// design shows no progress, so it skips this. If it fails, the newest events show.
+const readFirst = async (envId) => {
+  const job = await getHarnessJob(envId);
+  const { conversation } = job;
+  if (
+    !designOf(job.job?.metadata) ||
+    job.status?.stage === "completed" ||
+    !(conversation?.events?.[0]?.sequence > 1)
+  )
+    return job;
   try {
+    return await readNewer(envId, {
+      conversation_id: conversation.conversation_id,
+      events: [{ sequence: 0 }],
+    });
+  } catch {
+    return job;
+  }
+};
+
+const readHarnessJob = async (envId, held) => {
+  try {
+    if (!held?.conversation?.events?.length) return await readFirst(envId);
     return await readNewer(envId, held.conversation);
   } catch (error) {
     // Only the hosted provider reads from a cursor.
@@ -300,6 +336,7 @@ export function harnessJobToEnvironment(item) {
       designOf(job.metadata) || job.metadata?.adaptation
     ),
     name: environmentName(job),
+    source: job.source || null,
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
     status: jobStatus,
     buildStatus: buildStatusFor(status.stage),
@@ -320,8 +357,9 @@ export function harnessJobToEnvironment(item) {
     stageOutputs: item?.stage_outputs,
     parallelism: item?.parallelism || null,
     // Whether this environment shows its version history ({enabled, nudges_enabled}).
+    // A design has no versions until an agent is connected onto it.
     versioning: designOf(job.metadata)
-      ? { ...item?.versioning, enabled: false }
+      ? { ...item?.versioning, enabled: false, untilAgent: true }
       : item?.versioning || null,
     tools: world.tools,
     rules: world.rules,
@@ -555,7 +593,11 @@ export function useEnvironment(envId) {
     const merged = detailReady
       ? overlayDefined(base, detail.env)
       : withEarlyDetail(harness?.env ?? detail?.env, detail?.env);
-    const env = base.status ? { ...merged, status: base.status } : merged;
+    const env = {
+      ...merged,
+      ...(base.status ? { status: base.status } : {}),
+      ...(base.buildStatus ? { buildStatus: base.buildStatus } : {}),
+    };
 
     // Gate the bootstrap on the detail settling so a slightly-later §6 success is
     // not lost to useEnvState's write-once seed: use the real detail state when

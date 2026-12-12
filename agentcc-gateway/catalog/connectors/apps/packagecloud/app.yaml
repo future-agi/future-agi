@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "packagecloud"
+version: "1.0.0"
+name: "packagecloud"
+description: "Host and distribute APT, YUM, RubyGem, Python, and Java packages via packagecloud repositories."
+vendor:
+  name: "packagecloud"
+  domains:
+    - "packagecloud.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "artifact-registry"
+  - "linux-packages"
+  - "devops"
+tags:
+  - "packagecloud"
+  - "deb"
+  - "rpm"
+  - "gem"
+docsUrl: "https://packagecloud.io/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://packagecloud.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

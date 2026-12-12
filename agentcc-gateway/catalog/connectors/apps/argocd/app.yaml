@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "argocd"
+version: "1.0.0"
+name: "Argo CD"
+description: "Automate Argo CD Kubernetes GitOps applications, ApplicationSets, projects, and cluster repos."
+vendor:
+  name: "Argo Project"
+  domains:
+    - "argo-cd.readthedocs.io"
+    - "argoproj.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "gitops"
+  - "kubernetes"
+  - "continuous-delivery"
+tags:
+  - "argocd"
+  - "gitops"
+  - "k8s"
+  - "sync"
+docsUrl: "https://argo-cd.readthedocs.io/en/stable/developer-guide/api-docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://argo-cd.readthedocs.io/en/stable/developer-guide/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

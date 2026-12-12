@@ -85,8 +85,16 @@ func TestSelectedSupportedOutputStillRequiresActualProjection(t *testing.T) {
 				}
 			} else {
 				apiErr, ok := err.(*models.APIError)
-				if !ok || apiErr.Code != "output_guardrail_unsupported" || g.calls != 0 || rc.Inspection.ReleaseError() == nil || rc.Response.Usage.TotalTokens != 7 {
-					t.Fatalf("missing output evidence: error=%v calls=%d response=%+v", err, g.calls, rc.Response)
+				if !ok {
+					apiErr = models.WithheldAnswerError(rc)
+					ok = apiErr != nil
+				}
+				usage := rc.WithheldUsage
+				if usage == nil && rc.Response != nil {
+					usage = rc.Response.Usage
+				}
+				if !ok || apiErr.Code != "output_guardrail_unsupported" || g.calls != 0 || rc.Inspection.ReleaseError() == nil || usage == nil || usage.TotalTokens != 7 {
+					t.Fatalf("missing output evidence: error=%v calls=%d response=%+v withheld=%+v", err, g.calls, rc.Response, rc.WithheldUsage)
 				}
 			}
 		})
@@ -197,7 +205,7 @@ func TestSelectedOutputRevisionPreservesCompletedInputInvocation(t *testing.T) {
 			if withOutputCheck {
 				pol.Checks["output"] = &tenant.GuardrailCheck{Enabled: true, Action: "block"}
 			}
-			cfg := &tenant.GuardrailConfig{FailOpen: true, KeyPolicies: []*tenant.KeyGuardrailPolicy{pol}}
+			cfg := &tenant.GuardrailConfig{FailOpen: func() *bool { b := true; return &b }(), KeyPolicies: []*tenant.KeyGuardrailPolicy{pol}}
 			p := keyTestPlugin(cfg, map[string]Guardrail{"output": output})
 			rc := keyTestContext("key-a")
 			defer rc.Release()
@@ -205,7 +213,7 @@ func TestSelectedOutputRevisionPreservesCompletedInputInvocation(t *testing.T) {
 			err := pipeline.NewEngine(p).Process(context.Background(), rc, func(_ context.Context, rc *models.RequestContext) error {
 				providers++
 				strict := *cfg
-				strict.FailOpen = false
+				strict.FailOpen = func() *bool { b := false; return &b }()
 				p.tenantStore.Set("org", &tenant.OrgConfig{Guardrails: &strict})
 				p.InvalidateDynamicCache("org") // the change callback every store writer fires
 				rc.Response = &models.ChatCompletionResponse{}

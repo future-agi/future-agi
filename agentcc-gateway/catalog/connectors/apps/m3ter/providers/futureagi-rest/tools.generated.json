@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.m3ter.com/docs/api",
+    "sha256": "a376cde918322a2875f425e4e45140c251845bc1cf92da2bc1b9921f15a0cfd5"
+  },
+  "tools": [
+    {
+      "name": "list_m3ter_meters",
+      "title": "List m3ter m3ter meters",
+      "description": "Retrieve a paginated list of m3ter meters from m3ter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organizations/default/meters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Filter by product"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum m3ter meters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_m3ter_meter",
+      "title": "Get m3ter m3ter meter",
+      "description": "Fetch full details for one m3ter m3ter meter by m3ter_meter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organizations/default/meters/{m3ter_meter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Filter by product"
+          },
+          "m3ter_meter_id": {
+            "type": "string",
+            "description": "m3ter m3ter meter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "m3ter_meter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_m3ter_meter",
+      "title": "Create m3ter m3ter meter",
+      "description": "Create a new m3ter meter record in m3ter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/organizations/default/meters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Filter by product"
+          },
+          "name": {
+            "type": "string",
+            "description": "Meter title"
+          },
+          "code": {
+            "type": "string",
+            "description": "Unique meter code"
+          },
+          "data_fields": {
+            "type": "array",
+            "description": "Measured usage fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "name",
+          "code",
+          "data_fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_m3ter_meter",
+      "title": "Delete m3ter m3ter meter",
+      "description": "Permanently delete a m3ter meter from m3ter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/organizations/default/meters/{m3ter_meter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Filter by product"
+          },
+          "m3ter_meter_id": {
+            "type": "string",
+            "description": "m3ter m3ter meter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "m3ter_meter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_m3ter_aggregations",
+      "title": "List m3ter m3ter aggregations",
+      "description": "Retrieve a paginated list of m3ter aggregations from m3ter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organizations/default/aggregations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum m3ter aggregations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_m3ter_aggregation",
+      "title": "Get m3ter m3ter aggregation",
+      "description": "Fetch full details for one m3ter m3ter aggregation by m3ter_aggregation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organizations/default/aggregations/{m3ter_aggregation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "m3ter_aggregation_id": {
+            "type": "string",
+            "description": "m3ter m3ter aggregation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "m3ter_aggregation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_m3ter_aggregation",
+      "title": "Create m3ter m3ter aggregation",
+      "description": "Create a new m3ter aggregation record in m3ter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/organizations/default/aggregations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Aggregation rule name"
+          },
+          "meter_id": {
+            "type": "string",
+            "description": "Source meter UUID"
+          },
+          "aggregation": {
+            "type": "string",
+            "description": "SUM/MIN/MAX/COUNT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "name",
+          "meter_id",
+          "aggregation"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_m3ter_aggregation",
+      "title": "Delete m3ter m3ter aggregation",
+      "description": "Permanently delete a m3ter aggregation from m3ter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/organizations/default/aggregations/{m3ter_aggregation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "m3ter_aggregation_id": {
+            "type": "string",
+            "description": "m3ter m3ter aggregation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "m3ter_aggregation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_m3ter_commitments",
+      "title": "List m3ter m3ter commitments",
+      "description": "Retrieve a paginated list of m3ter commitments from m3ter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organizations/default/commitments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum m3ter commitments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_m3ter_commitment",
+      "title": "Get m3ter m3ter commitment",
+      "description": "Fetch full details for one m3ter m3ter commitment by m3ter_commitment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organizations/default/commitments/{m3ter_commitment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "m3ter_commitment_id": {
+            "type": "string",
+            "description": "m3ter m3ter commitment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "m3ter_commitment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_m3ter_commitment",
+      "title": "Create m3ter m3ter commitment",
+      "description": "Create a new m3ter commitment record in m3ter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/organizations/default/commitments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Customer account UUID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Prepaid commit value"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "account_id",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_m3ter_commitment",
+      "title": "Delete m3ter m3ter commitment",
+      "description": "Permanently delete a m3ter commitment from m3ter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/organizations/default/commitments/{m3ter_commitment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "m3ter_commitment_id": {
+            "type": "string",
+            "description": "m3ter m3ter commitment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "m3ter_commitment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_m3ter_bills",
+      "title": "List m3ter m3ter bills",
+      "description": "Retrieve a paginated list of m3ter bills from m3ter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organizations/default/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum m3ter bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_m3ter_bill",
+      "title": "Get m3ter m3ter bill",
+      "description": "Fetch full details for one m3ter m3ter bill by m3ter_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/organizations/default/bills/{m3ter_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED"
+          },
+          "m3ter_bill_id": {
+            "type": "string",
+            "description": "m3ter m3ter bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "m3ter_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_m3ter_bill",
+      "title": "Create m3ter m3ter bill",
+      "description": "Create a new m3ter bill record in m3ter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/organizations/default/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Period start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Period end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "account_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_m3ter_bill",
+      "title": "Update m3ter m3ter bill",
+      "description": "Update fields on an existing m3ter m3ter bill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/organizations/default/bills/{m3ter_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/APPROVED"
+          },
+          "m3ter_bill_id": {
+            "type": "string",
+            "description": "m3ter m3ter bill identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Period start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Period end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "m3ter_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_m3ter_measurements",
+      "title": "Submit m3ter Usage Measurements",
+      "description": "Ingest metered measurement events into m3ter data pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/organizations/default/measurements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "measurements": {
+            "type": "array",
+            "description": "Measurement event batch",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "measurements"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_m3ter_bills",
+      "title": "Approve m3ter Calculated Bills",
+      "description": "Approve calculated usage bills for downstream ERP invoicing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/organizations/default/bills/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bill_ids": {
+            "type": "array",
+            "description": "Bill UUIDs to approve",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.m3ter.com",
+        "required": [
+          "bill_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

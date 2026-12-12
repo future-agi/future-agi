@@ -925,4 +925,173 @@ describe("AgentDefinitionTab", () => {
     // The refetched agent still says false (no observe project yet).
     await waitFor(() => expect(toggle).not.toBeChecked());
   });
+
+  it("flags unbindable tools with warning icons, tooltip reasons, and a warning note", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...STORED_AGENT,
+          agent: {
+            ...STORED_AGENT.agent,
+            extension: {
+              framework: { name: "omega", version: null },
+              tool_binding: {
+                tools: [
+                  {
+                    name: "create_guest_rider",
+                    binding: "factory_created",
+                    path: "src/tools.ts",
+                    line: 12,
+                  },
+                  {
+                    name: "get_saved_places",
+                    binding: "factory_created",
+                    path: "src/tools.ts",
+                    line: 28,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+
+    const firstFlag = await screen.findByRole("img", {
+      name: /create_guest_rider: Built inside a function per conversation.*src\/tools\.ts:12/,
+    });
+    const secondFlag = screen.getByRole("img", {
+      name: /get_saved_places: Built inside a function per conversation.*src\/tools\.ts:28/,
+    });
+    expect(firstFlag).toBeInTheDocument();
+    expect(secondFlag).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /2 tools can't be bound to the test world\. Builds that need them will stop at Validating environment\./,
+      ),
+    ).toBeInTheDocument();
+    const docsLink = screen.getByRole("link", {
+      name: "Supported tool shapes",
+    });
+    expect(docsLink).toHaveAttribute(
+      "href",
+      "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes",
+    );
+  });
+
+  it("shows no tool binding warning icon or note when every tool is bound or tool_binding is absent", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...STORED_AGENT,
+          agent: {
+            ...STORED_AGENT.agent,
+            extension: {
+              tool_binding: {
+                tools: [
+                  {
+                    name: "create_guest_rider",
+                    binding: "bound",
+                    path: "src/tools.ts",
+                    line: 12,
+                  },
+                  {
+                    name: "get_saved_places",
+                    binding: "bound",
+                    path: "src/tools.ts",
+                    line: 28,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    );
+    const { unmount } = renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Tools · 2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: /create_guest_rider|get_saved_places/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/can't be bound to the test world/i)).toBeNull();
+    unmount();
+
+    // Also when tool_binding is explicitly null
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...STORED_AGENT,
+          agent: {
+            ...STORED_AGENT.agent,
+            extension: { tool_binding: null },
+          },
+        },
+      },
+    );
+    const { unmount: unmountNull } = renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Tools · 2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: /create_guest_rider|get_saved_places/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/can't be bound to the test world/i)).toBeNull();
+    unmountNull();
+
+    // Also when tool_binding is absent
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: STORED_AGENT },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Tools · 2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: /create_guest_rider|get_saved_places/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/can't be bound to the test world/i)).toBeNull();
+  });
+
+  it("shows tool binding warning icons inside the multi-agent flow inspector", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...MULTI_AGENT_STORED_AGENT,
+          agent: {
+            ...MULTI_AGENT_STORED_AGENT.agent,
+            extension: {
+              tool_binding: {
+                tools: [
+                  {
+                    name: "web_search",
+                    binding: "factory_created",
+                    path: "src/search.ts",
+                    line: 9,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    const section = await screen.findByTestId("agent-flow");
+    fireEvent.click(
+      within(section).getByRole("button", { name: /^Researcher\./ }),
+    );
+    const panel = within(screen.getByTestId("agent-flow-details"));
+    expect(
+      panel.getByRole("img", {
+        name: /web_search: Built inside a function per conversation.*src\/search\.ts:9/,
+      }),
+    ).toBeInTheDocument();
+  });
 });

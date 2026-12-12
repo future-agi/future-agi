@@ -69,7 +69,7 @@ func TestScheduledJobCompletesAcrossANoOpKeySync(t *testing.T) {
 func TestLiveAndScheduledAcceptTheSameRestrictedKeyAndModel(t *testing.T) {
 	f := newScheduledExecutionFixture(t, nil)
 	k := f.srv.keyStore.Lookup(scheduledCreator)
-	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, nil, nil)
+	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, nil, nil, "")
 
 	live := f.request(http.MethodPost, "/v1/chat/completions", scheduledCreator, `{"model":"gpt-4o","messages":[{"role":"user","content":"test"}]}`)
 	if live.Code != http.StatusOK {
@@ -259,7 +259,7 @@ func newHeldScheduledFallbackFixture(t *testing.T, chain, allowed []string, hold
 		Routing: &tenant.RoutingConfig{FallbackEnabled: true, ModelFallbacks: map[string][]string{"gpt-4o": chain}},
 	})
 	k := fx.srv.keyStore.Lookup(scheduledCreator)
-	fx.srv.keyStore.Update(k.ID, nil, nil, allowed, nil, nil)
+	fx.srv.keyStore.Update(k.ID, nil, nil, allowed, nil, nil, "")
 	return fx
 }
 
@@ -398,7 +398,7 @@ func newScheduledFailoverFixture(t *testing.T, targets []config.RoutingTargetCon
 		seed *= 1000
 	}
 	k := f.srv.keyStore.Lookup(scheduledCreator)
-	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, granted, nil)
+	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, granted, nil, "")
 	return f
 }
 
@@ -538,7 +538,7 @@ func runScheduledHeld(t *testing.T, f *scheduledExecutionFixture, hold *schedule
 func TestScheduledFallbackUsesTheKeyAsItIsNow(t *testing.T) {
 	regroup := func(group string) func(*auth.KeyStore, string) {
 		return func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, nil, nil, map[string]string{"access_groups": group})
+			setScheduledTestMetadata(keys, id, map[string]string{"access_groups": group})
 		}
 	}
 	for _, tc := range []struct {
@@ -551,10 +551,10 @@ func TestScheduledFallbackUsesTheKeyAsItIsNow(t *testing.T) {
 		{name: "access groups narrowed with fallback still granted", change: regroup("primary-and-fallback"), want: "completed"},
 		{name: "revoked", change: func(keys *auth.KeyStore, id string) { keys.Revoke(id) }, want: "not authorized"},
 		{name: "models narrowed", change: func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, []string{"gpt-4o"}, nil, nil)
+			keys.Update(id, nil, nil, []string{"gpt-4o"}, nil, nil, "")
 		}, want: "retryable"},
 		{name: "providers narrowed", change: func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, nil, []string{"openai"}, nil)
+			keys.Update(id, nil, nil, nil, []string{"openai"}, nil, "")
 		}, want: "retryable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -593,7 +593,7 @@ func TestScheduledFallbackRechecksGroupsBetweenSelectionAndDispatch(t *testing.T
 	fx := newScheduledFallbackFixture(t, []string{"other-model"}, nil)
 	h, keys := fx.srv.handlers, fx.srv.keyStore
 	k := keys.Lookup(scheduledCreator)
-	keys.Update(k.ID, nil, nil, nil, nil, map[string]string{"access_groups": "wide"})
+	setScheduledTestMetadata(keys, k.ID, map[string]string{"access_groups": "wide"})
 	ctx, ok := keys.BindScheduledKey(context.Background(), k.ScheduledIdentity())
 	if !ok {
 		t.Fatal("bind failed")
@@ -606,8 +606,9 @@ func TestScheduledFallbackRechecksGroupsBetweenSelectionAndDispatch(t *testing.T
 	}
 	org := h.tenantStore.Get("alpha")
 	h.applyOrgRoutingOverrides(org, rc)
+	fixFallbackRoute(rc)
 	err := h.callModelFallbacks(ctx, rc, org, rc.Model, errors.New("primary unavailable"), true, func(p providers.Provider) error {
-		keys.Update(k.ID, nil, nil, nil, nil, map[string]string{"access_groups": "primary-only"})
+		setScheduledTestMetadata(keys, k.ID, map[string]string{"access_groups": "primary-only"})
 		return h.dispatchChat(ctx, httptest.NewRecorder(), rc, p)
 	})
 	if keys.Get(k.ID).Metadata["access_groups"] != "primary-only" {
@@ -676,14 +677,14 @@ func TestScheduledFailoverLosingRequestedModelGroupIsTerminal(t *testing.T) {
 		})
 	keys := f.srv.keyStore
 	keyID := keys.Lookup(scheduledCreator).ID
-	keys.Update(keyID, nil, nil, nil, nil, map[string]string{"access_groups": "primary"})
+	setScheduledTestMetadata(keys, keyID, map[string]string{"access_groups": "primary"})
 	id := f.submit(t, scheduledCreator, time.Second)
 	select {
 	case <-hold.started:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the first target was never called")
 	}
-	keys.Update(keyID, nil, nil, nil, nil, map[string]string{"access_groups": "mini-only"})
+	setScheduledTestMetadata(keys, keyID, map[string]string{"access_groups": "mini-only"})
 	hold.free()
 	f.wait(t)
 
@@ -730,7 +731,7 @@ func TestScheduledFailoverToPrimaryOverrideAfterFallbackGroupLoss(t *testing.T) 
 	router.SetHealthy("sched-b", false)
 	keys := f.srv.keyStore
 	key := scheduledInternalKey(t, f, []string{"sched-a", "sched-b"})
-	keys.Update(key.ID, nil, nil, nil, nil, map[string]string{"access_groups": "primary,fallback"})
+	setScheduledTestMetadata(keys, key.ID, map[string]string{"access_groups": "primary,fallback"})
 	id := submitScheduledModel(t, f, scheduledPeer, "pool-model")
 
 	// sched-a recovers after resolution. With no override it receives the
@@ -743,9 +744,7 @@ func TestScheduledFailoverToPrimaryOverrideAfterFallbackGroupLoss(t *testing.T) 
 	if got := first.sent(); !slices.Equal(got, []string{"backup-model"}) {
 		t.Fatalf("first target got %v, want the resolution-time fallback backup-model", got)
 	}
-	if _, ok := keys.Update(key.ID, nil, nil, nil, nil, map[string]string{"access_groups": "primary"}); !ok {
-		t.Fatal("could not remove the fallback grant")
-	}
+	setScheduledTestMetadata(keys, key.ID, map[string]string{"access_groups": "primary"})
 	router.SetHealthy("sched-b", true)
 	hold.free()
 	f.wait(t)
@@ -769,10 +768,10 @@ func TestScheduledFailoverToPrimaryOverrideAfterFallbackGroupLoss(t *testing.T) 
 func TestScheduledJobWithAnUngrantedPrimaryIsTerminalWithNoUpstreamCall(t *testing.T) {
 	for name, narrow := range map[string]func(keys *auth.KeyStore, id string){
 		"model": func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, []string{"other-model"}, nil, nil)
+			keys.Update(id, nil, nil, []string{"other-model"}, nil, nil, "")
 		},
 		"provider": func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, nil, []string{"backup"}, nil)
+			keys.Update(id, nil, nil, nil, []string{"backup"}, nil, "")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -904,7 +903,7 @@ func TestScheduledRetryIsRefusedAtDispatchWhenTheKeyChangesBeforeTheRetry(t *tes
 		resync(keys, "synthetic-other-id", auth.HashKey("synthetic-other"), "alpha", time.Now().Add(time.Hour))
 	}
 	regroup := func(keys *auth.KeyStore, id string) {
-		keys.Update(id, nil, nil, nil, nil, map[string]string{"access_groups": "mini-only"})
+		setScheduledTestMetadata(keys, id, map[string]string{"access_groups": "mini-only"})
 	}
 	for _, tc := range []struct {
 		name    string
@@ -997,7 +996,7 @@ func scheduledInternalKey(t *testing.T, f *scheduledExecutionFixture, granted []
 	if k == nil || k.KeyType != "internal" {
 		t.Fatal("the fixture's peer key is not an internal key; the test would prove nothing")
 	}
-	f.srv.keyStore.Update(k.ID, nil, nil, nil, granted, nil)
+	f.srv.keyStore.Update(k.ID, nil, nil, nil, granted, nil, "")
 	return k
 }
 
@@ -1460,7 +1459,7 @@ func TestScheduledRoutingExclusionUsesTheKeyAsItIsAtResolution(t *testing.T) {
 			var change func(keys *auth.KeyStore, id string)
 			want := "sched-u"
 			if changed {
-				change = func(keys *auth.KeyStore, id string) { keys.Update(id, nil, nil, nil, []string{"sched-g"}, nil) }
+				change = func(keys *auth.KeyStore, id string) { keys.Update(id, nil, nil, nil, []string{"sched-g"}, nil, "") }
 				want = "sched-g"
 			}
 			ctx, rc, err := scheduledResolution(t, f, []string{"sched-u"}, change)

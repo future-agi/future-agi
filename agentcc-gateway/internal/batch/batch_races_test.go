@@ -20,13 +20,13 @@ import (
 // lossyCreateStore applies Create and then reports it failed, as a lost reply
 // does: Redis wrote the batch, the caller was told it did not.
 type lossyCreateStore struct {
-	SharedStore
+	ReplicatedStore
 	failDiscard bool
 	discards    atomic.Int32
 }
 
 func (s *lossyCreateStore) Create(ctx context.Context, m Meta, requests []*models.ChatCompletionRequest, maxAge time.Duration) error {
-	if err := s.SharedStore.Create(ctx, m, requests, maxAge); err != nil {
+	if err := s.ReplicatedStore.Create(ctx, m, requests, maxAge); err != nil {
 		return err
 	}
 	return &StoreError{Op: "create"}
@@ -37,7 +37,7 @@ func (s *lossyCreateStore) Discard(ctx context.Context, id string, at time.Time,
 	if s.failDiscard {
 		return &StoreError{Op: "discard"}
 	}
-	return s.SharedStore.Discard(ctx, id, at, retention)
+	return s.ReplicatedStore.Discard(ctx, id, at, retention)
 }
 
 // The batch the caller was told did not exist is never sent upstream, whether or
@@ -50,8 +50,8 @@ func TestSubmitThatReportsFailureAfterTheWriteNeverRuns(t *testing.T) {
 			name = "cleanup also fails"
 		}
 		t.Run(name, func(t *testing.T) {
-			forEachStore(t, func(t *testing.T, inner SharedStore) {
-				store := &lossyCreateStore{SharedStore: inner, failDiscard: failDiscard}
+			forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
+				store := &lossyCreateStore{ReplicatedStore: inner, failDiscard: failDiscard}
 				h := newCountingHandler()
 				// Two replicas, both reaping fast: either could pick the batch up.
 				a, b := fastReplica(t, h.handle, store), fastReplica(t, h.handle, store)
@@ -79,7 +79,7 @@ func TestSubmitThatReportsFailureAfterTheWriteNeverRuns(t *testing.T) {
 }
 
 type registerFailureStore struct {
-	SharedStore
+	ReplicatedStore
 	id       string
 	attempts int
 	claims   atomic.Int32
@@ -97,9 +97,9 @@ func (s *registerFailureStore) Claim(context.Context, string, string, time.Durat
 }
 
 func TestFailedRegistrationDiscardsBatchWithoutSending(t *testing.T) {
-	forEachStore(t, func(t *testing.T, inner SharedStore) {
+	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
 		ctx := context.Background()
-		store := &registerFailureStore{SharedStore: inner}
+		store := &registerFailureStore{ReplicatedStore: inner}
 		h := newCountingHandler()
 		p := replicaReapingEvery(t, h.handle, store, time.Hour)
 		b, err := p.SubmitCtx(ctx, testOwner, namedRequests(2), 1)
@@ -137,13 +137,13 @@ func TestFailedRegistrationDiscardsBatchWithoutSending(t *testing.T) {
 // lostRegisterStore applies Register and reports it failed, as a lost reply
 // does, and cannot reach the store to discard: the worst case for a submit.
 type lostRegisterStore struct {
-	SharedStore
+	ReplicatedStore
 	id string
 }
 
 func (s *lostRegisterStore) Register(ctx context.Context, id string, maxAge time.Duration) error {
 	s.id = id
-	if err := s.SharedStore.Register(ctx, id, maxAge); err != nil {
+	if err := s.ReplicatedStore.Register(ctx, id, maxAge); err != nil {
 		return err
 	}
 	return &StoreError{Op: "register"}
@@ -156,9 +156,9 @@ func (s *lostRegisterStore) Discard(context.Context, string, time.Time, time.Dur
 // Registration applied with its reply lost, and the discard cannot reach the
 // store: the client is told the submit failed, so no replica may run the batch.
 func TestUnconfirmedBatchIsNeverClaimedEvenWhenDiscardFails(t *testing.T) {
-	forEachStore(t, func(t *testing.T, inner SharedStore) {
+	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
 		ctx := context.Background()
-		store := &lostRegisterStore{SharedStore: inner}
+		store := &lostRegisterStore{ReplicatedStore: inner}
 		h := newCountingHandler()
 		a, b := fastReplica(t, h.handle, store), fastReplica(t, h.handle, store)
 
@@ -197,7 +197,7 @@ func TestUnconfirmedBatchIsNeverClaimedEvenWhenDiscardFails(t *testing.T) {
 // confirmStore fails Confirm: with applied it is applied and the reply is lost
 // (for the first failCount calls), otherwise nothing is written.
 type confirmStore struct {
-	SharedStore
+	ReplicatedStore
 	failCount   int
 	applied     bool
 	failDiscard bool
@@ -208,10 +208,10 @@ type confirmStore struct {
 func (s *confirmStore) Confirm(ctx context.Context, id string) error {
 	s.id = id
 	if int(s.calls.Add(1)) > s.failCount {
-		return s.SharedStore.Confirm(ctx, id)
+		return s.ReplicatedStore.Confirm(ctx, id)
 	}
 	if s.applied {
-		if err := s.SharedStore.Confirm(ctx, id); err != nil {
+		if err := s.ReplicatedStore.Confirm(ctx, id); err != nil {
 			return err
 		}
 	}
@@ -222,14 +222,14 @@ func (s *confirmStore) Discard(ctx context.Context, id string, at time.Time, ret
 	if s.failDiscard {
 		return &StoreError{Op: "discard"}
 	}
-	return s.SharedStore.Discard(ctx, id, at, retention)
+	return s.ReplicatedStore.Discard(ctx, id, at, retention)
 }
 
 // A lost confirm reply is retried (the confirm is idempotent): the batch is
 // accepted, runs once, and the caller gets it.
 func TestLostConfirmReplyIsRetriedAndTheBatchRunsOnce(t *testing.T) {
-	forEachStore(t, func(t *testing.T, inner SharedStore) {
-		store := &confirmStore{SharedStore: inner, failCount: 1, applied: true}
+	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
+		store := &confirmStore{ReplicatedStore: inner, failCount: 1, applied: true}
 		h := newCountingHandler()
 		p := fastReplica(t, h.handle, store)
 		b, err := p.SubmitCtx(context.Background(), testOwner, namedRequests(3), 2)
@@ -250,8 +250,8 @@ func TestLostConfirmReplyIsRetriedAndTheBatchRunsOnce(t *testing.T) {
 func TestSubmitWhoseConfirmFailsNeverRuns(t *testing.T) {
 	for _, failDiscard := range []bool{false, true} {
 		t.Run(fmt.Sprintf("discard fails=%t", failDiscard), func(t *testing.T) {
-			forEachStore(t, func(t *testing.T, inner SharedStore) {
-				store := &confirmStore{SharedStore: inner, failCount: 100, failDiscard: failDiscard}
+			forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
+				store := &confirmStore{ReplicatedStore: inner, failCount: 100, failDiscard: failDiscard}
 				h := newCountingHandler()
 				a, b := fastReplica(t, h.handle, store), fastReplica(t, h.handle, store)
 				created, err := a.SubmitCtx(context.Background(), testOwner, namedRequests(3), 2)
@@ -284,8 +284,8 @@ func TestSubmitWhoseConfirmFailsNeverRuns(t *testing.T) {
 // of the two reapers; the caller is given its id and told the outcome is
 // unknown, never to resubmit.
 func TestAppliedConfirmWithLostReplyAndFailedDiscardRunsOnceAndIsReportedUnknown(t *testing.T) {
-	forEachStore(t, func(t *testing.T, inner SharedStore) {
-		store := &confirmStore{SharedStore: inner, failCount: 100, applied: true, failDiscard: true}
+	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
+		store := &confirmStore{ReplicatedStore: inner, failCount: 100, applied: true, failDiscard: true}
 		h := newCountingHandler()
 		a, b := fastReplica(t, h.handle, store), fastReplica(t, h.handle, store)
 		created, err := a.SubmitCtx(context.Background(), testOwner, namedRequests(3), 2)
@@ -317,14 +317,14 @@ func TestAppliedConfirmWithLostReplyAndFailedDiscardRunsOnceAndIsReportedUnknown
 // batch and sends items upstream (or runs it to the end). Every later Confirm
 // reports failure without reaching the store.
 type reapDuringConfirmStore struct {
-	SharedStore
+	ReplicatedStore
 	reap  func(id string)
 	calls atomic.Int32
 }
 
 func (s *reapDuringConfirmStore) Confirm(ctx context.Context, id string) error {
 	if s.calls.Add(1) == 1 {
-		if err := s.SharedStore.Confirm(ctx, id); err != nil {
+		if err := s.ReplicatedStore.Confirm(ctx, id); err != nil {
 			return err
 		}
 		s.reap(id)
@@ -345,7 +345,7 @@ func TestAppliedConfirmThenARunBeforeTheDiscardIsReportedUnknownAndRunsOnce(t *t
 			name = "finished when discarded"
 		}
 		t.Run(name, func(t *testing.T) {
-			forEachStore(t, func(t *testing.T, inner SharedStore) {
+			forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
 				ctx := context.Background()
 				h := newCountingHandler()
 				entered := make(chan struct{}, 8)
@@ -359,7 +359,7 @@ func TestAppliedConfirmThenARunBeforeTheDiscardIsReportedUnknownAndRunsOnce(t *t
 					<-release
 					return h.handle(c, req)
 				}
-				store := &reapDuringConfirmStore{SharedStore: inner}
+				store := &reapDuringConfirmStore{ReplicatedStore: inner}
 				// Only the explicit reap passes below reap.
 				a := replicaReapingEvery(t, gated, store, time.Hour)
 				b := replicaReapingEvery(t, gated, store, time.Hour)
@@ -425,9 +425,9 @@ func TestAppliedConfirmThenARunBeforeTheDiscardIsReportedUnknownAndRunsOnce(t *t
 // batch never runs. State-driven: after the submit a late confirm and a claim
 // are refused, and a reap pass on each replica sends nothing.
 func TestNeverAcceptedBatchWhoseDiscardIsAppliedNeverRuns(t *testing.T) {
-	forEachStore(t, func(t *testing.T, inner SharedStore) {
+	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
 		ctx := context.Background()
-		store := &confirmStore{SharedStore: inner, failCount: 100}
+		store := &confirmStore{ReplicatedStore: inner, failCount: 100}
 		h := newCountingHandler()
 		a := replicaReapingEvery(t, h.handle, store, time.Hour)
 		b := replicaReapingEvery(t, h.handle, store, time.Hour)
@@ -472,7 +472,7 @@ func TestNeverAcceptedBatchWhoseDiscardIsAppliedNeverRuns(t *testing.T) {
 // may have run (accepted, running or finished) is left as it is: not cancelled,
 // and still listed for takeover when it is unleased.
 func TestDiscardEndsOnlyANeverAcceptedBatch(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		ctx := context.Background()
 		create := func(id string, accept bool) {
 			t.Helper()
@@ -558,7 +558,7 @@ func TestDiscardEndsOnlyANeverAcceptedBatch(t *testing.T) {
 // from then on, a late confirm is refused, and it cannot be claimed. An accepted
 // batch past the window reads as usual.
 func TestUnacceptedBatchReadsNotAcceptedAfterTheAcceptWindow(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		ctx := context.Background()
 		p := replicaReapingEvery(t, successHandler, store, time.Hour)
 		create := func(id string, created time.Time) {
@@ -617,7 +617,7 @@ func TestUnacceptedBatchReadsNotAcceptedAfterTheAcceptWindow(t *testing.T) {
 func TestItemRunningPastTheDeadlineGetsATimeoutResultNotADeletedBatch(t *testing.T) {
 	for _, honoursContext := range []bool{true, false} {
 		t.Run(fmt.Sprintf("handler honours context=%t", honoursContext), func(t *testing.T) {
-			forEachStore(t, func(t *testing.T, store SharedStore) {
+			forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 				ctx := context.Background()
 				release := make(chan struct{})
 				t.Cleanup(func() { close(release) })
@@ -655,8 +655,8 @@ func TestItemRunningPastTheDeadlineGetsATimeoutResultNotADeletedBatch(t *testing
 				if r.Status != "error" || r.Error != timeoutMessage {
 					t.Fatalf("result = %+v, want the timeout result", r)
 				}
-				if done.GetStatus() != "completed" {
-					t.Fatalf("status = %q, want completed", done.GetStatus())
+				if done.GetStatus() != "failed" {
+					t.Fatalf("status = %q, want failed", done.GetStatus())
 				}
 			})
 		})
@@ -664,7 +664,7 @@ func TestItemRunningPastTheDeadlineGetsATimeoutResultNotADeletedBatch(t *testing
 }
 
 func TestItemsNotStartedBeforeTheMaximumAgeGetAnExpiredResult(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		ctx := context.Background()
 		h := newCountingHandler()
 		p := fastReplica(t, h.handle, store)
@@ -697,7 +697,7 @@ func TestItemsNotStartedBeforeTheMaximumAgeGetAnExpiredResult(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestCancelOnAnotherReplicaStopsNewSendsAtOnce(t *testing.T) {
-	forEachStore(t, func(t *testing.T, store SharedStore) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
 		ctx := context.Background()
 		var started atomic.Int32
 		entered := make(chan struct{}, 32)
@@ -753,7 +753,7 @@ func TestCancelOnAnotherReplicaStopsNewSendsAtOnce(t *testing.T) {
 
 // flakyMarkStore fails the third MarkStarted call once, with a store error.
 type flakyMarkStore struct {
-	SharedStore
+	ReplicatedStore
 	calls  atomic.Int32
 	failed atomic.Bool
 }
@@ -763,12 +763,12 @@ func (s *flakyMarkStore) MarkStarted(ctx context.Context, l Lease, idx int, maxA
 		s.failed.Store(true)
 		return false, &StoreError{Op: "mark started"}
 	}
-	return s.SharedStore.MarkStarted(ctx, l, idx, maxAge)
+	return s.ReplicatedStore.MarkStarted(ctx, l, idx, maxAge)
 }
 
 func TestTransientMarkStartedErrorLetsRunningItemsFinishAndKeepsTheirResults(t *testing.T) {
-	forEachStore(t, func(t *testing.T, inner SharedStore) {
-		store := &flakyMarkStore{SharedStore: inner}
+	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
+		store := &flakyMarkStore{ReplicatedStore: inner}
 		h := newCountingHandler()
 		entered := make(chan struct{}, 8)
 		release := make(chan struct{})
@@ -808,7 +808,7 @@ func TestTransientMarkStartedErrorLetsRunningItemsFinishAndKeepsTheirResults(t *
 }
 
 type gatedResultStore struct {
-	SharedStore
+	ReplicatedStore
 	writing chan struct{}
 	release chan struct{}
 }
@@ -816,11 +816,11 @@ type gatedResultStore struct {
 func (s *gatedResultStore) SetResult(ctx context.Context, l Lease, idx int, r *Result, maxAge time.Duration) error {
 	close(s.writing)
 	<-s.release
-	return s.SharedStore.SetResult(ctx, l, idx, r, maxAge)
+	return s.ReplicatedStore.SetResult(ctx, l, idx, r, maxAge)
 }
 
 func TestDrainWaitsForInFlightResult(t *testing.T) {
-	store := &gatedResultStore{SharedStore: newMemStore(), writing: make(chan struct{}), release: make(chan struct{})}
+	store := &gatedResultStore{ReplicatedStore: newRepMemStore(), writing: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(store.release) })
 	defer release()
 	p := newSharedProcessor(successHandler, store, time.Hour, time.Minute, time.Hour)
@@ -865,12 +865,12 @@ func TestDrainWaitsForInFlightResult(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 type claimCountingStore struct {
-	SharedStore
+	ReplicatedStore
 	claims atomic.Int32
 }
 
 func (s *claimCountingStore) Claim(ctx context.Context, id, owner string, ttl time.Duration) (Lease, error) {
-	l, err := s.SharedStore.Claim(ctx, id, owner, ttl)
+	l, err := s.ReplicatedStore.Claim(ctx, id, owner, ttl)
 	if err == nil {
 		s.claims.Add(1)
 	}
@@ -878,8 +878,8 @@ func (s *claimCountingStore) Claim(ctx context.Context, id, owner string, ttl ti
 }
 
 func TestUnfinishedBatchWithoutItsRequestsEndsOnceAndIsNotReclaimed(t *testing.T) {
-	inner := newMemStore()
-	store := &claimCountingStore{SharedStore: inner}
+	inner := newRepMemStore()
+	store := &claimCountingStore{ReplicatedStore: inner}
 	ctx := context.Background()
 	const id = "batch-no-requests"
 	if err := inner.Create(ctx, Meta{ID: id, Owner: testOwner, Status: "processing", Total: 3, MaxConc: 2, CreatedAt: time.Now()}, namedRequests(3), time.Hour); err != nil {

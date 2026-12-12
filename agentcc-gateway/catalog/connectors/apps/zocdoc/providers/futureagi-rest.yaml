@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "zocdoc"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zocdoc/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Zocdoc API key"
+      help: "API credential from your Zocdoc developer settings."
+      helpUrl: "https://developers.zocdoc.com/"
+  verify:
+    tool: "list_zocdoc_providers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.zocdoc.com/"
+    format: "openapi-3"
+    sha256: "810678c4666e05c25b16534b69cd0006ddaf5437e1973a03a8b520363ed89f2a"
+    licence: "Vendor API specification at zocdoc.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.zocdoc.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

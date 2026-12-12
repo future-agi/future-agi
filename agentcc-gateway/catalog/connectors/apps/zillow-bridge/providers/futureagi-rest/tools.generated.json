@@ -1,0 +1,571 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://bridgedataoutput.com/docs/explorer/",
+    "sha256": "8fb0839e5362cd4cfce414f9267050200292cce40e4374a8be3bfb36799cf6bf"
+  },
+  "tools": [
+    {
+      "name": "list_mls_listings",
+      "title": "List Bridge Interactive mls listings",
+      "description": "Retrieve a paginated list of mls listings from Bridge Interactive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/OData/{dataset_id}/Property"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Bridge MLS dataset code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mls listings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mls_listing",
+      "title": "Get Bridge Interactive mls listing",
+      "description": "Fetch full details for one Bridge Interactive mls listing by listing_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/OData/{dataset_id}/Property/{listing_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Bridge MLS dataset code"
+          },
+          "listing_key": {
+            "type": "string",
+            "description": "Bridge Interactive mls listing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "dataset_id",
+          "listing_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mls_listings",
+      "title": "Search Bridge Interactive mls listings",
+      "description": "Search and filter Bridge Interactive mls listings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/OData/{dataset_id}/Property/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Bridge MLS dataset code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for mls listings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "dataset_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zestimates",
+      "title": "List Bridge Interactive zestimates",
+      "description": "Retrieve a paginated list of zestimates from Bridge Interactive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/zestimates_v2/zestimates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zestimates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zestimate_val",
+      "title": "Get Bridge Interactive zestimate val",
+      "description": "Fetch full details for one Bridge Interactive zestimate val by zpid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/zestimates_v2/zestimates/{zpid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zpid": {
+            "type": "string",
+            "description": "Bridge Interactive zestimate val identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "zpid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_zestimates",
+      "title": "Search Bridge Interactive zestimates",
+      "description": "Search and filter Bridge Interactive zestimates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/zestimates_v2/zestimates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for zestimates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_public_parcels",
+      "title": "List Bridge Interactive public parcels",
+      "description": "Retrieve a paginated list of public parcels from Bridge Interactive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/pub/parcels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum public parcels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_public_parcel",
+      "title": "Get Bridge Interactive public parcel",
+      "description": "Fetch full details for one Bridge Interactive public parcel by parcel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/pub/parcels/{parcel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parcel_id": {
+            "type": "string",
+            "description": "Bridge Interactive public parcel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "parcel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_public_parcels",
+      "title": "Search Bridge Interactive public parcels",
+      "description": "Search and filter Bridge Interactive public parcels by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/pub/parcels/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for public parcels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_open_houses",
+      "title": "List Bridge Interactive open houses",
+      "description": "Retrieve a paginated list of open houses from Bridge Interactive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/OData/{dataset_id}/OpenHouse"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Bridge MLS dataset code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum open houses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_open_house",
+      "title": "Get Bridge Interactive open house",
+      "description": "Fetch full details for one Bridge Interactive open house by open_house_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/OData/{dataset_id}/OpenHouse/{open_house_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Bridge MLS dataset code"
+          },
+          "open_house_key": {
+            "type": "string",
+            "description": "Bridge Interactive open house identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "dataset_id",
+          "open_house_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_open_houses",
+      "title": "Search Bridge Interactive open houses",
+      "description": "Search and filter Bridge Interactive open houses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/OData/{dataset_id}/OpenHouse/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Bridge MLS dataset code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for open houses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "dataset_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_property_assessments",
+      "title": "Fetch Bridge county assessments",
+      "description": "Retrieve historical county tax assessments and deed transfers for a parcel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/pub/assessments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parcel_id": {
+            "type": "string",
+            "description": "Bridge parcel ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "parcel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_mls_members",
+      "title": "Search Bridge MLS agents",
+      "description": "Look up licensed listing agents and brokerage offices in an MLS feed.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/OData/{dataset_id}/Member"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "MLS dataset ID"
+          },
+          "member_name": {
+            "type": "string",
+            "description": "Agent name filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_market_reviews",
+      "title": "Fetch Zillow region market metrics",
+      "description": "Retrieve median home values and rent indices for a metro or ZIP region.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/zgecon/marketreport"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Metro or ZIP code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_reso_metadata",
+      "title": "Inspect RESO OData schema",
+      "description": "Retrieve RESO Data Dictionary field definitions for an MLS feed.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/OData/{dataset_id}/$metadata"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "MLS dataset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bridgedataoutput.com",
+        "required": [
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "martian-router"
+version: "1.0.0"
+name: "Martian"
+description: "Dynamic LLM model router optimizing accuracy, latency, and cost per prompt."
+vendor:
+  name: "Martian"
+  domains:
+    - "withmartian.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-gateway"
+  - "model-routing"
+  - "llm-ops"
+tags:
+  - "martian"
+  - "model-router"
+  - "cost-routing"
+  - "llm"
+docsUrl: "https://docs.withmartian.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.withmartian.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
