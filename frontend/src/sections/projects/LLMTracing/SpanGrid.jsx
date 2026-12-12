@@ -46,6 +46,7 @@ import { APP_CONSTANTS } from "src/utils/constants";
 import { useShallowToggleAnnotationsStore } from "../../agents/store";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import ErrorState from "src/components/error-state";
 import NoRowsOverlay from "src/sections/project-detail/CompareDrawer/NoRowsOverlay";
 import {
   failServerSideGridRead,
@@ -1040,9 +1041,6 @@ const SpanGrid = React.forwardRef(
         }
         // A regular click must not inherit a previous eval-cell focus.
         removeEvalFocus();
-        if (event?.column?.colId === "status") {
-          return;
-        }
         if (RENDERER_CONFIG.tagColumns.includes(event?.column?.getColId())) {
           return;
         }
@@ -1112,7 +1110,7 @@ const SpanGrid = React.forwardRef(
           flexDirection: "column",
         }}
       >
-        {readMessage && (
+        {readMessage && readState !== "error" && (
           <Box
             role="status"
             sx={{
@@ -1132,6 +1130,23 @@ const SpanGrid = React.forwardRef(
           pending={Boolean(continuationNotice)}
           onContinue={continueCursorSearch}
         />
+        {readState === "error" && (
+          <ErrorState
+            role="alert"
+            title="Couldn't load spans"
+            detail={readMessage}
+            onRetry={() => refreshGrid(true)}
+            sx={{ flex: 1 }}
+          />
+        )}
+        <Box
+          sx={{
+            display: readState === "error" ? "none" : "flex",
+            flex: 1,
+            minHeight: 0,
+            flexDirection: "column",
+          }}
+        >
         <AgGridReact
           key={`span-grid-${pageSize}`}
           style={{ flex: 1, minHeight: 0 }}
@@ -1198,6 +1213,7 @@ const SpanGrid = React.forwardRef(
           blockLoadDebounceMillis={300}
           getRowId={(d) => getSpanPhysicalRowId(d?.data)}
         />
+        </Box>
         <CursorGridPagination
           disabled={
             !enabled ||
