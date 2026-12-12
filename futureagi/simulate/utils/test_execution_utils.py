@@ -582,25 +582,36 @@ class TestExecutionUtils:
                         )
 
                 elif column_id in ["callType", "call_type"]:
-                    # Filter by call type (Inbound/Outbound)
+                    # Filter by derived call type ("Inbound" / "Outbound"),
+                    # matching CallExecutionSerializer.get_call_type.
                     if filter_type in ["text", "string", "categorical"]:
-                        # Map frontend values to database values
-                        def map_call_type(value):
-                            normalized = str(value).lower()
-                            if normalized == "inbound":
-                                return "inboundPhoneCall"
-                            if normalized == "outbound":
-                                return "outboundPhoneCall"
-                            return normalized
+
+                        def normalize_call_type(value):
+                            normalized = str(value).strip().lower()
+                            if normalized in ("inbound", "inboundphonecall"):
+                                return "Inbound"
+                            if normalized in ("outbound", "outboundphonecall"):
+                                return "Outbound"
+                            return str(value).strip()
 
                         mapped_value = (
-                            [map_call_type(value) for value in filter_value]
+                            [normalize_call_type(value) for value in filter_value]
                             if isinstance(filter_value, list)
-                            else map_call_type(filter_value)
+                            else normalize_call_type(filter_value)
+                        )
+                        call_executions = call_executions.annotate(
+                            _effective_call_type=Case(
+                                When(
+                                    call_metadata__call_direction="outbound",
+                                    then=Value("Outbound"),
+                                ),
+                                default=Value("Inbound"),
+                                output_field=models.CharField(),
+                            )
                         )
                         call_executions = apply_text_filter(
                             call_executions,
-                            "call_type",
+                            "_effective_call_type",
                             filter_op,
                             mapped_value,
                         )
