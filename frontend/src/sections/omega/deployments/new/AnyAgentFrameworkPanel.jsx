@@ -24,12 +24,11 @@ const FRAMEWORKS = [
   { id: "custom-http", label: "Custom HTTP / Docker", runtime: "OCI Container", badge: "DK", protocols: ["/studio/v1", "/mcp", "/a2a"] },
 ];
 
-const TIER_ROWS = [
-  { tier: "Free", runMax: "1 hr", conc: "10", replicas: "0→1", pg: "1 GiB", redis: "256 MiB", ha: "Single AZ" },
-  { tier: "Pro", runMax: "24 hr", conc: "50", replicas: "0→5", pg: "25 GiB", redis: "2 GiB", ha: "HA Postgres" },
-  { tier: "Team", runMax: "72 hr", conc: "100", replicas: "1→10", pg: "250 GiB", redis: "8 GiB", ha: "Multi-AZ HA" },
-  { tier: "Enterprise", runMax: "Unlimited", conc: "5,000", replicas: "2→250", pg: "4 TiB", redis: "64 GiB", ha: "Multi-AZ + VPC" },
-  { tier: "BYOC", runMax: "Unlimited", conc: "Unlimited", replicas: "1→Unlimited", pg: "16 TiB", redis: "256 GiB", ha: "Customer VPC" },
+export const TIER_ROWS = [
+  { tier: "Developer", runMax: "1 hr", conc: "10", replicas: "0→1", pg: "1 GiB", redis: "256 MiB", ha: "Single AZ" },
+  { tier: "Team", runMax: "8 hr", conc: "100", replicas: "0→10", pg: "25 GiB", redis: "2 GiB", ha: "Single AZ" },
+  { tier: "Business", runMax: "24 hr", conc: "500", replicas: "1→50", pg: "250 GiB", redis: "8 GiB", ha: "HA Postgres" },
+  { tier: "Enterprise", runMax: "Unlimited", conc: "5,000+", replicas: "2→250+", pg: "Custom", redis: "Custom", ha: "Multi-AZ + VPC" },
 ];
 
 const PLATFORM_CAPABILITIES = [

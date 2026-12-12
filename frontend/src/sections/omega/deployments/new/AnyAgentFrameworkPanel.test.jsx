@@ -1,7 +1,10 @@
 import React from "react";
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "src/utils/test-utils";
-import AnyAgentFrameworkPanel, { detectFromInput } from "./AnyAgentFrameworkPanel";
+import AnyAgentFrameworkPanel, {
+  TIER_ROWS,
+  detectFromInput,
+} from "./AnyAgentFrameworkPanel";
 
 describe("AnyAgentFrameworkPanel detectFromInput", () => {
   it("returns explicit need-more-info state for bare GitHub URLs instead of guessing Python", () => {
@@ -71,5 +74,22 @@ describe("AnyAgentFrameworkPanel detectFromInput", () => {
       screen.getByText(/Need more info to auto-detect runtime/i),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("any-agent-detect-evidence")).toBeNull();
+  });
+
+  it("lists canonical Developer, Team, Business, and Enterprise production tier limits", () => {
+    expect(TIER_ROWS.map((row) => row.tier)).toEqual([
+      "Developer",
+      "Team",
+      "Business",
+      "Enterprise",
+    ]);
+    const teamRow = TIER_ROWS.find((row) => row.tier === "Team");
+    expect(teamRow).toMatchObject({
+      runMax: "8 hr",
+      conc: "100",
+      replicas: "0→10",
+      ha: "Single AZ",
+    });
+    expect(teamRow.ha).not.toMatch(/Multi-AZ/i);
   });
 });
