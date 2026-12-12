@@ -6,6 +6,7 @@ from uuid import uuid4
 import structlog
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
+from django.core.exceptions import ValidationError
 
 from accounts.models import User, Workspace  # noqa: F401 — both re-exported for tests
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
@@ -22,6 +23,7 @@ from sockets.no_workspace import (
 from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 from sockets.workspace_access import NOT_FOUND, WorkspaceAccessGate
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
 
@@ -33,6 +35,7 @@ logger = structlog.get_logger(__name__)
 WS_CLOSE_CODE_UNAUTHENTICATED = 4001
 WS_CLOSE_CODE_PERMISSION_DENIED = 4003
 WS_CLOSE_CODE_NOT_FOUND = 4004
+TEMPLATE_NOT_FOUND_MESSAGE = "Template not found."
 
 
 class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
@@ -259,52 +262,39 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             logger.exception(log_context)
             await self._send_ws_error(failure_message, correlation=correlation)
 
+    async def _refuse_template(self, correlation):
+        await self._send_ws_error(TEMPLATE_NOT_FOUND_MESSAGE, correlation=correlation)
+        await self.close(code=WS_CLOSE_CODE_NOT_FOUND)
+        return None
+
     async def _fetch_template_for_run(
         self, template_id, workspace, org_id, correlation
     ):
         """Fetch + validate template access for a run.
 
-        Sends the appropriate error frame and closes the socket on failure,
-        returning ``None``. Returns the template on success.
+        Sends one uniform error frame and close code for any missing or
+        inaccessible template so callers cannot distinguish whether a template
+        exists outside the selected workspace. Returns ``None`` on failure or
+        the template on success.
         """
         try:
             template = await database_sync_to_async(PromptTemplate.objects.get)(
                 id=template_id
             )
-        except PromptTemplate.DoesNotExist:
-            await self._send_ws_error("Template not found.", correlation=correlation)
-            await self.close(code=WS_CLOSE_CODE_NOT_FOUND)
-            return None
+        except (PromptTemplate.DoesNotExist, ValueError, ValidationError):
+            return await self._refuse_template(correlation)
+
+        if template.organization_id != org_id:
+            return await self._refuse_template(correlation)
 
         if template.workspace_id:
-            # Template scoped to a specific workspace — connected workspace
-            # must match. Same-org-different-workspace is a leak too
-            # (TH-5944 only closed the cross-org hole).
             if template.workspace_id != workspace.id:
-                await self._send_ws_error(
-                    "Template does not belong to the selected workspace.",
-                    correlation=correlation,
-                )
-                await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
-                return None
-        elif template.organization_id != org_id:
-            # Legacy/org-wide template — fall back to the looser org check.
-            await self._send_ws_error(
-                "Template does not belong to the selected workspace's organization.",
-                correlation=correlation,
-            )
-            await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
-            return None
+                return await self._refuse_template(correlation)
         elif not getattr(workspace, "is_default", False):
             # A template with no workspace belongs to its organization's
             # default workspace: the REST views only show it there
             # (_default_workspace_q in tfc/utils/base_viewset.py).
-            await self._send_ws_error(
-                "Template does not belong to the selected workspace.",
-                correlation=correlation,
-            )
-            await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
-            return None
+            return await self._refuse_template(correlation)
 
         return template
 
@@ -417,6 +407,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         correlation = {"improve_id": improve_id}
 
         async def run(workspace, org_id):
+            try:
+                await database_sync_to_async(check_ee_feature)(
+                    EEFeature.OPTIMIZATION,
+                    org_id=str(org_id) if org_id is not None else None,
+                )
+            except FeatureUnavailable as exc:
+                await self._send_ws_error(str(exc.detail), correlation=correlation)
+                await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
+                return
+
             await improve_prompt_async(
                 original_prompt=content.get("original_prompt", ""),
                 improvement_suggestions=content.get("improvement_suggestions", ""),
