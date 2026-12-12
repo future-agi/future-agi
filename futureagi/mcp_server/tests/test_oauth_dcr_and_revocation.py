@@ -214,8 +214,10 @@ def test_oauth_metadata_advertises_none_and_matches_register_endpoint():
 
     token_methods = meta.get("token_endpoint_auth_methods_supported", [])
     revoke_methods = meta.get("revocation_endpoint_auth_methods_supported", [])
-    assert "none" in token_methods
-    assert "none" in revoke_methods
+    assert set(token_methods) == {"client_secret_post", "client_secret_basic", "none"}
+    assert set(revoke_methods) == {"client_secret_post", "client_secret_basic", "none"}
+    assert "private_key_jwt" not in token_methods
+    assert "private_key_jwt" not in revoke_methods
 
     async def _fake_register(client_info):
         return None
@@ -234,3 +236,25 @@ def test_oauth_metadata_advertises_none_and_matches_register_endpoint():
             )
             assert reg.status_code == 201, f"method={method} failed: {reg.text}"
             assert reg.json()["token_endpoint_auth_method"] == method
+
+        # Every method omitted from authorization-server metadata (including
+        # private_key_jwt, which MCP's OAuthClientMetadata accepts syntactically)
+        # must be rejected at /register so clients cannot register a method that
+        # token exchange later rejects with 401.
+        for unadvertised in ("private_key_jwt", "client_secret_jwt", "unknown_method"):
+            assert unadvertised not in token_methods
+            rejected = client.post(
+                "/register",
+                json={
+                    "client_name": f"Unsupported Client ({unadvertised})",
+                    "redirect_uris": ["http://127.0.0.1:43210/callback"],
+                    "grant_types": ["authorization_code"],
+                    "response_types": ["code"],
+                    "token_endpoint_auth_method": unadvertised,
+                },
+            )
+            assert rejected.status_code == 400, (
+                f"unadvertised method={unadvertised} unexpectedly succeeded: "
+                f"{rejected.status_code} {rejected.text}"
+            )
+            assert rejected.json()["error"] == "invalid_client_metadata"

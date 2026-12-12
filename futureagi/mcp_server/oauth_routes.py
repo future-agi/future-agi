@@ -33,6 +33,14 @@ _BODY_LIMIT_MIDDLEWARE = getattr(
 )
 
 _SUPPORTED_GRANT_TYPES = frozenset({"authorization_code", "refresh_token"})
+SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS = (
+    "client_secret_post",
+    "client_secret_basic",
+    "none",
+)
+_SUPPORTED_TOKEN_ENDPOINT_AUTH_METHOD_SET = frozenset(
+    SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS
+)
 
 
 def _wrap_endpoint(handler_fn):
@@ -67,6 +75,23 @@ class _CompatibleRegistrationHandler(RegistrationHandler):
 
         if client_metadata.token_endpoint_auth_method is None:
             client_metadata.token_endpoint_auth_method = "client_secret_post"
+
+        if (
+            client_metadata.token_endpoint_auth_method
+            not in _SUPPORTED_TOKEN_ENDPOINT_AUTH_METHOD_SET
+        ):
+            supported = ", ".join(SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS)
+            return PydanticJSONResponse(
+                content=RegistrationErrorResponse(
+                    error="invalid_client_metadata",
+                    error_description=(
+                        "Unsupported token_endpoint_auth_method "
+                        f"'{client_metadata.token_endpoint_auth_method}'; "
+                        f"supported methods: {supported}"
+                    ),
+                ),
+                status_code=400,
+            )
 
         client_secret = None
         if client_metadata.token_endpoint_auth_method != "none":
@@ -183,10 +208,15 @@ def revocation_route(provider):
     )
 
 
-def _with_public_client_auth_method(methods: object) -> list[str]:
-    result = [str(m) for m in methods] if isinstance(methods, list) else []
-    if "none" not in result:
-        result.append("none")
+def _supported_auth_methods(methods: object) -> list[str]:
+    result = [
+        str(m)
+        for m in (methods if isinstance(methods, list) else [])
+        if str(m) in _SUPPORTED_TOKEN_ENDPOINT_AUTH_METHOD_SET
+    ]
+    for method in SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS:
+        if method not in result:
+            result.append(method)
     return result
 
 
@@ -226,13 +256,13 @@ def authorization_server_metadata_route(sdk_route: Route) -> Route:
                 payload = None
             if isinstance(payload, dict):
                 payload["token_endpoint_auth_methods_supported"] = (
-                    _with_public_client_auth_method(
+                    _supported_auth_methods(
                         payload.get("token_endpoint_auth_methods_supported")
                     )
                 )
                 if "revocation_endpoint" in payload:
                     payload["revocation_endpoint_auth_methods_supported"] = (
-                        _with_public_client_auth_method(
+                        _supported_auth_methods(
                             payload.get("revocation_endpoint_auth_methods_supported")
                         )
                     )
