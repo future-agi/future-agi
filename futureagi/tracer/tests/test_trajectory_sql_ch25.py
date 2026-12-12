@@ -324,6 +324,33 @@ def test_compacted_row_in_scope_without_items_fails_not_preview_match(
     assert typed.retryable is (created_at is None)
 
 
+@pytest.mark.parametrize("join_use_nulls", [0, 1])
+def test_joined_text_of_an_unmatched_compacted_row_is_unavailable(ch, join_use_nulls):
+    """A compacted row whose key the joined relation does not hold fails the
+    statement as unavailable, never reads as '': an unmatched row's
+    lc_found is 0 by default and NULL under join_use_nulls, and both fail."""
+    _database, http, native = ch
+    project_id = str(uuid.uuid4())
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    _insert(http, "spans", [_compact_copy(payload, project_id)])
+    # The relation admits another project only, so it holds no row for this
+    # span's key: the join leaves the span unmatched.
+    join, text = trajectory_sql.logical_text_join_sql(
+        trajectory_sql.INPUT_SIDE, project_sql="project_id = %(other)s", alias="s"
+    )
+    with pytest.raises(Exception) as caught:
+        native.execute(
+            f"SELECT {text} FROM spans AS s {join} WHERE s.project_id = %(p)s",
+            {"p": project_id, "other": str(uuid.uuid4())},
+            settings={"join_use_nulls": join_use_nulls},
+        )
+    typed = trajectory_sql.logical_content_error(caught.value)
+    assert typed is not None, str(caught.value)[:500]
+    assert typed.code == "logical_content_unavailable"
+
+
 def _broken_copy(payload: dict, project_id: str, how: str) -> dict:
     """A compacted copy whose input side cannot be rebuilt: its checksum does
     not match, or its envelope is a version this reader does not know."""
