@@ -2017,8 +2017,18 @@ def test_outside_replay_reads_moves_stored_as_json_text():
                     {"result": None, "customer": "Thanks!", "conversation_ended": False}
                 ),
             },
-            {"tool": "say", "arguments": "not json", "ok": True, "output": "plain reply"},
-            {"tool": "say", "arguments": "{}", "ok": True, "output": json.dumps({"note": "x"})},
+            {
+                "tool": "say",
+                "arguments": "not json",
+                "ok": True,
+                "output": "plain reply",
+            },
+            {
+                "tool": "say",
+                "arguments": "{}",
+                "ok": True,
+                "output": json.dumps({"note": "x"}),
+            },
         ],
     )
     replay = _outside_replay(session)

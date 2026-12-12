@@ -1240,8 +1240,6 @@ def _latest_hosted_attempts(
 
 def _hosted_has_log(execution: HostedHarnessExecution) -> bool:
     """Whether ``attempt_log`` returns lines for this execution: call logs, or the trial's own harness lines."""
-    if execution.call_execution_id is None:
-        return False
     if CallLogEntry.objects.filter(
         call_execution_id=execution.call_execution_id
     ).exists():
@@ -1318,8 +1316,6 @@ def _hosted_fallback_log_counts(
 
     result: dict[uuid.UUID, int] = {}
     for run, ex in missing_execs:
-        if ex.call_execution_id is None:
-            continue
         attempt = latest.get(run.id)
         retention_ref = (
             attempt.diagnostics_captured_at if attempt is not None else None
@@ -1376,8 +1372,6 @@ def _hosted_attempt_log_lines(
     execution: HostedHarnessExecution,
 ) -> list[dict[str, Any]]:
     """Return log lines for a hosted execution from CallLogEntry or sandbox fallback."""
-    if execution.call_execution_id is None:
-        return []
     entries = list(
         CallLogEntry.objects.filter(call_execution_id=execution.call_execution_id)
         .order_by("logged_at", "created_at")
