@@ -19,6 +19,7 @@ import Iconify from "src/components/iconify";
 import EmptyState from "src/components/empty-state";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
+import { useEvalDrawerDirty } from "src/pages/dashboard/evals/evalDrawerContext";
 import { useSnackbar } from "notistack";
 import {
   useFeatureLocked,
@@ -282,6 +283,9 @@ function EvalCreateForm() {
   const [choiceScores, setChoiceScores] = useState({});
   const [multiChoice, setMultiChoice] = useState(false);
   const [description, setDescription] = useState("");
+  useEvalDrawerDirty(
+    Boolean(name.trim() || instructions.trim() || description.trim()),
+  );
   const [checkInternet, setCheckInternet] = useState(false);
   const [agentMode, setAgentMode] = useState("agent");
   // The Agents editor unmounts on tab changes; keep its non-Jev mode here.
