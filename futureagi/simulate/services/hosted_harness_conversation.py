@@ -2739,7 +2739,16 @@ def _superseded_call_ids(runs: list[HostedHarnessJob]) -> set[uuid.UUID]:
 def conversation_runs(
     conversation: HostedHarnessConversation, *, run_id: str = "", limit: int = 10
 ) -> dict[str, Any]:
-    """The environment's Runs, newest first, or one Run's per-call results."""
+    """The environment's Runs, newest first, or one Run's per-call results.
+
+    The list's pass_rate comes from the v3 call classifier
+    (``run_outcome_summaries``); the detail's per-row ``outcome`` follows the
+    receipt rules (``receipt_outcome_expressions``), so the two can differ.
+
+    The detail lists receipts only. A cancelled call that never sealed has no
+    receipt, so it has no row, though ``receipt_outcome_counts`` still counts it
+    under ``by_status["cancelled"]``.
+    """
     job = conversation.job
     environment = job.environment or job
     runs = user_environment_runs(environment)
