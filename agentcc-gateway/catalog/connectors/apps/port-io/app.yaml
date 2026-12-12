@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "port-io"
+version: "1.0.0"
+name: "Port"
+description: "Build Internal Developer Portals with Port blueprints, entities, scorecards, and actions."
+vendor:
+  name: "Port"
+  domains:
+    - "getport.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "developer-portal"
+  - "service-catalog"
+  - "platform-engineering"
+tags:
+  - "port"
+  - "idp"
+  - "blueprints"
+  - "scorecards"
+docsUrl: "https://docs.getport.io/api-reference/port-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.getport.io/api-reference/port-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

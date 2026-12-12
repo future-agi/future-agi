@@ -67,27 +67,69 @@ export function useRunReliability(executionId, { enabled = true } = {}) {
   });
 }
 
+const EXPORT_FORMAT_META = {
+  csv: {
+    ext: "csv",
+    contentType: "text/csv; charset=utf-8",
+  },
+  rlds_jsonl: {
+    ext: "rlds.jsonl",
+    contentType: "application/x-ndjson; charset=utf-8",
+  },
+  sft_jsonl: {
+    ext: "sft.jsonl",
+    contentType: "application/x-ndjson; charset=utf-8",
+  },
+};
+
+function resolveExportFormat(format) {
+  if (format == null || format === "") return "csv";
+  const normalized = String(format).trim().toLowerCase();
+  if (!(normalized in EXPORT_FORMAT_META)) {
+    throw new Error(`Unsupported run export format: ${format}`);
+  }
+  return normalized;
+}
+
 /**
  * The export's body from the table's query: its search and filters. The export
  * has no scenario result filter, so the Failed and Flaky chips are left out.
+ * When `options` is passed, includes `format` and `include_unmeasured`.
  * @param {{ search?: string, filters?: Object }} [query]
+ * @param {{ format?: "csv"|"rlds_jsonl"|"sft_jsonl", includeUnmeasured?: boolean, include_unmeasured?: boolean }} [options]
  */
-export function exportBody({ search = "", filters = {} } = {}) {
+export function exportBody({ search = "", filters = {} } = {}, options) {
   const { scenario_result: _result, ...callFilters } = filters;
-  return { search, filters: callFilters };
+  const body = { search, filters: callFilters };
+  if (options && typeof options === "object") {
+    body.format = resolveExportFormat(options.format);
+    body.include_unmeasured = Boolean(
+      options.includeUnmeasured ?? options.include_unmeasured ?? false,
+    );
+  }
+  return body;
 }
 
-export async function exportRunResults(executionId, query) {
+export async function exportRunResults(executionId, query, options = {}) {
+  const format = resolveExportFormat(options?.format);
+  const includeUnmeasured = Boolean(
+    options?.includeUnmeasured ?? options?.include_unmeasured ?? false,
+  );
+  const meta = EXPORT_FORMAT_META[format];
   const response = await axios.post(
     endpoints.runResultsV3.export(executionId),
-    exportBody(query ?? {}),
+    exportBody(query ?? {}, { format, includeUnmeasured }),
     { responseType: "blob" },
   );
   const disposition = response.headers?.["content-disposition"] || "";
   const filename =
     disposition.match(/filename="?([^";]+)"?/i)?.[1] ||
-    `simulation-run-${executionId}.csv`;
-  const url = URL.createObjectURL(response.data);
+    `simulation-run-${executionId}.${meta.ext}`;
+  const blob =
+    response.data instanceof Blob
+      ? response.data
+      : new Blob([response.data ?? ""], { type: meta.contentType });
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;

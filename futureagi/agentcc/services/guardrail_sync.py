@@ -4,12 +4,104 @@ and pushes the result to the gateway.
 """
 
 import structlog
-from django.db import transaction
+from django.db import DatabaseError, transaction
 
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 
 logger = structlog.get_logger(__name__)
+
+# Pipeline settings saved from the Settings tab, in every spelling push and
+# the serializer read. Only these survive a sync; everything else in the
+# section is rebuilt from the policies as before, so inline key policies and
+# other keys are not carried past the validation they were saved under.
+_PIPELINE_SETTING_KEYS = (
+    "fail_open",
+    "failOpen",
+    "pipeline_mode",
+    "pipelineMode",
+    "timeout_ms",
+)
+
+_MAX_ACTIVE_VERSION_RELOCKS = 3
+
+
+class ActiveVersionConflictError(Exception):
+    """The active version kept changing during lock acquisition."""
+
+
+def org_config_versions(org):
+    return AgentccOrgConfig.no_workspace_objects.using(
+        transaction.get_connection().alias
+    ).filter(organization=org, deleted=False)
+
+
+def lock_active_org_config(org):
+    """Lock the organization's active config in the caller's transaction."""
+    candidates = org_config_versions(org).filter(is_active=True)
+    # At READ COMMITTED a lock wait can skip the now-inactive row
+    # without seeing its replacement until the next statement.
+    for _ in range(1 + _MAX_ACTIVE_VERSION_RELOCKS):
+        active = candidates.select_for_update().first()
+        if active is not None or not candidates.exists():
+            return active
+    raise ActiveVersionConflictError("The active config version changed. Please retry.")
+
+
+def push_active_org_config(org, deliver) -> tuple[bool, int | None]:
+    """After commit, push under lock and return the outcome and attempted version."""
+    try:
+        with transaction.atomic():
+            config = lock_active_org_config(org)
+            if config is None:
+                return False, None
+            return deliver(str(org.id), config), config.version
+    except DatabaseError as exc:
+        logger.warning(
+            "org_config_push_failed",
+            org_id=str(org.id),
+            error=type(exc).__name__,
+        )
+        return False, None
+
+
+def _with_synced_checks(saved, checks):
+    """Merge policy-synced ``checks`` into ``saved`` without wiping org-wide rules.
+
+    Preserves:
+    - Pipeline settings (``_PIPELINE_SETTING_KEYS``).
+    - Org-wide rules stored in ``saved["rules"]`` (written by Add check /
+      ``update-guardrail``) so saving a key-scoped policy or syncing policies
+      never deletes org-wide rules.
+    - Direct (non-policy) org-wide entries stored in a ``saved["checks"]`` dict
+      (entries without ``_policy``) when no global policy checks exist.
+    """
+    kept = saved if isinstance(saved, dict) else {}
+    settings = {key: kept[key] for key in _PIPELINE_SETTING_KEYS if key in kept}
+    if settings.get("timeout_ms") == "":
+        del settings["timeout_ms"]
+
+    preserved: dict = {**settings}
+
+    # Always preserve org-wide rules added outside guardrail policies.
+    saved_rules = kept.get("rules")
+    if isinstance(saved_rules, list) and saved_rules:
+        preserved["rules"] = list(saved_rules)
+
+    # When global policies produce no checks (e.g. only key-scoped policies
+    # exist), keep any direct non-policy org-wide entries in a checks dict.
+    if not checks and isinstance(kept.get("checks"), dict):
+        direct_checks = {
+            name: entry
+            for name, entry in kept["checks"].items()
+            if not (isinstance(entry, dict) and entry.get("_policy"))
+        }
+        if direct_checks:
+            preserved["checks"] = direct_checks
+            return preserved
+
+    preserved["checks"] = checks
+    return preserved
 
 
 def sync_guardrail_policies(org, user=None, *, push=True):
@@ -47,54 +139,65 @@ def sync_guardrail_policies(org, user=None, *, push=True):
 
     # The gateway contract has no guardrails.enabled; an empty map means "no
     # org-wide checks" and keeps the org's payload valid.
-    merged_guardrails = {
-        "checks": list(merged_checks.values()) if merged_checks else {},
-    }
+    checks = list(merged_checks.values()) if merged_checks else {}
 
-    with transaction.atomic():
-        # Get current active org config with lock
-        active_config = (
-            AgentccOrgConfig.no_workspace_objects.select_for_update()
-            .filter(
-                organization=org,
-                is_active=True,
-                deleted=False,
+    try:
+        with transaction.atomic():
+            active_config = lock_active_org_config(org)
+
+            if not active_config:
+                logger.info(
+                    "guardrail_sync_skipped",
+                    reason="no active org config",
+                    org_id=str(org.id),
+                )
+                return False
+
+            # Update guardrails in-place on the active config instead of
+            # creating a new version. This prevents unbounded version
+            # accumulation — only explicit user saves from the org config UI
+            # should create new versions.
+            active_config.guardrails = _with_synced_checks(
+                active_config.guardrails, checks
             )
-            .first()
+            active_config.save(update_fields=["guardrails", "updated_at"])
+            if push:
+                # Checked as every other org-config save is, before the commit,
+                # so a config the gateway cannot take is not kept. A caller
+                # passing push=False validates the config itself after further
+                # changes.
+                from agentcc.services.config_push import validate_org_config
+
+                validate_org_config(active_config)
+    except ActiveVersionConflictError:
+        # The active version kept changing while the write waited for its
+        # lock: nothing was written, so there is nothing to deliver.
+        logger.info(
+            "guardrail_sync_skipped",
+            reason="active version changed during the write",
+            org_id=str(org.id),
         )
-
-        if not active_config:
-            logger.info(
-                "guardrail_sync_skipped",
-                reason="no active org config",
-                org_id=str(org.id),
-            )
-            return False
-
-        # Update guardrails in-place on the active config instead of creating
-        # a new version. This prevents unbounded version accumulation — only
-        # explicit user saves from the org config UI should create new versions.
-        active_config.guardrails = merged_guardrails
-        active_config.save(update_fields=["guardrails", "updated_at"])
-        if push:
-            # Checked as every other org-config save is, before the commit, so
-            # a config the gateway cannot take is not kept. A caller passing
-            # push=False validates the config itself after further changes.
-            from agentcc.services.config_push import validate_org_config
-
-            validate_org_config(active_config)
-
-    # Push to gateway
-    from agentcc.services.config_push import push_org_config
+        return False
 
     if not push:
         return active_config
-    synced = push_org_config(str(org.id), active_config)
+
+    from agentcc.services.config_push import push_org_config
+
+    try:
+        synced, version = push_active_org_config(org, push_org_config)
+    except ActiveVersionConflictError:
+        logger.info(
+            "guardrail_sync_skipped",
+            reason="active version changed during delivery",
+            org_id=str(org.id),
+        )
+        return False
     if synced:
         logger.info(
             "guardrail_sync_success",
             org_id=str(org.id),
-            version=active_config.version,
+            version=version,
             policy_count=len(policies),
         )
     return synced

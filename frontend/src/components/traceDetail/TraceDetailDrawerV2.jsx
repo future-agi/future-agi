@@ -72,6 +72,7 @@ import SaveViewPopover from "./SaveViewDialog";
 import { buildPromptConfigFromSpan } from "./promptFromSpan";
 import { getSummaryRootSpanId } from "./traceUsageTotals";
 import { useNavigate } from "react-router";
+import { paths } from "src/routes/paths";
 import TraceFilterPanel from "src/sections/projects/LLMTracing/TraceFilterPanel";
 import ImagineTab from "src/components/imagine/ImagineTab";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
@@ -516,6 +517,8 @@ const TraceDetailDrawerV2 = ({
   open,
   onClose,
   projectId,
+  clusterId = null,
+  defaultCompressed = false,
   testExecutionId,
   onPrev,
   onNext,
@@ -733,7 +736,11 @@ const TraceDetailDrawerV2 = ({
         showAgentGraph,
         filters: spanFilters,
       };
-      localStorage.setItem(storageKey, JSON.stringify(config));
+      try {
+        localStorage?.setItem(storageKey, JSON.stringify(config));
+      } catch {
+        // Storage can be unavailable in restricted/private environments.
+      }
       return;
     }
     // Skip auto-save for imagine tabs (they save via their own Save View button)
@@ -908,15 +915,27 @@ const TraceDetailDrawerV2 = ({
     setActiveDrawerTab("__new_imagine__");
   }, []);
 
+  const issueScopeKey = `${traceId || ""}::${clusterId || ""}`;
+  const [selectedIssue, setSelectedIssue] = useState({
+    scopeKey: issueScopeKey,
+    clusterId: clusterId || null,
+  });
+  const activeClusterId =
+    selectedIssue.scopeKey === issueScopeKey
+      ? selectedIssue.clusterId
+      : clusterId || null;
+
   const queryClient = useQueryClient();
   // A shared issue's viewer may be signed out: read through the share token.
   const ownTrace = useGetTraceDetail(open && !sharedToken ? traceId : null, {
     projectId,
     testExecutionId,
+    ...(activeClusterId ? { clusterId: activeClusterId } : {}),
   });
   const sharedTrace = useSharedIssueTrace(
     sharedToken,
     open && sharedToken ? traceId : null,
+    ...(activeClusterId ? [{ clusterId: activeClusterId }] : []),
   );
   const {
     data: traceData,
@@ -1618,10 +1637,19 @@ const TraceDetailDrawerV2 = ({
         >
           {isError ? (
             <Box sx={{ p: 3, width: "100%" }}>
+              {(() => {
+                const statusCode = error?.statusCode;
+                const isRetryableError =
+                  !accessDenied &&
+                  statusCode !== 400 &&
+                  statusCode !== 401 &&
+                  statusCode !== 403 &&
+                  statusCode !== 404;
+                return (
               <Alert
                 severity="error"
                 action={
-                  !accessDenied && (
+                  isRetryableError && (
                     <Button
                       color="inherit"
                       size="small"
@@ -1634,16 +1662,18 @@ const TraceDetailDrawerV2 = ({
                 }
               >
                 <AlertTitle>Unable to load trace</AlertTitle>
-                {error?.statusCode === 401
+                {statusCode === 401
                   ? "Sign in again to view this trace."
-                  : error?.statusCode === 403
+                  : statusCode === 403
                     ? "You do not have permission to view this trace. Ask your workspace administrator for access."
-                    : error?.statusCode === 404
+                    : statusCode === 404
                       ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
-                      : error?.statusCode === 503
+                      : statusCode === 503
                         ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
                         : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
               </Alert>
+                );
+              })()}
             </Box>
           ) : isImagineActive ? (
             <ImagineTab
@@ -1751,6 +1781,31 @@ const TraceDetailDrawerV2 = ({
                 setVisibleMetrics={setVisibleMetrics}
                 showAgentGraph={showAgentGraph}
                 onRefresh={handleRefresh}
+                traceIssues={data?.issues || []}
+                activeClusterId={
+                  activeClusterId || data?.active_cluster_id || null
+                }
+                defaultCompressed={defaultCompressed}
+                onSelectIssue={(nextCid) => {
+                  setSelectedIssue({
+                    scopeKey: issueScopeKey,
+                    clusterId: nextCid,
+                  });
+                  const target = (data?.issues || []).find(
+                    (iss) => iss.cluster_id === nextCid,
+                  );
+                  if (target?.origin_span_id) {
+                    setSelectedSpanId(target.origin_span_id);
+                  }
+                }}
+                onOpenIssue={
+                  readOnly || sharedToken
+                    ? undefined
+                    : (cid) => {
+                        onClose?.();
+                        navigate(paths.dashboard.errorFeed.detail(cid));
+                      }
+                }
                 traceSummary={summary}
                 summaryRootSpanId={rootSpanId}
               />
@@ -2084,6 +2139,8 @@ TraceDetailDrawerV2.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   projectId: PropTypes.string,
+  clusterId: PropTypes.string,
+  defaultCompressed: PropTypes.bool,
   testExecutionId: PropTypes.string,
   onPrev: PropTypes.func,
   onNext: PropTypes.func,

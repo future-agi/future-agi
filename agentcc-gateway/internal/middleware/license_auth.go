@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -56,11 +57,22 @@ type modelRequest struct {
 func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, keyAuthEnabled ...bool) func(http.Handler) http.Handler {
 	cfg = withLicenseAuthDefaults(cfg)
 	keys := buildLicensePublicKeyMap(cfg)
-	allowNonJWT := len(keyAuthEnabled) > 0 && keyAuthEnabled[0]
+	allowNonJWT := len(keyAuthEnabled) == 0 || keyAuthEnabled[0]
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !cfg.Enabled || !strings.HasPrefix(r.URL.Path, "/v1/") {
+			// The operator-set service digest has already passed the internal
+			// listener, org binding and managed-only gates. It is not a license
+			// token and must not gain the license platform identity.
+			if IsInternalService(r.Context()) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			// Gate on the canonical path, like KeyAuth; see isV1Path. The
+			// native Google API is gated as /v1 is, its token read as its
+			// handler reads its key.
+			genAI := isGenAIPath(r.URL.Path)
+			if !cfg.Enabled || !(genAI || isV1Path(r.URL.Path)) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -69,7 +81,23 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 				return
 			}
 
+			// A verified in-process delegation takes the same path as a
+			// non-JWT API key. Do not set licenseAuthContextKey: KeyAuth and
+			// the pipeline must still check the principal's expiry/IP/ACLs.
+			// No network header can install this unexported context value.
+			if auth.DelegatedPrincipal(r.Context()) != nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if _, _, ok := auth.BatchKeyPrincipal(r.Context()); ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+
 			rawToken := extractBearerToken(r)
+			if genAI {
+				rawToken = GenAIRequestAPIKey(r)
+			}
 			if rawToken == "" {
 				if isManagedEndpoint(r) {
 					models.WriteError(w, models.ErrUnauthorized("Missing managed service token"))
@@ -79,7 +107,9 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 				return
 			}
 
-			// Managed endpoints may delegate opaque tokens only when API-key auth is enabled.
+			// Only attempt license verification if the token looks like a JWT.
+			// Internal API keys (e.g. fi-internal-...) should pass through to
+			// the pipeline auth plugin.
 			if !looksLikeJWT(rawToken) {
 				if isManagedEndpoint(r) && !allowNonJWT {
 					models.WriteError(w, models.ErrUnauthorized("Invalid or missing managed service token"))
@@ -123,6 +153,8 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 	}
 }
 
+// isManagedEndpoint is an exact match on the raw path on purpose: a managed
+// token is scoped to one endpoint, and no other spelling of it is honoured.
 func isManagedEndpoint(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions"
 }
@@ -374,10 +406,15 @@ func authorizeManagedRequest(r *http.Request, claims *licenseClaims) error {
 	return nil
 }
 
+const maxLicenseAuthBodyBytes = 50 << 20 // 50 MiB cap to prevent unbounded memory read before router limits
+
 func readRequestModel(r *http.Request) (string, error) {
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxLicenseAuthBodyBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if len(body) > maxLicenseAuthBodyBytes {
+		return "", errors.New("request body too large")
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 

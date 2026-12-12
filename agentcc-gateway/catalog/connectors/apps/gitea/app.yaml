@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gitea"
+version: "1.0.0"
+name: "Gitea"
+description: "Manage Gitea self-hosted Git repositories, pull requests, issues, releases, and Actions runners."
+vendor:
+  name: "Gitea"
+  domains:
+    - "gitea.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "git-hosting"
+  - "scm"
+  - "devops"
+tags:
+  - "gitea"
+  - "git"
+  - "pull-requests"
+  - "actions"
+docsUrl: "https://docs.gitea.com/api/1.22/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.gitea.com/api/1.22/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

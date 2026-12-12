@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "floqast"
+version: "1.0.0"
+name: "FloQast"
+description: "Accounting operations platform managing close checklists, tie-outs, flux analysis, and SOX controls."
+vendor:
+  name: "FloQast"
+  domains:
+    - "floqast.com"
+    - "floqast.app"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "financial-close"
+  - "accounting"
+  - "audit"
+tags:
+  - "floqast"
+  - "close-checklist"
+  - "reconciliations"
+  - "flux"
+docsUrl: "https://developers.floqast.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.floqast.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

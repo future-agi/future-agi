@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "codemagic"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/codemagic/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-auth-token"
+      secret: true
+      label: "Codemagic API key"
+      help: "API credential from your Codemagic developer settings."
+      helpUrl: "https://docs.codemagic.io/rest-api/overview/"
+  verify:
+    tool: "list_cmagic_apps"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.codemagic.io/rest-api/overview/"
+    format: "openapi-3"
+    sha256: "d311b51db29963c56495d23fca50cb80a44243ee230346902c225dbfd33bf82f"
+    licence: "Vendor API specification at codemagic.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.codemagic.io/rest-api/overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

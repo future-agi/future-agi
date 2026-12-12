@@ -4,7 +4,7 @@ contract's."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -24,6 +24,41 @@ class StructuralFinding:
     targets: list[Target]
 
 
+def _watched_tools(tools: Iterable[Any] | None) -> frozenset[str]:
+    """Tool names from certification rows that are positively certified as watched in the run."""
+    names: set[str] = set()
+    for tool in tools or ():
+        if (
+            isinstance(tool, Mapping)
+            and tool.get("availability") == "runtime_only"
+            and tool.get("entrypoint_mode") == "unreachable"
+            and tool.get("probe_mode") in (None, "runtime_only")
+            and tool.get("tool")
+        ):
+            names.add(str(tool["tool"]))
+    return frozenset(names)
+
+
+def _tool_certification_lists(
+    documents: Mapping[str, Any] | None,
+) -> Iterable[Iterable[Any]]:
+    for output in (documents or {}).get("stage_outputs") or []:
+        if (
+            not isinstance(output, Mapping)
+            or output.get("kind") != "tool_certification"
+        ):
+            continue
+        data = output.get("data")
+        tools = data.get("tools") if isinstance(data, Mapping) else None
+        if isinstance(tools, Iterable) and not isinstance(tools, (str, bytes, Mapping)):
+            yield tools
+
+
+def has_tool_certification(documents: Mapping[str, Any] | None) -> bool:
+    """Whether ``documents`` records a ``tool_certification`` stage output."""
+    return any(True for _ in _tool_certification_lists(documents))
+
+
 def watched_in_run(documents: Mapping[str, Any] | None) -> frozenset[str]:
     """Tools the build certified as running inside the agent, with their calls watched in the run.
 
@@ -32,21 +67,8 @@ def watched_in_run(documents: Mapping[str, Any] | None) -> frozenset[str]:
     the tool needs no route to the test world.
     """
     names: set[str] = set()
-    for output in (documents or {}).get("stage_outputs") or []:
-        if (
-            not isinstance(output, Mapping)
-            or output.get("kind") != "tool_certification"
-        ):
-            continue
-        data = output.get("data")
-        for tool in (data.get("tools") if isinstance(data, Mapping) else None) or []:
-            if (
-                isinstance(tool, Mapping)
-                and tool.get("availability") == "runtime_only"
-                and tool.get("entrypoint_mode") == "unreachable"
-                and tool.get("tool")
-            ):
-                names.add(str(tool["tool"]))
+    for tools in _tool_certification_lists(documents):
+        names.update(_watched_tools(tools))
     return frozenset(names)
 
 

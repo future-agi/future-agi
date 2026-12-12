@@ -155,6 +155,15 @@ if args == ["compose", "down", "-v"]:
 if args == ["compose", "config", "--format", "json"]:
     print('{"name": "e2e-project", "volumes": {"postgres-data": {}}}')
     sys.exit(0)
+if args == ["compose", "ps", "--status", "running", "--services"]:
+    running = os.environ.get("FAKE_RUNNING_SERVICES", "")
+    if running:
+        print(running)
+    sys.exit(0)
+if args[:2] == ["compose", "stop"]:
+    sys.exit(1 if os.environ.get("FAKE_STOP_FAILS") else 0)
+if args[:5] == ["compose", "exec", "-T", "app", "sh"]:
+    sys.exit(1 if os.environ.get("FAKE_STOP_FAILS") else 0)
 assert args[:4] == ["compose", "exec", "-T", "postgres"], args
 program, rest = args[4], args[5:]
 if program == "createdb":
@@ -1269,10 +1278,12 @@ class ReceiverTest(Workspace):
         ("agent_playground/apps.py", "_seed_after_migrate"),
         ("ee/usage/apps.py", "self.create_usage_entries_after_migrate"),
         ("model_hub/apps.py", "_seed_prompt_labels_after_migrate"),
+        ("omega_hub/apps.py", "provision_after_migrate"),
         (
             "tfc/management/commands/bootstrap_install.py",
             "_seed_prompt_labels_after_migrate",
         ),
+        ("tracer/apps.py", "_encrypt_monitor_webhooks_after_migrate"),
     ]
 
     def test_the_projects_post_migrate_receivers_are_these(self):
@@ -2613,6 +2624,114 @@ class ControlTest(Workspace):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.migrates(), 0)
 
+    def test_quiesce_stack_stops_non_infra_services_before_fresh_migrate_on_distributed(
+        self,
+    ):
+        running = "\n".join(
+            [
+                "postgres",
+                "redis",
+                "clickhouse",
+                "temporal",
+                "backend",
+                "worker",
+                "peerdb-server",
+                "frontend",
+                "mock-llm",
+            ]
+        )
+        self.save(samples.sql())
+        result = self.control(
+            FOUND="true", PRODUCE="false", FAKE_RUNNING_SERVICES=running
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (self.state / "calls").read_text().splitlines()
+        stop_call = "compose stop -t 5 backend worker peerdb-server frontend mock-llm"
+        migrate_call = (
+            "compose run --rm --no-deps -T -e PG_DB=e2e_scratch_fresh"
+            " --entrypoint python postgres-schema-bootstrap -c <wrapper>"
+        )
+        self.assertIn(stop_call, calls)
+        self.assertLess(calls.index(stop_call), calls.index(migrate_call))
+        for kept in ("postgres", "redis", "clickhouse", "temporal"):
+            self.assertNotIn(kept, stop_call.split())
+        self.assertFalse(any("compose down" in c or "compose rm" in c for c in calls))
+
+        # Opting out via QUIESCE_STACK=false skips compose stop altogether.
+        (self.state / "calls").unlink()
+        result_off = self.control(
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES=running,
+            QUIESCE_STACK="false",
+        )
+        self.assertEqual(
+            result_off.returncode, 0, result_off.stdout + result_off.stderr
+        )
+        off_calls = (self.state / "calls").read_text().splitlines()
+        self.assertFalse(any(c.startswith("compose stop") for c in off_calls))
+
+    def test_quiesce_stack_stops_app_servers_and_helpers_on_standalone(self):
+        running = "\n".join(
+            ["postgres", "clickhouse", "app", "code-executor", "mock-llm"]
+        )
+        self.save(samples.sql())
+        result = self.control(
+            E2E_STACK="standalone",
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES=running,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (self.state / "calls").read_text().splitlines()
+        sup_call = (
+            "compose exec -T app sh -c"
+            " if [ -f /run/futureagi/supervisord.conf ]; then"
+            " exec supervisorctl -c /run/futureagi/supervisord.conf"
+            " stop api worker collector gateway sandbox web objects;"
+            " else exec supervisorctl -c /etc/futureagi/supervisord.conf"
+            " stop api collector gateway sandbox web objects; fi"
+        )
+        stop_call = "compose stop -t 5 code-executor mock-llm"
+        migrate_call = (
+            "compose run --rm --no-deps -T -e PG_DB=e2e_scratch_fresh"
+            " -e NO_STARTUP_DB_MUTATIONS=false -e SERVICE_TYPE=bootstrap"
+            " -w /app/backend app python -c <wrapper>"
+        )
+        self.assertIn(sup_call, calls)
+        self.assertIn(stop_call, calls)
+        self.assertLess(calls.index(sup_call), calls.index(migrate_call))
+        self.assertLess(calls.index(stop_call), calls.index(migrate_call))
+        for kept in ("postgres", "clickhouse", "app"):
+            self.assertNotIn(kept, stop_call.split())
+
+    def test_quiesce_stack_is_noop_on_error_feed_and_nonfatal_when_stop_fails(self):
+        self.save(self.BASE)
+        (self.state / "forward.sql").write_text(self.FORWARD)
+        result = self.control(
+            E2E_STACK="error-feed",
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES="postgres\nredis\nclickhouse\ntemporal",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (self.state / "calls").read_text().splitlines()
+        self.assertFalse(any(c.startswith("compose stop") for c in calls))
+
+        # A failing stop never aborts the dump comparison.
+        shutil.rmtree(self.record)
+        self.save(samples.sql())
+        result_fail = self.control(
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES="postgres\nbackend\nworker",
+            FAKE_STOP_FAILS="1",
+        )
+        self.assertEqual(
+            result_fail.returncode, 0, result_fail.stdout + result_fail.stderr
+        )
+        self.assertIn("equals a fresh migrate", result_fail.stdout)
+
 
 class WorkflowTest(unittest.TestCase):
     DEV_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/dev'"
@@ -3093,8 +3212,61 @@ class WorkflowTest(unittest.TestCase):
         at = [e2e.index(f"      - name: {name}\n") for name in order]
         self.assertEqual(at, sorted(at))
         download = self.step(e2e, order[1])
-        self.assertIn(f"if: ${{{{ {self.MINE}.found == true }}}}\n", download)
+        self.assertIn(
+            f"if: ${{{{ {self.MINE}.found == true"
+            " && steps.db-prefetched.outputs.staged != 'true' }}\n",
+            download,
+        )
         self.assertIn("continue-on-error: true\n", download)
+        stage = self.step(e2e, "Stage prefetched database dump")
+        self.assertLess(
+            e2e.index("      - name: Download the images built once for this run\n"),
+            e2e.index(stage),
+        )
+        self.assertLess(
+            e2e.index(stage),
+            e2e.index("      - name: Build the stack images from PR code\n"),
+        )
+        self.assertIn(
+            "if: ${{ steps.download-images.outcome == 'success' && "
+            f"{self.MINE}.found == true && "
+            "needs.changes.outputs.db_artifact != '' }}\n",
+            stage,
+        )
+        self.assertNotRegex(stage, r"secrets\.|github\.token|TOKEN")
+        # Staging moves the prefetched DB dump into $RUNNER_TEMP/e2e-db-record
+        # and reports staged=true; if absent, it leaves staged unset so the
+        # fallback download step still fetches the dump.
+        for present in (True, False):
+            with self.subTest(prefetched=present):
+                work = pathlib.Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+                out = work / "github_output"
+                out.write_text("")
+                if present:
+                    src = work / "e2e-images" / "e2e-db-42-1" / "distributed"
+                    src.mkdir(parents=True)
+                    (src / "dump.sql").write_text("-- ok\n")
+                run = subprocess.run(
+                    ["bash", "-e", "-c", self.run_block(stage)],
+                    env={
+                        **os.environ,
+                        "RUNNER_TEMP": str(work),
+                        "DB_ARTIFACT": "e2e-db-42-1",
+                        "GITHUB_OUTPUT": str(out),
+                    },
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                if present:
+                    self.assertEqual(out.read_text(), "staged=true\n")
+                    staged_dump = work / "e2e-db-record" / "distributed" / "dump.sql"
+                    self.assertEqual(staged_dump.read_text(), "-- ok\n")
+                    self.assertFalse((work / "e2e-images" / "e2e-db-42-1").exists())
+                else:
+                    self.assertEqual(out.read_text(), "")
+                    self.assertFalse((work / "e2e-db-record").exists())
         restore = self.step(e2e, order[2])
         self.assertIn(f"if: ${{{{ {self.MINE}.restore == true }}}}\n", restore)
         self.assertIn(
@@ -3411,7 +3583,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("retention-days: 7\n", save)
         self.assertIn("overwrite: true\n", save)
         self.assertNotRegex(save, r"secrets\.|github\.token|TOKEN")
-        self.assertEqual(e2e.count("db_artifact"), 1)
+        # Referenced in the combined download pattern (2), stage step (2), and
+        # fallback download step (1).
+        self.assertEqual(e2e.count("db_artifact"), 5)
         # Every read of the plan's answer survives a run without one.
         for job in ("e2e", "db-reuse"):
             reads = re.findall(
@@ -3490,7 +3664,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(at, sorted(at))
         download = self.step(skills, order[2])
         self.assertIn(
-            f"if: ${{{{ {self.COHORTS} && {self.MINE}.found == true }}}}\n", download
+            f"if: ${{{{ {self.COHORTS} && {self.MINE}.found == true"
+            " && steps.db-prefetched.outputs.staged != 'true' }}\n",
+            download,
         )
         self.assertIn("continue-on-error: true\n", download)
         # The same artifact, into the same place, as the ordinary legs.
@@ -3542,7 +3718,7 @@ class WorkflowTest(unittest.TestCase):
             if "upload-artifact" in step:
                 self.assertNotIn("e2e-db", step)
         self.assertNotIn("e2e-db-control.sh", skills)
-        self.assertEqual(skills.count("db_artifact"), 1)
+        self.assertEqual(skills.count("db_artifact"), 5)
 
     def test_a_skills_leg_of_a_restoring_run_checks_temporals_attributes(self):
         e2e, skills = self.job("e2e"), self.job("skills")
@@ -3595,16 +3771,19 @@ class WorkflowTest(unittest.TestCase):
     def test_no_job_gained_a_permission_or_a_dependency(self):
         # queue-forks: a merge group's fork answer for the read-only cache
         # login (merge-queue-runners.test.mjs); it reads no database state.
+        # e2e-images: the images built once for the run (.github/scripts/
+        # e2e_images.py); it reads no database state either.
         # Whitespace-insensitive: a formatter may wrap a long `needs` list.
         def flat(text):
-            return " ".join(text.split())
+            return " ".join(text.split()).replace("[ ", "[").replace(", ]", "]")
 
         self.assertIn(
-            "needs: [changes, lock-wheels, queue-forks]", flat(self.job("e2e"))
+            "needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]",
+            flat(self.job("e2e")),
         )
         self.assertNotIn("actions: read", self.job("e2e"))
         self.assertIn(
-            "needs: [changes, lock-wheels, skill-packages, queue-forks]",
+            "needs: [changes, lock-wheels, skill-packages, queue-forks, e2e-images, e2e-images-frontend]",
             flat(self.job("skills")),
         )
         self.assertNotIn("actions: read", self.job("skills"))
@@ -3624,8 +3803,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(
             job.index("Generate a one-day profile licence"), job.index(restore)
         )
-        for step in (download, restore):
-            self.assertIn(f"if: ${{{{ {self.EF}.restore == true }}}}\n", step)
+        self.assertIn(
+            f"if: ${{{{ {self.EF}.restore == true"
+            " && steps.db-prefetched.outputs.staged != 'true' }}\n",
+            download,
+        )
+        self.assertIn(f"if: ${{{{ {self.EF}.restore == true }}}}\n", restore)
         # No zero leg: every leg, whatever its number.
         self.assertNotIn("matrix.leg", restore)
         for line in (
@@ -3689,7 +3872,9 @@ class WorkflowTest(unittest.TestCase):
     def test_the_error_feed_control_runs_on_every_event_and_gates_the_run(self):
         job = self.job("error-feed-db-control")
         self.assertIn("    name: Error Feed E2E (db control)\n", job)
-        self.assertIn("    needs: [changes, lock-wheels, queue-forks]\n", job)
+        self.assertIn(
+            "    needs: [changes, lock-wheels, queue-forks, e2e-images]\n", job
+        )
         condition = re.search(r"\n    if: (.*)\n", job).group(1)
         self.assertIn(f"{self.EF}.restore == true", condition)
         self.assertIn("needs.changes.outputs.error_feed_needed == 'true'", condition)
@@ -3712,9 +3897,14 @@ class WorkflowTest(unittest.TestCase):
             "run: timeout 2000 bash futureagi/.ci/e2e-db-control.sh\n",
         ):
             self.assertIn(line, compare)
-        # Never at the job: the cache login step alone may continue on error.
+        # Never at the job: only the cache login and the download of the run's
+        # images (a missing image makes the job build it) continue on error.
         self.assertNotIn("\n    continue-on-error", job)
-        self.assertEqual(job.count("continue-on-error"), 1)
+        self.assertEqual(job.count("continue-on-error"), 2)
+        self.assertIn(
+            "continue-on-error: true\n",
+            self.step(job, "Download the images built once for this run"),
+        )
         self.assertIn("      E2E_STACK: error-feed\n", job)
         gate = self.job("e2e-tests")
         self.assertRegex(gate, r"    needs:\s*\[[^\]]*\berror-feed-db-control\b")

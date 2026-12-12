@@ -24,6 +24,21 @@ OutputMetaItem.propTypes = {
   value: PropTypes.string,
 };
 
+const formatOutputCost = (metadata) => {
+  if (
+    metadata?.pricingSource === "unknown" ||
+    metadata?.cost === null ||
+    metadata?.cost === undefined
+  ) {
+    return "Price unknown";
+  }
+  const numericCost = Number(metadata.cost);
+  if (Number.isNaN(numericCost)) {
+    return "Price unknown";
+  }
+  return numericCost < 0.1 ? `<0.1` : `${metadata.cost}`;
+};
+
 const OutputMeta = ({ metadata }) => {
   if (!metadata || Object.keys(metadata).length === 0) {
     return <></>;
@@ -50,7 +65,7 @@ const OutputMeta = ({ metadata }) => {
       >
         <OutputMetaItem
           icon="solar:dollar-minimalistic-linear"
-          value={metadata?.cost < 0.1 ? `<0.1` : `${metadata?.cost}`}
+          value={formatOutputCost(metadata)}
         />
       </ShowComponent>
       <ShowComponent

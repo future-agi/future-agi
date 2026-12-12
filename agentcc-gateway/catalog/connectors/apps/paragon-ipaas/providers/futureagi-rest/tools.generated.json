@@ -1,0 +1,698 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.useparagon.com",
+    "sha256": "1315b8dd120c97063ecc5c69dc1c0bb9198feb8c720b2dfe3962410620e830be"
+  },
+  "tools": [
+    {
+      "name": "list_paragon_workflows",
+      "title": "List Paragon paragon workflows",
+      "description": "Retrieve a paginated list of paragon workflows from Paragon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paragon workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paragon_workflow",
+      "title": "Get Paragon paragon workflow",
+      "description": "Fetch full details for one Paragon paragon workflow by paragon_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/workflows/{paragon_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "paragon_workflow_id": {
+            "type": "string",
+            "description": "Paragon paragon workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "paragon_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_paragon_workflow",
+      "title": "Create Paragon paragon workflow",
+      "description": "Create a new paragon workflow record in Paragon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Workflow description"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_paragon_workflow",
+      "title": "Update Paragon paragon workflow",
+      "description": "Update fields on an existing Paragon paragon workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}/workflows/{paragon_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "paragon_workflow_id": {
+            "type": "string",
+            "description": "Paragon paragon workflow identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Workflow description"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "paragon_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_connected_users",
+      "title": "List Paragon connected users",
+      "description": "Retrieve a paginated list of connected users from Paragon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/sdk/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum connected users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_connected_user",
+      "title": "Get Paragon connected user",
+      "description": "Fetch full details for one Paragon connected user by connected_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/sdk/users/{connected_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "connected_user_id": {
+            "type": "string",
+            "description": "Paragon connected user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "connected_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_connected_user",
+      "title": "Create Paragon connected user",
+      "description": "Create a new connected user record in Paragon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/sdk/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Customer user ID"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Tenant metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_connected_user",
+      "title": "Update Paragon connected user",
+      "description": "Update fields on an existing Paragon connected user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}/sdk/users/{connected_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "connected_user_id": {
+            "type": "string",
+            "description": "Paragon connected user identifier"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Customer user ID"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Tenant metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "connected_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_connected_user",
+      "title": "Delete Paragon connected user",
+      "description": "Permanently delete a connected user from Paragon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/sdk/users/{connected_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "connected_user_id": {
+            "type": "string",
+            "description": "Paragon connected user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "connected_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_paragon_integrations",
+      "title": "List Paragon paragon integrations",
+      "description": "Retrieve a paginated list of paragon integrations from Paragon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum paragon integrations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_paragon_integration",
+      "title": "Get Paragon paragon integration",
+      "description": "Fetch full details for one Paragon paragon integration by paragon_integration_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/integrations/{paragon_integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "paragon_integration_id": {
+            "type": "string",
+            "description": "Paragon paragon integration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "paragon_integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_paragon_integrations",
+      "title": "Search Paragon paragon integrations",
+      "description": "Search and filter Paragon paragon integrations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/integrations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for paragon integrations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_workflow_triggers",
+      "title": "List Paragon workflow triggers",
+      "description": "Retrieve a paginated list of workflow triggers from Paragon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum workflow triggers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_workflow_trigger",
+      "title": "Get Paragon workflow trigger",
+      "description": "Fetch full details for one Paragon workflow trigger by workflow_trigger_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/triggers/{workflow_trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "workflow_trigger_id": {
+            "type": "string",
+            "description": "Paragon workflow trigger identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "workflow_trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_workflow_trigger",
+      "title": "Create Paragon workflow trigger",
+      "description": "Create a new workflow trigger record in Paragon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "App Event trigger name"
+          },
+          "schema": {
+            "type": "object",
+            "description": "Event payload schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "name",
+          "schema"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "emit_paragon_event",
+      "title": "Emit Paragon App Event",
+      "description": "Dispatch a custom SaaS application event to trigger customer workflows.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/sdk/events/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "App Event name"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Event payload JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "name",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "proxy_paragon_request",
+      "title": "Proxy Paragon connector call",
+      "description": "Send an authenticated pass-through API call via a user's integration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/sdk/proxy/{integration}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "integration": {
+            "type": "string",
+            "description": "Integration slug"
+          },
+          "url": {
+            "type": "string",
+            "description": "Relative target API path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zeus.useparagon.com",
+        "required": [
+          "project_id",
+          "integration",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

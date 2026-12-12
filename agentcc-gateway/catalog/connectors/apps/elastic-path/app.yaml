@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "elastic-path"
+version: "1.0.0"
+name: "Elastic Path"
+description: "Composable enterprise commerce cloud featuring Product Experience Manager, bundles, and carts."
+vendor:
+  name: "Elastic Path"
+  domains:
+    - "elasticpath.com"
+    - "elasticpath.dev"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "composable-commerce"
+  - "headless-commerce"
+  - "enterprise-retail"
+tags:
+  - "catalog-composer"
+  - "pxm"
+  - "carts"
+  - "composable"
+docsUrl: "https://elasticpath.dev/docs/commerce-cloud/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://elasticpath.dev/docs/commerce-cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

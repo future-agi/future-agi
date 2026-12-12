@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "cortex-idp-mcp"
+version: "1.0.0"
+name: "Cortex Catalog MCP"
+description: "Remote MCP server for Cortex service ownership lookups, scorecard checks, and initiatives."
+vendor:
+  name: "Cortex"
+  domains:
+    - "cortex.io"
+    - "getcortexapp.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "developer-portal"
+  - "service-catalog"
+  - "mcp"
+tags:
+  - "cortex"
+  - "scorecards"
+  - "ownership"
+  - "mcp"
+docsUrl: "https://docs.cortex.io/docs/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cortex.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

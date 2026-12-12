@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "reddit"
+version: "1.0.0"
+name: "Reddit"
+description: "Read authenticated identity, browse hot subreddit posts, search Reddit, and submit posts or."
+vendor:
+  name: "Reddit"
+  domains:
+    - "reddit.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-media"
+  - "community"
+tags:
+  - "community"
+  - "marketing"
+  - "social-media"
+docsUrl: "https://www.reddit.com/dev/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.reddit.com/dev/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://www.reddit.com/dev/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

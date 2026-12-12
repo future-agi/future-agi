@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.urls import resolve
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -928,6 +929,8 @@ class TestSourceScope:
     ):
         job = _sourced_build(user, workspace, documents[:1])
 
+        # Pre-resolve URLs so lazy view imports bind the real coding_agent_key, not the patch.
+        resolve(URL.format(job.id) + "sources/remove/")
         with patch(CODING_AGENT_KEY, return_value=object()):
             response = _post(
                 client,

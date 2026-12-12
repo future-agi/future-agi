@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "acquia-cms"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/acquia-cms/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Acquia Cloud DXP API key"
+      help: "API credential from your Acquia Cloud DXP developer settings."
+      helpUrl: "https://cloudapi-docs.acquia.com/"
+  verify:
+    tool: "list_acquia_apps"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://cloudapi-docs.acquia.com/"
+    format: "openapi-3"
+    sha256: "14229ffca1533c6129c1df65c016383865cab3fe9914126cf316f861900d7523"
+    licence: "Vendor API specification at acquia.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://cloudapi-docs.acquia.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "proprofs-helpdesk"
+version: "1.0.0"
+name: "ProProfs Help Desk"
+description: "Shared-inbox helpdesk software uniting customer tickets, child tickets, and canned responses."
+vendor:
+  name: "ProProfs"
+  domains:
+    - "proprofsdesk.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "ticketing"
+  - "customer-support"
+tags:
+  - "helpdesk"
+  - "shared-inbox"
+  - "tickets"
+  - "sla"
+docsUrl: "https://www.proprofsdesk.com/help/api-documentation/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.proprofsdesk.com/help/api-documentation/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

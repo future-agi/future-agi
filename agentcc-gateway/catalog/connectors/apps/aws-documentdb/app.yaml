@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-documentdb"
+version: "1.0.0"
+name: "Amazon DocumentDB"
+description: "Manage Amazon DocumentDB MongoDB-compatible clusters, instances, global clusters, and snapshots."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "document-db"
+  - "nosql"
+  - "aws"
+tags:
+  - "aws"
+  - "documentdb"
+  - "mongodb-compatible"
+  - "json"
+docsUrl: "https://docs.aws.amazon.com/documentdb/latest/developerguide/API_Operations.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/documentdb/latest/developerguide/API_Operations.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,5 +1,7 @@
-import { Box, Button } from "@mui/material";
+import { Box, Button, Stack } from "@mui/material";
 import React, { useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import { paths } from "src/routes/paths";
 import { useApiKeysStatus } from "src/api/model/api-keys";
 import KeyCard from "src/sections/develop-detail/Common/ConfigureKeys/KeyCard";
 import HeaderContent from "./HeaderContent";
@@ -15,6 +17,7 @@ import {
 } from "src/hooks/use-delete-api-key";
 
 const KeySection = ({ setCurrentLabel }) => {
+  const navigate = useNavigate();
   const { data, isFetching } = useApiKeysStatus({});
 
   const { data: filteredCustomModels } = useQuery({
@@ -29,7 +32,9 @@ const KeySection = ({ setCurrentLabel }) => {
   });
 
   const defaultModelProviders = useMemo(() => {
-    return filterAndSortProviders(data, "text", "");
+    return filterAndSortProviders(data, "text", "").filter(
+      (provider) => String(provider?.provider || "").toLowerCase() !== "palm",
+    );
   }, [data]);
 
   const cloudProviders = useMemo(() => {
@@ -47,16 +52,30 @@ const KeySection = ({ setCurrentLabel }) => {
       <Box sx={{ display: "flex", justifyContent: "space-between" }}>
         <HeaderContent
           title="Add Keys"
-          description="This tour will guide you through the key features and functionalities"
+          description="Connect your AI provider keys here or manage unified BYOK credentials in AI Gateway."
         />
-        <Button
-          variant="text"
-          size="small"
-          sx={{ color: "text.disabled" }}
-          onClick={() => setCurrentLabel("createFirstDataset")}
-        >
-          Skip
-        </Button>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() =>
+              navigate(
+                paths.dashboard.gateway?.providers ||
+                  "/dashboard/gateway/providers",
+              )
+            }
+          >
+            Manage in AI Gateway
+          </Button>
+          <Button
+            variant="text"
+            size="small"
+            sx={{ color: "text.disabled" }}
+            onClick={() => setCurrentLabel("createFirstDataset")}
+          >
+            Skip
+          </Button>
+        </Stack>
       </Box>
       <Box
         sx={{

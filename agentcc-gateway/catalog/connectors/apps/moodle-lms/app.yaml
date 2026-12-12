@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "moodle-lms"
+version: "1.0.1"
+name: "Moodle"
+description: "Manage open-source Moodle courses, learner cohorts, quiz attempts, and completions via Web Services."
+vendor:
+  name: "Moodle HQ"
+  domains:
+    - "moodle.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "edtech"
+  - "lms"
+  - "open-source"
+tags:
+  - "moodle"
+  - "scorm"
+  - "cohorts"
+  - "quizzes"
+docsUrl: "https://docs.moodle.org/dev/Web_services"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.moodle.org/dev/Web_services"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -193,19 +194,32 @@ func serverTool(tool models.Tool) (key string, config json.RawMessage, ok bool) 
 	return key, config, true
 }
 
-// UnsupportedToolError refuses a tool entry this provider cannot serve.
+// UnsupportedToolError names a tool entry this provider cannot serve.
 //
 // The alternative is to drop it, which is what used to happen: the request
 // went upstream without the tool, the model answered as best it could, and the
 // caller was billed for a reply that could not use the capability it asked
 // for. A tool is a capability, not a hint.
-//
-// The message is fixed: it never names the entry's type or key, which the
-// caller chose and the gateway logs although no upstream call was made.
 func UnsupportedToolError() *models.APIError {
 	return models.ErrToolRefusal("unsupported_tool",
 		"gemini does not support an entry in tools. Supported: a function tool, google_search, "+
 			"google_search_retrieval, url_context, code_execution.")
+}
+
+// toolName is what to call a tools entry in a message to its caller.
+func toolName(tool models.Tool) string {
+	if tool.Type != "" {
+		return tool.Type
+	}
+	if len(tool.Raw) > 0 {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(tool.Raw, &fields) == nil {
+			for k := range fields {
+				return k
+			}
+		}
+	}
+	return "the tool entry"
 }
 
 // RejectUnsupportedTools refuses a request that would reach Gemini with no
@@ -261,15 +275,25 @@ type geminiFuncDecl struct {
 }
 
 type geminiResponse struct {
-	Candidates    []geminiCandidate    `json:"candidates"`
-	UsageMetadata *geminiUsageMetadata `json:"usageMetadata,omitempty"`
-	ModelVersion  string               `json:"modelVersion,omitempty"`
+	Candidates []geminiCandidate `json:"candidates"`
+	// PromptFeedback.BlockReason is set when the prompt itself was blocked:
+	// no candidate is generated and usageMetadata counts the prompt only.
+	PromptFeedback *geminiPromptFeedback `json:"promptFeedback,omitempty"`
+	UsageMetadata  *geminiUsageMetadata  `json:"usageMetadata,omitempty"`
+	ModelVersion   string                `json:"modelVersion,omitempty"`
+}
+
+type geminiPromptFeedback struct {
+	BlockReason string `json:"blockReason,omitempty"`
 }
 
 type geminiCandidate struct {
-	Content           geminiContent            `json:"content"`
-	FinishReason      string                   `json:"finishReason,omitempty"`
-	GroundingMetadata *geminiGroundingMetadata `json:"groundingMetadata,omitempty"`
+	Content      geminiContent `json:"content"`
+	FinishReason string        `json:"finishReason,omitempty"`
+	// GroundingMetadata is the candidate's grounding (Google Search or
+	// Maps), kept as sent: translateResponse meters it (groundingUsage) and
+	// hands it to the caller unmodified (groundingAnnotations).
+	GroundingMetadata json.RawMessage `json:"groundingMetadata,omitempty"`
 }
 
 // geminiGroundingMetadata is what googleSearch returns beside the text: the
@@ -304,14 +328,19 @@ type urlCitationBody struct {
 	Title      string `json:"title,omitempty"`
 }
 
-// groundingAnnotations maps the grounded sources onto the message text.
+// groundingCitations maps the grounded web sources onto the message text, as
+// OpenAI url_citation annotations.
 //
 // Gemini reports which span each source supports separately, in
 // groundingSupports. That is not mapped: a source here spans the whole answer,
 // which is true but coarser than Gemini knows. Narrowing it is worth doing
 // when a caller needs the spans.
-func groundingAnnotations(meta *geminiGroundingMetadata, textLen int) json.RawMessage {
-	if meta == nil || len(meta.GroundingChunks) == 0 {
+func groundingCitations(raw json.RawMessage, textLen int) []urlCitation {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var meta geminiGroundingMetadata
+	if err := json.Unmarshal(raw, &meta); err != nil || len(meta.GroundingChunks) == 0 {
 		return nil
 	}
 	citations := make([]urlCitation, 0, len(meta.GroundingChunks))
@@ -328,26 +357,19 @@ func groundingAnnotations(meta *geminiGroundingMetadata, textLen int) json.RawMe
 			},
 		})
 	}
-	if len(citations) == 0 {
-		return nil
-	}
-	encoded, err := json.Marshal(citations)
-	if err != nil {
-		slog.Warn("gemini: could not encode grounding sources, dropping them", "error", err)
-		return nil
-	}
-	return encoded
+	return citations
 }
 
 type geminiUsageMetadata struct {
 	CachedContentTokenCount *int `json:"cachedContentTokenCount,omitempty"`
-	PromptTokenCount        int  `json:"promptTokenCount"`
-	CandidatesTokenCount    int  `json:"candidatesTokenCount"`
+	PromptTokenCount        *int `json:"promptTokenCount"`
+	CandidatesTokenCount    *int `json:"candidatesTokenCount"`
 	// Gemini reports thinking tokens separately from candidatesTokenCount but
 	// bills them as output. Fold them into CompletionTokens so thinking-on runs
 	// aren't under-billed (OpenAI's completion_tokens includes reasoning too).
-	ThoughtsTokenCount int `json:"thoughtsTokenCount"`
-	TotalTokenCount    int `json:"totalTokenCount"`
+	ThoughtsTokenCount      int `json:"thoughtsTokenCount"`
+	TotalTokenCount         int `json:"totalTokenCount"`
+	ToolUsePromptTokenCount int `json:"toolUsePromptTokenCount"`
 }
 
 type geminiErrorResponse struct {
@@ -482,20 +504,16 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 	gr.GenerationConfig = gc
 
-	// Preflight has already selected and checked the callable declarations.
-	tools := req.Tools
-
 	// Translate tools. A tool Gemini runs itself goes in its own entry of the
 	// tools array, beside the entry holding the caller's functions.
 	var decls []geminiFuncDecl
 	strictDecls := 0
-	if len(tools) > 0 {
+	if len(req.Tools) > 0 {
 		var serverTools []geminiToolDeclarations
-		for _, t := range tools {
+		for _, t := range req.Tools {
 			if t.IsFunction() {
 				params := t.Function.Parameters
 				if t.Function.Strict != nil && *t.Function.Strict {
-					// Omitted parameters is Gemini's zero-argument declaration.
 					strictDecls++
 				} else {
 					params = normalizeToolSchema(params)
@@ -530,9 +548,6 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		}
 	}
 
-	// Gemini has no per-function strict flag; VALIDATED enforces the schemas
-	// of every function, so it is used only when all of them ask for strict.
-	// A mixed set is forwarded as before, without schema enforcement.
 	if len(decls) > 0 && strictDecls == len(decls) {
 		if len(req.ToolChoice) == 0 || strings.TrimSpace(string(req.ToolChoice)) == "null" {
 			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: "VALIDATED"}}
@@ -951,7 +966,8 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 			msg.ReasoningContent = strings.Join(reasoningParts, "")
 		}
 		// Sources for a grounded answer, measured against the text the model
-		// produced rather than any multipart wrapper around it.
+		// produced rather than any multipart wrapper around it, beside the
+		// groundingMetadata as sent.
 		msg.Annotations = groundingAnnotations(candidate.GroundingMetadata, len(strings.Join(textParts, "")))
 
 		result.Choices = []models.Choice{
@@ -961,11 +977,120 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 				FinishReason: mapGeminiFinishReasonWithToolCalls(candidate.FinishReason, len(toolCalls) > 0),
 			},
 		}
+	} else if resp.promptBlocked() {
+		// A blocked prompt is a finished, empty answer, as SAFETY on a
+		// candidate is, rather than a response with no choice to read.
+		result.Choices = []models.Choice{{Index: 0, Message: models.Message{Role: "assistant"}, FinishReason: promptBlockedFinish}}
 	}
 
-	result.Usage = usageFromMetadata(resp.UsageMetadata)
+	if resp.UsageMetadata != nil {
+		// A non-streamed response is complete: it closes generation.
+		result.Usage = resp.UsageMetadata.toUsage(true)
+	}
+	if stu := groundingUsage(resp.Candidates); stu != nil {
+		if result.Usage == nil {
+			result.Usage = &models.Usage{}
+		}
+		result.Usage.ServerToolUse = stu
+	}
 
+	attachMedia(&result.Usage, resp, false)
 	return result
+}
+
+// groundingAnnotationType is the annotation that carries a candidate's
+// groundingMetadata on the translated message.
+const groundingAnnotationType = "grounding_metadata"
+
+// groundingAnnotations is a grounded candidate's annotations: one OpenAI
+// url_citation per web source (groundingCitations), which is the shape an
+// OpenAI client already reads, and then the candidate's groundingMetadata
+// itself, unmodified, as one annotation ({"type": "grounding_metadata",
+// "grounding_metadata": {...}}). The Gemini API terms require the Search
+// Suggestion (searchEntryPoint) to be shown with the Grounded Results and
+// forbid modifying them, so the metadata is passed through as sent, and the
+// gateway never touches the text. nil when the candidate was not grounded.
+func groundingAnnotations(metadata json.RawMessage, textLen int) json.RawMessage {
+	if len(metadata) == 0 || string(metadata) == "null" {
+		return nil
+	}
+	type groundingAnnotation struct {
+		Type              string          `json:"type"`
+		GroundingMetadata json.RawMessage `json:"grounding_metadata"`
+	}
+	citations := groundingCitations(metadata, textLen)
+	list := make([]any, 0, len(citations)+1)
+	for _, c := range citations {
+		list = append(list, c)
+	}
+	list = append(list, groundingAnnotation{Type: groundingAnnotationType, GroundingMetadata: metadata})
+	b, err := json.Marshal(list)
+	if err != nil {
+		slog.Warn("gemini: could not encode grounding annotations, dropping them", "error", err)
+		return nil
+	}
+	return b
+}
+
+// geminiGrounding is the part of a candidate's groundingMetadata that is
+// billed: the search queries it ran and the kind of each source.
+type geminiGrounding struct {
+	WebSearchQueries []string `json:"webSearchQueries"`
+	GroundingChunks  []struct {
+		Web  json.RawMessage `json:"web"`
+		Maps json.RawMessage `json:"maps"`
+	} `json:"groundingChunks"`
+}
+
+// groundingUsage counts the response's grounding into server-tool usage
+// (plan V2): the search queries, summed over the candidates (Gemini 3 and
+// later bill each), and whether the prompt was grounded with Google Search
+// or Google Maps, that is whether a candidate cites a source of that kind
+// (Gemini 2.5 bills each grounded prompt; with dynamic retrieval a
+// response without a source is not charged). nil when nothing was grounded.
+func groundingUsage(candidates []geminiCandidate) *models.ServerToolUsage {
+	var u models.ServerToolUsage
+	for i := range candidates {
+		raw := candidates[i].GroundingMetadata
+		if len(raw) == 0 {
+			continue
+		}
+		var g geminiGrounding
+		if err := json.Unmarshal(raw, &g); err != nil {
+			continue
+		}
+		u.WebSearchQueries += len(g.WebSearchQueries)
+		for _, c := range g.GroundingChunks {
+			if len(c.Web) > 0 && string(c.Web) != "null" {
+				u.GroundedPrompts = 1
+			}
+			if len(c.Maps) > 0 && string(c.Maps) != "null" {
+				u.MapsGroundedPrompts = 1
+			}
+		}
+	}
+	if u.WebSearchQueries+u.GroundedPrompts+u.MapsGroundedPrompts == 0 {
+		return nil
+	}
+	return &u
+}
+
+// setTokenDetails records Gemini's cached-content and thinking tokens in u's
+// detail sidecars (cached and reasoning tokens) and writes them through to the
+// raw details, keeping every subfield already there. promptTokenCount already
+// counts the cached content, and the completion count includes the thoughts.
+// A reported cached count goes out even when it is 0, as it always has.
+func setTokenDetails(u *models.Usage, cached *int, thoughts int) {
+	if cached != nil {
+		if u.PromptTokensDetails == nil {
+			details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
+			raw := json.RawMessage(details)
+			u.PromptTokensDetails = &raw
+		}
+		u.PromptDetails.CachedTokens = *cached
+	}
+	u.CompletionDetails.ReasoningTokens = thoughts
+	u.MergeDetails()
 }
 
 func mapRoleToGemini(role string) string {
@@ -989,14 +1114,6 @@ func mapGeminiFinishReason(reason string) string {
 		return "content_filter"
 	case "RECITATION":
 		return "content_filter"
-	case "BLOCKLIST":
-		return "content_filter"
-	case "PROHIBITED_CONTENT":
-		return "content_filter"
-	case "SPII":
-		return "content_filter"
-	case "IMAGE_SAFETY":
-		return "content_filter"
 	case "OTHER":
 		return "stop"
 	default:
@@ -1014,19 +1131,30 @@ func mapGeminiFinishReasonWithToolCalls(reason string, hasToolCalls bool) string
 func parseGeminiError(status int, body []byte) *models.APIError {
 	var errResp geminiErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+		// An answer with no RPC status is coded by its HTTP status:
+		// "provider_" alone names nothing.
+		code := "provider_" + privacy.RedactCredentials(errResp.Error.Status, common.ProviderRedacted)
+		if errResp.Error.Status == "" {
+			code = fmt.Sprintf("provider_%d", status)
+		}
 		return &models.APIError{
-			Status:  mapGeminiStatus(errResp.Error.Status),
-			Type:    mapGeminiErrorType(errResp.Error.Status),
-			Code:    "provider_" + errResp.Error.Status,
-			Message: errResp.Error.Message,
+			Status:         mapGeminiStatus(errResp.Error.Status),
+			Type:           mapGeminiErrorType(errResp.Error.Status),
+			Code:           code,
+			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			ProviderStatus: status,
 		}
 	}
 
-	msg := string(body)
+	// Redact before the cut: a cut inside a URL or token can leave part of a
+	// credential that no longer reads as one.
+	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("gemini error (HTTP %d): %s", status, msg))
+	e := models.ErrUpstreamProvider(status, fmt.Sprintf("gemini error (HTTP %d): %s", status, msg))
+	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
+	return e
 }
 
 func mapGeminiStatus(status string) int {
@@ -1096,32 +1224,20 @@ func buildVertexURL(baseURL, model string, stream bool) string {
 	return fmt.Sprintf("%s/v1beta1/models/%s:%s", baseURL, model, action)
 }
 
-// errUnsupportedToolChoice is constant on purpose: the 400 built from it must not
-// reflect request content.
+// translateToolChoice maps OpenAI tool_choice to Gemini functionCallingConfig.
+// OpenAI: "none" / "auto" / "required" / {"type":"function","function":{"name":"X"}}
+// Gemini: mode "NONE" / "AUTO" / "ANY", with optional allowedFunctionNames.
 var errUnsupportedToolChoice = errors.New("unsupported tool_choice")
 
-// translateToolChoice maps tool_choice to Gemini functionCallingConfig, or nil
-// when there is none to send. The request has already been checked by
-// parseToolChoice (prepareToolRequest), so an unrecognised value only gives nil here.
 func translateToolChoice(raw json.RawMessage) *geminiFunctionCallingConfig {
 	tc, _ := parseToolChoice(raw)
 	return tc
 }
 
-// parseToolChoice maps tool_choice to Gemini functionCallingConfig.
-// OpenAI: "none" / "auto" / "required" / {"type":"function","function":{"name":"X"}}
-// (also the Responses-style flat {"type":"function","name":"X"}).
-// Anthropic-native objects sent by older SDKs: {"type":"auto"}, {"type":"none"},
-// {"type":"any"} and {"type":"tool","name":"X"}.
-// Gemini: mode "NONE" / "AUTO" / "ANY", with optional allowedFunctionNames.
-// A missing or null value and an allowed_tools object (handled by the caller)
-// return nil, nil; any other value is an error, never silently dropped, since
-// that would turn a forced tool call into an optional one.
 func parseToolChoice(raw json.RawMessage) (*geminiFunctionCallingConfig, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
-	// Try as string first: "auto", "none", "required".
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
 		switch s {
@@ -1135,8 +1251,6 @@ func parseToolChoice(raw json.RawMessage) (*geminiFunctionCallingConfig, error) 
 		return nil, errUnsupportedToolChoice
 	}
 
-	// disable_parallel_tool_use is decoded with the object, so a value that is
-	// not a boolean refuses the choice instead of reading as an absent flag.
 	var obj struct {
 		Type                   string                `json:"type"`
 		Name                   string                `json:"name"`
@@ -1148,11 +1262,9 @@ func parseToolChoice(raw json.RawMessage) (*geminiFunctionCallingConfig, error) 
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, errUnsupportedToolChoice
 	}
-	// A flat and a nested name that disagree select no function.
 	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
 		return nil, errUnsupportedToolChoice
 	}
-	// ANY mode with allowedFunctionNames restricts to the named function.
 	named := func(name string) (*geminiFunctionCallingConfig, error) {
 		return &geminiFunctionCallingConfig{Mode: "ANY", AllowedFunctionNames: []string{name}}, nil
 	}
@@ -1276,25 +1388,4 @@ func audioMimeToFormat(mimeType string) string {
 	default:
 		return "pcm16" // Gemini default
 	}
-}
-
-// usageFromMetadata builds the gateway's usage from Gemini's usage metadata,
-// for the streamed and the non-streamed reply alike. The prompt count stays
-// whole; a cached count Gemini sent, zero included, is kept as
-// prompt_tokens_details.cached_tokens.
-func usageFromMetadata(m *geminiUsageMetadata) *models.Usage {
-	if m == nil {
-		return nil
-	}
-	usage := &models.Usage{
-		PromptTokens:     m.PromptTokenCount,
-		CompletionTokens: m.CandidatesTokenCount + m.ThoughtsTokenCount,
-		TotalTokens:      m.TotalTokenCount,
-	}
-	if cached := m.CachedContentTokenCount; cached != nil {
-		details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
-		raw := json.RawMessage(details)
-		usage.PromptTokensDetails = &raw
-	}
-	return usage
 }

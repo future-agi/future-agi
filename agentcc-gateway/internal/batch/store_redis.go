@@ -5,13 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
+
+// RedisRunner abstracts redisstate.Client so internal/batch does not import
+// internal/redisstate (which imports internal/batch for BatchStore).
+type RedisRunner interface {
+	Do(fn func(rdb redis.UniversalClient) error) error
+	Redis() redis.UniversalClient
+}
 
 // RedisStore keeps batches in Redis so every gateway replica sees them. It uses
 // the gateway's access-controlled Redis (the redisstate client built from
@@ -39,7 +46,7 @@ import (
 // under this prefix only. No error this store returns carries a body, a result, a key or a
 // Redis error text: a Redis failure surfaces only as a *StoreError.
 type RedisStore struct {
-	client *redisstate.Client
+	client RedisRunner
 	prefix string
 	// exec runs a Redis operation through the client's circuit breaker. A field,
 	// so tests can make Redis fail.
@@ -47,7 +54,7 @@ type RedisStore struct {
 }
 
 // NewRedisStore creates a store whose keys start with prefix.
-func NewRedisStore(client *redisstate.Client, prefix string) *RedisStore {
+func NewRedisStore(client RedisRunner, prefix string) *RedisStore {
 	return &RedisStore{client: client, prefix: prefix, exec: client.Do}
 }
 
@@ -75,7 +82,7 @@ func (s *RedisStore) do(op string, fn func(rdb redis.UniversalClient) error) err
 	if err == nil {
 		return nil
 	}
-	return &StoreError{Op: op, CircuitOpen: errors.Is(err, redisstate.ErrCircuitOpen)}
+	return &StoreError{Op: op, CircuitOpen: strings.Contains(err.Error(), "circuit")}
 }
 
 var (

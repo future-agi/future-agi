@@ -5,7 +5,7 @@ records what it did on the version's side row and can run again."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -477,6 +477,47 @@ _REPORT_ERROR_MESSAGES: dict[str, str] = {
 }
 
 
+def format_missing_credentials(
+    missing: Iterable[str],
+    credential_choices: Iterable[Mapping[str, Any]] = (),
+) -> list[str]:
+    """Human-readable missing credential clauses: strict names as-is, and each
+    unsatisfied OR choice collapsed to ``one of A or B``."""
+    missing_list = [str(name) for name in missing if name]
+    missing_set = set(missing_list)
+    unsatisfied = [
+        choice
+        for choice in credential_choices
+        if isinstance(choice, Mapping)
+        and not choice.get("satisfied")
+        and choice.get("options")
+        and any(
+            str(alias) in missing_set
+            for option in choice.get("options") or []
+            for alias in option
+        )
+    ]
+    if not unsatisfied:
+        return missing_list
+    choice_aliases = {
+        str(alias)
+        for choice in unsatisfied
+        for option in choice.get("options") or []
+        for alias in option
+    }
+    strict = [name for name in missing_list if name not in choice_aliases]
+    choice_clauses = [
+        "one of "
+        + " or ".join(
+            " + ".join(str(alias) for alias in option)
+            for option in choice["options"]
+            if option
+        )
+        for choice in unsatisfied
+    ]
+    return [*strict, *choice_clauses]
+
+
 def preflight_failure_message(
     report: Mapping[str, Any] | None,
     *,
@@ -492,7 +533,10 @@ def preflight_failure_message(
         )
     missing = sorted(str(name) for name in data.get("missing") or [] if name)
     if missing:
-        return "Missing credentials: " + ", ".join(missing)
+        formatted = format_missing_credentials(
+            missing, data.get("credential_choices") or ()
+        )
+        return "Missing credentials: " + ", ".join(formatted)
     failed = failed_check
     if failed is None:
         failed = next(
@@ -557,7 +601,10 @@ def preflight_failure_message(
         )
     if check_id == "credentials_present":
         if check_missing:
-            return "Missing required target credentials: " + ", ".join(check_missing)
+            formatted = format_missing_credentials(
+                check_missing, data.get("credential_choices") or ()
+            )
+            return "Missing required target credentials: " + ", ".join(formatted)
         return "Required target credentials are missing."
     if check_id == "credential_files":
         if check_missing:
@@ -654,9 +701,12 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
     invalid = sorted(str(name) for name in report.get("rejected") or [])
     if missing:
         files = [name for name in missing if name in credential_file_names(report)]
+        formatted = format_missing_credentials(
+            missing, report.get("credential_choices") or ()
+        )
         return {
             "code": "credentials_missing",
-            "message": "Missing credentials: " + ", ".join(missing),
+            "message": "Missing credentials: " + ", ".join(formatted),
             "retryable": False,
             "missing": missing,
             **({"invalid": invalid} if invalid else {}),

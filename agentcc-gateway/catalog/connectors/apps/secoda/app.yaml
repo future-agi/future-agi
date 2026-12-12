@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "secoda"
+version: "1.0.0"
+name: "Secoda"
+description: "Unified data catalog, dictionary, lineage, and data request workspace."
+vendor:
+  name: "Secoda"
+  domains:
+    - "secoda.co"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-catalog"
+  - "data-dictionary"
+  - "lineage"
+tags:
+  - "secoda"
+  - "catalog"
+  - "dictionary"
+  - "lineage"
+docsUrl: "https://docs.secoda.co"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.secoda.co"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

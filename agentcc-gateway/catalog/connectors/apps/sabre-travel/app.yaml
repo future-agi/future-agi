@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sabre-travel"
+version: "1.0.0"
+name: "Sabre"
+description: "Run Bargain Finder Max air shopping, PNR ticketing, hotel offers, and car rentals via Sabre."
+vendor:
+  name: "Sabre Corporation"
+  domains:
+    - "sabre.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "travel"
+  - "gds"
+  - "hospitality"
+tags:
+  - "sabre"
+  - "bfm"
+  - "pnr"
+  - "airlines"
+docsUrl: "https://developer.sabre.com/docs/rest_apis"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.sabre.com/docs/rest_apis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

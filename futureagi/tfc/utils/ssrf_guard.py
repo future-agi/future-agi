@@ -437,6 +437,7 @@ def _exchange(
     max_bytes: int,
     allowed_content_encodings: Collection[str] | None,
     deadline: float | None,
+    truncate_at_max_bytes: bool = False,
 ) -> SsrfResponse:
     pool = open_pool()
     response = None
@@ -475,8 +476,12 @@ def _exchange(
                     # Second guard after the raw reader's per-read budget.
                     _remaining(deadline)
                 buffer.extend(chunk)
-                if len(buffer) > max_bytes:
-                    raise BodyTooLarge(f"URL body exceeds {max_bytes} byte limit.")
+                if len(buffer) >= max_bytes:
+                    if truncate_at_max_bytes:
+                        del buffer[max_bytes:]
+                        break
+                    if len(buffer) > max_bytes:
+                        raise BodyTooLarge(f"URL body exceeds {max_bytes} byte limit.")
             content = bytes(buffer)
 
         if deadline is not None:
@@ -511,6 +516,7 @@ def safe_fetch(
     allow_private: bool = False,
     body: bytes | None = None,
     ca_cert_data: str | None = None,
+    truncate_at_max_bytes: bool = False,
 ) -> SsrfResponse:
     """Fetch `url` with SSRF protection.
 
@@ -614,6 +620,7 @@ def safe_fetch(
             max_bytes,
             allowed_content_encodings,
             deadline,
+            truncate_at_max_bytes=truncate_at_max_bytes,
         )
         if answer.status_code in (301, 302, 303, 307, 308) and follow_redirects:
             location = answer.headers.get("Location")

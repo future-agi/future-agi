@@ -5,6 +5,12 @@ import { create } from "src/utils/zustand";
 export const analysisKey = (savedViewId, traceId, widgetId) =>
   `${savedViewId}::${traceId}::${widgetId}`;
 
+let ownerCount = 0;
+const newOwnerToken = (viewKey) => {
+  ownerCount += 1;
+  return `${viewKey}#${ownerCount}`;
+};
+
 const useImagineStore = create((set, get) => ({
   isLoading: false,
   conversationId: null,
@@ -20,6 +26,13 @@ const useImagineStore = create((set, get) => ({
   // the server replays after the chat is hidden and shown again still gets
   // the trace and project that asked for it. reset() drops them.
   requests: {},
+  // The tab whose chat owns each view's requests ({ token, mounted }), by view
+  // key. A request records its tab's token, and only that tab applies the
+  // reply. A tab that remounts takes its token back, so a reply replayed to
+  // it is still its own; a second tab showing the same view at the same time
+  // gets a token of its own, so neither applies the other's replies.
+  // reset() drops them.
+  viewOwners: {},
 
   // Analysis cache: { "savedViewId::traceId::widgetId": { content, timestamp } }
   analysisCache: {},
@@ -39,6 +52,27 @@ const useImagineStore = create((set, get) => ({
 
   setRequest: (viewKey, request) =>
     set((s) => ({ requests: { ...s.requests, [viewKey]: request } })),
+
+  // A mounting tab's token for its view's requests; see viewOwners.
+  claimViewOwner: (viewKey) => {
+    const owner = get().viewOwners[viewKey];
+    if (owner?.mounted) return newOwnerToken(viewKey);
+    const token = owner?.token ?? newOwnerToken(viewKey);
+    set((s) => ({
+      viewOwners: { ...s.viewOwners, [viewKey]: { token, mounted: true } },
+    }));
+    return token;
+  },
+
+  // An unmounting tab leaves its token for the tab that mounts next.
+  releaseViewOwner: (viewKey, token) =>
+    set((s) => {
+      const owner = s.viewOwners[viewKey];
+      if (owner?.token !== token) return {};
+      return {
+        viewOwners: { ...s.viewOwners, [viewKey]: { token, mounted: false } },
+      };
+    }),
 
   // Analysis cache methods
   getAnalysis: (savedViewId, traceId, widgetId) => {
@@ -71,6 +105,7 @@ const useImagineStore = create((set, get) => ({
       draftId: s.draftId + 1,
       draft: null,
       requests: {},
+      viewOwners: {},
     })),
 }));
 

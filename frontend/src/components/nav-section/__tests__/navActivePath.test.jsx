@@ -59,3 +59,23 @@ describe.each([
     expect(isActive()).toBe(true);
   });
 });
+
+describe.each([
+  ["vertical", VerticalNavList],
+  ["mini", MiniNavList],
+])("%s nav item with activeExcludes", (_, NavList) => {
+  const datasets = {
+    title: "Datasets",
+    path: "/dashboard/develop",
+    activeExcludes: ["/dashboard/develop/leaderboards"],
+    icon: <span />,
+  };
+  it("stays active on its own routes", () => {
+    renderAt(NavList, "/dashboard/develop/abc/data", datasets);
+    expect(isActive()).toBe(true);
+  });
+  it("is not active under an excluded child route", () => {
+    renderAt(NavList, "/dashboard/develop/leaderboards/xyz", datasets);
+    expect(isActive()).toBe(false);
+  });
+});

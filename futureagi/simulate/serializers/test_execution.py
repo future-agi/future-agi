@@ -548,6 +548,9 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     csat_score = serializers.SerializerMethodField()
     processing_skipped = serializers.SerializerMethodField()
     processing_skip_reason = serializers.SerializerMethodField()
+    ttfw_ms = serializers.SerializerMethodField()
+    media_connected_offset_ms = serializers.SerializerMethodField()
+    provider_end_reason = serializers.SerializerMethodField()
 
     # Rerun snapshots field - only show call_and_eval reruns
     rerun_snapshots = serializers.SerializerMethodField()
@@ -615,6 +618,9 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "csat_score",
             "processing_skipped",
             "processing_skip_reason",
+            "ttfw_ms",
+            "media_connected_offset_ms",
+            "provider_end_reason",
             # Rerun snapshots
             "rerun_snapshots",
             # Snapshot metadata fields
@@ -865,19 +871,44 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         agent_type = agent_definition.agent_type if agent_definition else None
         return agent_type == "text" or run_test.source_type == "prompt"
 
+    def _has_visual_evidence(self, obj):
+        """Return True when the call carries browser/desktop visual replay artifacts."""
+        meta = getattr(obj, "call_metadata", None)
+        if not isinstance(meta, dict):
+            return False
+        visual = meta.get("alk_visual_artifacts")
+        return isinstance(visual, dict) and bool(visual)
+
     def get_duration(self, obj):
-        """Calculate duration in seconds from started_at and completed_at, or from chat messages for chat agents"""
+        """Calculate duration in seconds from duration_seconds / timestamps, or chat messages for chat agents."""
         # Handle grouped/flattened data
         if isinstance(obj, dict):
             duration = obj.get("duration_seconds")
             return round(duration, 2) if duration is not None else None
+
+        # Browser/desktop visual trials record transcripts in a single batch at ingestion, so
+        # message-timestamp diffs collapse to ~0s; prefer explicit duration_seconds or wall-clock delta.
+        if self._has_visual_evidence(obj):
+            duration = getattr(obj, "duration_seconds", None)
+            if duration is not None:
+                return round(duration, 2)
+            started = getattr(obj, "started_at", None)
+            ended = getattr(obj, "ended_at", None) or getattr(obj, "completed_at", None)
+            if started and ended:
+                return round(max(0.0, (ended - started).total_seconds()), 2)
+            return None
 
         # For chat/prompt-based agents, calculate duration from chat messages (last msg time - first msg time)
         if self._is_chat_simulation(obj):
             first_time, last_time = self._get_first_last_chat_message_times(obj)
             if first_time and last_time:
                 duration_delta = last_time - first_time
-                return round(duration_delta.total_seconds(), 2)
+                seconds = round(duration_delta.total_seconds(), 2)
+                if seconds > 0 or getattr(obj, "duration_seconds", None) in (None, 0):
+                    return seconds
+            duration = getattr(obj, "duration_seconds", None)
+            if duration is not None:
+                return round(duration, 2)
             return None
 
         # For voice agents, use duration_seconds field
@@ -913,38 +944,45 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             and simulation_call_type == CallExecution.SimulationCallType.TEXT
         ):
             if hasattr(obj, "chat_messages"):
-                return ChatMessageSerializer(
-                    obj.chat_messages.order_by("created_at"), many=True
-                ).data
+                chat_messages = sorted(
+                    self._get_chat_messages_prefetch_aware(obj),
+                    key=lambda m: (m.created_at is None, m.created_at),
+                )
+                return ChatMessageSerializer(chat_messages, many=True).data
             return []
 
         # Filter out transcripts with 'unknown' speaker role
-        if hasattr(obj, "transcripts"):
+        prefetched_transcripts = getattr(obj, "__dict__", {}).get("visible_transcripts")
+        if prefetched_transcripts is not None:
+            filtered_transcripts = prefetched_transcripts
+        elif hasattr(obj, "transcripts"):
             filtered_transcripts = with_speakers(
                 obj.transcripts.exclude(speaker_role=CallTranscript.SpeakerRole.UNKNOWN)
             )
-            call_metadata = getattr(obj, "call_metadata", None) or {}
-            offset = call_metadata.get("recording_offset_ms", 0)
-            from simulate.utils.speaker_roles import SpeakerRoleResolver
+        else:
+            return []
 
-            rows = CallTranscriptSerializer(
-                filtered_transcripts,
-                many=True,
-                context={"recording_offset_ms": offset},
-            ).data
-            # Pending calls commonly have neither transcripts nor provider data.
-            # Resolve only when there are roles to align; nonempty transcripts
-            # still diagnose missing/unsupported provider metadata.
-            if not rows:
-                return []
-            return SpeakerRoleResolver.align_transcript_rows(
-                rows,
-                provider=SpeakerRoleResolver.detect_provider(
-                    getattr(obj, "provider_call_data", None)
-                ),
-                is_outbound=SpeakerRoleResolver.detect_is_outbound(obj),
-            )
-        return []
+        call_metadata = getattr(obj, "call_metadata", None) or {}
+        offset = call_metadata.get("recording_offset_ms", 0)
+        from simulate.utils.speaker_roles import SpeakerRoleResolver
+
+        rows = CallTranscriptSerializer(
+            filtered_transcripts,
+            many=True,
+            context={"recording_offset_ms": offset},
+        ).data
+        # Pending calls commonly have neither transcripts nor provider data.
+        # Resolve only when there are roles to align; nonempty transcripts
+        # still diagnose missing/unsupported provider metadata.
+        if not rows:
+            return []
+        return SpeakerRoleResolver.align_transcript_rows(
+            rows,
+            provider=SpeakerRoleResolver.detect_provider(
+                getattr(obj, "provider_call_data", None)
+            ),
+            is_outbound=SpeakerRoleResolver.detect_is_outbound(obj),
+        )
 
     def get_response_time(self, obj):
         """Convert response_time_ms to seconds"""
@@ -1141,18 +1179,27 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             k for k, m in metrics.items() if m.get("error_localizer")
         ]
         if call_execution_id and enabled_eval_config_ids:
-            from model_hub.selectors.error_localizer import (
-                get_error_localizer_state_by_eval_config,
-            )
+            ctx = self.context if hasattr(self, "context") and self.context else {}
+            state_by_call = ctx.get("error_localizer_state_by_call")
+            if state_by_call is not None:
+                raw_state = state_by_call.get(str(call_execution_id), {})
+                enabled_set = set(enabled_eval_config_ids)
+                state_by_eval_config = {
+                    k: v for k, v in raw_state.items() if k in enabled_set
+                }
+            else:
+                from model_hub.selectors.error_localizer import (
+                    get_error_localizer_state_by_eval_config,
+                )
 
-            request = (self.context or {}).get("request")
-            # A shared link has no request workspace; it passes its own.
-            workspace = (self.context or {}).get("workspace") or (
-                getattr(request, "workspace", None) if request else None
-            )
-            state_by_eval_config = get_error_localizer_state_by_eval_config(
-                call_execution_id, enabled_eval_config_ids, workspace
-            )
+                request = ctx.get("request")
+                # A shared link has no request workspace; it passes its own.
+                workspace = ctx.get("workspace") or (
+                    getattr(request, "workspace", None) if request else None
+                )
+                state_by_eval_config = get_error_localizer_state_by_eval_config(
+                    call_execution_id, enabled_eval_config_ids, workspace
+                )
             # The merged task state is served as the call's other fields are:
             # where its run is not known to keep recordings, without them.
             kept = self._recordings_kept(obj) if state_by_eval_config else True
@@ -1265,15 +1312,32 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         return str(obj.scenario.id) if obj.scenario_id else None
 
     def _get_active_scenario_graph(self, obj):
-        if not obj.scenario_id:
+        scenario_id = getattr(obj, "scenario_id", None)
+        if not scenario_id:
             return None
-        from simulate.models.scenario_graph import ScenarioGraph
 
-        return (
-            ScenarioGraph.objects.filter(scenario_id=obj.scenario_id, is_active=True)
-            .order_by("-created_at")
-            .first()
-        )
+        ctx = self.context if hasattr(self, "context") and self.context else {}
+        if "scenario_graphs_by_scenario" in ctx:
+            graphs_map = ctx["scenario_graphs_by_scenario"]
+            if graphs_map is not None:
+                return graphs_map.get(str(scenario_id))
+
+        cache = getattr(self, "_scenario_graph_cache", None)
+        if cache is None:
+            cache = {}
+            self._scenario_graph_cache = cache
+        cache_key = getattr(obj, "pk", None)
+        if cache_key is None:
+            cache_key = id(obj)
+        if cache_key not in cache:
+            from simulate.models.scenario_graph import ScenarioGraph
+
+            cache[cache_key] = (
+                ScenarioGraph.objects.filter(scenario_id=scenario_id, is_active=True)
+                .order_by("-created_at")
+                .first()
+            )
+        return cache[cache_key]
 
     def get_scenario_graph(self, obj):
         graph = self._get_active_scenario_graph(obj)
@@ -1552,6 +1616,40 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         _, reason = self._get_processing_skip(obj)
         return reason
 
+    def _call_metadata_dict(self, obj) -> dict:
+        if isinstance(obj, dict):
+            meta = obj.get("call_metadata")
+        else:
+            meta = getattr(obj, "call_metadata", None)
+        return meta if isinstance(meta, dict) else {}
+
+    def _metadata_ms(self, obj, key: str) -> int | None:
+        value = self._call_metadata_dict(obj).get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return int(round(value))
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_ttfw_ms(self, obj):
+        return self._metadata_ms(obj, "ttfw_ms")
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_media_connected_offset_ms(self, obj):
+        return self._metadata_ms(obj, "media_connected_offset_ms")
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.CharField(allow_null=True)
+    )
+    def get_provider_end_reason(self, obj):
+        value = self._call_metadata_dict(obj).get("provider_end_reason")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return None
+
 
 class TestExecutionDetailResponseSerializer(serializers.Serializer):
     """Paginated response for GET /simulate/test-executions/{id}/."""
@@ -1800,32 +1898,37 @@ class CallExecutionSerializer(serializers.ModelSerializer):
     def get_transcripts(self, obj):
         """Get transcripts excluding those with 'unknown' role"""
         # Filter out transcripts with 'unknown' speaker role
-        if hasattr(obj, "transcripts"):
+        prefetched_transcripts = getattr(obj, "__dict__", {}).get("visible_transcripts")
+        if prefetched_transcripts is not None:
+            filtered_transcripts = prefetched_transcripts
+        elif hasattr(obj, "transcripts"):
             filtered_transcripts = with_speakers(
                 obj.transcripts.exclude(speaker_role=CallTranscript.SpeakerRole.UNKNOWN)
             )
-            call_metadata = getattr(obj, "call_metadata", None) or {}
-            offset = call_metadata.get("recording_offset_ms", 0)
-            from simulate.utils.speaker_roles import SpeakerRoleResolver
+        else:
+            return []
 
-            rows = CallTranscriptSerializer(
-                filtered_transcripts,
-                many=True,
-                context={"recording_offset_ms": offset},
-            ).data
-            # Pending calls commonly have neither transcripts nor provider data.
-            # Resolve only when there are roles to align; nonempty transcripts
-            # still diagnose missing/unsupported provider metadata.
-            if not rows:
-                return []
-            return SpeakerRoleResolver.align_transcript_rows(
-                rows,
-                provider=SpeakerRoleResolver.detect_provider(
-                    getattr(obj, "provider_call_data", None)
-                ),
-                is_outbound=SpeakerRoleResolver.detect_is_outbound(obj),
-            )
-        return []
+        call_metadata = getattr(obj, "call_metadata", None) or {}
+        offset = call_metadata.get("recording_offset_ms", 0)
+        from simulate.utils.speaker_roles import SpeakerRoleResolver
+
+        rows = CallTranscriptSerializer(
+            filtered_transcripts,
+            many=True,
+            context={"recording_offset_ms": offset},
+        ).data
+        # Pending calls commonly have neither transcripts nor provider data.
+        # Resolve only when there are roles to align; nonempty transcripts
+        # still diagnose missing/unsupported provider metadata.
+        if not rows:
+            return []
+        return SpeakerRoleResolver.align_transcript_rows(
+            rows,
+            provider=SpeakerRoleResolver.detect_provider(
+                getattr(obj, "provider_call_data", None)
+            ),
+            is_outbound=SpeakerRoleResolver.detect_is_outbound(obj),
+        )
 
     def get_response_time_seconds(self, obj):
         """Convert response_time_ms to seconds"""
@@ -1862,11 +1965,16 @@ class CallExecutionSerializer(serializers.ModelSerializer):
             if not obj_id:
                 return []
 
-            request = (self.context or {}).get("request")
-            workspace = getattr(request, "workspace", None) if request else None
-            tasks = list_error_localizer_tasks_for_call_execution(
-                obj_id, workspace=workspace
-            )
+            ctx = self.context if hasattr(self, "context") and self.context else {}
+            tasks_by_call = ctx.get("error_localizer_tasks_by_call")
+            if tasks_by_call is not None:
+                tasks = tasks_by_call.get(str(obj_id), [])
+            else:
+                request = ctx.get("request")
+                workspace = getattr(request, "workspace", None) if request else None
+                tasks = list_error_localizer_tasks_for_call_execution(
+                    obj_id, workspace=workspace
+                )
             return [serialize_error_localizer_task(task) for task in tasks]
         except Exception as e:
             # Log the error type only, and don't fail the serializer.
@@ -1993,6 +2101,18 @@ class TestExecutionSerializer(serializers.ModelSerializer):
 
     def get_calls_attempted(self, obj):
         """Count calls that are not pending or queued for this test execution."""
+        if "calls" in getattr(obj, "_prefetched_objects_cache", {}):
+            calls = obj.calls.all()
+            total_calls = len(calls)
+            pending_calls = sum(
+                1 for call in calls if call.status == CallExecution.CallStatus.PENDING
+            )
+            queued_calls = sum(
+                1
+                for call in calls
+                if call.status == CallExecution.CallStatus.REGISTERED
+            )
+            return total_calls - pending_calls - queued_calls
 
         # Single query to get total and excluded calls
         call_counts = obj.calls.aggregate(
@@ -2014,6 +2134,27 @@ class TestExecutionSerializer(serializers.ModelSerializer):
 
     def get_calls_connected_percentage(self, obj):
         """Calculate percentage of calls connected (duration > 0 seconds) for this test execution."""
+        if "calls" in getattr(obj, "_prefetched_objects_cache", {}):
+            calls = obj.calls.all()
+            total_calls = len(calls)
+            pending_calls = sum(
+                1 for call in calls if call.status == CallExecution.CallStatus.PENDING
+            )
+            queued_calls = sum(
+                1
+                for call in calls
+                if call.status == CallExecution.CallStatus.REGISTERED
+            )
+            connected_calls = sum(
+                1
+                for call in calls
+                if call.duration_seconds is not None and call.duration_seconds > 0
+            )
+            calls_attempted = total_calls - pending_calls - queued_calls
+            if calls_attempted == 0:
+                return 0.0
+            percentage = (connected_calls / calls_attempted) * 100
+            return round(percentage, 2)
 
         # Single query to get all needed counts
         call_counts = obj.calls.aggregate(

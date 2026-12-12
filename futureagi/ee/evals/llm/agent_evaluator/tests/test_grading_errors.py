@@ -18,6 +18,13 @@ from ee.evals.llm.agent_evaluator.evaluator import (
 )
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.llm_client import FalconLLMClient
+from evaluations.engine.registry import list_registered
+
+# Several tests here patch agentic_eval's LLM base class around run_eval. The
+# evaluator registry imports its evaluator modules on first use and keeps them
+# for the whole worker, so it is built here, from the real base class, before
+# any of those patches are active.
+list_registered()
 
 TRUNCATED = '{"result": "Pass", "explanation": "The response is correct but'
 VALID = '{"result": "Pass", "explanation": "The response is correct."}'
@@ -326,44 +333,71 @@ def test_empty_successful_stream_exhausts_one_structured_retry(drive):
     assert len(calls) == 2
 
 
-def test_grading_error_does_not_lower_simulation_pass_rate(drive):
-    from simulate.utils.eval_summary import (
-        _calculate_pass_fail_stats,
-        _extract_config_outputs,
+@pytest.mark.django_db
+def test_grading_error_does_not_lower_simulation_pass_rate(
+    drive, auth_client, organization, workspace
+):
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import (
+        CallExecution,
+        Scenarios,
+        SimulateEvalConfig,
+        TestExecution,
     )
+    from simulate.models.run_test import RunTest
 
     _, result, error, _, _ = drive([TRUNCATED])
     assert result is None
     assert error.code == "invalid_output"
-    config = SimpleNamespace(id="synthetic-eval", name="Correctness")
+    run_test = RunTest.objects.create(
+        name="Grading run", organization=organization, workspace=workspace
+    )
+    execution = TestExecution.objects.create(
+        run_test=run_test, status=TestExecution.ExecutionStatus.COMPLETED
+    )
+    scenario = Scenarios.objects.create(
+        name="Grading scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=organization,
+        workspace=workspace,
+    )
+    config = SimulateEvalConfig.objects.create(
+        name="Correctness",
+        run_test=run_test,
+        eval_template=EvalTemplate.objects.create(
+            name="Correctness",
+            organization=organization,
+            output_type_normalized="pass_fail",
+        ),
+    )
     # The simulation exception handler stores this error/null shape. It must
     # not participate in either the numerator or denominator of pass rate.
-    calls = [
-        SimpleNamespace(
-            id="valid",
-            eval_outputs={
-                config.id: {
-                    "output": "Passed",
-                    "output_type": "Pass/Fail",
-                    "status": "completed",
-                }
-            },
-        ),
-        SimpleNamespace(
-            id="ungraded",
-            eval_outputs={
-                config.id: {
-                    "output": None,
-                    "output_type": "Pass/Fail",
-                    "status": "failed",
-                    "error": "error",
-                    "reason": str(error),
-                }
-            },
-        ),
-    ]
-    outputs = _extract_config_outputs(config, calls)
-    summary = _calculate_pass_fail_stats(config, outputs)
+    for cell in (
+        {"output": "Passed", "output_type": "Pass/Fail", "status": "completed"},
+        {
+            "output": None,
+            "output_type": "Pass/Fail",
+            "status": "failed",
+            "error": "error",
+            "reason": str(error),
+        },
+    ):
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            eval_outputs={str(config.id): cell},
+        )
+
+    response = auth_client.get(
+        f"/simulate/run-tests/{run_test.id}/eval-summary/",
+        {"execution_id": str(execution.id)},
+    )
+
+    assert response.status_code == 200
+    (template,) = response.json()["result"]
+    (summary,) = template["result"]
     assert summary["total_cells"] == 1
     assert summary["output"]["pass"] == 100
     assert summary["output"]["fail_count"] == 0
@@ -952,6 +986,7 @@ def sdk_protect_post(monkeypatch, protect_engine):
         call_type = "protect_flash" if protect_flash else "protect"
         request = SimpleNamespace(
             method="POST",
+            headers={},
             user=SimpleNamespace(
                 id="synthetic-user", organization=SimpleNamespace(id="synthetic-org")
             ),

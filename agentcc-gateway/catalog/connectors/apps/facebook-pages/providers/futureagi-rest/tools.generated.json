@@ -1,0 +1,772 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.facebook.com/docs/pages-api/",
+    "sha256": "29d22e55f6e86ce17694772e2167d6a5d367909033f774269e40922bc0c6f5ce"
+  },
+  "tools": [
+    {
+      "name": "list_fb_page_posts",
+      "title": "List Facebook Pages fb page posts",
+      "description": "Retrieve a paginated list of fb page posts from Facebook Pages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{page_id}/feed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb page posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_page_post",
+      "title": "Get Facebook Pages fb page post",
+      "description": "Fetch full details for one Facebook Pages fb page post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{page_id}/feed/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Facebook Pages fb page post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fb_page_post",
+      "title": "Create Facebook Pages fb page post",
+      "description": "Create a new fb page post record in Facebook Pages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v21.0/{page_id}/feed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "message": {
+            "type": "string",
+            "description": "Page post copy"
+          },
+          "link": {
+            "type": "string",
+            "description": "Attached link URL"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Immediate or dark post"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fb_page_post",
+      "title": "Update Facebook Pages fb page post",
+      "description": "Update fields on an existing Facebook Pages fb page post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v21.0/{page_id}/feed/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Facebook Pages fb page post identifier"
+          },
+          "message": {
+            "type": "string",
+            "description": "Page post copy"
+          },
+          "link": {
+            "type": "string",
+            "description": "Attached link URL"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Immediate or dark post"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fb_page_post",
+      "title": "Delete Facebook Pages fb page post",
+      "description": "Permanently delete a fb page post from Facebook Pages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v21.0/{page_id}/feed/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Facebook Pages fb page post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fb_page_videos",
+      "title": "List Facebook Pages fb page videos",
+      "description": "Retrieve a paginated list of fb page videos from Facebook Pages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{page_id}/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb page videos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_page_video",
+      "title": "Get Facebook Pages fb page video",
+      "description": "Fetch full details for one Facebook Pages fb page video by video_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{page_id}/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Facebook Pages fb page video identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id",
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fb_page_video",
+      "title": "Create Facebook Pages fb page video",
+      "description": "Create a new fb page video record in Facebook Pages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v21.0/{page_id}/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "file_url": {
+            "type": "string",
+            "description": "Hosted video URL"
+          },
+          "title": {
+            "type": "string",
+            "description": "Video title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Video description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id",
+          "file_url",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fb_page_video",
+      "title": "Delete Facebook Pages fb page video",
+      "description": "Permanently delete a fb page video from Facebook Pages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v21.0/{page_id}/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Facebook Pages fb page video identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id",
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fb_comments",
+      "title": "List Facebook Pages fb comments",
+      "description": "Retrieve a paginated list of fb comments from Facebook Pages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{object_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "description": "Facebook Pages object id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "object_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_comment",
+      "title": "Get Facebook Pages fb comment",
+      "description": "Fetch full details for one Facebook Pages fb comment by comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{object_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "description": "Facebook Pages object id parameter"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "Facebook Pages fb comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "object_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fb_comment",
+      "title": "Create Facebook Pages fb comment",
+      "description": "Create a new fb comment record in Facebook Pages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v21.0/{object_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "description": "Facebook Pages object id parameter"
+          },
+          "message": {
+            "type": "string",
+            "description": "Comment reply message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "object_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fb_comment",
+      "title": "Delete Facebook Pages fb comment",
+      "description": "Permanently delete a fb comment from Facebook Pages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v21.0/{object_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "description": "Facebook Pages object id parameter"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "Facebook Pages fb comment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "object_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fb_events",
+      "title": "List Facebook Pages fb events",
+      "description": "Retrieve a paginated list of fb events from Facebook Pages.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{page_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fb events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_event",
+      "title": "Get Facebook Pages fb event",
+      "description": "Fetch full details for one Facebook Pages fb event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{page_id}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Facebook Pages fb event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fb_events",
+      "title": "Search Facebook Pages fb events",
+      "description": "Search and filter Facebook Pages fb events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{page_id}/events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fb events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fb_event",
+      "title": "Update Facebook Pages fb event",
+      "description": "Update fields on an existing Facebook Pages fb event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v21.0/{page_id}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Pages page id parameter"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Facebook Pages fb event identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Page event title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fb_page_insights",
+      "title": "Get Facebook Page insights",
+      "description": "Retrieve page impressions, engaged users, fans, and video views by period.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v21.0/{page_id}/insights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "description": "Facebook Page ID"
+          },
+          "metric": {
+            "type": "string",
+            "description": "Comma-separated page metrics"
+          },
+          "period": {
+            "type": "string",
+            "description": "day, week, or days_28"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "page_id",
+          "metric"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "hide_fb_comment",
+      "title": "Hide or unhide Facebook comment",
+      "description": "Moderate a visitor comment on a Facebook Page post by toggling visibility.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v21.0/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "description": "Comment ID"
+          },
+          "is_hidden": {
+            "type": "boolean",
+            "description": "Hidden state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://graph.facebook.com",
+        "required": [
+          "comment_id",
+          "is_hidden"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

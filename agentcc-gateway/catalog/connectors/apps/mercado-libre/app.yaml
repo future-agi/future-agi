@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mercado-libre"
+version: "1.0.0"
+name: "Mercado Libre"
+description: "Latin America's largest ecommerce marketplace API managing listings, orders, and buyer Q&A."
+vendor:
+  name: "MercadoLibre"
+  domains:
+    - "mercadolibre.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "marketplace"
+  - "latam-commerce"
+  - "ecommerce"
+tags:
+  - "latam"
+  - "marketplace"
+  - "listings"
+  - "questions"
+docsUrl: "https://developers.mercadolibre.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.mercadolibre.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

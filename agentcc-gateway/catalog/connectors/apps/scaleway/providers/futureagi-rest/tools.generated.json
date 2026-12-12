@@ -1,0 +1,791 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.scaleway.com/en/developers/api/",
+    "sha256": "7fd5a0f7436c1a5546cae1358bbd12e9f64303d31d175d0b50882b96a9e985bf"
+  },
+  "tools": [
+    {
+      "name": "list_scw_servers",
+      "title": "List Scaleway scw servers",
+      "description": "Retrieve a paginated list of scw servers from Scaleway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/instance/v1/zones/{zone}/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone (e.g. fr-par-1)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scw servers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scw_server",
+      "title": "Get Scaleway scw server",
+      "description": "Fetch full details for one Scaleway scw server by server_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/instance/v1/zones/{zone}/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone (e.g. fr-par-1)"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "Scaleway scw server identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scw_server",
+      "title": "Create Scaleway scw server",
+      "description": "Create a new scw server record in Scaleway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/instance/v1/zones/{zone}/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone (e.g. fr-par-1)"
+          },
+          "name": {
+            "type": "string",
+            "description": "Server name"
+          },
+          "commercial_type": {
+            "type": "string",
+            "description": "Instance class"
+          },
+          "image": {
+            "type": "string",
+            "description": "Image UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone",
+          "name",
+          "commercial_type",
+          "image"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scw_server",
+      "title": "Update Scaleway scw server",
+      "description": "Update fields on an existing Scaleway scw server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/instance/v1/zones/{zone}/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone (e.g. fr-par-1)"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "Scaleway scw server identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Server name"
+          },
+          "commercial_type": {
+            "type": "string",
+            "description": "Instance class"
+          },
+          "image": {
+            "type": "string",
+            "description": "Image UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scw_server",
+      "title": "Delete Scaleway scw server",
+      "description": "Permanently delete a scw server from Scaleway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/instance/v1/zones/{zone}/servers/{server_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone (e.g. fr-par-1)"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "Scaleway scw server identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone",
+          "server_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kapsule_clusters",
+      "title": "List Scaleway kapsule clusters",
+      "description": "Retrieve a paginated list of kapsule clusters from Scaleway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/instance/v1/k8s/v1/regions/{region}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Scaleway region (e.g. fr-par)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kapsule clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kapsule_cluster",
+      "title": "Get Scaleway kapsule cluster",
+      "description": "Fetch full details for one Scaleway kapsule cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/instance/v1/k8s/v1/regions/{region}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Scaleway region (e.g. fr-par)"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Scaleway kapsule cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "region",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kapsule_cluster",
+      "title": "Create Scaleway kapsule cluster",
+      "description": "Create a new kapsule cluster record in Scaleway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/instance/v1/k8s/v1/regions/{region}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Scaleway region (e.g. fr-par)"
+          },
+          "name": {
+            "type": "string",
+            "description": "Kapsule cluster name"
+          },
+          "version": {
+            "type": "string",
+            "description": "Kubernetes version"
+          },
+          "cni": {
+            "type": "string",
+            "description": "CNI plugin"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "region",
+          "name",
+          "version",
+          "cni"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kapsule_cluster",
+      "title": "Delete Scaleway kapsule cluster",
+      "description": "Permanently delete a kapsule cluster from Scaleway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/instance/v1/k8s/v1/regions/{region}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Scaleway region (e.g. fr-par)"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Scaleway kapsule cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "region",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_elastic_metals",
+      "title": "List Scaleway elastic metals",
+      "description": "Retrieve a paginated list of elastic metals from Scaleway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/instance/v1/baremetal/v1/zones/{zone}/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum elastic metals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_elastic_metal",
+      "title": "Get Scaleway elastic metal",
+      "description": "Fetch full details for one Scaleway elastic metal by metal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/instance/v1/baremetal/v1/zones/{zone}/servers/{metal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone"
+          },
+          "metal_id": {
+            "type": "string",
+            "description": "Scaleway elastic metal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone",
+          "metal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_elastic_metal",
+      "title": "Create Scaleway elastic metal",
+      "description": "Create a new elastic metal record in Scaleway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/instance/v1/baremetal/v1/zones/{zone}/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bare metal name"
+          },
+          "offer_id": {
+            "type": "string",
+            "description": "Hardware offer UUID"
+          },
+          "os_id": {
+            "type": "string",
+            "description": "OS UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone",
+          "name",
+          "offer_id",
+          "os_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_elastic_metal",
+      "title": "Delete Scaleway elastic metal",
+      "description": "Permanently delete a elastic metal from Scaleway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/instance/v1/baremetal/v1/zones/{zone}/servers/{metal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone"
+          },
+          "metal_id": {
+            "type": "string",
+            "description": "Scaleway elastic metal identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone",
+          "metal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scw_security_groups",
+      "title": "List Scaleway scw security groups",
+      "description": "Retrieve a paginated list of scw security groups from Scaleway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/instance/v1/zones/{zone}/security_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scw security groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scw_security_group",
+      "title": "Get Scaleway scw security group",
+      "description": "Fetch full details for one Scaleway scw security group by security_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/instance/v1/zones/{zone}/security_groups/{security_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone"
+          },
+          "security_group_id": {
+            "type": "string",
+            "description": "Scaleway scw security group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone",
+          "security_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scw_security_group",
+      "title": "Create Scaleway scw security group",
+      "description": "Create a new scw security group record in Scaleway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/instance/v1/zones/{zone}/security_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone"
+          },
+          "name": {
+            "type": "string",
+            "description": "Security group name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Rule set purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scw_security_group",
+      "title": "Delete Scaleway scw security group",
+      "description": "Permanently delete a scw security group from Scaleway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/instance/v1/zones/{zone}/security_groups/{security_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone"
+          },
+          "security_group_id": {
+            "type": "string",
+            "description": "Scaleway scw security group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone",
+          "security_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "poweron_scw_server",
+      "title": "Power on Scaleway server",
+      "description": "Send a poweron action to a stopped Scaleway instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/instance/v1/zones/{zone}/servers/{server_id}/action"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Availability zone"
+          },
+          "server_id": {
+            "type": "string",
+            "description": "Scaleway server UUID"
+          },
+          "action": {
+            "type": "string",
+            "description": "Action name (poweron/reboot)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "zone",
+          "server_id",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upgrade_kapsule_cluster",
+      "title": "Upgrade Kapsule cluster",
+      "description": "Upgrade a Scaleway Kapsule cluster to a newer Kubernetes minor release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/instance/v1/k8s/v1/regions/{region}/clusters/{cluster_id}/upgrade"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Scaleway region"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Kapsule cluster UUID"
+          },
+          "version": {
+            "type": "string",
+            "description": "Target K8s version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.scaleway.com",
+        "required": [
+          "region",
+          "cluster_id",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

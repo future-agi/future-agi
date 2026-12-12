@@ -1,0 +1,703 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.sprinklr.com/",
+    "sha256": "2836db95b24808e4f03084de99964ec02954b444268a9065f2bfc3c8cc11ce57"
+  },
+  "tools": [
+    {
+      "name": "list_sprinklr_cases",
+      "title": "List Sprinklr Service sprinklr cases",
+      "description": "Retrieve a paginated list of sprinklr cases from Sprinklr Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/case"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sprinklr cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprinklr_case",
+      "title": "Get Sprinklr Service sprinklr case",
+      "description": "Fetch full details for one Sprinklr Service sprinklr case by case_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/case/{case_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_number": {
+            "type": "string",
+            "description": "Sprinklr Service sprinklr case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "case_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sprinklr_case",
+      "title": "Create Sprinklr Service sprinklr case",
+      "description": "Create a new sprinklr case record in Sprinklr Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/case"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Case subject"
+          },
+          "channel_type": {
+            "type": "string",
+            "description": "Originating channel"
+          },
+          "queue_id": {
+            "type": "string",
+            "description": "Work queue ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "subject",
+          "channel_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sprinklr_case",
+      "title": "Update Sprinklr Service sprinklr case",
+      "description": "Update fields on an existing Sprinklr Service sprinklr case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/case/{case_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_number": {
+            "type": "string",
+            "description": "Sprinklr Service sprinklr case identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Case subject"
+          },
+          "channel_type": {
+            "type": "string",
+            "description": "Originating channel"
+          },
+          "queue_id": {
+            "type": "string",
+            "description": "Work queue ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "case_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sprinklr_case",
+      "title": "Delete Sprinklr Service sprinklr case",
+      "description": "Permanently delete a sprinklr case from Sprinklr Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/case/{case_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_number": {
+            "type": "string",
+            "description": "Sprinklr Service sprinklr case identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "case_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sprinklr_profiles",
+      "title": "List Sprinklr Service sprinklr profiles",
+      "description": "Retrieve a paginated list of sprinklr profiles from Sprinklr Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/profile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sprinklr profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprinklr_profile",
+      "title": "Get Sprinklr Service sprinklr profile",
+      "description": "Fetch full details for one Sprinklr Service sprinklr profile by profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/profile/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Sprinklr Service sprinklr profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sprinklr_profile",
+      "title": "Create Sprinklr Service sprinklr profile",
+      "description": "Create a new sprinklr profile record in Sprinklr Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/profile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_user_id": {
+            "type": "string",
+            "description": "Channel user ID"
+          },
+          "channel_type": {
+            "type": "string",
+            "description": "Channel type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "channel_user_id",
+          "channel_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sprinklr_profile",
+      "title": "Update Sprinklr Service sprinklr profile",
+      "description": "Update fields on an existing Sprinklr Service sprinklr profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/profile/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_id": {
+            "type": "string",
+            "description": "Sprinklr Service sprinklr profile identifier"
+          },
+          "channel_user_id": {
+            "type": "string",
+            "description": "Channel user ID"
+          },
+          "channel_type": {
+            "type": "string",
+            "description": "Channel type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_routing_skills",
+      "title": "List Sprinklr Service routing skills",
+      "description": "Retrieve a paginated list of routing skills from Sprinklr Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/skills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum routing skills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_routing_skill",
+      "title": "Get Sprinklr Service routing skill",
+      "description": "Fetch full details for one Sprinklr Service routing skill by skill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/skills/{skill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "description": "Sprinklr Service routing skill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "skill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_routing_skill",
+      "title": "Create Sprinklr Service routing skill",
+      "description": "Create a new routing skill record in Sprinklr Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/skills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Agent routing skill name"
+          },
+          "proficiency_min": {
+            "type": "integer",
+            "description": "Minimum proficiency 1-10"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_routing_skill",
+      "title": "Delete Sprinklr Service routing skill",
+      "description": "Permanently delete a routing skill from Sprinklr Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/skills/{skill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "description": "Sprinklr Service routing skill identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "skill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_case_macros",
+      "title": "List Sprinklr Service case macros",
+      "description": "Retrieve a paginated list of case macros from Sprinklr Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/macros"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum case macros per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_case_macro",
+      "title": "Get Sprinklr Service case macro",
+      "description": "Fetch full details for one Sprinklr Service case macro by macro_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/macros/{macro_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "macro_id": {
+            "type": "string",
+            "description": "Sprinklr Service case macro identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "macro_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_case_macro",
+      "title": "Create Sprinklr Service case macro",
+      "description": "Create a new case macro record in Sprinklr Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/macros"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Enterprise case macro name"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Automated field actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "name",
+          "actions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_case_macro",
+      "title": "Update Sprinklr Service case macro",
+      "description": "Update fields on an existing Sprinklr Service case macro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/macros/{macro_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "macro_id": {
+            "type": "string",
+            "description": "Sprinklr Service case macro identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Enterprise case macro name"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Automated field actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "macro_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sprinklr_cases",
+      "title": "Search Sprinklr Service cases",
+      "description": "Query enterprise CX cases by status, channel, SLA breach, and custom fields.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/search/CASE"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filters": {
+            "type": "array",
+            "description": "Sprinklr search filter list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "page_size": {
+            "type": "integer",
+            "description": "Results per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_sprinklr_macro",
+      "title": "Apply Sprinklr case macro",
+      "description": "Execute a multi-step governance macro on a Sprinklr Service case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/case/{case_number}/macro/{macro_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_number": {
+            "type": "string",
+            "description": "Case number"
+          },
+          "macro_id": {
+            "type": "string",
+            "description": "Macro ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.sprinklr.com",
+        "required": [
+          "case_number",
+          "macro_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

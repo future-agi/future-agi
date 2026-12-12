@@ -1,0 +1,655 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aquasec.com/reference/getting-started-with-aqua-api",
+    "sha256": "f4cdf9f1bd9d95626d40e4abf5ae55519ae8305946abf9df55ff5733300faf92"
+  },
+  "tools": [
+    {
+      "name": "list_aqua_images",
+      "title": "List Aqua Security aqua images",
+      "description": "Retrieve a paginated list of aqua images from Aqua Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/images"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disallowed": {
+            "type": "boolean",
+            "description": "Filter non-compliant images"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aqua images per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aqua_image",
+      "title": "Get Aqua Security aqua image",
+      "description": "Fetch full details for one Aqua Security aqua image by aqua_image_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/images/{aqua_image_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disallowed": {
+            "type": "boolean",
+            "description": "Filter non-compliant images"
+          },
+          "aqua_image_id": {
+            "type": "string",
+            "description": "Aqua Security aqua image identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "aqua_image_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_aqua_images",
+      "title": "Search Aqua Security aqua images",
+      "description": "Search and filter Aqua Security aqua images by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/images/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disallowed": {
+            "type": "boolean",
+            "description": "Filter non-compliant images"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for aqua images"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aqua_assurance_pols",
+      "title": "List Aqua Security aqua assurance pols",
+      "description": "Retrieve a paginated list of aqua assurance pols from Aqua Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/assurance_policy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aqua assurance pols per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aqua_assurance_pol",
+      "title": "Get Aqua Security aqua assurance pol",
+      "description": "Fetch full details for one Aqua Security aqua assurance pol by aqua_assurance_pol_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/assurance_policy/{aqua_assurance_pol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled policies"
+          },
+          "aqua_assurance_pol_id": {
+            "type": "string",
+            "description": "Aqua Security aqua assurance pol identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "aqua_assurance_pol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aqua_assurance_pol",
+      "title": "Create Aqua Security aqua assurance pol",
+      "description": "Create a new aqua assurance pol record in Aqua Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/assurance_policy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled policies"
+          },
+          "name": {
+            "type": "string",
+            "description": "Assurance policy name"
+          },
+          "assurance_type": {
+            "type": "string",
+            "description": "image/host/function"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "name",
+          "assurance_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aqua_assurance_pol",
+      "title": "Delete Aqua Security aqua assurance pol",
+      "description": "Permanently delete a aqua assurance pol from Aqua Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/assurance_policy/{aqua_assurance_pol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled policies"
+          },
+          "aqua_assurance_pol_id": {
+            "type": "string",
+            "description": "Aqua Security aqua assurance pol identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "aqua_assurance_pol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aqua_runtime_pols",
+      "title": "List Aqua Security aqua runtime pols",
+      "description": "Retrieve a paginated list of aqua runtime pols from Aqua Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/runtime_policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runtime_type": {
+            "type": "string",
+            "description": "container/host/kube"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aqua runtime pols per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aqua_runtime_pol",
+      "title": "Get Aqua Security aqua runtime pol",
+      "description": "Fetch full details for one Aqua Security aqua runtime pol by aqua_runtime_pol_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/runtime_policies/{aqua_runtime_pol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runtime_type": {
+            "type": "string",
+            "description": "container/host/kube"
+          },
+          "aqua_runtime_pol_id": {
+            "type": "string",
+            "description": "Aqua Security aqua runtime pol identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "aqua_runtime_pol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aqua_runtime_pol",
+      "title": "Create Aqua Security aqua runtime pol",
+      "description": "Create a new aqua runtime pol record in Aqua Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/runtime_policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runtime_type": {
+            "type": "string",
+            "description": "container/host/kube"
+          },
+          "name": {
+            "type": "string",
+            "description": "Runtime policy title"
+          },
+          "enforce": {
+            "type": "boolean",
+            "description": "Enforce mode flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "name",
+          "enforce"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aqua_runtime_pol",
+      "title": "Delete Aqua Security aqua runtime pol",
+      "description": "Permanently delete a aqua runtime pol from Aqua Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/runtime_policies/{aqua_runtime_pol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runtime_type": {
+            "type": "string",
+            "description": "container/host/kube"
+          },
+          "aqua_runtime_pol_id": {
+            "type": "string",
+            "description": "Aqua Security aqua runtime pol identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "aqua_runtime_pol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aqua_enforcers",
+      "title": "List Aqua Security aqua enforcers",
+      "description": "Retrieve a paginated list of aqua enforcers from Aqua Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/hosts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "connected or disconnected"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aqua enforcers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aqua_enforcer",
+      "title": "Get Aqua Security aqua enforcer",
+      "description": "Fetch full details for one Aqua Security aqua enforcer by aqua_enforcer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/hosts/{aqua_enforcer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "connected or disconnected"
+          },
+          "aqua_enforcer_id": {
+            "type": "string",
+            "description": "Aqua Security aqua enforcer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "aqua_enforcer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_aqua_enforcers",
+      "title": "Search Aqua Security aqua enforcers",
+      "description": "Search and filter Aqua Security aqua enforcers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/hosts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "connected or disconnected"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for aqua enforcers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scan_aqua_image",
+      "title": "Trigger Aqua Image Scan",
+      "description": "Queue an immediate vulnerability and malware scan for a container image.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/images/{registry}/{repo}/scan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "registry": {
+            "type": "string",
+            "description": "Registry name"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "registry",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "acknowledge_aqua_cve",
+      "title": "Acknowledge Aqua Vulnerability",
+      "description": "Record a time-bound CVE risk acknowledgment on an Aqua image.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/risks/acknowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cve_name": {
+            "type": "string",
+            "description": "CVE identifier"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Risk acceptance rationale"
+          },
+          "expiration_days": {
+            "type": "integer",
+            "description": "Expiry window days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "cve_name",
+          "comment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_aqua_sbom",
+      "title": "Export Aqua Image SBOM",
+      "description": "Download CycloneDX or SPDX SBOM for a scanned container image.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/images/{registry}/{repo}/sbom"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "registry": {
+            "type": "string",
+            "description": "Registry name"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Image repository"
+          },
+          "format": {
+            "type": "string",
+            "description": "cyclonedx or spdx"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsploit.com",
+        "required": [
+          "registry",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

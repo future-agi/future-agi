@@ -38,6 +38,8 @@ class VariationsStep(StrEnum):
 @dataclass(frozen=True)
 class AgentFixInput:
     fix_run_id: str
+    # Segment counter for in-place continued Epochs; defaults to 0 for Temporal replay compatibility.
+    segment: int = 0
 
 
 @dataclass(frozen=True)
@@ -77,11 +79,23 @@ class AgentFixLaunch:
 class AgentFixWatchInput:
     fix_run_id: str
     command_id: str
+    segment: int = 0
 
 
 @dataclass(frozen=True)
 class AgentFixWatch:
     observation: Observation
+
+
+@dataclass(frozen=True)
+class AgentFixEndedSignal:
+    """Sent after a terminal AgentFixRun state commits so the workflow wakes immediately."""
+
+    # Segment counter for in-place continued Epochs; stale signals for earlier
+    # segments are ignored by newer workflow runs.
+    segment: int = 0
+    # Terminal AgentFixRun.State value that closed this segment.
+    state: str = ""
 
 
 @dataclass(frozen=True)
@@ -98,6 +112,7 @@ class AgentFixCloseInput:
     state: str
     code: str = ""
     message: str = ""
+    segment: int = 0
 
 
 @dataclass(frozen=True)

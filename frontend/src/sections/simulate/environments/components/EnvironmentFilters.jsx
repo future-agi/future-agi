@@ -30,6 +30,8 @@ const STATUS_OPTIONS = [
 const AGENT_TYPE_OPTIONS = [
   { value: "voice", label: "Voice" },
   { value: "chat", label: "Chat" },
+  { value: "browser", label: "Browser" },
+  { value: "computer", label: "Computer use" },
 ];
 
 const SEARCH_DEBOUNCE_MS = 300;

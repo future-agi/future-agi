@@ -18,8 +18,12 @@ import test from "node:test";
 import { parse as parseYaml } from "yaml";
 import {
   DB_REUSE_LOADS,
+  LAST_SHARD_LOADS,
   SPEC_GLOBS,
+  listEntitledErrorFeedSpecs,
+  listSkillsCohortOnlySpecs,
   listSpecFiles,
+  listStandaloneSkippedSpecs,
   parseShard,
   planShards,
   readDurations,
@@ -98,43 +102,49 @@ test("the split balances time, not test or file count", () => {
   );
 });
 
-test("only a run that restores starts shards 2 and 3 with load", () => {
-  // Shard 2 still boots from zero; shard 3 compares the dump after its suite.
+test("the last shard always carries once-per-stack load; restoring runs add shards 2 and 3", () => {
+  // Shard 2 still boots from zero; shard 3 compares the dump after its suite;
+  // the last shard runs the flow catalog check and Python/TS SDK live suites.
   assert.deepEqual(
     startingLoads(8, "distributed", "true"),
-    [0, 660, 870, 0, 0, 0, 0, 0],
+    [0, 140, 195, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
   );
   for (const restores of ["", "false", "TRUE"])
     assert.deepEqual(
       startingLoads(8, "distributed", restores),
-      new Array(8).fill(0),
+      [0, 0, 0, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
     );
-  // A run restores only with both of those legs.
-  assert.deepEqual(startingLoads(2, "distributed", "true"), [0, 0]);
+  // Two shards carry only the last-shard load; DB reuse requires shards 2 and 3.
+  assert.deepEqual(
+    startingLoads(2, "distributed", "true"),
+    [0, LAST_SHARD_LOADS.distributed],
+  );
+  assert.deepEqual(startingLoads(1, "distributed", "true"), [0]);
   assert.deepEqual(
     startingLoads(6, "standalone", "true"),
-    [0, 820, 900, 0, 0, 0],
+    [0, 165, 270, 0, 0, LAST_SHARD_LOADS.standalone],
   );
   // A stack without measured loads splits evenly.
   assert.deepEqual(startingLoads(6, "other", "true"), new Array(6).fill(0));
   assert.deepEqual(Object.keys(DB_REUSE_LOADS), ["distributed", "standalone"]);
+  assert.deepEqual(Object.keys(LAST_SHARD_LOADS), ["distributed", "standalone"]);
 });
 
 test("whether a run restores is read from the environment unless it is given", () => {
   // Set and cleared here: a leg of a restoring run has it set when these tests run.
   const { E2E_DB_RESTORES } = process.env;
-  const none = new Array(8).fill(0);
+  const nonRestore = [0, 0, 0, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed];
   try {
     process.env.E2E_DB_RESTORES = "true";
     assert.deepEqual(
       startingLoads(8, "distributed"),
       startingLoads(8, "distributed", "true"),
     );
-    assert.deepEqual(startingLoads(8, "distributed", "false"), none);
+    assert.deepEqual(startingLoads(8, "distributed", "false"), nonRestore);
     process.env.E2E_DB_RESTORES = "false";
-    assert.deepEqual(startingLoads(8, "distributed"), none);
+    assert.deepEqual(startingLoads(8, "distributed"), nonRestore);
     delete process.env.E2E_DB_RESTORES;
-    assert.deepEqual(startingLoads(8, "distributed"), none);
+    assert.deepEqual(startingLoads(8, "distributed"), nonRestore);
   } finally {
     if (E2E_DB_RESTORES === undefined) delete process.env.E2E_DB_RESTORES;
     else process.env.E2E_DB_RESTORES = E2E_DB_RESTORES;
@@ -194,7 +204,7 @@ test("a starting load never leaves a leg of a small suite without a file", () =>
   }
 });
 
-test("a leg's share carries the starting loads only in a run that restores", () => {
+test("a leg's share carries DB reuse loads only in a run that restores, and always carries the last-shard load", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "shard-"));
   const { E2E_STACK, E2E_DB_RESTORES } = process.env;
   try {
@@ -209,19 +219,20 @@ test("a leg's share carries the starting loads only in a run that restores", () 
     const legs = [1, 2, 3, 4];
     process.env.E2E_STACK = "distributed";
     process.env.E2E_DB_RESTORES = "true";
-    const loads = startingLoads(4, "distributed", "true");
+    const restoreLoads = startingLoads(4, "distributed", "true");
     assert.deepEqual(
       legs.map(share),
-      planShards([...files].sort(), durations, 4, loads),
+      planShards([...files].sort(), durations, 4, restoreLoads),
     );
     assert.notDeepEqual(
       legs.map(share),
       planShards([...files].sort(), durations, 4),
     );
     process.env.E2E_DB_RESTORES = "false";
+    const baseLoads = startingLoads(4, "distributed", "false");
     assert.deepEqual(
       legs.map(share),
-      planShards([...files].sort(), durations, 4),
+      planShards([...files].sort(), durations, 4, baseLoads),
     );
   } finally {
     for (const [name, value] of Object.entries({
@@ -233,6 +244,71 @@ test("a leg's share carries the starting loads only in a run that restores", () 
     }
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("entitled Error Feed specs are excluded and skipped/cohort-only specs carry zero weight", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "shard-weights-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { E2E_STACK, E2E_DB_RESTORES, SKILLS_COHORT, E2E_INCLUDE_ERROR_FEED_STACK } = process.env;
+  t.after(() => {
+    for (const [name, value] of Object.entries({
+      E2E_STACK,
+      E2E_DB_RESTORES,
+      SKILLS_COHORT,
+      E2E_INCLUDE_ERROR_FEED_STACK,
+    })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const write = (rel, body) => {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), body);
+  };
+  write("flows/a.spec.ts", "test('ordinary a', () => {});");
+  write("flows/b.spec.ts", "test('ordinary b', () => {});");
+  write("flows/c.spec.ts", "test('ordinary c', () => {});");
+  write(
+    "flows/error-feed/entitled.spec.ts",
+    "import { test } from '../../lib/error-feed-fixtures';",
+  );
+  write(
+    "flows/error-feed/dist-only.spec.ts",
+    "test.skip(process.env.E2E_STACK === 'standalone', 'dist only');",
+  );
+  write("flows/skills/cohort.spec.ts", "test('SKILLS-E2E-001: x', () => {});");
+  write("harness/unit.spec.ts", "test('harness', () => {});");
+  write("scripts/skills-coverage.json", JSON.stringify({ host: ["SKILLS-E2E-001"] }));
+  const recorded = path.join(dir, ".test-durations.json");
+  writeFileSync(
+    recorded,
+    JSON.stringify({
+      "flows/a.spec.ts": 100,
+      "flows/b.spec.ts": 100,
+      "flows/c.spec.ts": 100,
+      "flows/error-feed/dist-only.spec.ts": 500,
+      "harness/unit.spec.ts": 1,
+    }),
+  );
+  assert.deepEqual(listEntitledErrorFeedSpecs(dir), ["flows/error-feed/entitled.spec.ts"]);
+  assert.deepEqual(listStandaloneSkippedSpecs(dir), ["flows/error-feed/dist-only.spec.ts"]);
+  assert.deepEqual(listSkillsCohortOnlySpecs(dir), ["flows/skills/cohort.spec.ts"]);
+
+  process.env.E2E_STACK = "standalone";
+  process.env.E2E_DB_RESTORES = "false";
+  process.env.SKILLS_COHORT = "ordinary";
+  delete process.env.E2E_INCLUDE_ERROR_FEED_STACK;
+  const shares = [1, 2].map((i) => shardTestMatch(`${i}/2`, dir, recorded, [0, 0]));
+  assert.ok(!flat(shares).includes("flows/error-feed/entitled.spec.ts"));
+  assert.ok(flat(shares).includes("flows/error-feed/dist-only.spec.ts"));
+  assert.ok(flat(shares).includes("flows/skills/cohort.spec.ts"));
+  // Because dist-only (500s on dist) and cohort (unrecorded) both weigh 0 here,
+  // the three 100s ordinary specs split 2-vs-1 across the two shards rather than
+  // dumping all three onto one shard opposite dist-only.
+  const ordinaryCounts = shares.map(
+    (g) => g.filter((f) => /^flows\/[abc]\.spec\.ts$/.test(f)).length,
+  );
+  assert.deepEqual(ordinaryCounts.sort(), [1, 2]);
 });
 
 test("the plan does not depend on the order the files are listed in", () => {
@@ -730,7 +806,7 @@ test("the backoff doubles up to its cap, and slow or hung tries count against th
 });
 
 test("the receipts cutoff ends every read's retries", () => {
-  assert.equal(API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150);
+  assert.equal(API_RETRY_CUTOFF_SECONDS, 180 + 300 + 60);
   // Only `receipts` sets it, from its own start.
   assert.match(
     readFileSync(
@@ -973,12 +1049,12 @@ test("the report reads both listings again until they show every shard and recei
   );
   assert.equal(
     SETTLE_PAUSES.reduce((sum, pause) => sum + pause, 0),
-    90,
+    180,
   );
   assert.equal(s.reads.length, 2 * (SETTLE_PAUSES.length + 1));
   assert.match(
     s.error.message,
-    /^after 90 s of reading, the run's listings still do not show job e2e \(distributed, 2\/2\)$/,
+    /^after 180 s of reading, the run's listings still do not show job e2e \(distributed, 2\/2\)$/,
   );
   // Every job listed, one receipt not yet: it waits for that receipt too.
   s = settle({

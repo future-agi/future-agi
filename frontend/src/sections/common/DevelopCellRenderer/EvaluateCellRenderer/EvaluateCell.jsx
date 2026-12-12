@@ -17,7 +17,9 @@ const getScorePercentage = (s, decimalPlaces = 0) => {
 };
 
 const hasRenderableValue = (value) =>
-  value !== undefined && value !== null && value !== "";
+  value !== undefined &&
+  value !== null &&
+  (typeof value !== "string" || value.trim() !== "");
 
 // Normalise the `value_infos` blob into an object regardless of whether
 // the caller passed camelCase, snake_case, or a JSON string. The cell
@@ -47,6 +49,7 @@ const EvaluateCell = ({
   originType,
   choicesMap,
   outputType,
+  higherIsBetter = true,
 }) => {
   const output = cellData?.valueInfos?.output || outputType;
 
@@ -175,13 +178,18 @@ const EvaluateCell = ({
         </Box>
       );
     }
-    const parsedValue = Number(value);
+    const parsedValue =
+      normalized.kind === "empty" || !hasRenderableValue(value)
+        ? NaN
+        : Number(value);
     const numericValue = Number.isFinite(parsedValue)
       ? parsedValue
       : normalized.score;
     const hasValue = Number.isFinite(numericValue);
     const bgColor = hasValue
-      ? interpolateColorBasedOnScore(numericValue, 1)
+      ? higherIsBetter === false
+        ? interpolateColorBasedOnScore(numericValue, 1, true)
+        : interpolateColorBasedOnScore(numericValue, 1)
       : "";
     return (
       <Box
@@ -250,6 +258,7 @@ EvaluateCell.propTypes = {
   originType: PropTypes.string,
   choicesMap: PropTypes.object,
   outputType: PropTypes.string,
+  higherIsBetter: PropTypes.bool,
 };
 
 export default EvaluateCell;

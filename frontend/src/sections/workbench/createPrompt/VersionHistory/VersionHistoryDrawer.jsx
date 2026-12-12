@@ -1,11 +1,4 @@
-import {
-  Box,
-  Button,
-  Divider,
-  Drawer,
-  IconButton,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Divider, IconButton, Typography } from "@mui/material";
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -24,7 +17,7 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import CustomAgentTabs from "src/sections/agents/CustomAgentTabs";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const LIMIT_CHECKBOX_MESSAGE =
   "Compare limit is upto 3 version only, Deselect other options to select this one";
@@ -261,21 +254,16 @@ const VersionHistoryDrawer = () => {
 
   const onClose = () => setVersionHistoryOpen(false);
 
-  const covered = useDrawerCovered(versionHistoryOpen);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={versionHistoryOpen}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
+      size="lg"
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          width: "960px",
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -285,7 +273,7 @@ const VersionHistoryDrawer = () => {
       }}
     >
       <VersionHistoryChild onClose={onClose} />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -1116,7 +1116,7 @@ def test_conversation_runtime_lease_starts_once_and_reuses_warm_sandbox(
     monkeypatch.setattr(
         gateway_module,
         "_resolved_egress_domains",
-        lambda *_args: {f"host-{index}.example" for index in range(25)},
+        lambda *_args, **_kwargs: {f"host-{index}.example" for index in range(25)},
     )
 
     gateway = object.__new__(gateway_module.HostedHarnessGateway)
@@ -2042,7 +2042,7 @@ def test_message_is_rejected_not_queued_without_public_callback_url(
         build_absolute_uri=lambda _path: "http://localhost:8000/",
     )
     response = provider.send_message(request, job.id)
-    assert response.status_code == 500
+    assert response.status_code == 400
     assert response.data["error"] == "public_base_url_missing"
     assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
         conversation__job=job
@@ -3672,7 +3672,7 @@ def test_a_chat_sandbox_on_e2b_starts_chat_with_handler_isolation(
     monkeypatch.setattr(
         gateway_module,
         "_resolved_egress_domains",
-        lambda *_args: {f"host-{index}.example" for index in range(25)},
+        lambda *_args, **_kwargs: {f"host-{index}.example" for index in range(25)},
     )
     gateway = object.__new__(gateway_module.HostedHarnessGateway)
     gateway.client = Client()

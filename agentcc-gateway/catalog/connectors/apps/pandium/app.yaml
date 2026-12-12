@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pandium"
+version: "1.0.0"
+name: "Pandium"
+description: "Code-first embedded integration hub orchestrating multi-tenant sync schedules."
+vendor:
+  name: "Pandium"
+  domains:
+    - "pandium.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "embedded-ipaas"
+  - "integration-hub"
+  - "b2b-sync"
+tags:
+  - "pandium"
+  - "tenants"
+  - "sync-runs"
+  - "embedded"
+docsUrl: "https://docs.pandium.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.pandium.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

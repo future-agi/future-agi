@@ -41,6 +41,18 @@ export function resolveGoogleSiteKey(
   return key.trim();
 }
 
+// Runtime > build-time, so self-hosted images can receive an AG Grid license
+// key via container env (docker-entrypoint.sh) without rebuilding the bundle.
+export function resolveAgGridLicenseKey(
+  runtime = (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) ||
+    {},
+  env = import.meta.env,
+) {
+  const key =
+    runtime.VITE_AG_GRID_LICENSE_KEY || env.VITE_AG_GRID_LICENSE_KEY || "";
+  return typeof key === "string" ? key.trim() : "";
+}
+
 export function resolveContainerImageWorldsEnabled() {
   // Runtime > build-time; defaults to false until hosted sandbox execution ships.
   const runtime =
@@ -56,8 +68,30 @@ export function resolveContainerImageWorldsEnabled() {
   );
 }
 
+function resolveDeployControlPlane() {
+  const runtime =
+    (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
+  const raw =
+    runtime.VITE_OMEGA_DEPLOY_CONTROL_PLANE !== undefined
+      ? runtime.VITE_OMEGA_DEPLOY_CONTROL_PLANE
+      : import.meta.env.VITE_OMEGA_DEPLOY_CONTROL_PLANE;
+  if (typeof raw !== "string") return "";
+  const value = raw.trim();
+  if (!value) return "";
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+      ? value.replace(/\/+$/, "")
+      : "";
+  } catch {
+    return "";
+  }
+}
+
 export const HOST_API = resolveApiHost();
 export const HELP_LINK = resolveHelpLink();
+export const AG_GRID_LICENSE_KEY = resolveAgGridLicenseKey();
+export const OMEGA_DEPLOY_CONTROL_PLANE = resolveDeployControlPlane();
 export const CONTAINER_IMAGE_WORLDS_ENABLED =
   resolveContainerImageWorldsEnabled();
 export const GENERATE_LINK = import.meta.env.VITE_GENERATE_LINK;

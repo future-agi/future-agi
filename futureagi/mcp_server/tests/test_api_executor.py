@@ -10,6 +10,8 @@ from asgiref.sync import ThreadSensitiveContext
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.tests._api_key_tenant import user_key_tenant
 from mcp_server.api_executor import APIExecutionError, MCPRequestContext, executor
 from mcp_server.generated_registry import registry
 from tfc.middleware.workspace_context import (
@@ -18,6 +20,7 @@ from tfc.middleware.workspace_context import (
     get_current_workspace,
     set_workspace_context,
 )
+from tfc.tests.lagging_replica import lagging_replica  # noqa: F401
 from tracer.serializers.observation_span import SpanObserveListQuerySerializer
 from tracer.serializers.trace import TraceObserveListQuerySerializer
 from tracer.services.clickhouse.v2.query_builders.filters import (
@@ -40,6 +43,41 @@ async def test_executor_calls_existing_django_api(
     result = await executor.execute(registry.get("whoami"), {}, context)
 
     assert str(result["id"]) == str(user.id)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_key_executor_refuses_a_revoked_membership_during_replica_lag(
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    key, user = user_key_tenant(key_type="mcp", active=True)
+    context = MCPRequestContext(user, key.organization, key.workspace, api_key=key)
+    tool = registry.get("whoami")
+    settings.READ_REPLICA_OPT_IN = ["OrganizationMembership"]
+    lagging_replica.freeze()
+    view = Mock(return_value=Response({"result": {"ok": True}}))
+    match = SimpleNamespace(func=view, args=(), kwargs={})
+    with patch("mcp_server.api_executor.resolve", return_value=match):
+        assert executor.execute_sync(tool, {}, context) == {"ok": True}
+        view.assert_called_once()
+        request = view.call_args.args[0]
+        assert request.organization == key.organization
+        assert request.workspace == key.workspace
+        view.reset_mock()
+
+        memberships = OrganizationMembership.all_objects.filter(
+            user=user, organization=key.organization
+        )
+        memberships.using("default").delete()
+        assert not memberships.using("default").exists()
+        assert memberships.using(lagging_replica.alias).exists()
+        with pytest.raises(
+            APIExecutionError, match="Access denied to this organization"
+        ) as exc:
+            executor.execute_sync(tool, {}, context)
+
+    assert exc.value.status_code == 403
+    view.assert_not_called()
 
 
 def current_context():
@@ -142,9 +180,8 @@ async def test_executor_returns_api_not_found_as_tool_error(user, workspace):
             registry.get("get_prompt_template"), {"id": str(uuid.uuid4())}, context
         )
 
-    # Preserve the endpoint's existing status contract rather than translating
-    # errors in the MCP layer.
-    assert exc_info.value.status_code == 400
+    # The endpoint's status is forwarded as-is; a missing template is a 404.
+    assert exc_info.value.status_code == 404
 
 
 @pytest.mark.django_db

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "explo"
+version: "1.0.0"
+name: "Explo"
+description: "Customer-facing embedded analytics dashboards and self-serve report builder."
+vendor:
+  name: "Explo"
+  domains:
+    - "explo.co"
+eeCategory: "data"
+group: "other"
+categories:
+  - "embedded-bi"
+  - "customer-analytics"
+  - "reporting"
+tags:
+  - "explo"
+  - "embedded"
+  - "dashboards"
+  - "saas"
+docsUrl: "https://docs.explo.co"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.explo.co"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

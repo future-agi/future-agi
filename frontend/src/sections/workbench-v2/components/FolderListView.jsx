@@ -14,7 +14,7 @@ import { useParams } from "react-router";
 import { useDebounce } from "../../../hooks/use-debounce";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "../../../utils/axios";
-import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
+import EmptyState from "src/components/empty-state";
 import { EMPTY_MESSAGE } from "../common";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -149,12 +149,17 @@ export default function FolderListView({ sortConfig }) {
 
   if (isEmpty) {
     return (
-      <EmptyLayout
+      <EmptyState
         {...(folder === "my-templates"
           ? EMPTY_MESSAGE.template
           : EMPTY_MESSAGE.prompt)}
-        linkText="Read the docs"
-        link="https://docs.futureagi.com/docs/prompt"
+        icon={
+          folder === "my-templates"
+            ? "solar:document-text-linear"
+            : "solar:code-square-linear"
+        }
+        docsLabel="Read the docs"
+        docsHref="https://docs.futureagi.com/docs/prompt"
         quickstart={
           folder === "my-templates" ? undefined : quickstartPrompt(sdkUrls)
         }

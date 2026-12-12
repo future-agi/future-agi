@@ -23,6 +23,7 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { paths } from "src/routes/paths";
 import {
   approveHarnessAdaptation,
+  createHarnessAdaptation,
   harnessAdaptationDesignKey,
   useHarnessAdaptationDesign,
 } from "src/api/harness/releases";
@@ -161,6 +162,7 @@ PlanLine.propTypes = {
 const mono = { fontFamily: "monospace" };
 
 function Design({
+  automatic = false,
   design,
   notMade,
   onApprove,
@@ -168,6 +170,7 @@ function Design({
   canEdit,
   onRevise,
   revising,
+  onRetry,
 }) {
   const { world, agent, fit, check } = design;
   const tables = Object.entries(world.records).filter(([, n]) => n > 0);
@@ -194,31 +197,35 @@ function Design({
     <Box sx={{ height: 1, overflowY: "auto", px: 3, py: 2.5 }}>
       <Stack direction="row" alignItems="flex-start" spacing={2} sx={{ mb: 2 }}>
         <Box flex={1} minWidth={0}>
-          <Typography sx={{ typography: "m1" }}>Review the design</Typography>
+          <Typography sx={{ typography: "m1" }}>
+            {automatic ? "Adaptation" : "Review the design"}
+          </Typography>
           <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-            {`${plural(tables.length, "record")} · ${plural(world.tools.length, "tool")} · ${plural(world.rules.length, "rule")} · ${plural(design.scenarios.length, "scenario")}. Nothing is built until you approve.`}
+            {`${plural(tables.length, "record")} · ${plural(world.tools.length, "tool")} · ${plural(world.rules.length, "rule")} · ${plural(design.scenarios.length, "scenario")}. ${automatic ? "Adaptation and scenario execution proceed automatically. You can return to the run at any time." : "Nothing is built until you approve."}`}
           </Typography>
         </Box>
-        <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.approve}>
-          <Tooltip arrow title={canEdit ? tip : ""}>
-            <span>
-              <Button
-                variant="contained"
-                color="primary"
-                size="small"
-                disabled={!approvable || approving || !canEdit}
-                onClick={onApprove}
-                startIcon={
-                  <Iconify icon="solar:check-circle-linear" width={16} />
-                }
-              >
-                {design.state === "building" || approving
-                  ? "Building…"
-                  : "Approve and build"}
-              </Button>
-            </span>
-          </Tooltip>
-        </ViewerLock>
+        {!automatic && (
+          <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.approve}>
+            <Tooltip arrow title={canEdit ? tip : ""}>
+              <span>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  size="small"
+                  disabled={!approvable || approving || !canEdit}
+                  onClick={onApprove}
+                  startIcon={
+                    <Iconify icon="solar:check-circle-linear" width={16} />
+                  }
+                >
+                  {design.state === "building" || approving
+                    ? "Building…"
+                    : "Approve and build"}
+                </Button>
+              </span>
+            </Tooltip>
+          </ViewerLock>
+        )}
       </Stack>
 
       {design.recovery && (
@@ -248,13 +255,14 @@ function Design({
             </Typography>
           ))}
           <Typography sx={{ typography: "s1" }}>
-            Answer in the chat to allow another repair or cancel. Changing the
-            mapping or agent starts a new adaptation with fresh proof. Failed
-            cases will not be silently excluded.
+            {automatic
+              ? "Return to the run to check its progress or failure details."
+              : "Answer in the chat to allow another repair or cancel. Changing the mapping or agent starts a new adaptation with fresh proof. Failed cases will not be silently excluded."}
           </Typography>
         </Box>
       )}
-      {(design.recovery || design.state === "failed") &&
+      {!automatic &&
+        (design.recovery || design.state === "failed") &&
         design.ready_environment_id && (
           <Button
             variant="outlined"
@@ -281,6 +289,7 @@ function Design({
               RECOVERY_ENDINGS[design.failure?.code] || "The adaptation failed"
             }
             detail={design.failure?.message}
+            onRetry={design.retry && canEdit ? onRetry : undefined}
             sx={{ mb: 2 }}
           />
         )
@@ -407,6 +416,7 @@ function Design({
   );
 }
 Design.propTypes = {
+  automatic: PropTypes.bool,
   design: PropTypes.object.isRequired,
   // Why a finished adaptation made no environment, when it made none.
   notMade: PropTypes.string,
@@ -415,6 +425,8 @@ Design.propTypes = {
   canEdit: PropTypes.bool,
   onRevise: PropTypes.func,
   revising: PropTypes.bool,
+  // Starts a failed adaptation again with the same agent and pairing (`design.retry`).
+  onRetry: PropTypes.func,
 };
 
 /**
@@ -423,8 +435,16 @@ Design.propTypes = {
  * measures. The builder chat stays open on the left for corrections; nothing is built until
  * Approve and build, which is open once the mapping has been checked on every case.
  */
-export default function ReviewTheDesign({ jobId, job, chat }) {
+export default function ReviewTheDesign({
+  jobId,
+  job,
+  chat,
+  automatic = false,
+}) {
   const navigate = useNavigate();
+  const backPath = automatic
+    ? paths.dashboard.simulate.environments.workspaceTab(jobId, "runs")
+    : paths.dashboard.simulate.environments.root;
   const queryClient = useQueryClient();
   const { canEdit } = useSimulationAccess();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
@@ -443,7 +463,7 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
   const cancel = useMutation({
     // The job's cancel takes a reason code, not free text; the default is the user's.
     mutationFn: () => cancelHarnessJob(jobId),
-    onSuccess: () => navigate(paths.dashboard.simulate.environments.root),
+    onSuccess: () => navigate(backPath),
     onError: (error) =>
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
@@ -459,6 +479,22 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
     onError: (error) =>
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
+  const retry = useMutation({
+    // One new adaptation per failed one: pressing Retry again returns the same job.
+    mutationFn: () =>
+      createHarnessAdaptation({
+        ...design.retry,
+        idempotency_key: `retry:${jobId}`,
+      }),
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      navigate(
+        paths.dashboard.simulate.environments.detail(created.job.job_id),
+      );
+    },
+    onError: (error) =>
+      enqueueSnackbar(errorMessage(error), { variant: "error" }),
+  });
   const result = job?.job?.metadata?.adaptation_result;
   // A finished adaptation without an environment (an agent that reaches none of the world's
   // tools) is only recorded, with the reason on its job.
@@ -469,6 +505,29 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
   const finished =
     ["ready", "failed"].includes(design?.state) ||
     terminalStages.has(job?.status?.stage);
+
+  const designContent = design ? (
+    <Design
+      automatic={automatic}
+      design={design}
+      notMade={notMade}
+      onRevise={() => revise.mutate()}
+      onRetry={() => !retry.isPending && retry.mutate()}
+      revising={revise.isPending}
+      onApprove={() => approve.mutate()}
+      approving={approve.isPending}
+      canEdit={canEdit}
+    />
+  ) : designQuery.isError ? (
+    <ErrorState
+      title="Couldn't load the design"
+      detail={errorMessage(designQuery.error)}
+      onRetry={() => designQuery.refetch()}
+      sx={{ m: 3 }}
+    />
+  ) : (
+    <ContentSkeleton rows={6} label="Loading the design" sx={{ m: 3 }} />
+  );
 
   return (
     <Box
@@ -492,8 +551,8 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
       >
         <IconButton
           size="small"
-          aria-label="Back to environments"
-          onClick={() => navigate(paths.dashboard.simulate.environments.root)}
+          aria-label={automatic ? "Back to run" : "Back to environments"}
+          onClick={() => navigate(backPath)}
         >
           <Iconify icon="solar:alt-arrow-left-linear" width={16} />
         </IconButton>
@@ -513,18 +572,29 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
             <StatusBadge status={notMade ? "completed" : design.state} />
           ))}
         <Box flex={1} />
-        <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.cancel}>
+        {automatic && (
           <Button
-            variant="outlined"
-            color="inherit"
             size="small"
-            disabled={finished || cancel.isPending || !canEdit}
-            onClick={() => setConfirmingCancel(true)}
-            startIcon={<Iconify icon="solar:stop-circle-linear" width={16} />}
+            variant="outlined"
+            onClick={() => navigate(backPath)}
           >
-            Cancel
+            Back to run
           </Button>
-        </ViewerLock>
+        )}
+        {!automatic && (
+          <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.cancel}>
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              disabled={finished || cancel.isPending || !canEdit}
+              onClick={() => setConfirmingCancel(true)}
+              startIcon={<Iconify icon="solar:stop-circle-linear" width={16} />}
+            >
+              Cancel
+            </Button>
+          </ViewerLock>
+        )}
       </Stack>
       <ConfirmDialog
         open={confirmingCancel}
@@ -547,60 +617,45 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
         }
       />
       <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-        <ChatSplitPane
-          busy={Boolean(chat.running || chat.inFlight || chat.waiting)}
-          chat={({ collapse, open, collapseRef }) => (
-            <BuilderConsole
-              turns={chat.turns}
-              running={chat.running}
-              onSend={chat.send}
-              onStop={chat.stop}
-              canStop={chat.inFlight}
-              working={chat.working}
-              stopping={chat.stopping}
-              frozen={chat.frozen}
-              frozenReason={
-                chat.frozen && cancelledDesign(design)
-                  ? "Adaptation cancelled, so chat is closed."
-                  : chat.frozenReason
-              }
-              answerWithOptions={chat.answerWithOptions}
-              onCollapse={collapse}
-              collapseRef={collapseRef}
-              active={open}
-            />
-          )}
-        >
-          {design ? (
-            <Design
-              design={design}
-              notMade={notMade}
-              onRevise={() => revise.mutate()}
-              revising={revise.isPending}
-              onApprove={() => approve.mutate()}
-              approving={approve.isPending}
-              canEdit={canEdit}
-            />
-          ) : designQuery.isError ? (
-            <ErrorState
-              title="Couldn't load the design"
-              detail={errorMessage(designQuery.error)}
-              onRetry={() => designQuery.refetch()}
-              sx={{ m: 3 }}
-            />
-          ) : (
-            <ContentSkeleton
-              rows={6}
-              label="Loading the design"
-              sx={{ m: 3 }}
-            />
-          )}
-        </ChatSplitPane>
+        {automatic ? (
+          designContent
+        ) : (
+          <ChatSplitPane
+            busy={Boolean(chat.running || chat.inFlight || chat.waiting)}
+            chat={({ collapse, open, collapseRef }) => (
+              <BuilderConsole
+                turns={chat.turns}
+                running={chat.running}
+                onSend={chat.send}
+                onStop={chat.stop}
+                canStop={chat.inFlight}
+                working={chat.working}
+                stopping={chat.stopping}
+                frozen={chat.frozen}
+                frozenReason={
+                  chat.frozen && cancelledDesign(design)
+                    ? "Adaptation cancelled, so chat is closed."
+                    : chat.frozenReason
+                }
+                unavailable={Boolean(
+                  chat.unavailable || (chat.frozen && cancelledDesign(design)),
+                )}
+                answerWithOptions={chat.answerWithOptions}
+                onCollapse={collapse}
+                collapseRef={collapseRef}
+                active={open}
+              />
+            )}
+          >
+            {designContent}
+          </ChatSplitPane>
+        )}
       </Box>
     </Box>
   );
 }
 ReviewTheDesign.propTypes = {
+  automatic: PropTypes.bool,
   jobId: PropTypes.string.isRequired,
   // The adaptation's job, as the page polls it.
   job: PropTypes.object,

@@ -92,14 +92,28 @@ def collect_heartbeat_usage() -> dict:
         return {}
 
 
+def _configured_license_key() -> str | None:
+    from ee.licensing.activation_client import _get_configured_license_key
+
+    license_key = _get_configured_license_key()
+    if not license_key or not license_key.strip():
+        logger.debug("enterprise_heartbeat_skipped_no_license_key")
+        return None
+    return license_key
+
+
 def send_heartbeat() -> bool:
     if not is_heartbeat_enabled():
         return False
 
     try:
+        # Checked before any DB work, and again right before the POST.
+        if not _configured_license_key():
+            return False
+
         from ee.licensing.activation_client import _get_configured_license_key
         from ee.licensing.state import get_snapshot
-        from ee.licensing.validator import hash_key
+        from ee.licensing.validator import derive_heartbeat_key
         from tfc.deployment_telemetry.config import detect_deployment_type, get_version
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
@@ -116,7 +130,7 @@ def send_heartbeat() -> bool:
         if not license_key:
             logger.debug("enterprise_heartbeat_skipped_no_license_key")
             return False
-        heartbeat_secret = hash_key(license_key).encode()
+        heartbeat_secret = derive_heartbeat_key(license_key)
 
         payload = build_heartbeat_payload(
             instance_id=str(state.instance_id),
@@ -126,12 +140,20 @@ def send_heartbeat() -> bool:
             usage_data=collect_heartbeat_usage(),
         )
 
+        # The lookups and usage collection above can block; a key removed
+        # meanwhile must stop the check-in.
+        license_key = _get_configured_license_key()
+        if not license_key:
+            return False
+        heartbeat_secret = derive_heartbeat_key(license_key)
+
         import httpx
 
         url = get_heartbeat_url()
         body = json.dumps(payload, separators=(",", ":")).encode()
         headers = {
             "Content-Type": "application/json",
+            "X-FutureAGI-Heartbeat-Key-Scheme": "hmac-v2",
             "X-FutureAGI-Heartbeat-Signature": hmac.new(
                 heartbeat_secret,
                 body,

@@ -41,7 +41,6 @@ synthesis, persisted run) IS typed — see types.py.
 
 from typing import Any
 
-
 FILTER_DSL_NOTE = (
     "Filter is a flat dict. Bare values mean equality; operator dicts unlock "
     "comparisons: {key: value}, {key: {gt|gte|lt|lte|in|not_in|contains|"

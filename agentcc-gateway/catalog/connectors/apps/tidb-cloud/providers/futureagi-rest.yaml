@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "tidb-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/tidb-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "TiDB Cloud API key"
+      help: "API credential from your TiDB Cloud developer settings."
+      helpUrl: "https://docs.pingcap.com/tidbcloud/api/v1beta"
+  verify:
+    tool: "list_tidb_clusters"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.pingcap.com/tidbcloud/api/v1beta"
+    format: "openapi-3"
+    sha256: "ea8e602b26378e099ac774006e82b9c981dab36fb77260c2c10000a679a6b64a"
+    licence: "Vendor API specification at pingcap.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.pingcap.com/tidbcloud/api/v1beta"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "firehydrant"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/firehydrant/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "FireHydrant API key"
+      help: "API credential from your FireHydrant developer settings."
+      helpUrl: "https://developers.firehydrant.io/docs/api"
+  verify:
+    tool: "list_fh_incidents"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.firehydrant.io/docs/api"
+    format: "openapi-3"
+    sha256: "61f9d8527fb122c26935d11c3f29d830524b4adc7ed4de80f0f63416feadf1ce"
+    licence: "Vendor API specification at firehydrant.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.firehydrant.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

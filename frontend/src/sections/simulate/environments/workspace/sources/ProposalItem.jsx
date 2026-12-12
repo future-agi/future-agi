@@ -16,6 +16,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import { neutralCheckboxSx } from "../runs/detail/trace/traceTable.constants";
+import ChatMarkdown from "../../buildEnvironment/console/ChatMarkdown";
 import PersonalDataChoice from "./PersonalDataChoice";
 import {
   PROPOSALS_COPY as COPY,
@@ -379,6 +380,13 @@ const PASSAGES_SX = {
   "& > *": { borderBottom: "1px solid", borderColor: "divider", py: 0.75 },
 };
 
+const PASSAGE_TEXT_SX = {
+  typography: "s1",
+  "& p": { m: 0, mb: 1, whiteSpace: "pre-line" },
+  "& > :first-child": { mt: 0 },
+  "& > :last-child": { mb: 0 },
+};
+
 // A span, so a read-only review's disabled fieldset doesn't disable reading.
 const toggleProps = { component: "span", role: "button" };
 
@@ -405,12 +413,13 @@ function ReferenceItem({ item, inset, folded, onOpen }) {
             ? passage.where.replace(/^section /, "")
             : ""}
         </Typography>,
-        <Typography
+        // Files keep their Markdown and line breaks, as the file has them.
+        <ChatMarkdown
           key={`${passage.id}-text`}
-          sx={{ typography: "s1", color: "text.secondary" }}
-        >
-          {passage.text}
-        </Typography>,
+          text={passage.text}
+          dim
+          sx={PASSAGE_TEXT_SX}
+        />,
       ];
     });
   const fileSx = {
@@ -443,7 +452,10 @@ function ReferenceItem({ item, inset, folded, onOpen }) {
   const readValue = COPY.reference.readValue(item);
   const facts = [
     [COPY.reference.file, file],
-    [COPY.reference.usedAs, COPY.reference.usedAsValue(item.testedAgent)],
+    [
+      COPY.reference.usedAs,
+      COPY.reference.usedAsValue(item.testedAgent, item.role),
+    ],
     [COPY.reference.rules, COPY.reference.rulesValue(item)],
     [COPY.reference.read, readValue],
   ].filter(([, value]) => value);

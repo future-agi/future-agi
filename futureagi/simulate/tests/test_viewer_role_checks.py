@@ -35,6 +35,7 @@ VIEWER_REFUSALS = [
     ("post", f"{JOBS}{ID}/runs/", "start a paid run"),
     ("post", f"/simulate/run-tests/{ID}/execute/", "start a paid run"),
     ("post", f"/simulate/test-executions/{ID}/cancel/", "cancel a run"),
+    ("post", f"/simulate/test-executions/{ID}/rerun-calls/", "rerun calls"),
     (
         "post",
         f"/simulate/v3/test-executions/{ID}/asks/check/",
@@ -89,6 +90,7 @@ VIEWER_REFUSALS = [
         "prepare environment source uploads",
     ),
     ("post", f"{JOBS}{ID}/cancel/", "cancel a build"),
+    ("post", f"{JOBS}{ID}/build-questions/{OTHER}/secret/", "answer a build question"),
     ("post", f"{JOBS}{ID}/conversation/messages/", "send messages to the builder"),
     ("patch", ENVIRONMENT, "edit an environment"),
     ("delete", ENVIRONMENT, "delete an environment"),
@@ -146,6 +148,7 @@ VIEWER_REFUSALS = [
         "edit evaluations",
     ),
     ("post", f"{ENVIRONMENT}build/retry/", "start the build again"),
+    ("post", f"{ENVIRONMENT}build/resume/", "resume the build"),
     ("post", f"{ENVIRONMENT}actors/", "change actors"),
     ("put", f"{ENVIRONMENT}actors/caller/", "change actors"),
     ("delete", f"{ENVIRONMENT}actors/caller/", "change actors"),
@@ -165,6 +168,7 @@ VIEWER_REFUSALS = [
     ("post", f"{AGENT}found-check/", "confirm what a reading found"),
     ("post", f"{AGENT}tracing-pr/", "open a tracing pull request"),
     ("post", "/simulate/agents/scan/", "scan a source for agents"),
+    ("post", f"/simulate/agents/scan/{ID}/stop/", "stop a scan"),
     ("post", "/simulate/agents/connect/", "connect an agent"),
     (
         "post",
@@ -207,6 +211,11 @@ VIEWER_REFUSALS = [
         "post",
         f"/simulate/api/harness-image-worlds/{ID}/review/",
         "review a container image world",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-image-worlds/{ID}/build/",
+        "build a container image world",
     ),
     (
         "post",

@@ -6,6 +6,7 @@ import CustomTooltip from "src/components/tooltip";
 import { Pill } from "./bits";
 import { MONO } from "./format";
 import { NodeIcon } from "./AgentFlowNode";
+import ToolBindingFlag from "./ToolBindingFlag";
 
 const Secondary = ({ children }) => (
   <Typography sx={{ typography: "s1", color: "text.secondary" }}>
@@ -222,6 +223,7 @@ export default function AgentDetails({
   onSelect,
   onStep,
   isFullscreen,
+  toolFlags,
 }) {
   return (
     <Box
@@ -324,6 +326,9 @@ export default function AgentDetails({
                     >
                       {tool}
                     </Typography>
+                    {toolFlags?.[tool] && (
+                      <ToolBindingFlag flag={toolFlags[tool]} />
+                    )}
                   </Box>
                 ))}
               </Stack>
@@ -402,4 +407,5 @@ AgentDetails.propTypes = {
   onSelect: PropTypes.func.isRequired,
   onStep: PropTypes.func.isRequired,
   isFullscreen: PropTypes.bool,
+  toolFlags: PropTypes.object,
 };

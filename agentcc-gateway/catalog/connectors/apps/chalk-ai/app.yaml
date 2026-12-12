@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "chalk-ai"
+version: "1.0.0"
+name: "Chalk"
+description: "Low-latency Python feature computation platform for fraud and real-time AI."
+vendor:
+  name: "Chalk"
+  domains:
+    - "chalk.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "feature-store"
+  - "ml-data"
+  - "real-time"
+tags:
+  - "chalk"
+  - "python"
+  - "features"
+  - "inference"
+docsUrl: "https://docs.chalk.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.chalk.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

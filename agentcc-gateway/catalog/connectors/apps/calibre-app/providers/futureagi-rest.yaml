@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "calibre-app"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/calibre-app/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Token "
+      secret: true
+      label: "Calibre API key"
+      help: "API credential from your Calibre developer settings."
+      helpUrl: "https://calibreapp.com/docs/api/overview"
+  verify:
+    tool: "list_calibre_sites"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://calibreapp.com/docs/api/overview"
+    format: "openapi-3"
+    sha256: "beb4a75ee2aedce9a36b767376e448d8473da298e2e0c016b97eb4951e7d6dec"
+    licence: "Vendor API specification at calibreapp.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://calibreapp.com/docs/api/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

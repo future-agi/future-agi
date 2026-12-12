@@ -134,7 +134,10 @@ def test_standalone_app_service_contract() -> None:
     app = _compose(STANDALONE_COMPOSE)["services"]["app"]
     env = app["environment"]
     # A published image only: a failed pull must never turn into a source build.
-    assert app["image"] == "futureagi/standalone:${FUTURE_AGI_VERSION:-latest}"
+    release_tag = f"v{json.loads((ROOT / '.release-please-manifest.json').read_text('utf-8'))['.']}"
+    assert (
+        app["image"] == f"futureagi/standalone:${{FUTURE_AGI_VERSION:-{release_tag}}}"
+    )
     assert "build" not in app
     assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
     assert env["FI_SKIP_CH25_MIGRATION"] == "1"
@@ -446,7 +449,11 @@ def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
     assert not [line for line in directives if "/tmp" in line]
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert f"> {SECRETS_DIR}/redis.conf" in start
-    assert "requirepass" in start and "umask 077" in start
+    # Redis runs as appuser: the config is service-group readable, never world.
+    assert "requirepass" in start and "umask 037" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert f"chgrp appuser {SECRETS_DIR}/redis.conf" in start
+    assert f"chmod 0640 {SECRETS_DIR}/redis.conf" in start
 
 
 def test_a_fatal_program_stops_the_container() -> None:

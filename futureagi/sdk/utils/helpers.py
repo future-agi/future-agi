@@ -91,14 +91,112 @@ def _without_unconfigured_jev_label(api_call_type, model, template, runtime_conf
     return _ordinary_api_call_type(model)
 
 
-def _get_billing_event_type(api_call_type: str, *models, evaluator=None) -> str:
+_DETERMINISTIC_CODE_EVAL_IDS: frozenset[str] = frozenset(
+    {
+        "functionevaluator",
+        "customcodeeval",
+        "word_error_rate",
+        "worderrorrate",
+        "contains",
+        "containsall",
+        "containsany",
+        "containsnone",
+        "containsjson",
+        "containsemail",
+        "containslink",
+        "containsvalidlink",
+        "isjson",
+        "isemail",
+        "noinvalidlinks",
+        "equals",
+        "startswith",
+        "endswith",
+        "lengthlessthan",
+        "lengthgreaterthan",
+        "lengthbetween",
+        "oneline",
+        "regex",
+        "jsonschema",
+        "jsonvalidation",
+        "apicall",
+        "bleuscore",
+        "bleu",
+        "rougescore",
+        "rouge",
+        "fidscore",
+        "clipscore",
+        "recallscore",
+        "recallatk",
+        "precisionatk",
+        "ndcgatk",
+        "mrr",
+        "hitrate",
+        "levenshteinsimilarity",
+        "numericsimilarity",
+        "embeddingsimilarity",
+        "semanticlistcontains",
+        "answersimilarity",
+        "exact_match",
+        "exactmatch",
+    }
+)
+
+
+def _is_deterministic_code_eval(
+    eval_template=None,
+    evaluator=None,
+    model: str | None = None,
+    model_used: str | None = None,
+) -> bool:
+    """Return True when the completed check is a deterministic/code evaluator
+    rather than an LLM judge (OME-1814)."""
+    if eval_template is not None:
+        if getattr(eval_template, "eval_type", None) == "code":
+            return True
+        cfg = getattr(eval_template, "config", None)
+        if isinstance(cfg, dict):
+            if cfg.get("function_eval"):
+                return True
+            eval_type_id = str(cfg.get("eval_type_id") or "").strip().lower()
+            if eval_type_id in _DETERMINISTIC_CODE_EVAL_IDS:
+                return True
+        tmpl_name = str(getattr(eval_template, "name", "") or "").strip().lower()
+        if tmpl_name in _DETERMINISTIC_CODE_EVAL_IDS:
+            return True
+    if evaluator is not None:
+        cls_name = type(evaluator).__name__.lower()
+        if cls_name in _DETERMINISTIC_CODE_EVAL_IDS:
+            return True
+        if (
+            getattr(evaluator, "is_deterministic", False)
+            and not model
+            and not model_used
+        ):
+            return True
+    return False
+
+
+def _get_billing_event_type(
+    api_call_type: str, *models, evaluator=None, eval_template=None
+) -> str:
     """Event type for the billing UsageEvent of an eval run.
 
-    Jev runs bill as jev_evaluator. A caller that logged the run before it
+    Deterministic/code checks bill as ``code_evaluator`` (OME-1814).
+    Jev runs bill as ``jev_evaluator``. A caller that logged the run before it
     knew the model ran Jev passes the legacy type it used; the models and the
     evaluator that actually ran decide.
     """
     from evaluations.decision_models import uses_jev_billing
+
+    if _is_deterministic_code_eval(
+        eval_template=eval_template,
+        evaluator=evaluator,
+        model=models[0] if models else None,
+        model_used=models[1] if len(models) > 1 else None,
+    ):
+        from ee.usage.schemas.event_types import BillingEventType
+
+        return BillingEventType.CODE_EVALUATOR.value
 
     is_jev = any(uses_jev_billing(model) for model in models)
     if not is_jev and evaluator is not None:

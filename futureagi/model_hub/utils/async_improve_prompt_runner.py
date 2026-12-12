@@ -65,8 +65,26 @@ async def improve_prompt_async(
                 )
                 return
 
+        from model_hub.utils.prompt_generate_llm import (
+            PromptGenerateCredentialsError,
+            configure_prompt_generator_llm,
+        )
+
         prompt_generator = PromptGenerator()
         prompt_generator.organization_id = organization_id
+        workspace_id = str(workspace.id) if workspace is not None else None
+        try:
+            await database_sync_to_async(configure_prompt_generator_llm)(
+                prompt_generator,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+            )
+        except PromptGenerateCredentialsError as exc:
+            await ws_manager.send_improve_prompt_error_message(
+                improve_id=improve_id,
+                error=str(exc),
+            )
+            return
 
         # Create a call_log_row for tracking
         call_log_row = None

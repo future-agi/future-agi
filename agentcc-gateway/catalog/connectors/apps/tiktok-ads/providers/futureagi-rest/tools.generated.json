@@ -1,0 +1,723 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://business-api.tiktok.com/portal/docs",
+    "sha256": "5f6c6d7c48ecdb9547793d4d57698ef01c5d030788bf3f6bd413ae9755d054c1"
+  },
+  "tools": [
+    {
+      "name": "list_tt_campaigns",
+      "title": "List TikTok for Business tt campaigns",
+      "description": "Retrieve a paginated list of tt campaigns from TikTok for Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/open_api/v1.3/campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tt campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tt_campaign",
+      "title": "Get TikTok for Business tt campaign",
+      "description": "Fetch full details for one TikTok for Business tt campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/open_api/v1.3/campaign/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "TikTok for Business tt campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tt_campaign",
+      "title": "Create TikTok for Business tt campaign",
+      "description": "Create a new tt campaign record in TikTok for Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/open_api/v1.3/campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "campaign_name": {
+            "type": "string",
+            "description": "Campaign name"
+          },
+          "objective_type": {
+            "type": "string",
+            "description": "WEB_CONVERSIONS or REACH"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "advertiser_id",
+          "campaign_name",
+          "objective_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tt_campaign",
+      "title": "Update TikTok for Business tt campaign",
+      "description": "Update fields on an existing TikTok for Business tt campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/open_api/v1.3/campaign/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "TikTok for Business tt campaign identifier"
+          },
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "campaign_name": {
+            "type": "string",
+            "description": "Campaign name"
+          },
+          "objective_type": {
+            "type": "string",
+            "description": "WEB_CONVERSIONS or REACH"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tt_campaign",
+      "title": "Delete TikTok for Business tt campaign",
+      "description": "Permanently delete a tt campaign from TikTok for Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/open_api/v1.3/campaign/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "TikTok for Business tt campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tt_adgroups",
+      "title": "List TikTok for Business tt adgroups",
+      "description": "Retrieve a paginated list of tt adgroups from TikTok for Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/open_api/v1.3/adgroup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tt adgroups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tt_adgroup",
+      "title": "Get TikTok for Business tt adgroup",
+      "description": "Fetch full details for one TikTok for Business tt adgroup by adgroup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/open_api/v1.3/adgroup/{adgroup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adgroup_id": {
+            "type": "string",
+            "description": "TikTok for Business tt adgroup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "adgroup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tt_adgroup",
+      "title": "Create TikTok for Business tt adgroup",
+      "description": "Create a new tt adgroup record in TikTok for Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/open_api/v1.3/adgroup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "adgroup_name": {
+            "type": "string",
+            "description": "Ad group name"
+          },
+          "budget": {
+            "type": "number",
+            "description": "Daily budget"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "advertiser_id",
+          "campaign_id",
+          "adgroup_name",
+          "budget"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tt_adgroup",
+      "title": "Update TikTok for Business tt adgroup",
+      "description": "Update fields on an existing TikTok for Business tt adgroup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/open_api/v1.3/adgroup/{adgroup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adgroup_id": {
+            "type": "string",
+            "description": "TikTok for Business tt adgroup identifier"
+          },
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "adgroup_name": {
+            "type": "string",
+            "description": "Ad group name"
+          },
+          "budget": {
+            "type": "number",
+            "description": "Daily budget"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "adgroup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tt_audiences",
+      "title": "List TikTok for Business tt audiences",
+      "description": "Retrieve a paginated list of tt audiences from TikTok for Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/open_api/v1.3/dmp/custom_audience"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tt audiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tt_audience",
+      "title": "Get TikTok for Business tt audience",
+      "description": "Fetch full details for one TikTok for Business tt audience by custom_audience_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/open_api/v1.3/dmp/custom_audience/{custom_audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_audience_id": {
+            "type": "string",
+            "description": "TikTok for Business tt audience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "custom_audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tt_audience",
+      "title": "Create TikTok for Business tt audience",
+      "description": "Create a new tt audience record in TikTok for Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/open_api/v1.3/dmp/custom_audience"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "custom_audience_name": {
+            "type": "string",
+            "description": "Audience name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "advertiser_id",
+          "custom_audience_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tt_audience",
+      "title": "Delete TikTok for Business tt audience",
+      "description": "Permanently delete a tt audience from TikTok for Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/open_api/v1.3/dmp/custom_audience/{custom_audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_audience_id": {
+            "type": "string",
+            "description": "TikTok for Business tt audience identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "custom_audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tt_pixels",
+      "title": "List TikTok for Business tt pixels",
+      "description": "Retrieve a paginated list of tt pixels from TikTok for Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/open_api/v1.3/pixel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tt pixels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tt_pixel",
+      "title": "Get TikTok for Business tt pixel",
+      "description": "Fetch full details for one TikTok for Business tt pixel by pixel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/open_api/v1.3/pixel/{pixel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pixel_id": {
+            "type": "string",
+            "description": "TikTok for Business tt pixel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "pixel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tt_pixel",
+      "title": "Create TikTok for Business tt pixel",
+      "description": "Create a new tt pixel record in TikTok for Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/open_api/v1.3/pixel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "pixel_name": {
+            "type": "string",
+            "description": "Tracking pixel name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "advertiser_id",
+          "pixel_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tt_pixel",
+      "title": "Update TikTok for Business tt pixel",
+      "description": "Update fields on an existing TikTok for Business tt pixel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/open_api/v1.3/pixel/{pixel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pixel_id": {
+            "type": "string",
+            "description": "TikTok for Business tt pixel identifier"
+          },
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "pixel_name": {
+            "type": "string",
+            "description": "Tracking pixel name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "pixel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tiktok_integrated_report",
+      "title": "Run TikTok Ads integrated report",
+      "description": "Query impressions, spend, CPA, and video watch metrics by campaign or ad.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/open_api/v1.3/report/integrated/get/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "advertiser_id": {
+            "type": "string",
+            "description": "Advertiser ID"
+          },
+          "report_type": {
+            "type": "string",
+            "description": "BASIC or AUDIENCE"
+          },
+          "data_level": {
+            "type": "string",
+            "description": "AUCTION_CAMPAIGN or AUCTION_AD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "advertiser_id",
+          "report_type",
+          "data_level"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_tiktok_events_api",
+      "title": "Send TikTok server-side event",
+      "description": "Post server-side purchase or CompleteRegistration conversion events to TikTok.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/open_api/v1.3/event/track/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pixel_code": {
+            "type": "string",
+            "description": "Pixel ID"
+          },
+          "event": {
+            "type": "string",
+            "description": "Event name"
+          },
+          "context": {
+            "type": "object",
+            "description": "User and page context"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://business-api.tiktok.com",
+        "required": [
+          "pixel_code",
+          "event",
+          "context"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mem-ai"
+version: "1.0.0"
+name: "Mem"
+description: "Self-organizing AI workspace indexing personal notes, collections, and semantic recall."
+vendor:
+  name: "Mem Labs"
+  domains:
+    - "mem.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ai-notes"
+  - "pkm"
+  - "knowledge-management"
+tags:
+  - "mem"
+  - "notes"
+  - "collections"
+  - "ai-search"
+docsUrl: "https://docs.mem.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mem.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

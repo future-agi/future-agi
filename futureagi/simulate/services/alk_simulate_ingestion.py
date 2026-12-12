@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from io import BytesIO
 from itertools import pairwise
-from typing import Any
+from typing import Any, BinaryIO, cast
 
 import structlog
+from django.core.files.base import File
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
@@ -116,6 +117,7 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "alk_result_digest",
         "alk_artifact_manifest_digest",
         "alk_recording_artifacts",
+        "alk_visual_artifacts",
         # Server-owned benchmark grading verdicts and artifacts — callers must
         # never forge official benchmark scores via call_metadata.
         "benchmark_grader",
@@ -320,6 +322,7 @@ def sealed_retry_outcome(call_execution: CallExecution) -> IngestionResult:
 
 
 _ALK_RECORDING_PREFIX = "alk-sim/recordings"
+_RECORDING_CHUNK_BYTES = 1024 * 1024
 _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -337,7 +340,7 @@ class RecordingUploadResult:
 
 def store_alk_recording(
     call_execution: CallExecution,
-    audio_bytes: bytes,
+    recording: File,
     *,
     filename: str | None = None,
     expected_sha256: str | None = None,
@@ -364,10 +367,17 @@ def store_alk_recording(
         raise ALKSimulateInvalidCallTypeError(
             "Recording uploads are only valid for VOICE call executions"
         )
-    if not audio_bytes:
+    size = recording.size
+    if not size:
         raise ALKSimulateIngestionError("recording upload was empty")
 
-    digest = hashlib.sha256(audio_bytes).hexdigest()
+    hasher = hashlib.sha256()
+    try:
+        for chunk in recording.chunks(_RECORDING_CHUNK_BYTES):
+            hasher.update(chunk)
+    except OSError as exc:
+        raise ALKSimulateIngestionError("failed to read uploaded recording") from exc
+    digest = hasher.hexdigest()
     expected = (expected_sha256 or "").removeprefix("sha256:").lower()
     if expected and digest != expected:
         raise ALKSimulateIngestionError("recording sha256 did not match uploaded bytes")
@@ -408,11 +418,12 @@ def store_alk_recording(
             f"{_ALK_RECORDING_PREFIX}/{call_execution.id}/{kind}/{digest}.{ext}"
         )
         client = get_storage_client()
+        recording.seek(0)
         client.put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
             object_name=object_key,
-            data=BytesIO(audio_bytes),
-            length=len(audio_bytes),
+            data=cast(BinaryIO, recording),
+            length=size,
             content_type=content_type,
         )
         recording_url = get_object_url(UPLOAD_BUCKET_NAME, object_key)
@@ -429,14 +440,71 @@ def store_alk_recording(
             "sha256": digest,
             "object_key": object_key,
             "recording_url": recording_url,
+            "size_bytes": size,
         }
         metadata["alk_recording_artifacts"] = artifacts
         call_execution.call_metadata = metadata
         call_execution.save(update_fields=update_fields)
+        _emit_sim_recording_bytes(
+            call_execution=call_execution,
+            size_bytes=size,
+            kind=kind,
+            object_key=object_key,
+        )
         return RecordingUploadResult(
             recording_url=recording_url,
             object_key=object_key,
         )
+
+
+def _emit_sim_recording_bytes(
+    *,
+    call_execution: CallExecution,
+    size_bytes: int,
+    kind: str,
+    object_key: str,
+) -> None:
+    """Emit sim_recording_bytes telemetry for extended retention billing."""
+    if size_bytes <= 0:
+        return
+    try:
+        from uuid import NAMESPACE_URL, uuid5
+
+        from ee.usage.schemas.event_types import V2BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return
+    org_id = getattr(
+        getattr(getattr(call_execution, "test_execution", None), "run_test", None),
+        "organization_id",
+        None,
+    )
+    if not org_id:
+        return
+    try:
+        emit(
+            UsageEvent(
+                event_id=str(
+                    uuid5(
+                        NAMESPACE_URL,
+                        f"sim-recording-bytes:{org_id}:{call_execution.id}:{kind}:{object_key}",
+                    )
+                ),
+                org_id=str(org_id),
+                event_type=V2BillingEventType.SIM_RECORDING_BYTES.value,
+                amount=int(size_bytes),
+                properties={
+                    "source": "simulate_recording",
+                    "call_execution_id": str(call_execution.id),
+                    "kind": kind,
+                    "object_key": object_key,
+                    "bytes": int(size_bytes),
+                },
+            )
+        )
+    except Exception:
+        logger.debug("sim_recording_bytes_emit_failed", exc_info=True)
 
 
 def _extension_from_filename(filename: str | None) -> str:
@@ -2503,3 +2571,46 @@ def _dispatch_evaluations_once(
             call_execution.id, _release
         )
         return False
+
+
+def store_alk_visual_evidence(
+    call_execution: Any,
+    *,
+    surface: str = "browser",
+    works_by: str | None = None,
+    video_url: str | None = None,
+    timeline: Mapping[str, Any] | list[dict[str, Any]] | None = None,
+    screenshots: list[dict[str, Any]] | None = None,
+    cua_guards: Mapping[str, Any] | None = None,
+    site_changes: list[dict[str, Any]] | None = None,
+    viewport: Mapping[str, Any] | None = None,
+    allowed_sites: list[str] | None = None,
+) -> dict[str, Any]:
+    """Persist ALK Browser/Desktop visual artifacts onto ``call_execution.call_metadata``."""
+    stored: dict[str, Any] = {}
+
+    def _mutate(metadata: dict[str, Any]) -> None:
+        existing = dict(metadata.get("alk_visual_artifacts") or {})
+        existing["surface"] = surface
+        if works_by is not None:
+            existing["works_by"] = works_by
+        if video_url is not None:
+            existing["video_url"] = video_url
+        if timeline is not None:
+            existing["timeline"] = timeline
+        if screenshots is not None:
+            existing["screenshots"] = list(screenshots)
+        if cua_guards is not None:
+            existing["cua_guards"] = dict(cua_guards)
+        if site_changes is not None:
+            existing["site_changes"] = list(site_changes)
+        if viewport is not None:
+            existing["viewport"] = dict(viewport)
+        if allowed_sites is not None:
+            existing["allowed_sites"] = list(allowed_sites)
+        metadata["alk_visual_artifacts"] = existing
+        stored.clear()
+        stored.update(existing)
+
+    locked_call_metadata_update(call_execution.id, _mutate)
+    return stored

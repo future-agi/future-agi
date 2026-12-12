@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "aiven"
+version: "1.0.0"
+name: "Aiven"
+description: "Provision Aiven multi-cloud managed PostgreSQL, Kafka, OpenSearch, Valkey, and ClickHouse services."
+vendor:
+  name: "Aiven"
+  domains:
+    - "aiven.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "managed-databases"
+  - "kafka"
+  - "databases"
+tags:
+  - "aiven"
+  - "postgres"
+  - "kafka"
+  - "opensearch"
+docsUrl: "https://api.aiven.io/doc/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.aiven.io/doc/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

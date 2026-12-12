@@ -18,6 +18,7 @@ export default function StatusPill({
   progress,
   awaitingApproval,
   designing,
+  adapting,
 }) {
   if (awaitingApproval && status === ENV_STATUS.BUILDING) {
     return (
@@ -39,9 +40,11 @@ export default function StatusPill({
         <StatusBadge
           status={status}
           label={
-            designing && status === ENV_STATUS.BUILDING
-              ? STATUS_META.designing.label
-              : meta.label
+            adapting && status === ENV_STATUS.BUILDING
+              ? "Adapting"
+              : designing && status === ENV_STATUS.BUILDING
+                ? STATUS_META.designing.label
+                : meta.label
           }
           role={ROLE_FALLBACK[status]}
         />
@@ -54,6 +57,7 @@ StatusPill.propTypes = {
   status: PropTypes.string,
   awaitingApproval: PropTypes.bool,
   designing: PropTypes.bool,
+  adapting: PropTypes.bool,
   progress: PropTypes.shape({
     done: PropTypes.number,
     total: PropTypes.number,

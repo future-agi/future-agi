@@ -171,7 +171,14 @@ def test_import_prepares_newly_retyped_media_outside_write_transaction(
 
 def test_failed_import_rolls_back_new_column_backfill_and_rows(auth_client, dataset):
     def reject_imported_cells(execute, sql, params, many, context):
-        if sql.startswith('INSERT INTO "model_hub_cell"') and "item-1" in params:
+        has_target = bool(params) and (
+            "item-1" in params
+            or any(
+                isinstance(param, (list, tuple)) and "item-1" in param
+                for param in params
+            )
+        )
+        if sql.startswith('INSERT INTO "model_hub_cell"') and has_target:
             raise DatabaseError("simulated write failure")
         return execute(sql, params, many, context)
 

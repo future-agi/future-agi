@@ -130,7 +130,7 @@ export function cliSteps({
       body:
         maxCredits != null
           ? "Runs every scenario in that suite version against the default agent and environment versions and stops admitting new calls at the credit limit."
-          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at list rates.",
+          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at standard rates.",
       cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials}${maxCreditsFlag} --wait`,
       hint:
         maxCredits != null
@@ -139,7 +139,7 @@ export function cliSteps({
     },
     {
       title: "Read the results",
-      body: "Pass rate, provisional or final credits used at list rates, and any calls not started at the limit.",
+      body: "Pass rate, provisional or final credits used at standard rates, and any calls not started at the limit.",
       cmd: "fagi sim runs results <run-id>",
     },
   ];

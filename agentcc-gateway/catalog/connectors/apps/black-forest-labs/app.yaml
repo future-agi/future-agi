@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "black-forest-labs"
+version: "1.0.0"
+name: "Black Forest Labs"
+description: "Generate photorealistic FLUX Pro/Ultra images, Canny/Depth guided edits, and LoRA fine-tunes."
+vendor:
+  name: "Black Forest Labs"
+  domains:
+    - "bfl.ml"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ai-media"
+  - "imaging"
+  - "creative"
+tags:
+  - "flux"
+  - "bfl"
+  - "image-generation"
+  - "finetuning"
+docsUrl: "https://docs.bfl.ml/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.bfl.ml/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

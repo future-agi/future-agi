@@ -106,14 +106,21 @@ const TaskHeader = ({
         backgroundColor: "background.paper",
       }}
     >
+      {/* On a phone the name, project and status take a full-width row of
+          their own and wrap inside it, so the actions sit below them. */}
       <Box
-        sx={{
+        sx={(theme) => ({
           display: "flex",
           alignItems: "center",
           gap: 1.5,
           minWidth: 0,
           flex: 1,
-        }}
+          [theme.breakpoints.down("md")]: {
+            flexWrap: "wrap",
+            flexBasis: "100%",
+            rowGap: 1,
+          },
+        })}
       >
         {backTo && (
           <Tooltip title="Back">
@@ -126,7 +133,13 @@ const TaskHeader = ({
             </IconButton>
           </Tooltip>
         )}
-        <Breadcrumbs separator="/" sx={{ fontSize: "12px" }}>
+        <Breadcrumbs
+          separator="/"
+          sx={(theme) => ({
+            fontSize: "12px",
+            [theme.breakpoints.down("md")]: { flexBasis: "100%", minWidth: 0 },
+          })}
+        >
           <Link
             underline="hover"
             color="text.secondary"
@@ -166,10 +179,13 @@ const TaskHeader = ({
                 component="h1"
                 sx={{
                   fontSize: "12px",
+                  // Breaks between words; a word is split only if it alone
+                  // is wider than the line. Unlike break-word, it also lets
+                  // a long name with no spaces shrink to the line on a phone.
                   overflowWrap: "anywhere",
                 }}
               >
-                {mode === "create" ? "Create Task" : name || "Untitled Task"}
+                {mode === "create" ? "Create task" : name || "Untitled task"}
               </Typography>
               {mode === "edit" && nameEditable && (
                 <Tooltip title="Rename">

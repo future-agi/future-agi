@@ -1,0 +1,73 @@
+schema: "connector-manifest/v1#provider"
+app: "ghost-cms"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ghost-cms/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      prefix: "Ghost "
+      label: "Ghost CMS API credential"
+      help: "Credential from your Ghost CMS developer dashboard."
+      helpUrl: "https://ghost.org/docs/admin-api/"
+    - in: "header"
+      name: "X-Ghost-Site-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "ghost.io"
+        - "ghost.org"
+      hostMatch: "subdomain"
+      placeholder: "https://your-publication.ghost.io"
+      label: "Ghost site URL"
+      help: "Your Ghost(Pro) site URL under ghost.io or ghost.org, e.g. https://your-publication.ghost.io."
+      helpUrl: "https://ghost.org/docs/admin-api/"
+  verify:
+    tool: "list_posts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://ghost.org/docs/admin-api/"
+    format: "openapi-3"
+    sha256: "7a8963762d985be8e69177db5a0eb0fd9ee5b0a065111c30ea54a8e2d9edde67"
+    licence: "Vendor API specification at ghost.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://ghost.org/docs/admin-api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

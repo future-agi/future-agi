@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sambanova"
+version: "1.0.0"
+name: "SambaNova Cloud"
+description: "RDU-accelerated enterprise LLM inference for open-weight reasoning and vision."
+vendor:
+  name: "SambaNova Systems"
+  domains:
+    - "sambanova.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-inference"
+  - "generative-ai"
+  - "enterprise-ai"
+tags:
+  - "sambanova"
+  - "rdu"
+  - "llm"
+  - "inference"
+docsUrl: "https://community.sambanova.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://community.sambanova.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

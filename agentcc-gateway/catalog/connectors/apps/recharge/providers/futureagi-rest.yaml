@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "recharge"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/recharge/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Recharge-Access-Token"
+      secret: true
+      label: "Recharge API key"
+      help: "API credential from your Recharge developer settings."
+      helpUrl: "https://developer.rechargepayments.com/2021-11"
+  verify:
+    tool: "list_rc_subscriptions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.rechargepayments.com/2021-11"
+    format: "openapi-3"
+    sha256: "5b7160a8a10684249c9a68e8d5b9cb964ee4ce07653e27ba1c2b9649bf38b1e3"
+    licence: "Vendor API specification at rechargepayments.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.rechargepayments.com/2021-11"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -17,6 +17,10 @@ import {
   noteSentryReplayPath,
 } from "src/utils/saml-telemetry-urls";
 import {
+  ONE_TIME_SECRET_PARAMS,
+  TOKEN_PAGE_PATTERNS,
+} from "src/utils/analytics-url";
+import {
   clearOrganizationFlagsPending,
   currentOrganizationGroup,
   markOrganizationFlagsPending,
@@ -27,34 +31,102 @@ const recordingEnabledByConfig = () => CURRENT_ENVIRONMENT !== "local";
 let initialized = false;
 let replayBlocked = false;
 
-// A shared-link page's path names its share token (/shared/:token). Events
-// keep the path but never the token: every text value an event carries (page
-// and referrer URLs, person properties, the autocapture element chain) has the
-// segment after /shared/ replaced before it is sent. The path can also sit
-// percent-encoded, once or more, inside another URL's query value (a sign-in
-// return path), so an encoded slash counts as a slash, and an encoded /, ?, #
-// or & ends the segment just as the plain character does. The router matches
-// decoded paths, so "/%73hared/:token" opens the same page (see
-// analytics-url.js): each letter of "shared" may be percent-encoded too.
+// The pages in TOKEN_PAGE_PATTERNS (invitation, set-password, verification and
+// shared links) name a one-time code in their path, and the query parameters
+// in ONE_TIME_SECRET_PARAMS hold a one-time secret (see analytics-url.js).
+// Events keep such links but never the code or secret: every text value an
+// event carries (page and referrer URLs, person properties, the text and
+// attributes of a clicked or copied element, the autocapture element chain)
+// has each one replaced before it is sent. A link counts wherever it sits in
+// the text: a full URL, a host followed by a path, or a path on its own. The
+// rest of the text, other links and other query parameters (including the
+// other ONE_TIME_PARAMS, which are not secrets) are sent as they are.
+//
+// A link can also sit percent-encoded, once or more, inside another URL's
+// query value (a sign-in return path), so an encoded slash counts as a slash,
+// and an encoded /, ?, # or & ends a path segment just as the plain character
+// does. The router matches decoded paths, so "/%73hared/:token" opens the same
+// page (see analytics-url.js): each character of a page's path, and of a
+// parameter's name, may be percent-encoded too.
 const ENCODED_SLASH = "(?:\\/|%(?:25)*2F)";
-const SHARED_WORD = [..."shared"]
-  .map((letter) => {
-    const lower = letter.charCodeAt(0).toString(16);
-    const upper = letter.toUpperCase().charCodeAt(0).toString(16);
-    return `(?:${letter}|%(?:25)*(?:${lower}|${upper}))`;
-  })
-  .join("");
-const SHARED_TOKEN_SEGMENT = new RegExp(
-  `(${ENCODED_SLASH}${SHARED_WORD}${ENCODED_SLASH})` +
-    `(?:(?!%(?:25)*(?:2F|3F|23|26))[^/?#\\s"'&\\\\])+`,
+
+// One character, plain or percent-encoded at any depth, in either case.
+const literalCharacter = (character) => {
+  const codes = new Set(
+    [character.toLowerCase(), character.toUpperCase()].map((form) =>
+      form.charCodeAt(0).toString(16),
+    ),
+  );
+  const plain = character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return `(?:${plain}|%(?:25)*(?:${[...codes].join("|")}))`;
+};
+const literalText = (text) => [...text].map(literalCharacter).join("");
+
+// A path segment ends at /, ?, #, &, a quote, a backslash or whitespace. The
+// element chain writes a double quote inside a value as \", so a segment
+// there ends at the backslash.
+const PATH_SEGMENT = `(?:(?!%(?:25)*(?:2F|3F|23|26))[^/?#\\s"'&\\\\])+`;
+
+// The user id segment is kept; every other parameter segment of these pages
+// holds the one-time code.
+const KEPT_PATH_PARAMS = new Set([":uuid"]);
+const ONE_TIME_CODE_PLACEHOLDER = "[one-time-code]";
+// A shared link's code reads [shared-link]; the other pages' codes read
+// [one-time-code].
+const codePlaceholder = (pattern) =>
+  pattern.startsWith("/shared/") ? "[shared-link]" : ONE_TIME_CODE_PLACEHOLDER;
+
+// One expression per page. Each separator and segment is captured, so the
+// replacement writes the link back with only its code segments replaced.
+const TOKEN_PAGE_LINKS = TOKEN_PAGE_PATTERNS.map((pattern) => {
+  const segments = pattern.split("/").filter(Boolean);
+  const isCode = segments.map(
+    (segment) => segment.startsWith(":") && !KEPT_PATH_PARAMS.has(segment),
+  );
+  const source = segments
+    .map((segment) => {
+      const value = segment.startsWith(":")
+        ? PATH_SEGMENT
+        : literalText(segment);
+      return `(${ENCODED_SLASH})(${value})`;
+    })
+    .join("");
+  const placeholder = codePlaceholder(pattern);
+  return {
+    link: new RegExp(source, "gi"),
+    replace: (_match, ...captures) =>
+      segments
+        .map(
+          (_segment, index) =>
+            captures[2 * index] +
+            (isCode[index] ? placeholder : captures[2 * index + 1]),
+        )
+        .join(""),
+  };
+});
+
+// A one-time secret parameter after ?, & or # (plain or encoded), and its
+// value. The value ends at & or # (plain or encoded), a quote, a backslash or
+// whitespace; it can hold /, = and ?, which do not end it.
+const ONE_TIME_PARAM_VALUE = new RegExp(
+  `((?:[?&#]|%(?:25)*(?:3F|26|23))` +
+    `(?:${[...ONE_TIME_SECRET_PARAMS].map(literalText).join("|")})` +
+    `(?:=|%(?:25)*3D))` +
+    `(?:(?!%(?:25)*(?:26|23))[^&#\\s"'\\\\])+`,
   "gi",
 );
-const SHARED_TOKEN_PLACEHOLDER = "$1[shared-link]";
+const ONE_TIME_PARAM_PLACEHOLDER = `$1${ONE_TIME_CODE_PLACEHOLDER}`;
+
 // Stands in for a value that contains itself, which no event sent as JSON has.
 const CIRCULAR_PLACEHOLDER = "[circular]";
 
+// A replaced code reads as a placeholder that matches again and is replaced
+// by itself, so text that was already replaced comes back unchanged.
 const redactText = (text) =>
-  text.replace(SHARED_TOKEN_SEGMENT, SHARED_TOKEN_PLACEHOLDER);
+  TOKEN_PAGE_LINKS.reduce(
+    (current, { link, replace }) => current.replace(link, replace),
+    text,
+  ).replace(ONE_TIME_PARAM_VALUE, ONE_TIME_PARAM_PLACEHOLDER);
 
 // Walks arrays and plain objects at any depth. `ancestors` holds the
 // containers on the current path, so only a value inside itself is cut.
@@ -211,7 +283,7 @@ export const initPostHog = () => {
       persistence: "localStorage+cookie",
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: CURRENT_ENVIRONMENT === "production",
-      // Every event leaves with any share token in its values replaced.
+      // Every event leaves with any one-time link code in its values replaced.
       before_send: beforeSend,
     });
     // Values stored on an earlier visit, before the first flag request,

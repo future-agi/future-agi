@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "unit-finance"
+version: "1.0.0"
+name: "Unit"
+description: "Embedded Banking-as-a-Service platform offering FDIC deposit accounts, ACH, checks, and debit cards."
+vendor:
+  name: "Unit"
+  domains:
+    - "unit.co"
+    - "unit.sh"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "baas"
+  - "banking"
+  - "fintech"
+tags:
+  - "unit"
+  - "deposit-accounts"
+  - "ach"
+  - "cards"
+  - "embedded-banking"
+docsUrl: "https://docs.unit.co/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.unit.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

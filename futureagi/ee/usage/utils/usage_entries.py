@@ -8,7 +8,6 @@ from io import BytesIO
 from math import ceil
 from typing import Any
 
-import requests
 import structlog
 import tiktoken
 from django.contrib.auth import get_user_model  # Importing the custom user model
@@ -1077,11 +1076,24 @@ def create_organization_subscription_if_not_exists(organization):
     ).first()
     if organization_subscription is None:
         # This is a new organization
-        wallet_refill_amount = SubscriptionTier.objects.get(
-            name=SubscriptionTierChoices.FREE.value
-        ).wallet_refill_amount
-        subscription_tier = SubscriptionTier.objects.get(
-            name=SubscriptionTierChoices.FREE.value
+        subscription_tier, _ = SubscriptionTier.objects.get_or_create(
+            name=SubscriptionTierChoices.FREE.value,
+            defaults={
+                "description": "Free Tier",
+                "wallet_refill_amount": 5,
+                "stripe_price_id": "",
+                "stripe_price_ids_all": [],
+            },
+        )
+        wallet_refill_amount = subscription_tier.wallet_refill_amount
+        # Additional organizations created by an existing user skip one-time
+        # signup promo credits (anti-farming), while still receiving a valid
+        # default Free/Developer OrganizationSubscription so billing/upgrade
+        # and payment-method flows work.
+        initial_wallet_balance = (
+            0
+            if getattr(organization, "_skip_signup_credit", False)
+            else wallet_refill_amount
         )
         (
             organization_subscription,
@@ -1091,7 +1103,7 @@ def create_organization_subscription_if_not_exists(organization):
             defaults={
                 "subscription_tier": subscription_tier,
                 "wallet_refill_amount": wallet_refill_amount,
-                "wallet_balance": wallet_refill_amount,
+                "wallet_balance": initial_wallet_balance,
                 "deleted": False,
             },
         )
@@ -1245,7 +1257,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
 
             reset_at: datetime | None = None
             # The (count - limit)-th oldest call is the one that must leave
-            # before one new call is admitted.  A missing row means a race or
+            # before one new call is admitted. A missing row means a race or
             # database inconsistency; keep the denial but do not guess.
             try:
                 oldest_required = list(
@@ -1254,9 +1266,6 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
                     ]
                 )
             except DatabaseError:
-                # Counting already established the denial. A failed timestamp
-                # lookup must not turn it into an allowed call or a guessed
-                # retry time.
                 logger.warning("api_rate_limit_reset_unavailable", window=window)
                 oldest_required = []
             if oldest_required:
@@ -1963,6 +1972,9 @@ def deduct_cost_for_request(
         # Free tier limits are enforced by check_usage() in metering.py.
         # Always allow the action; usage tracking handles billing.
         status = APICallStatusChoices.PROCESSING.value
+        # A model endpoint's own token count (input_tokens on a prompt run) is
+        # shown only; it never feeds a charge. If this recorded cost is ever
+        # billed, it is priced on the platform's own count, decided then.
         deducted_cost = 0
 
         # --- Legacy wallet check (deprecated) ---
@@ -2113,7 +2125,16 @@ def count_image_tokens(image_url):
     tokens = 876
 
     try:
-        response = requests.get(image_url, timeout=30)
+        from tfc.utils.ssrf_guard import safe_fetch
+
+        response = safe_fetch(
+            image_url,
+            method="GET",
+            timeout=30,
+            total_timeout=30,
+            max_bytes=50 * 1024 * 1024,
+        )
+        response.raise_for_status()
         image = Image.open(BytesIO(response.content))
         image_width, image_height = image.size
         area = image_width * image_height
@@ -2261,7 +2282,10 @@ def check_if_dataset_creation_is_allowed(organization, config=None):
 
 
 def check_if_row_limit_reached(organization, row_count):
-    pass
+    # Self-hosted (OSS/EE) installs do not enforce SaaS Free-tier row caps
+    # (matching Entitlements.can_create and check_if_dataset_creation_is_allowed).
+    if not DeploymentMode.is_cloud():
+        return True, {}
 
     try:
         create_organization_subscription_if_not_exists(organization)

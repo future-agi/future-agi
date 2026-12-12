@@ -20,7 +20,9 @@ from simulate.services.harness_agent_versions import (
     _own_provider_row,
     _row_values,
     _side_row,
+    browser_gate,
     credential_set,
+    missing_required_choices,
     values_gate,
     version_credential_names,
 )
@@ -721,6 +723,157 @@ def test_a_build_goes_ahead_whatever_required_value_is_missing(
     usage.assert_called_once()
 
 
+def _read_as(version, needs):
+    """The document a reading stores for an agent: a browser agent is saved as a
+    chat agent whose contract needs a browser."""
+    from simulate.services.agent_setup import store_agent
+    from simulate.tests.test_agent_setup_service import source_agent
+
+    contract = {"modality": "chat", "environment_needs": needs}
+    assert store_agent(
+        agent_version_id=version.id,
+        agent=source_agent(extension={"contract": contract}),
+        sdk_version="0.2.3",
+    )
+
+
+@pytest.mark.parametrize("needs", [["browser"], []])
+def test_a_build_of_a_browser_agent_is_refused_before_any_job(
+    auth_client, agent, production, workspace, needs
+):
+    _read_as(production, needs)
+    before = HostedHarnessJob.no_workspace_objects.count()
+
+    response, start, usage = _build_with(
+        auth_client, agent, workspace, f"browser-{len(needs)}"
+    )
+
+    if not needs:
+        usage.assert_called_once()
+        return
+    assert response.status_code == 409, response.content
+    body = response.json()
+    assert body["error"] == "agent_type_unsupported"
+    assert "aren't supported yet" in body["message"]
+    assert body["environment_needs"] == ["browser"]
+    assert HostedHarnessJob.no_workspace_objects.count() == before
+    start.assert_not_called()
+    usage.assert_not_called()
+
+
+def test_the_browser_gate_lets_through_what_it_cannot_judge(agent, production):
+    browser_gate(None)
+    # Not read yet, then read with a contract that needs no browser.
+    browser_gate(_side_row(production.id))
+    _read_as(production, ["network"])
+    browser_gate(_side_row(production.id))
+
+
+def _job_of(organization, workspace, version, state):
+    from simulate.services.hosted_harness import create_hosted_job
+    from simulate.tests.test_harness_provider import _v1_payload
+
+    job, _ = create_hosted_job(
+        organization,
+        _v1_payload(scenario_count=3),
+        idempotency_key=uuid.uuid4().hex,
+        workspace=workspace,
+        state=state,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        agent_version=version
+    )
+    job.refresh_from_db()
+    return job
+
+
+@pytest.mark.parametrize("needs", [["browser"], []])
+def test_approving_the_design_of_a_browser_agent_starts_no_build(
+    user, organization, workspace, production, needs
+):
+    from types import SimpleNamespace
+
+    from simulate.services.harness_design_review import (
+        AWAITING_APPROVAL,
+        approve,
+        create_design_review,
+        review_revision,
+        stored_review,
+    )
+    from simulate.tests.test_harness_design_review import CONTRACT
+
+    job = _job_of(organization, workspace, production, HostedHarnessJob.State.RECEIVED)
+    create_design_review(job, SimpleNamespace(agent_version_id=None), CONTRACT)
+    # Read after the build was created, as a design reading stores it.
+    _read_as(production, needs)
+    revision = review_revision(stored_review(job))
+
+    with (
+        patch("simulate.services.harness_usage.require_harness_authoring"),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+    ):
+        if needs:
+            with pytest.raises(HostedHarnessError) as refused:
+                approve(job, user=user, base_url="https://x.test", revision=revision)
+        else:
+            approve(job, user=user, base_url="https://x.test", revision=revision)
+
+    job.refresh_from_db()
+    if not needs:
+        start.assert_called_once()
+        assert job.state == HostedHarnessJob.State.QUEUED
+        return
+    assert (refused.value.code, refused.value.status_code) == (
+        "agent_type_unsupported",
+        409,
+    )
+    start.assert_not_called()
+    assert job.state == HostedHarnessJob.State.RECEIVED
+    assert stored_review(job)["status"] == AWAITING_APPROVAL
+
+
+@pytest.mark.parametrize("needs", [["browser"], []])
+def test_retrying_a_failed_build_of_a_browser_agent_starts_no_build(
+    user, organization, workspace, production, needs
+):
+    from django.utils import timezone
+
+    from simulate.services.harness_build_retry import retry_failed_build
+
+    job = _job_of(organization, workspace, production, HostedHarnessJob.State.FAILED)
+    job.current_stage = "failed"
+    job.terminal_at = timezone.now()
+    job.failure = {"domain": "agent", "code": "agent_type_unsupported"}
+    job.save()
+    _read_as(production, needs)
+
+    with (
+        patch("simulate.services.harness_usage.require_harness_authoring"),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+    ):
+        if needs:
+            with pytest.raises(HostedHarnessError) as refused:
+                retry_failed_build(job, user=user, base_url="https://x.test")
+        else:
+            retry_failed_build(job, user=user, base_url="https://x.test")
+
+    job.refresh_from_db()
+    if not needs:
+        start.assert_called_once()
+        assert job.state == HostedHarnessJob.State.QUEUED
+        return
+    assert (refused.value.code, refused.value.status_code) == (
+        "agent_type_unsupported",
+        409,
+    )
+    start.assert_not_called()
+    assert job.state == HostedHarnessJob.State.FAILED
+
+
 def test_a_run_with_a_value_the_environment_makes_is_refused_and_reads_once(
     user, workspace, storage
 ):
@@ -796,6 +949,8 @@ def test_the_page_lists_names_never_values(auth_client, agent, production):
             },
         ],
         "missing_required_names": ["KEY"],
+        "required_choices": [],
+        "missing_required_choices": [],
         "made_by_environment": ["AGENT_API_TOKEN", "agent_api_token"],
     }
 
@@ -852,3 +1007,95 @@ def test_an_agent_of_another_workspace_is_not_found_and_shows_nothing(
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
     assert "ELSEWHERE_NAME" not in response.content.decode()
+
+
+# --- names any one of which will do -------------------------------------------------
+
+CHOICE = ["ALPHA_TOKEN", "BETA_TOKEN"]
+
+
+def test_a_choice_none_of_whose_names_is_held_is_missing(agent, production):
+    runtime = _runtime(
+        production, credential_names=["DB_URL"], required_variable_choices=[CHOICE]
+    )
+
+    assert missing_required_choices(runtime) == [CHOICE]
+
+
+def test_one_name_of_a_choice_meets_it(agent, production):
+    runtime = _runtime(
+        production,
+        credential_names=["BETA_TOKEN"],
+        required_variable_choices=[CHOICE],
+    )
+
+    assert missing_required_choices(runtime) == []
+
+
+def test_a_version_with_no_choices_misses_none(agent, production):
+    assert missing_required_choices(_runtime(production, credential_names=[])) == []
+
+
+def test_the_page_lists_the_choices_and_the_missing_ones(
+    auth_client, agent, production
+):
+    body = _set(auth_client, agent, secret_values={"DB_URL": "secret-two"})
+    HarnessAgentVersionRuntime.objects.filter(
+        agent_version_id=body["version"]["id"]
+    ).update(required_variable_choices=[CHOICE, ["SOLO_KEY"]])
+
+    response = auth_client.get(
+        f"{AGENTS}{agent.id}/versions/{body['version']['id']}/values/"
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["required_choices"] == [CHOICE]
+    assert response.json()["missing_required_choices"] == [CHOICE]
+
+
+def test_removing_the_last_name_of_a_choice_names_the_choice(
+    auth_client, agent, production
+):
+    first = _set(auth_client, agent, secret_values={"BETA_TOKEN": "beta"})
+    _passed(first["version"]["id"])
+    HarnessAgentVersionRuntime.objects.filter(
+        agent_version_id=first["version"]["id"]
+    ).update(required_variable_choices=[CHOICE])
+
+    kept = _set(auth_client, agent, secret_values={"ALPHA_TOKEN": "alpha"})
+    assert kept["missing_required_choices"] == []
+
+    second = _set(auth_client, agent, remove_names=["ALPHA_TOKEN", "BETA_TOKEN"])
+
+    assert second["missing_required_choices"] == [CHOICE]
+
+
+def test_a_new_version_keeps_its_parents_choices(auth_client, agent, production):
+    first = _set(auth_client, agent, secret_values={"DB_URL": "pg://x"})
+    HarnessAgentVersionRuntime.objects.filter(
+        agent_version_id=first["version"]["id"]
+    ).update(required_variable_choices=[CHOICE])
+    _passed(first["version"]["id"])
+
+    second = _set(auth_client, agent, secret_values={"OTHER": "o"})
+
+    assert HarnessAgentVersionRuntime.objects.get(
+        agent_version_id=second["version"]["id"]
+    ).required_variable_choices == [CHOICE]
+
+
+def test_a_choice_a_required_name_covers_is_neither_listed_nor_missing(
+    auth_client, agent, production
+):
+    body = _set(auth_client, agent, secret_values={"DB_URL": "pg://x"})
+    HarnessAgentVersionRuntime.objects.filter(
+        agent_version_id=body["version"]["id"]
+    ).update(required_variable_names=["BETA_TOKEN"], required_variable_choices=[CHOICE])
+
+    response = auth_client.get(
+        f"{AGENTS}{agent.id}/versions/{body['version']['id']}/values/"
+    )
+
+    assert response.json()["required_choices"] == []
+    assert response.json()["missing_required_choices"] == []
+    assert response.json()["missing_required_names"] == ["BETA_TOKEN"]

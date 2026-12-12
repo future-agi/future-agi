@@ -314,6 +314,20 @@ class HostedHarnessAttempt(BaseModel):
     terminal_stage = models.CharField(max_length=16, null=True, blank=True)
     terminal_reason = models.CharField(max_length=32, null=True, blank=True)
     terminal_failure = models.JSONField(null=True, blank=True)
+    failure_attribution = models.CharField(
+        max_length=24,
+        choices=[
+            ("outside_scope", "Outside scope"),
+            ("user_actionable", "User actionable"),
+            ("platform_internal", "Platform internal"),
+        ],
+        null=True,
+        blank=True,
+    )
+    failure_signature = models.CharField(
+        max_length=16, null=True, blank=True, db_index=True
+    )
+    incident_ref = models.CharField(max_length=12, null=True, blank=True, unique=True)
     terminal_event_received = models.BooleanField(default=False)
     manifest_acked = models.BooleanField(default=False)
     provider_ref = models.CharField(max_length=255, null=True, blank=True)
@@ -404,6 +418,10 @@ class HostedHarnessScenario(BaseModel):
     keywords = models.JSONField(null=True, blank=True)
     background_noise = models.CharField(max_length=64, blank=True, default="")
     max_turns = models.PositiveIntegerField(null=True, blank=True)
+    surface_kind = models.CharField(
+        max_length=16, blank=True, default="", db_index=True
+    )
+    surface_task = models.JSONField(null=True, blank=True)
     # Archived: out of future selection, identity, runs and evidence kept; restore puts it back.
     archived_at = models.DateTimeField(null=True, blank=True)
     archived_by = models.ForeignKey(

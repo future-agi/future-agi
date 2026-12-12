@@ -1,0 +1,685 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.kixie.com/hc/en-us/articles/360046233673",
+    "sha256": "40db62b3f6819ac88691c1a4118b0d99ec0c83e9e7c7e5d40a479fe915461311"
+  },
+  "tools": [
+    {
+      "name": "list_powerlists",
+      "title": "List Kixie powerlists",
+      "description": "Retrieve a paginated list of powerlists from Kixie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/service/powerlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum powerlists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_powerlist",
+      "title": "Get Kixie powerlist",
+      "description": "Fetch full details for one Kixie powerlist by powerlist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/service/powerlists/{powerlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "powerlist_id": {
+            "type": "string",
+            "description": "Kixie powerlist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "powerlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_powerlist",
+      "title": "Create Kixie powerlist",
+      "description": "Create a new powerlist record in Kixie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/app/service/powerlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "PowerList dial queue name"
+          },
+          "cadence_id": {
+            "type": "string",
+            "description": "Cadence ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_powerlist",
+      "title": "Update Kixie powerlist",
+      "description": "Update fields on an existing Kixie powerlist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/app/service/powerlists/{powerlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "powerlist_id": {
+            "type": "string",
+            "description": "Kixie powerlist identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "PowerList dial queue name"
+          },
+          "cadence_id": {
+            "type": "string",
+            "description": "Cadence ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "powerlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_powerlist",
+      "title": "Delete Kixie powerlist",
+      "description": "Permanently delete a powerlist from Kixie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/app/service/powerlists/{powerlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "powerlist_id": {
+            "type": "string",
+            "description": "Kixie powerlist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "powerlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dialer_sessions",
+      "title": "List Kixie dialer sessions",
+      "description": "Retrieve a paginated list of dialer sessions from Kixie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/service/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dialer sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dialer_session",
+      "title": "Get Kixie dialer session",
+      "description": "Fetch full details for one Kixie dialer session by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/service/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Kixie dialer session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dialer_session",
+      "title": "Create Kixie dialer session",
+      "description": "Create a new dialer session record in Kixie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/app/service/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_phone": {
+            "type": "string",
+            "description": "Destination E.164 phone"
+          },
+          "agent_email": {
+            "type": "string",
+            "description": "Sales rep email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "target_phone",
+          "agent_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dialer_session",
+      "title": "Update Kixie dialer session",
+      "description": "Update fields on an existing Kixie dialer session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/app/service/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Kixie dialer session identifier"
+          },
+          "target_phone": {
+            "type": "string",
+            "description": "Destination E.164 phone"
+          },
+          "agent_email": {
+            "type": "string",
+            "description": "Sales rep email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_voicemail_drops",
+      "title": "List Kixie voicemail drops",
+      "description": "Retrieve a paginated list of voicemail drops from Kixie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/service/voicemails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum voicemail drops per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_voicemail_drop",
+      "title": "Get Kixie voicemail drop",
+      "description": "Fetch full details for one Kixie voicemail drop by voicemail_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/service/voicemails/{voicemail_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voicemail_id": {
+            "type": "string",
+            "description": "Kixie voicemail drop identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "voicemail_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_voicemail_drop",
+      "title": "Create Kixie voicemail drop",
+      "description": "Create a new voicemail drop record in Kixie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/app/service/voicemails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Voicemail drop label"
+          },
+          "audio_url": {
+            "type": "string",
+            "description": "Hosted audio URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "title",
+          "audio_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_voicemail_drop",
+      "title": "Delete Kixie voicemail drop",
+      "description": "Permanently delete a voicemail drop from Kixie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/app/service/voicemails/{voicemail_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "voicemail_id": {
+            "type": "string",
+            "description": "Kixie voicemail drop identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "voicemail_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sms_templates",
+      "title": "List Kixie sms templates",
+      "description": "Retrieve a paginated list of sms templates from Kixie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/service/sms-templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sms templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sms_template",
+      "title": "Get Kixie sms template",
+      "description": "Fetch full details for one Kixie sms template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/service/sms-templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Kixie sms template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sms_template",
+      "title": "Create Kixie sms template",
+      "description": "Create a new sms template record in Kixie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/app/service/sms-templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Template name"
+          },
+          "body": {
+            "type": "string",
+            "description": "SMS text body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "name",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sms_template",
+      "title": "Update Kixie sms template",
+      "description": "Update fields on an existing Kixie sms template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/app/service/sms-templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Kixie sms template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Template name"
+          },
+          "body": {
+            "type": "string",
+            "description": "SMS text body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_kixie_call",
+      "title": "Trigger Kixie click-to-call",
+      "description": "Initiate an outbound sales call from a rep's Kixie dialer with local presence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/app/service/call"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "Prospect phone number"
+          },
+          "email": {
+            "type": "string",
+            "description": "Rep email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "target",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_kixie_sms",
+      "title": "Send Kixie sales SMS",
+      "description": "Send a tracked sales text message logged directly to CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/app/service/sms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "Recipient phone number"
+          },
+          "message": {
+            "type": "string",
+            "description": "SMS message text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apig.kixie.com",
+        "required": [
+          "target",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

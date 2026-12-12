@@ -21,6 +21,7 @@ import {
   useUiOnlyBuild,
 } from "./formBits";
 import PhoneSteps, { INITIAL_STEPS, stepsComplete } from "./extras/PhoneSteps";
+import { PREFLIGHT_FIELD } from "../../panels/preflightChecks";
 
 /* The number simulated customers answer on when the agent places the call. */
 const TEST_NUMBER = "+1 415 555 0186";
@@ -188,7 +189,11 @@ export default function PhoneForm({ onBusyChange }) {
             value={number}
             onChange={(value) => set("number")(toContactDigits(value))}
             placeholder="4155550142"
-            inputProps={{ "aria-label": numberLabel, inputMode: "numeric" }}
+            inputProps={{
+              id: PREFLIGHT_FIELD.phone,
+              "aria-label": numberLabel,
+              inputMode: "numeric",
+            }}
             sx={{ flex: 1 }}
           />
         </Stack>
@@ -267,6 +272,7 @@ export default function PhoneForm({ onBusyChange }) {
       </Box>
       <Field
         label="GitHub repo (optional)"
+        inputProps={{ id: PREFLIGHT_FIELD.repo }}
         mono
         value={repoUrl}
         onChange={set("repoUrl")}

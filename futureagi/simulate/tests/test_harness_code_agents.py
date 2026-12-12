@@ -198,6 +198,64 @@ class TestCodeAgentFit:
         assert check["parameters"]["required"] == ["order_id", "items"]
         assert "Northwind" in agent["instructions"]
 
+    def test_a_tool_whose_reading_records_no_required_argument_requires_none(
+        self, organization, northwind, monkeypatch
+    ):
+        from simulate.services import agent_contracts
+
+        setup = AgentVersionSetup.no_workspace_objects.get(agent_version=northwind)
+        AgentTool.no_workspace_objects.create(
+            setup=setup,
+            position=1,
+            name="search_threads",
+            description="Search support email threads.",
+            kind="builtin",
+            parameters={
+                "type": "object",
+                "required": ["query", "pageSize"],
+                "properties": {"query": {}, "pageSize": {}},
+            },
+        )
+        contract = copy.deepcopy(CONTRACT)
+        contract["tools"].append(
+            {
+                "name": "search_threads",
+                "description": "Search support email threads.",
+                "args": ["query", "pageSize"],
+                "arg_types": {"query": "string", "pageSize": "int"},
+            }
+        )
+        monkeypatch.setattr(
+            agent_contracts,
+            "stored_version_contract",
+            lambda version_id: (
+                copy.deepcopy(contract)
+                if str(version_id) == str(northwind.id)
+                else None
+            ),
+        )
+
+        expected = {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "pageSize": {"type": "integer"},
+            },
+        }
+        fit_tools = {tool["name"]: tool for tool in agent_of(northwind)["tools"]}
+        assert "required" not in fit_tools["search_threads"]["parameters"]
+        assert fit_tools["search_threads"]["parameters"] == expected
+
+        declared = harness_code_agents.declaration(northwind)
+        declared_tools = {tool["name"]: tool for tool in declared["tools"]}
+        assert "required" not in declared_tools["search_threads"]["parameters"]
+        assert declared_tools["search_threads"]["parameters"] == expected
+
+        connection, *_ = harness_code_agents.code_agent_connection(
+            organization, northwind
+        )
+        assert connection["config"] == declared
+
     def test_a_code_agent_not_read_yet_says_so(self, northwind, monkeypatch):
         from simulate.services import agent_contracts
 

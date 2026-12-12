@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import {
   keepPreviousData,
   useQuery,
@@ -91,12 +91,14 @@ import { scenarioCountsOf } from "./runs";
  */
 export function buildRunIdentity(row, envName = null) {
   if (!row) return null;
+  const ordinal = row.ordinal ?? null;
   return {
     id: row.id,
     executionId: row.executionId,
-    ordinal: row.ordinal,
-    letter: String(row.ordinal),
-    color: runColor(row.ordinal),
+    ordinal,
+    runNumber: row.runNumber ?? row.run_number ?? ordinal,
+    letter: ordinal != null ? String(ordinal) : "R",
+    color: runColor(ordinal ?? 1),
     name: envName,
     agentVersion: row.agentVersion ?? null,
     startedAt: row.startedAt ?? null,
@@ -206,6 +208,7 @@ export function useRunDetail(
   });
   const execution = query.data?.execution;
   const summary = execution?.summary;
+  const liveWebMetrics = query.data?.summary?.live_web_metrics ?? null;
   const { data: kpis } = useKpis(executionId, {
     enabled:
       !!execution &&
@@ -215,36 +218,72 @@ export function useRunDetail(
   const scoringPending = query.data?.summary?.scoring?.pending > 0;
   const identity = useMemo(() => {
     if (!execution) return null;
+    const ordinal = execution.ordinal ?? null;
+    const totalCalls = summary?.total ?? 0;
+    const outcomes = summary?.outcomes || {};
+    const liveCalls = (outcomes.queued ?? 0) + (outcomes.in_progress ?? 0);
+    const terminalCalls =
+      (outcomes.passed ?? 0) +
+      (outcomes.failed ?? 0) +
+      (outcomes.inconclusive ?? 0) +
+      (outcomes.no_score ?? 0) +
+      (outcomes.error ?? 0) +
+      (outcomes.cancelled ?? 0);
+    // Safety net: if every counted call has ended and none are live/in-flight,
+    // never show a stale "Queued" status or an active Stop button.
+    const allCallsEnded =
+      totalCalls > 0 && liveCalls === 0 && terminalCalls >= totalCalls;
+    const staleQueued =
+      allCallsEnded &&
+      (execution.status === "pending" || execution.status === "queued");
+    const runStateStatus = staleQueued
+      ? scoringPending
+        ? "evaluating"
+        : "completed"
+      : execution.status;
     return {
       id: execution.id,
       executionId: execution.id,
-      ordinal: execution.ordinal,
-      letter: execution.ordinal != null ? String(execution.ordinal) : "",
-      color: runColor(execution.ordinal),
+      ordinal,
+      runNumber: execution.run_number ?? ordinal,
+      letter: ordinal != null ? String(ordinal) : "R",
+      color: runColor(ordinal ?? 1),
       name: envName ?? null,
       agentVersion: execution.agent_version ?? null,
       startedAt: execution.started_at ?? null,
+      completedAt: execution.completed_at ?? null,
       status:
         execution.status === "cancelling"
           ? "cancelling"
-          : ACTIVE_EXECUTION_STATUSES.has(execution.status)
-            ? "running"
-            : execution.status === "failed"
-              ? "failed"
-              : execution.status === "cancelled"
-                ? "cancelled"
-                : summary?.outcomes?.passed > 0
-                  ? "passed"
-                  : "failed",
-      runState: runStateFor(execution.status, execution.stop, {
-        errored: summary?.outcomes?.error ?? 0,
-        passed: summary?.outcomes?.passed ?? 0,
-        failed: summary?.outcomes?.failed ?? 0,
-        connectedCalls: execution?.connected_calls ?? 0,
-      }),
+          : staleQueued
+            ? summary?.outcomes?.passed > 0
+              ? "passed"
+              : "failed"
+            : ACTIVE_EXECUTION_STATUSES.has(execution.status)
+              ? "running"
+              : execution.status === "failed"
+                ? "failed"
+                : execution.status === "cancelled"
+                  ? "cancelled"
+                  : summary?.outcomes?.passed > 0
+                    ? "passed"
+                    : "failed",
+      runState: runStateFor(
+        runStateStatus,
+        execution.stop,
+        {
+          errored: summary?.outcomes?.error ?? 0,
+          passed: summary?.outcomes?.passed ?? 0,
+          failed: summary?.outcomes?.failed ?? 0,
+          connectedCalls: execution?.connected_calls ?? 0,
+        },
+        execution.status_reason,
+      ),
+      statusReason: execution.status_reason ?? null,
       stop: execution.stop ?? null,
       voice: execution.agent_type === "voice",
-      stoppable: STOPPABLE_EXECUTION_STATUSES.has(execution.status),
+      stoppable:
+        !allCallsEnded && STOPPABLE_EXECUTION_STATUSES.has(execution.status),
       // Evals can only be graded again once the execution is `completed`.
       executionStatus: execution.status ?? null,
       scoringPending,
@@ -334,13 +373,14 @@ export function useRunDetail(
       flaky: 0,
       dropped: 0,
       failedCritical: 0,
+      liveWebMetrics,
     }),
-    [execution, summary, kpis],
+    [execution, summary, kpis, liveWebMetrics],
   );
 
   const isLoading = !!executionId && query.isPending;
 
-  return { identity, stats, isLoading, error: query.error };
+  return { identity, stats, liveWebMetrics, isLoading, error: query.error };
 }
 
 /**
@@ -415,7 +455,7 @@ export { useOptimizationRuns, mapOptimizationRuns } from "./optimizer";
  *   (voice `CallTranscriptSerializer`, chat `ChatMessageSerializer`).
  * @property {{ turnCount: ?number, latencyMs: ?number, userPct: ?number,
  *   aiPct: ?number, words: number, silenceS: ?number, ttfwMs: ?number,
- *   toolCalls: number }} stats  `silenceS`/`ttfwMs` have no backend field (GAP).
+ *   toolCalls: number }} stats  `silenceS` has no backend field (GAP); `ttfwMs` comes from `ttfw_ms`.
  * @property {?number} tokens        `total_tokens` (null for most voice runs).
  * @property {?number} cost          Dollars from `cost_cents` (null when absent).
  * @property {?string} summary       `call_summary`.
@@ -721,6 +761,8 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
+    providerEndReason: raw.provider_end_reason ?? null,
+    mediaConnectedOffsetMs: raw.media_connected_offset_ms ?? null,
     // A chat call's `duration` is 0; `duration_seconds` is right for chat and voice.
     durationS: raw.duration_seconds ?? raw.duration ?? null,
     persona: raw.persona ?? null,
@@ -745,9 +787,9 @@ export function mapCallDetail(raw) {
       aiPct,
       userPct: aiPct == null ? null : Math.round((100 - aiPct) * 10) / 10,
       words,
-      // No backend field for either — GAP, MockBadged in the drawer.
+      // No backend field for silenceS — GAP, MockBadged in the drawer.
       silenceS: null,
-      ttfwMs: null,
+      ttfwMs: raw.ttfw_ms ?? null,
       // Counted by the API, which leaves out hand-offs to other agents.
       toolCalls: raw.tool_call_count,
     },
@@ -758,6 +800,7 @@ export function mapCallDetail(raw) {
       raw.recordings && typeof raw.recordings === "object"
         ? raw.recordings
         : {},
+    visualEvidence: raw.visual_evidence ?? null,
     evalResults,
   };
 }
@@ -939,6 +982,9 @@ export function useHasWorkers(callExecutionId, callStatus = null) {
 }
 
 export function useCallTraces(executionId, callExecutionId) {
+  const queryClient = useQueryClient();
+  const pollKey = `${executionId ?? ""}:${callExecutionId ?? ""}`;
+  const suppressRetryForRef = useRef(null);
   const query = useQuery({
     queryKey: ["simulation-call-traces-v3", executionId, callExecutionId],
     queryFn: async () => {
@@ -949,10 +995,37 @@ export function useCallTraces(executionId, callExecutionId) {
       return response.data;
     },
     enabled: !!executionId && !!callExecutionId,
+    // Keep the client's default retry on initial load and manual retries,
+    // but turn retries off on automatic missing-root polls.
+    retry: (failureCount, error) => {
+      if (suppressRetryForRef.current === pollKey) return false;
+      const defaultRetry = queryClient.getDefaultOptions().queries?.retry;
+      if (typeof defaultRetry === "function") {
+        return defaultRetry(failureCount, error);
+      }
+      if (typeof defaultRetry === "number") {
+        return failureCount < defaultRetry;
+      }
+      if (typeof defaultRetry === "boolean") {
+        return defaultRetry;
+      }
+      return failureCount < 3;
+    },
     // No meta.errorHandled, so a failed read gets the app's usual error toast. The drawer reads this on every tab
     // (the Participants trace links use it too); the Traces panel, which also shows the failure with a Retry, is on
     // one tab only.
   });
+  const { refetch } = query;
+  const pollRefetch = useCallback(async () => {
+    suppressRetryForRef.current = pollKey;
+    try {
+      return await refetch();
+    } finally {
+      if (suppressRetryForRef.current === pollKey) {
+        suppressRetryForRef.current = null;
+      }
+    }
+  }, [refetch, pollKey]);
   const traces = useMemo(
     () => (query.data?.traces ?? []).map(traceRow),
     [query.data],
@@ -965,7 +1038,8 @@ export function useCallTraces(executionId, callExecutionId) {
     isLoading: query.isLoading,
     isFetching: query.isFetching,
     // Reads this call's traces again, under the same key.
-    refetch: query.refetch,
+    refetch,
+    pollRefetch,
   };
 }
 

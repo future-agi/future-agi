@@ -7,12 +7,13 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
 // maxJSONDepth bounds how many objects and arrays CheckUniqueKeys follows
 // inside one another. Function arguments, function responses and schemas nest,
-// but a GenAI request has no reason to come near this.
+// but a GenAI or Anthropic request has no reason to come near this.
 const maxJSONDepth = 128
 
 // The errors CheckUniqueKeys returns, for errors.Is. A repeated key's error
@@ -28,8 +29,9 @@ var (
 // CheckUniqueKeys returns an error unless body is exactly one JSON value in
 // which no object, at any depth, names the same key twice. Keys are compared
 // as decoded, so a key spelled with a JSON unicode escape is the same key as
-// its plain spelling, and without regard to case, because encoding/json
-// matches a struct field by its name in any case.
+// its plain spelling, and as bytes.EqualFold compares them, under Unicode
+// simple case folding, because that is how encoding/json matches a key to a
+// struct field's name.
 //
 // encoding/json keeps the last value of a repeated key, and another reader of
 // the same bytes may keep the first. Without a repeated key, no key is read two
@@ -50,12 +52,33 @@ func CheckUniqueKeys(body []byte) error {
 	return nil
 }
 
-// foldKey maps every key encoding/json would match to the same struct field
-// onto one string. Upper-casing first folds characters such as the long s and
-// the Kelvin sign that lower-casing alone leaves apart; it may also join keys
-// encoding/json keeps apart, which only refuses more.
+// foldKey maps two keys onto the same string exactly when bytes.EqualFold
+// reports them equal, which is when encoding/json matches them to the same
+// struct field. Each character becomes the smallest character of its simple
+// case folding orbit, the set unicode.SimpleFold cycles through, so k, K and
+// the Kelvin sign are one key, as are s, S and the long s, while i and the
+// dotless i stay two.
 func foldKey(key string) string {
-	return strings.ToLower(strings.ToUpper(key))
+	var b strings.Builder
+	b.Grow(len(key))
+	for _, r := range key {
+		b.WriteRune(foldRune(r))
+	}
+	return b.String()
+}
+
+// foldRune is the smallest character in r's simple case folding orbit.
+// unicode.SimpleFold steps to the next larger character of the orbit and wraps
+// around from the largest to the smallest, so the first step that does not go
+// up lands on it.
+func foldRune(r rune) rune {
+	for {
+		next := unicode.SimpleFold(r)
+		if next <= r {
+			return next
+		}
+		r = next
+	}
 }
 
 // repeatedKeyError names where a key repeats as a path of keys and array

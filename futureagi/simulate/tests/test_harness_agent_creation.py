@@ -1180,7 +1180,7 @@ class TestConnectedAgentCreationCheck:
     def maker(self, monkeypatch):
         calls = SimpleNamespace(asked=[], made=[])
 
-        def check(*args):
+        def check(*args, **_kwargs):
             calls.asked.append(args)
             return self.CHECKED
 
@@ -1217,7 +1217,7 @@ class TestConnectedAgentCreationCheck:
         self, monkeypatch, user, workspace, reused
     ):
         seen = []
-        monkeypatch.setattr(service, "check_creation_credentials", lambda *a: None)
+        monkeypatch.setattr(service, "check_creation_credentials", lambda *a, **k: None)
         monkeypatch.setattr(
             service,
             "ensure_environment_agent",
@@ -1305,6 +1305,156 @@ class TestConnectedAgentCreationCheck:
 
         assert len(calls.asked) == 1
         assert calls.made == [self.CHECKED]
+
+
+def _drawer_build(required_env_names=None):
+    body = {
+        "schema_version": "futureagi.harness-job.v1",
+        "scenario_count": 10,
+        "artifacts": {
+            "level": "full",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+        },
+        "metadata": {"name": "Harbor", "authoring_key": "agent"},
+        "source": {
+            "kind": "github",
+            "repository": "acme/agent",
+            "visibility": "public",
+            "ref": "main",
+        },
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "credential_values": dict(VALUES),
+    }
+    if required_env_names is not None:
+        body["required_env_names"] = required_env_names
+    return body
+
+
+class TestFormRequiredNames:
+    @pytest.fixture
+    def made(self, monkeypatch):
+        made = []
+        monkeypatch.setattr(
+            service,
+            "check_creation_credentials",
+            lambda *_a, **_k: CreationCheck(
+                report={"checked": True}, required_variable_names=["DB_URL"]
+            ),
+        )
+        monkeypatch.setattr(
+            service,
+            "ensure_environment_agent",
+            lambda _job, **kwargs: made.append(kwargs["check"]),
+        )
+        return made
+
+    def _make(self, user, workspace, form_required_names, **kwargs):
+        payload = {"agent": {"secret_refs": {}, "connector": "auto"}, "metadata": {}}
+        _environment_agent_maker(
+            user.organization,
+            payload,
+            {},
+            None,
+            None,
+            workspace=workspace,
+            form_required_names=form_required_names,
+            **kwargs,
+        )(None)
+
+    def test_the_forms_names_join_the_checks(self, made, user, workspace):
+        self._make(user, workspace, ["Z_KEY", "DB_URL", "A_KEY"])
+
+        assert made == [
+            CreationCheck(
+                report={"checked": True},
+                required_variable_names=["A_KEY", "DB_URL", "Z_KEY"],
+            )
+        ]
+
+    def test_the_forms_choices_are_kept_beside_the_names(self, made, user, workspace):
+        self._make(
+            user,
+            workspace,
+            ["A_KEY"],
+            form_required_choices=[
+                ["OPENAI_API_KEY", "AGENTCC_API_KEY"],
+                ["A_KEY", "B_KEY"],
+                ["ONLY_KEY"],
+            ],
+        )
+
+        assert made == [
+            CreationCheck(
+                report={"checked": True},
+                required_variable_names=["A_KEY", "DB_URL"],
+                required_variable_choices=[["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+            )
+        ]
+
+    def test_a_form_required_name_drops_the_only_choice_it_covers(
+        self, made, user, workspace, monkeypatch
+    ):
+        monkeypatch.setattr(
+            service,
+            "check_creation_credentials",
+            lambda *_a, **_k: CreationCheck(
+                report={"checked": True},
+                required_variable_names=["DB_URL"],
+                required_variable_choices=[["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+            ),
+        )
+
+        self._make(user, workspace, ["OPENAI_API_KEY"])
+
+        assert made == [
+            CreationCheck(
+                report={"checked": True},
+                required_variable_names=["DB_URL", "OPENAI_API_KEY"],
+                required_variable_choices=None,
+            )
+        ]
+
+    def test_no_form_names_leave_the_check_as_it_was(self, made, user, workspace):
+        self._make(user, workspace, [])
+
+        assert made == [
+            CreationCheck(report={"checked": True}, required_variable_names=["DB_URL"])
+        ]
+
+    def test_a_check_that_did_not_run_keeps_no_names(self, made, user, workspace):
+        self._make(user, workspace, ["A_KEY"], agent_reused=True)
+
+        assert made == [CreationCheck(report={}, required_variable_names=None)]
+
+    def test_a_drawer_build_keeps_the_names_its_form_marked_required(
+        self, client, user, workspace, gates
+    ):
+        job = _job(
+            _post(
+                client,
+                workspace,
+                _drawer_build(
+                    ["FORM_ONLY_KEY", "SIMULATOR_TOKEN", "1BAD", "FORM_ONLY_KEY"]
+                ),
+            )
+        )
+
+        names = _side(job.agent_version_id).required_variable_names
+        assert "FORM_ONLY_KEY" in names
+        assert "SIMULATOR_TOKEN" not in names
+        assert "1BAD" not in names
+        assert names == sorted(set(names))
+        assert "required_env_names" not in job.payload
+
+    def test_a_drawer_build_with_no_form_names_adds_none(
+        self, client, user, workspace, gates
+    ):
+        job = _job(_post(client, workspace, _drawer_build()))
+
+        names = _side(job.agent_version_id).required_variable_names
+        assert names is not None
+        assert "FORM_ONLY_KEY" not in names
 
 
 def _from_version(job, version_id=None):
@@ -1566,6 +1716,108 @@ class TestOneAgentPerRepository:
         assert _definitions(user.organization).count() == 1
         assert AgentVersion.objects.count() == 1
         _no_values(json.dumps(other_values.payload))
+
+    def test_environment_created_repository_agent_does_not_require_found_check(
+        self, client, user, workspace, gates
+    ):
+        from simulate.services.agent_connect import found_check_required
+
+        job = _job(_post(client, workspace, _repo(values=VALUES, commit_sha=PINNED)))
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.CANCELED,
+            current_stage="reading_agent",
+        )
+        definition = AgentDefinition.no_workspace_objects.get(
+            id=job.agent_version.agent_definition_id
+        )
+        assert not AgentVersionSetup.no_workspace_objects.filter(
+            agent_version__agent_definition_id=definition.id
+        ).exists()
+        assert definition.found_checked_at is not None
+        assert not found_check_required(definition)
+
+        headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+        detail = client.get(f"/simulate/agent-definitions/{definition.id}/", **headers)
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["found_check"]["required"] is False
+
+        preflight = client.get(
+            f"/simulate/agent-definitions/{definition.id}/build-preflight/", **headers
+        )
+        assert preflight.status_code == 200, preflight.content
+        assert preflight.json()["ok"] is True
+        assert all(
+            check["name"] != "found_check" for check in preflight.json()["checks"]
+        )
+
+        confirm = client.post(
+            f"/simulate/agent-definitions/{definition.id}/found-check/",
+            {},
+            format="json",
+            **headers,
+        )
+        assert confirm.status_code == 200, confirm.content
+
+        named_body = _repo(commit_sha=PINNED)
+        named_body["metadata"]["agent_definition_id"] = str(definition.id)
+        rebuilt = _job(_post(client, workspace, named_body))
+        assert rebuilt.agent_version_id == job.agent_version_id
+
+    @pytest.mark.parametrize("soft_deleted", [False, True])
+    def test_preexisting_env_created_agent_without_found_checked_at_recovers(
+        self, client, user, workspace, gates, soft_deleted
+    ):
+        from simulate.services.agent_connect import found_check_required
+
+        job = _job(_post(client, workspace, _repo(values=VALUES, commit_sha=PINNED)))
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.CANCELED,
+            current_stage="reading_agent",
+            deleted=soft_deleted,
+        )
+        definition = AgentDefinition.no_workspace_objects.get(
+            id=job.agent_version.agent_definition_id
+        )
+        # Simulate an agent created from the Environments tab before found_checked_at
+        # was stamped at creation, with the build cancelled before storing a reading.
+        AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
+            found_checked_at=None
+        )
+        definition.refresh_from_db()
+        assert not AgentVersionSetup.no_workspace_objects.filter(
+            agent_version__agent_definition_id=definition.id
+        ).exists()
+        assert not found_check_required(definition)
+
+        headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+        detail = client.get(f"/simulate/agent-definitions/{definition.id}/", **headers)
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["found_check"]["required"] is False
+
+        preflight = client.get(
+            f"/simulate/agent-definitions/{definition.id}/build-preflight/", **headers
+        )
+        assert preflight.status_code == 200, preflight.content
+        assert preflight.json()["ok"] is True
+        assert all(
+            check["name"] != "found_check" for check in preflight.json()["checks"]
+        )
+
+        # Even if a stale tab posts to found-check/, it must not 409 reading_not_finished.
+        confirm = client.post(
+            f"/simulate/agent-definitions/{definition.id}/found-check/",
+            {},
+            format="json",
+            **headers,
+        )
+        assert confirm.status_code == 200, confirm.content
+        definition.refresh_from_db()
+        assert definition.found_checked_at is not None
+
+        named_body = _repo(commit_sha=PINNED)
+        named_body["metadata"]["agent_definition_id"] = str(definition.id)
+        rebuilt = _job(_post(client, workspace, named_body))
+        assert rebuilt.agent_version_id == job.agent_version_id
 
     @pytest.mark.parametrize("mode", ["connect_only", None])
     def test_a_livekit_build_from_a_repository_keeps_a_voice_agent_of_its_own(

@@ -126,6 +126,15 @@ describe("harnessEnvToRow", () => {
     expect(row.updatedAt).toBe("2026-09-10T09:00:00Z");
   });
 
+  it("maps browser and computer to their agent types", () => {
+    expect(harnessEnvToRow(env({ agent_type: "browser" })).agentType).toBe(
+      "browser",
+    );
+    expect(harnessEnvToRow(env({ agent_type: "computer" })).agentType).toBe(
+      "computer",
+    );
+  });
+
   it("keeps sub-goals, runs and domain null when the backend omits them", () => {
     const row = harnessEnvToRow(env());
     expect(row.subgoals).toBeNull();
@@ -170,6 +179,13 @@ describe("buildStatusFor", () => {
     expect(buildStatusFor("canceled")).toBe(BUILD_STATUS.FAILED);
   });
 
+  it("maps awaiting_user_input and needs_input → needs_input", () => {
+    expect(buildStatusFor("awaiting_user_input")).toBe(
+      BUILD_STATUS.NEEDS_INPUT,
+    );
+    expect(buildStatusFor("needs_input")).toBe(BUILD_STATUS.NEEDS_INPUT);
+  });
+
   it("maps every stage before completed → building", () => {
     ["running", "finalizing", "cleaning_up"].forEach((s) =>
       expect(buildStatusFor(s)).toBe(BUILD_STATUS.BUILDING),
@@ -203,6 +219,7 @@ describe("jobStatusFor", () => {
     ["acquiring_source", null, ENV_STATUS.BUILDING],
     ["generating_environment", null, ENV_STATUS.BUILDING],
     ["awaiting_approval", null, ENV_STATUS.AWAITING_APPROVAL],
+    ["awaiting_user_input", null, ENV_STATUS.NEEDS_INPUT],
   ])(
     "stage %s with cancel_requested_at=%s reads %s",
     (stage, cancelAt, expected) => {
@@ -266,6 +283,8 @@ describe("envStatusFor", () => {
     ["awaiting_approval", "awaiting_approval", ENV_STATUS.AWAITING_APPROVAL],
     ["awaiting_approval", ENV_STATUS.BUILDING, ENV_STATUS.AWAITING_APPROVAL],
     ["awaiting_approval", "reading", ENV_STATUS.READING],
+    ["awaiting_user_input", "needs_input", ENV_STATUS.NEEDS_INPUT],
+    ["awaiting_user_input", ENV_STATUS.BUILDING, ENV_STATUS.NEEDS_INPUT],
     ["completed", "completed", ENV_STATUS.READY],
   ])("stage %s with backend status %s reads %s", (stage, status, expected) => {
     expect(envStatusFor(stage, status)).toBe(expected);
@@ -383,5 +402,43 @@ describe("harnessEnvToRow, design columns", () => {
       ordinal: 4,
     });
     expect(harnessEnvToRow({ ...base, last_run: null }).lastRun).toBeNull();
+  });
+});
+
+describe("automatic adaptations in the environment list", () => {
+  it.each([
+    "awaiting_approval",
+    "awaiting_source_review",
+    "finalizing",
+    "completed",
+  ])("keeps %s in Adapting until dispatch", (stage) => {
+    expect(
+      harnessEnvToRow({
+        id: "job",
+        source_kind: "adaptation_run",
+        status: "building",
+        stage,
+      }),
+    ).toMatchObject({
+      adapting: true,
+      status: "building",
+      awaitingApproval: false,
+    });
+  });
+  it("preserves cancellation and reports a launch failure as failed", () => {
+    expect(
+      harnessEnvToRow({
+        source_kind: "adaptation_run",
+        status: "failed",
+        stage: "completed",
+      }).status,
+    ).toBe("failed");
+    expect(
+      harnessEnvToRow({
+        source_kind: "adaptation_run",
+        status: "failed",
+        stage: "canceled",
+      }).status,
+    ).toBe("cancelled");
   });
 });

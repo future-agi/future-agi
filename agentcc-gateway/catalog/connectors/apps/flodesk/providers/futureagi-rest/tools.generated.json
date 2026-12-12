@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.flodesk.com/",
+    "sha256": "5bdc7e7c760dcbdbe1db83fbb816f395b50e039922dd690dc38e668cdb499ce3"
+  },
+  "tools": [
+    {
+      "name": "list_flodesk_subscribers",
+      "title": "List Flodesk flodesk subscribers",
+      "description": "Retrieve a paginated list of flodesk subscribers from Flodesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flodesk subscribers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flodesk_subscriber",
+      "title": "Get Flodesk flodesk subscriber",
+      "description": "Fetch full details for one Flodesk flodesk subscriber by subscriber_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Flodesk flodesk subscriber identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flodesk_subscriber",
+      "title": "Create Flodesk flodesk subscriber",
+      "description": "Create a new flodesk subscriber record in Flodesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "segment_ids": {
+            "type": "array",
+            "description": "Assigned segment IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flodesk_subscriber",
+      "title": "Update Flodesk flodesk subscriber",
+      "description": "Update fields on an existing Flodesk flodesk subscriber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Flodesk flodesk subscriber identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "segment_ids": {
+            "type": "array",
+            "description": "Assigned segment IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flodesk_subscriber",
+      "title": "Delete Flodesk flodesk subscriber",
+      "description": "Permanently delete a flodesk subscriber from Flodesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Flodesk flodesk subscriber identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flodesk_segments",
+      "title": "List Flodesk flodesk segments",
+      "description": "Retrieve a paginated list of flodesk segments from Flodesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flodesk segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flodesk_segment",
+      "title": "Get Flodesk flodesk segment",
+      "description": "Fetch full details for one Flodesk flodesk segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Flodesk flodesk segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flodesk_segment",
+      "title": "Create Flodesk flodesk segment",
+      "description": "Create a new flodesk segment record in Flodesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Audience segment title"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex display color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flodesk_segment",
+      "title": "Update Flodesk flodesk segment",
+      "description": "Update fields on an existing Flodesk flodesk segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Flodesk flodesk segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Audience segment title"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex display color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_fields",
+      "title": "List Flodesk custom fields",
+      "description": "Retrieve a paginated list of custom fields from Flodesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom-fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom fields per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_field",
+      "title": "Get Flodesk custom field",
+      "description": "Fetch full details for one Flodesk custom field by field_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom-fields/{field_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "field_key": {
+            "type": "string",
+            "description": "Flodesk custom field identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "field_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_field",
+      "title": "Create Flodesk custom field",
+      "description": "Create a new custom field record in Flodesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/custom-fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Custom field key"
+          },
+          "label": {
+            "type": "string",
+            "description": "Display label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "key",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_custom_field",
+      "title": "Update Flodesk custom field",
+      "description": "Update fields on an existing Flodesk custom field.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/custom-fields/{field_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "field_key": {
+            "type": "string",
+            "description": "Flodesk custom field identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Custom field key"
+          },
+          "label": {
+            "type": "string",
+            "description": "Display label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "field_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flodesk_webhooks",
+      "title": "List Flodesk flodesk webhooks",
+      "description": "Retrieve a paginated list of flodesk webhooks from Flodesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flodesk webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flodesk_webhook",
+      "title": "Get Flodesk flodesk webhook",
+      "description": "Fetch full details for one Flodesk flodesk webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "Flodesk flodesk webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flodesk_webhook",
+      "title": "Create Flodesk flodesk webhook",
+      "description": "Create a new flodesk webhook record in Flodesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Webhook subscription name"
+          },
+          "post_url": {
+            "type": "string",
+            "description": "Callback URL"
+          },
+          "events": {
+            "type": "array",
+            "description": "Subscribed events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "name",
+          "post_url",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flodesk_webhook",
+      "title": "Delete Flodesk flodesk webhook",
+      "description": "Permanently delete a flodesk webhook from Flodesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "Flodesk flodesk webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_flodesk_sub_segments",
+      "title": "Add Flodesk subscriber to segments",
+      "description": "Assign an existing Flodesk subscriber to one or more audience segments.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscribers/{subscriber_id}/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Subscriber ID or email"
+          },
+          "segment_ids": {
+            "type": "array",
+            "description": "Segment IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "subscriber_id",
+          "segment_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unsubscribe_flodesk_all",
+      "title": "Unsubscribe Flodesk contact globally",
+      "description": "Opt a subscriber out of all Flodesk marketing communications.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscribers/{subscriber_id}/unsubscribe"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Subscriber ID or email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.flodesk.com",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

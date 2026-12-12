@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mergify"
+version: "1.0.0"
+name: "Mergify"
+description: "Control Mergify automated pull request merge queues, freeze windows, queue batches, and CI checks."
+vendor:
+  name: "Mergify"
+  domains:
+    - "mergify.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "merge-queue"
+  - "ci-cd"
+  - "devops"
+tags:
+  - "mergify"
+  - "merge-queue"
+  - "batching"
+  - "github"
+docsUrl: "https://docs.mergify.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mergify.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

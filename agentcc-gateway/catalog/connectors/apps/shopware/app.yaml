@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "shopware"
+version: "1.0.0"
+name: "Shopware"
+description: "Open commerce platform powering multi-channel European B2C and B2B retail storefronts."
+vendor:
+  name: "Shopware AG"
+  domains:
+    - "shopware.com"
+    - "stoplight.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce"
+  - "open-commerce"
+  - "b2b-commerce"
+tags:
+  - "shopware"
+  - "sales-channels"
+  - "products"
+  - "europe"
+docsUrl: "https://shopware.stoplight.io/docs/admin-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://shopware.stoplight.io/docs/admin-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

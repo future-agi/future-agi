@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gladly"
+version: "1.0.0"
+name: "Gladly"
+description: "People-centric omnichannel customer service platform unifying voice, chat, SMS, and email."
+vendor:
+  name: "Gladly"
+  domains:
+    - "gladly.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "customer-support"
+  - "omnichannel"
+  - "cx"
+tags:
+  - "people-centric"
+  - "conversations"
+  - "voice"
+  - "retail-cx"
+docsUrl: "https://developer.gladly.com/rest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.gladly.com/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

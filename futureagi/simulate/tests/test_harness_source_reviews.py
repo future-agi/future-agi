@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Event
@@ -891,3 +892,261 @@ def test_digest_fields_reject_malformed_values(bad):
 
     assert not serializer.is_valid()
     assert {"expected_draft_digest", "expected_schema_digest"} <= set(serializer.errors)
+
+
+def _staged_reading_review(user, workspace, request, monkeypatch, key):
+    from simulate.tasks import environment_source_imports as tasks
+
+    request.getfixturevalue("_storage_fixture")
+    for task in (
+        tasks.prepare_environment_source_review,
+        tasks.accept_environment_source_review,
+    ):
+        monkeypatch.setattr(task, "apply_async", lambda **_: None)
+    owner, req, scope = _case(user, workspace, "build_job")
+    document = store_design_document(
+        user.organization, workspace, user, name="policy.pdf", body=b"%PDF-1.4\n"
+    )
+    created = reviews.create_review(
+        req,
+        scope=scope,
+        document_ids=[document.id],
+        knowledge_base=[],
+        idempotency_key=key,
+    )
+    return owner, req, created
+
+
+@pytest.mark.django_db(transaction=True)
+def test_unstorable_draft_text_fails_once_with_a_reason(
+    user,
+    workspace,
+    request,
+    monkeypatch,
+    mock_processor,
+    source_tasks_async,
+    caplog,
+):
+    _owner, _req, created = _staged_reading_review(
+        user, workspace, request, monkeypatch, "unstorable-prepare"
+    )
+    bad_text = "Customer policy\x00rule"
+    source_id = "src_bad_nul"
+    monkeypatch.setattr(
+        reviews.sources,
+        "prepare_draft",
+        lambda *_args, **_kwargs: {
+            "draft_digest": _DIGEST,
+            "proposals": {},
+            "diagnostics": [],
+            "destination_schema": {
+                "fields": [
+                    {"name": "customer", "data_type": "string", "required": False}
+                ]
+            },
+            "sources": [
+                {
+                    "pin": {
+                        "source_id": source_id,
+                        "source_sha256": _DIGEST,
+                        "parser_revision": "test-parser-v1",
+                        "role": "policy",
+                    },
+                    "filename": "policy.pdf",
+                    "pages": [{"page": 1, "text": bad_text}],
+                    "statements": [
+                        {
+                            "statement_id": "s1",
+                            "text": bad_text,
+                            "span": {"page": 1},
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+    caplog.set_level(logging.WARNING, logger=reviews.__name__)
+
+    reviews.process_preparation(created["id"], retry_available=True)
+
+    row = reviews.HarnessSourceReview.objects.get(pk=created["id"])
+    assert row.state == reviews.State.NEEDS_REPAIR
+    assert [d["code"] for d in row.preview["diagnostics"]] == ["source_text_unstorable"]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert str(row.id) in warnings[0].getMessage()
+    assert "source_text_unstorable" in warnings[0].getMessage()
+    assert "DataError" in warnings[0].getMessage()
+    assert not warnings[0].exc_info
+    assert "Customer policy" not in caplog.text
+    assert "\\u0000" not in caplog.text
+
+
+@pytest.mark.django_db
+def test_alk_error_diagnostics_keep_their_source_span(
+    user,
+    workspace,
+    request,
+    monkeypatch,
+    mock_processor,
+    source_tasks_async,
+):
+    _owner, _req, created = _staged_reading_review(
+        user, workspace, request, monkeypatch, "alk-error-span"
+    )
+
+    def fail_prepare(*_args, **_kwargs):
+        raise HostedHarnessError(
+            "source_too_large",
+            "Too large",
+            status_code=413,
+            details={
+                "diagnostics": [
+                    {
+                        "code": "source_too_large",
+                        "severity": "blocking",
+                        "message": "raw secret file excerpt",
+                        "span": {"source_id": "src_x", "page": 2},
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(reviews.sources, "prepare_draft", fail_prepare)
+
+    reviews.process_preparation(created["id"], retry_available=True)
+
+    row = reviews.HarnessSourceReview.objects.get(pk=created["id"])
+    assert row.state == reviews.State.NEEDS_REPAIR
+    diagnostics = row.preview["diagnostics"]
+    assert {
+        "code": "source_too_large",
+        "severity": "blocking",
+        "span": {"source_id": "src_x", "page": 2},
+    } in diagnostics
+    assert all("message" not in item for item in diagnostics)
+
+
+@pytest.mark.django_db
+def test_retryable_failure_is_logged_and_reraised(
+    user,
+    workspace,
+    request,
+    monkeypatch,
+    mock_processor,
+    source_tasks_async,
+    caplog,
+):
+    _owner, _req, created = _staged_reading_review(
+        user, workspace, request, monkeypatch, "retryable-failure"
+    )
+
+    def explode(*_args, **_kwargs):
+        raise RuntimeError("transient outage")
+
+    monkeypatch.setattr(reviews.sources, "prepare_draft", explode)
+    caplog.set_level(logging.WARNING, logger=reviews.__name__)
+
+    with pytest.raises(RuntimeError, match="transient outage"):
+        reviews.process_preparation(created["id"], retry_available=True)
+
+    row = reviews.HarnessSourceReview.objects.get(pk=created["id"])
+    assert row.state == reviews.State.READING
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert str(row.id) in warnings[0].getMessage()
+    assert "source_processor_unavailable" in warnings[0].getMessage()
+    assert "RuntimeError" in warnings[0].getMessage()
+
+
+@pytest.mark.django_db
+def test_blocking_parser_diagnostics_are_logged_by_code(
+    user,
+    workspace,
+    request,
+    monkeypatch,
+    mock_processor,
+    source_tasks_async,
+    caplog,
+):
+    _owner, _req, created = _staged_reading_review(
+        user, workspace, request, monkeypatch, "blocking-parser-log"
+    )
+    monkeypatch.setattr(
+        reviews.sources,
+        "prepare_draft",
+        lambda *_args, **_kwargs: {
+            "draft_digest": _DIGEST,
+            "proposals": {},
+            "diagnostics": [
+                {
+                    "code": "source_no_extractable_text",
+                    "severity": "blocking",
+                    "message": "secret pdf snippet that must not be logged",
+                    "span": {"source_id": "src_img_1"},
+                }
+            ],
+            "destination_schema": {
+                "fields": [
+                    {"name": "customer", "data_type": "string", "required": False}
+                ]
+            },
+            "sources": [],
+        },
+    )
+    caplog.set_level(logging.INFO, logger=reviews.__name__)
+
+    reviews.process_preparation(created["id"], retry_available=True)
+
+    row = reviews.HarnessSourceReview.objects.get(pk=created["id"])
+    assert row.state == reviews.State.NEEDS_REPAIR
+    infos = [r for r in caplog.records if r.levelno == logging.INFO]
+    assert len(infos) == 1
+    assert str(row.id) in infos[0].getMessage()
+    assert "source_no_extractable_text" in infos[0].getMessage()
+    assert "src_img_1" in infos[0].getMessage()
+    assert "secret pdf snippet" not in infos[0].getMessage()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_unstorable_acceptance_receipt_fails_once_with_a_reason(
+    user,
+    workspace,
+    request,
+    monkeypatch,
+    mock_processor,
+    source_tasks_async,
+    django_capture_on_commit_callbacks,
+    caplog,
+):
+    _owner, req, created = _staged_reading_review(
+        user, workspace, request, monkeypatch, "unstorable-accept"
+    )
+    reviews.process_preparation(created["id"])
+    ready = reviews.get_review(req, created["id"])
+    with django_capture_on_commit_callbacks(execute=True):
+        reviews.accept_review(req, ready["id"], **_accept_args(ready))
+    bad_note = "receipt\x00value"
+    monkeypatch.setattr(
+        reviews.sources,
+        "accept_checkpoint_review",
+        lambda *_args, **_kwargs: (
+            {"snapshot_digest": _DIGEST, "note": bad_note},
+            _DIGEST,
+        ),
+    )
+    caplog.set_level(logging.WARNING, logger=reviews.__name__)
+
+    reviews.process_acceptance(ready["id"], retry_available=True)
+
+    row = reviews.HarnessSourceReview.objects.get(pk=ready["id"])
+    assert row.state == reviews.State.READY
+    assert row.acceptance == {"error": "source_text_unstorable"}
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert str(row.id) in warnings[0].getMessage()
+    assert "source_text_unstorable" in warnings[0].getMessage()
+    assert "DataError" in warnings[0].getMessage()
+    assert not warnings[0].exc_info
+    assert "receipt" not in caplog.text
+    assert "\\u0000" not in caplog.text

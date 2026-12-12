@@ -54,6 +54,7 @@ export default function BuildingStage({
           stopping={console_.stopping}
           frozen={console_.frozen}
           frozenReason={console_.frozenReason}
+          unavailable={console_.unavailable}
           answerWithOptions={console_.answerWithOptions}
           onCollapse={collapse}
           collapseRef={collapseRef}
@@ -104,6 +105,7 @@ BuildingStage.propTypes = {
     waiting: PropTypes.bool,
     frozen: PropTypes.bool,
     frozenReason: PropTypes.string,
+    unavailable: PropTypes.bool,
   }),
   env: ENV_SHAPE,
   envState: ENV_STATE_SHAPE,

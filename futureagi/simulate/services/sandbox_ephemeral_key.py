@@ -1,0 +1,267 @@
+"""Per-run short-lived, model-scoped, spend-capped AgentCC keys for Simulate sandboxes.
+
+Instead of handing a shared long-lived ``AGENTCC_HARNESS_API_KEY`` to untrusted
+sandbox environments, each sandbox launch mints an ephemeral gateway key scoped
+to only the models that run needs, carrying an expiration timestamp and a
+per-run spend cap, and revokes it as soon as the sandbox terminates.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+import structlog
+from django.core.cache import cache
+from django.utils import timezone
+
+logger = structlog.get_logger(__name__)
+
+_DEFAULT_SANDBOX_KEY_TTL_SECONDS = 7200
+_MIN_SANDBOX_KEY_TTL_SECONDS = 60
+_MAX_SANDBOX_KEY_TTL_SECONDS = 86400
+_DEFAULT_SANDBOX_KEY_MAX_SPEND_USD = 25.0
+_CACHE_KEY_PREFIX = "simulate:sandbox_ephemeral_key:"
+
+try:
+    from redis.exceptions import RedisError as _RedisError
+except ImportError:  # pragma: no cover
+    _RedisError = OSError  # type: ignore[misc,assignment]
+
+_CACHE_ERRORS: tuple[type[Exception], ...] = (
+    OSError,
+    ValueError,
+    TypeError,
+    RuntimeError,
+    _RedisError,
+)
+
+_ACTIVE_KEYS_LOCK = threading.Lock()
+_ACTIVE_KEY_IDS: dict[str, str] = {}
+
+
+@dataclass(frozen=True)
+class EphemeralSandboxKey:
+    run_id: str
+    key_id: str
+    api_key: str
+    models: tuple[str, ...]
+    expires_at: datetime
+    max_spend_usd: float
+
+
+def _env_truthy(name: str, *, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _ephemeral_keys_enabled() -> bool:
+    return _env_truthy("AGENTCC_SANDBOX_EPHEMERAL_KEYS", default=True)
+
+
+def _ephemeral_keys_required() -> bool:
+    return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=False)
+
+
+def _sandbox_key_max_spend_usd(override: float | None = None) -> float:
+    if override is not None:
+        return max(0.01, float(override))
+    raw = (os.environ.get("AGENTCC_SANDBOX_KEY_MAX_SPEND_USD") or "").strip()
+    if raw:
+        try:
+            return max(0.01, float(raw))
+        except ValueError:
+            pass
+    return _DEFAULT_SANDBOX_KEY_MAX_SPEND_USD
+
+
+def _clamp_ttl(ttl_seconds: int | None) -> int:
+    raw = _DEFAULT_SANDBOX_KEY_TTL_SECONDS if ttl_seconds is None else int(ttl_seconds)
+    return max(_MIN_SANDBOX_KEY_TTL_SECONDS, min(raw, _MAX_SANDBOX_KEY_TTL_SECONDS))
+
+
+def _normalize_models(models: Sequence[str]) -> list[str]:
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in models:
+        value = str(raw or "").strip()
+        if not value or value == "*" or value in seen:
+            continue
+        seen.add(value)
+        ordered.append(value)
+    return ordered
+
+
+def _build_gateway_admin_client():
+    admin_token = str(os.environ.get("AGENTCC_ADMIN_TOKEN") or "").strip()
+    if not admin_token:
+        return None
+    from agentcc.services.gateway_client import (
+        GatewayClient,
+        resolve_gateway_internal_url,
+    )
+
+    return GatewayClient(
+        base_url=resolve_gateway_internal_url(),
+        admin_token=admin_token,
+    )
+
+
+def _remember_key_id(run_id: str, key_id: str, ttl_seconds: int) -> None:
+    with _ACTIVE_KEYS_LOCK:
+        _ACTIVE_KEY_IDS[run_id] = key_id
+    try:
+        cache.set(
+            f"{_CACHE_KEY_PREFIX}{run_id}",
+            key_id,
+            timeout=ttl_seconds + 3600,
+        )
+    except _CACHE_ERRORS:
+        logger.debug("sandbox_ephemeral_key_cache_store_failed", run_id=run_id)
+
+
+def _pop_key_id(run_id: str) -> str | None:
+    with _ACTIVE_KEYS_LOCK:
+        key_id = _ACTIVE_KEY_IDS.pop(run_id, None)
+    cache_key = f"{_CACHE_KEY_PREFIX}{run_id}"
+    if key_id is None:
+        try:
+            cached = cache.get(cache_key)
+            if isinstance(cached, str) and cached.strip():
+                key_id = cached.strip()
+        except _CACHE_ERRORS:
+            logger.debug("sandbox_ephemeral_key_cache_read_failed", run_id=run_id)
+            key_id = None
+    try:
+        cache.delete(cache_key)
+    except _CACHE_ERRORS:
+        logger.debug("sandbox_ephemeral_key_cache_delete_failed", run_id=run_id)
+    return key_id
+
+
+def issue_ephemeral_sandbox_key(
+    *,
+    run_id: str,
+    models: Sequence[str],
+    ttl_seconds: int | None = None,
+    max_spend_usd: float | None = None,
+) -> EphemeralSandboxKey | None:
+    """Mint a short-lived, model-scoped, spend-capped AgentCC key for one sandbox run.
+
+    Returns ``None`` when gateway admin credentials are unavailable and strict
+    ephemeral-key enforcement is off (allowing callers to fall back to the
+    deployment's scoped ``AGENTCC_HARNESS_API_KEY``). Raises
+    ``HostedHarnessError`` when ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY=true``
+    and minting cannot succeed.
+    """
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    if not _ephemeral_keys_enabled():
+        return None
+
+    client = _build_gateway_admin_client()
+    if client is None:
+        if _ephemeral_keys_required():
+            raise HostedHarnessError(
+                "sandbox_ephemeral_key_unavailable",
+                "sandbox runs require per-run ephemeral gateway keys, but gateway admin credentials are not configured",
+                status_code=503,
+            )
+        return None
+
+    scoped_models = _normalize_models(models)
+    clamped_ttl = _clamp_ttl(ttl_seconds)
+    spend_cap = _sandbox_key_max_spend_usd(max_spend_usd)
+    expires_at = timezone.now() + timedelta(seconds=clamped_ttl)
+
+    metadata = {
+        "scope": "simulate_sandbox",
+        "run_id": str(run_id),
+        "ephemeral": "true",
+        "expires_at": expires_at.isoformat(),
+        "ttl_seconds": str(clamped_ttl),
+        "max_spend_usd": f"{spend_cap:.2f}",
+    }
+    try:
+        resp = client.create_key(
+            name=f"sandbox-{str(run_id)[:40]}",
+            owner="simulate-sandbox",
+            models=scoped_models or None,
+            metadata=metadata,
+        )
+    except Exception as exc:
+        logger.warning(
+            "sandbox_ephemeral_key_issue_failed",
+            run_id=str(run_id),
+            error_type=type(exc).__name__,
+        )
+        if _ephemeral_keys_required():
+            raise HostedHarnessError(
+                "sandbox_ephemeral_key_issue_failed",
+                "failed to issue short-lived gateway key for sandbox run",
+                status_code=503,
+                retryable=True,
+            ) from exc
+        return None
+
+    key_id = str(resp.get("id") or "").strip()
+    raw_key = str(resp.get("key") or "").strip()
+    if not key_id or not raw_key:
+        logger.warning(
+            "sandbox_ephemeral_key_incomplete_response",
+            run_id=str(run_id),
+            has_id=bool(key_id),
+            has_key=bool(raw_key),
+        )
+        if _ephemeral_keys_required():
+            raise HostedHarnessError(
+                "sandbox_ephemeral_key_issue_failed",
+                "gateway returned an incomplete ephemeral sandbox key response",
+                status_code=503,
+                retryable=True,
+            )
+        return None
+
+    _remember_key_id(str(run_id), key_id, clamped_ttl)
+    return EphemeralSandboxKey(
+        run_id=str(run_id),
+        key_id=key_id,
+        api_key=raw_key,
+        models=tuple(scoped_models),
+        expires_at=expires_at,
+        max_spend_usd=spend_cap,
+    )
+
+
+def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> bool:
+    """Revoke the ephemeral gateway key issued for ``run_id`` (best-effort, idempotent)."""
+    resolved_id = (key_id or "").strip() or _pop_key_id(str(run_id))
+    if not resolved_id:
+        return False
+    # Ensure in-memory/cache state is cleared even when key_id was passed explicitly.
+    if key_id:
+        _pop_key_id(str(run_id))
+
+    client = _build_gateway_admin_client()
+    if client is None:
+        return False
+    from agentcc.services.gateway_client import GatewayClientError
+
+    try:
+        client.revoke_key(resolved_id)
+        return True
+    except (GatewayClientError, OSError, ValueError, TypeError, RuntimeError) as exc:
+        if getattr(exc, "status_code", None) == 404:
+            return True
+        logger.warning(
+            "sandbox_ephemeral_key_revoke_failed",
+            run_id=str(run_id),
+            key_id=resolved_id,
+            error_type=type(exc).__name__,
+        )
+        return False

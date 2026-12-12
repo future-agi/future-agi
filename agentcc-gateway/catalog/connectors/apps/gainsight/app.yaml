@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "gainsight"
+version: "1.0.0"
+name: "Gainsight"
+description: "Enterprise customer success platform managing health scorecards, CTAs, and renewal playbooks."
+vendor:
+  name: "Gainsight"
+  domains:
+    - "gainsight.com"
+    - "gainsightcloud.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "customer-success"
+  - "retention"
+  - "enterprise"
+tags:
+  - "cs"
+  - "health-scores"
+  - "ctas"
+  - "renewals"
+docsUrl: "https://support.gainsight.com/gainsight_nxt/API_and_Developer_Docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.gainsight.com/gainsight_nxt/API_and_Developer_Docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

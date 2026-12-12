@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "adp-run"
+version: "1.0.0"
+name: "RUN Powered by ADP"
+description: "Small-business payroll, tax filings, contractor payouts, and employee onboarding MCP."
+vendor:
+  name: "ADP"
+  domains:
+    - "adp.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "smb-payroll"
+  - "hr-admin"
+  - "taxes"
+tags:
+  - "adp-run"
+  - "payroll"
+  - "smb-hr"
+  - "tax-filings"
+docsUrl: "https://developers.adp.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.adp.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
