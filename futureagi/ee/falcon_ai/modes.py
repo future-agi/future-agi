@@ -1,5 +1,6 @@
 import structlog
 from ai_tools.registry import registry as tool_registry
+from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
 
@@ -54,6 +55,11 @@ ALL_CATEGORIES = [
     # `agents` holds list_agents, get_agent and list_test_executions. Without it
     # here auto mode cannot browse agents or find earlier runs.
     "agents",
+    # Debug failures, evidence imports and Epochs. The Epoch tools need a plan
+    # feature; drop_unentitled_tools removes them for an organization without it.
+    "epoch",
+    # Versioned skills and agent contexts. Their views check workspace access.
+    "skills",
 ]
 
 MODES = {
@@ -326,3 +332,30 @@ def load_tools_for_mode(mode, active_skill=None):
         tools = tools[:MAX_TOOLS]
 
     return tools
+
+
+def drop_unentitled_tools(tools, organization):
+    """Drop catalog tools whose plan feature the organization lacks.
+
+    The same check the MCP listing and the tool's REST view make, so a tool the
+    plan lacks is not offered. A denial, including an entitlement service that
+    cannot answer, hides the tool. Without an organization it is hidden too.
+    """
+    entitled = {}
+
+    def has_entitlement(feature):
+        if feature not in entitled:
+            entitled[feature] = organization is not None
+            if entitled[feature]:
+                try:
+                    check_ee_feature(feature, org_id=str(organization.id))
+                except FeatureUnavailable:
+                    entitled[feature] = False
+        return entitled[feature]
+
+    kept = []
+    for tool in tools:
+        feature = getattr(getattr(tool, "generated", None), "entitlement", None)
+        if feature is None or has_entitlement(feature):
+            kept.append(tool)
+    return kept

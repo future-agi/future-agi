@@ -16,6 +16,7 @@ from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
     detect_mode,
+    drop_unentitled_tools,
     filter_tools_for_message,
     load_tools_for_mode,
 )
@@ -283,6 +284,8 @@ class AgentLoop:
 
         # 1. Detect mode and load tools
         self.mode = detect_mode(context_page, user_message)
+        # Plan verdicts for tools the model calls by name, kept for this run only.
+        self._entitlement_verdicts: dict[str, bool] = {}
         if background_guard is not None:
             from ee.falcon_ai._compat import background_tools
 
@@ -291,7 +294,11 @@ class AgentLoop:
         elif tools_override is not None:
             self.tools = tools_override
         else:
-            self.tools = load_tools_for_mode(self.mode, active_skill=skill)
+            # Entitlement checks may query the database, so run them off the loop.
+            self.tools = await database_sync_to_async(drop_unentitled_tools)(
+                load_tools_for_mode(self.mode, active_skill=skill),
+                self.tool_context.organization,
+            )
 
         # Background analysis never discovers connectors or acquires OAuth state.
         if tools_override is None and background_guard is None:
@@ -643,6 +650,7 @@ class AgentLoop:
                             (t for t in self.tools if t.name == tool_name), None
                         )
                     # Deferred tool loading: if not in active tools, check full list
+                    deferred = False
                     if (
                         background_guard is None
                         and not tool
@@ -651,10 +659,15 @@ class AgentLoop:
                         tool = next(
                             (t for t in self._all_tools if t.name == tool_name), None
                         )
-                        if tool:
-                            # Auto-load the deferred tool into active list
-                            self.tools.append(tool)
-                            self._cached_openai_tools = None
+                        deferred = tool is not None
+                    # The registry holds the whole catalog, so the model can name a
+                    # tool the plan check dropped at load. A denial here is final.
+                    if tool and not await self._entitled(tool):
+                        tool = None
+                    if tool and deferred:
+                        # Auto-load the deferred tool into active list
+                        self.tools.append(tool)
+                        self._cached_openai_tools = None
                 tool_executions.append(
                     {
                         "idx": idx,
@@ -1133,6 +1146,19 @@ class AgentLoop:
         return ToolResult.error(
             "Access denied to this workspace", error_code="PERMISSION_DENIED"
         )
+
+    async def _entitled(self, tool) -> bool:
+        """Whether the plan covers a tool the model called by name.
+
+        The load step's check on this one tool, off the event loop as there.
+        The verdict is kept by tool name for the rest of the run.
+        """
+        if tool.name not in self._entitlement_verdicts:
+            kept = await database_sync_to_async(drop_unentitled_tools)(
+                [tool], self.tool_context.organization
+            )
+            self._entitlement_verdicts[tool.name] = bool(kept)
+        return self._entitlement_verdicts[tool.name]
 
     @database_sync_to_async
     def _execute_tool(self, tool, params):
