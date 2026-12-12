@@ -35,6 +35,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
   - [Ports reference](#ports-reference)
 - [Telemetry and outbound connections](#telemetry-and-outbound-connections)
 - [Services and what they do](#services-and-what-they-do)
+- [Omega gateway (optional)](#omega-gateway-optional)
 - [Configuring LLM providers](#configuring-llm-providers)
 - [Email](#email)
 - [Upgrading](#upgrading)
@@ -294,6 +295,7 @@ application code.
 | Observed-attribute suggestions in filters, widgets and tasks | On: the collector writes them directly                                                                                                                               | On: through Kafka                                                                           | On: the collector writes them directly                                                                                                 |
 | Model serving                                                | Optional (`ml` profile)                                                                                                                                              | Always on                                                                                   | Optional (`serving.enabled`)                                                                                                           |
 | Code-eval sandbox                                            | In-app, unprivileged, Python only; nsjail, Python and JavaScript, with the optional `sandbox` profile. See [Code evals and the sandbox](#code-evals-and-the-sandbox) | nsjail `code-executor` (privileged)                                                         | Off by default: custom code evals are refused until you enable the privileged sandbox                                                  |
+| Omega gateway (`/omega/api`)                                 | Not started; start it yourself: [Omega gateway (optional)](#omega-gateway-optional)                                                                                  | Not started; start it yourself: [Omega gateway (optional)](#omega-gateway-optional)         | With `omega.enabled`; see [Omega gateway (optional)](#omega-gateway-optional)                                                          |
 | Scaling                                                      | One machine                                                                                                                                                          | Per service, on one machine                                                                 | Per service, with autoscaling                                                                                                          |
 | Use it for                                                   | Laptops, evaluation, a small team on one VM (a few people working at once)                                                                                           | High volume on one large host; the [production overlay](deploy/README.md)                   | Production on Kubernetes                                                                                                               |
 
@@ -920,6 +922,11 @@ no outbound traffic must also set.
 
 Image by image (ports, users, health checks, sizes): [Container images](https://docs.futureagi.com/docs/self-hosting/images).
 
+Not in either Compose stack: the Omega gateway (`/omega/api`), which you need
+only to use Omega EE through this install. The Helm chart runs it with
+`omega.enabled`; with Compose you start it yourself, see
+[Omega gateway (optional)](#omega-gateway-optional).
+
 ### Standalone
 
 | Service         | Purpose                                                                                                                                                                                                                                                                                                                              |
@@ -955,6 +962,282 @@ The one-shot jobs (`postgres-schema-bootstrap`, `clickhouse-native-bootstrap`,
 `peerdb-init` and four for the catalog) set up the schema, the mirrors and the
 catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
 `METRICS_ENABLED=1` is set in `.env`.
+
+---
+
+## Omega gateway (optional)
+
+The Omega gateway (`services/omega-gateway`, not the agentcc LLM gateway on
+port 8090) is the one door from this install to Omega EE, Future AGI's
+separate agent platform: the UI's Omega pages and programs with a personal API
+key call `/omega/api/...` on the UI's origin, and the gateway checks the
+caller, forwards only the routes in its route manifest to Omega EE, and
+refuses the rest.
+
+**No Compose install starts it.** Standalone, Distributed and the production
+Compose overlay have no gateway container; on Kubernetes the Helm chart runs it
+only with `omega.enabled`. Without a gateway, the UI's nginx answers
+`GET /omega/api/healthz` with `{"live":false}` and the rest of `/omega/` with
+`404`. With `VITE_OMEGA_CONSOLE` unset, the UI shows its **Agent
+infrastructure** (Omega) group only when that probe answers `{"live":true}`;
+`1` or `true` shows it without asking, `0` or `false` hides it. Nothing else
+in Future AGI needs the gateway.
+
+**When you need it.** Only when you run Omega EE (a separate deployment, not
+in this repository) and want to use it through this install. The whole path is:
+
+1. **Omega EE**, reachable from the gateway, trusting your issuer URL and the
+   public key from step 2.
+2. **A signing key pair.** The backend signs short-lived keys with the
+   private half; the gateway and Omega EE check them with the public half:
+
+   ```bash
+   openssl genrsa -out ~/omega-issuer.pem 2048 && chmod 600 ~/omega-issuer.pem
+   node -e 'const c=require("node:crypto"),fs=require("node:fs");const k=c.createPublicKey(fs.readFileSync(process.argv[1]));fs.writeFileSync(process.argv[2],JSON.stringify({keys:[{...k.export({format:"jwk"}),kid:process.argv[3],alg:"RS256",use:"sig"}]})+"\n")' ~/omega-issuer.pem ~/omega-issuer.jwks.json omega-1
+   ```
+
+   `omega-1` is the key id (`kid`); `~/omega-issuer.jwks.json` holds the
+   public key only.
+
+3. **The backend's session exchange**, which is off (`503`) until the API
+   process has `OMEGA_SQUAD_DELEGATION_ISSUER` (your https issuer URL),
+   `OMEGA_SQUAD_DELEGATION_KEY_ID` (`omega-1`) and
+   `OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE` (the PEM's absolute path inside
+   the container, owned by the user the API runs as, mode `0400` or `0600`;
+   all rules in [Session exchange](services/omega-gateway/README.md#session-exchange-django)).
+   The Compose files have no setting for these yet: add them, and the PEM as a
+   read-only mount, to `app` (Standalone) or `backend` (Distributed) in a
+   `docker-compose.override.yml`, then `docker compose up -d`. The Helm chart
+   sets them from `omega.issuer`.
+4. **Products admitted.** Self-hosted installs admit new organizations to all
+   five Omega products (`console`, `sandboxes`, `deployments`, `studio_tab`,
+   `hub`) by default during bootstrap and first-owner creation (opt out with
+   `OMEGA_SELFHOST_DEFAULT_ADMIT=false`). To customize admission per
+   organization, create a staff/superuser operator with
+   `manage.py create_user --staff --superuser`, then grant rollout operator
+   access and run `manage.py omega_rollout` with an explicit `--reason`:
+
+   ```bash
+   docker compose exec app python manage.py create_user \
+     --email <superuser@example.com> --name "Platform Admin" --staff --superuser
+
+   docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+     -e NO_STARTUP_DB_MUTATIONS=false app python manage.py omega_rollout \
+     grant-operator --email <operator@example.com> --by <superuser@example.com> --reason "initial setup"
+   docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+     -e NO_STARTUP_DB_MUTATIONS=false app python manage.py omega_rollout \
+     allow studio_tab --org <org-uuid> --cohort staff --actor <operator@example.com> --reason "enable studio"
+   ```
+
+   A workspace explicitly denied or opted out gets `404 product_not_admitted`.
+5. **Host-events shared secret and route policy.** The gateway fetches Omega EE's
+   live route manifest from `GET /host/console-route-manifest` (signed with
+   `OMEGA_HOST_EVENTS_SECRETS_FILE`) and applies the route policy named by
+   `OMEGA_GATEWAY_ROUTE_POLICY_FILE`. Generate the `0600` shared secret file
+   once and mount or share it with **both** Omega Gateway and Omega EE:
+
+   ```bash
+   ./services/omega-gateway/scripts/init-selfhost.sh ~/omega-host-events-secrets.json
+   ```
+
+   Point `OMEGA_GATEWAY_ROUTE_POLICY_FILE` at the default self-host policy
+   `services/omega-gateway/config/selfhost-route-policy.json` (which maps each
+   Omega EE route family explicitly to its product with no catch-all rule).
+6. **The gateway and Console assets**, started below (or via the optional
+   Compose stack `services/omega-gateway/docker-compose.selfhost.yml`), and a
+   **prefix-preserving proxy route** (or separate Console origin via
+   `VITE_OMEGA_CONSOLE_URL`) serving `/omega/console/`, `/omega/api/`, and `/ws/`.
+
+**Start it on one machine (local mode).** It needs Node.js 22 or newer and has
+no npm dependencies, so there is nothing else to install. Local mode accepts
+loopback URLs only and listens on `127.0.0.1` only. From the root of the
+checkout:
+
+```bash
+node --version                     # v22.0.0 or newer
+./services/omega-gateway/scripts/init-selfhost.sh ~/omega-host-events-secrets.json
+cp services/omega-gateway/config/local.env.example ~/omega-gateway.env
+# edit ~/omega-gateway.env (table below), then:
+node --env-file="$HOME/omega-gateway.env" services/omega-gateway/src/server.mjs
+```
+
+The copy lives outside the checkout; the template holds no credential. Set
+these lines in it:
+
+| Variable                           | Set it to                                                                                                                                                                                                                                    |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OMEGA_REMOTE_BASE_URL`            | Omega EE's loopback URL (default self-host port `http://127.0.0.1:8787`; note `4318` is Future AGI's trace collector, not Omega EE).                                                                                                         |
+| `OMEGA_SESSION_EXCHANGE_URL`       | `http://127.0.0.1:8000/accounts/omega/session-exchange/` as in the template, with your `BACKEND_PORT` if it is not 8000.                                                                                                                     |
+| `OMEGA_ASSERTION_JWKS_FILE`        | Uncomment it and give the absolute path of `~/omega-issuer.jwks.json`. Without it the gateway starts and its probes pass, but every signed-in Omega request is refused `503 verification_unavailable`.                                       |
+| `OMEGA_GATEWAY_ROUTE_POLICY_FILE`  | `services/omega-gateway/config/selfhost-route-policy.json` (or your deployment-specific `omega-gateway-route-policy/v1` JSON file). Without it every Console route fails closed (`403 route_not_in_manifest`).                                |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE`   | Absolute path to the `0600` `omega-host-events-secrets/v1` JSON file generated by `init-selfhost.sh` and shared with Omega EE. Without it the gateway cannot load EE's route manifest and every Console route returns `403`.                 |
+| `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` | Key id inside `OMEGA_HOST_EVENTS_SECRETS_FILE` (default `selfhost-1`).                                                                                                                                                                       |
+| `OMEGA_CONSOLE_ORIGIN`             | Dedicated Console-origin listener URL (e.g. `http://127.0.0.1:3089` behind the example nginx proxy, or `https://console.example.com` in production). Pair with `OMEGA_CONSOLE_PORT=8089`, `OMEGA_CONSOLE_STATIC_DIR`, and `OMEGA_CONSOLE_FRAME_ANCESTORS`. |
+| `OMEGA_CONSOLE_STATIC_DIR`         | Absolute path to the built Omega EE embedded Console static bundle. Accepts either a flat Vite `dist-embed` directory (`<dir>/console.html` or `<dir>/index.html` plus `<dir>/assets/...`) or a prefixed mount (`<dir>/omega/console/console.html` plus `<dir>/omega/console/assets/...`). |
+| `OMEGA_CONSOLE_FRAME_ANCESTORS`    | Space- or comma-separated Future AGI host origin(s) permitted to iframe the Console in its CSP `frame-ancestors` header (e.g. `http://localhost:3080` locally or `https://app.example.com` in production). Required when `OMEGA_CONSOLE_ORIGIN` is set. |
+| `OMEGA_GATEWAY_TRUSTED_PROXIES`    | Trusted reverse-proxy CIDRs (e.g. `127.0.0.1/32,::1/128`) so `X-Forwarded-For` is parsed right-to-left behind nginx/Caddy.                                                                                                                    |
+| `PORT`                             | The gateway's port: `8088` in the template. Do not leave it unset: the default, `8080`, is the model server's port (`SERVING_PORT`) in Distributed.                                                                                          |
+
+Confirm the gateway has both a healthy dependency probe **and** a loaded route
+manifest (`"event":"omega-gateway.route-manifest","status":"loaded"` in gateway
+stdout — `/readyz` alone checks dependencies, not route admission).
+
+An exported shell variable wins over the file, so `unset PORT` (or the other
+name) if one is set. It is up when it prints
+`{"event":"omega-gateway.listening","listener":"app","url":"http://127.0.0.1:8088","mode":"local","rateStore":"memory","otlp":false}`.
+Check it from another terminal:
+
+```bash
+curl -sS -w ' %{http_code}\n' http://127.0.0.1:8088/healthz   # {"live":true} 200: the gateway runs
+curl -sS -w ' %{http_code}\n' http://127.0.0.1:8088/readyz    # {"ready":true,...} 200: Omega EE and the session exchange answer
+```
+
+Until both answer, `/readyz` is `503` and names the check that failed, for
+example `{"ready":false,"checks":{"ee":"fail","exchange":"ok"},"requestId":"..."}`:
+
+- `ee`: Omega EE did not answer `GET <OMEGA_REMOTE_BASE_URL>/readyz` with
+  `200`, `Content-Type: application/json` and `{"status":"ready","ready":true}`
+  (no redirects). Run `curl -sS -i <OMEGA_REMOTE_BASE_URL>/readyz` to see what
+  it answers.
+- `exchange`: `OMEGA_SESSION_EXCHANGE_URL` did not answer `401` to an
+  unauthenticated `GET`: the API is down or the URL is wrong
+  (`curl -sS -o /dev/null -w '%{http_code}\n' <OMEGA_SESSION_EXCHANGE_URL>`
+  prints `401` when it is right). `ok` proves the URL only, not step 3: a
+  signed-in request still gets `503 omega_issuer_unavailable` while the
+  exchange is off.
+
+The gateway keeps each answer for 2 seconds only, so once a dependency
+recovers `/readyz` turns `200` without a restart. After editing the file, stop the
+gateway (`Ctrl-C`; it logs `omega-gateway.stopped` and exits 0) and start it
+again.
+
+If it does not start:
+
+| You see                                                                            | Do this                                                                                                                                                         |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Error: OMEGA_SESSION_EXCHANGE_URL is required for tenant-bound sessions` (exit 1) | The variable is missing or blank: start with `--env-file` as above and check the line in the file. Any other `Error: OMEGA_...` line names the variable to fix. |
+| `node: /home/you/omega-gateway.env: not found` (exit 9)                            | The `--env-file` path is wrong: `ls -l ~/omega-gateway.env`.                                                                                                    |
+| `Error: listen EADDRINUSE: address already in use 127.0.0.1:8088` (exit 1)         | Another process holds the port (`ss -ltnp 'sport = :8088'` names it). Stop it, or set `PORT` to a free port and use that port in the checks and the proxy.      |
+
+**Console static directory layout (`OMEGA_CONSOLE_STATIC_DIR`).** The Console
+listener serves static files only under `/omega/console/...` and accepts either
+of two layouts inside `OMEGA_CONSOLE_STATIC_DIR`:
+
+1. **Flat Vite `dist-embed` output** (e.g. `omega-ee/apps/console/dist-embed`):
+   - `<OMEGA_CONSOLE_STATIC_DIR>/console.html` (or `index.html`)
+   - `<OMEGA_CONSOLE_STATIC_DIR>/assets/...`
+2. **Prefixed container/archive mount** (e.g. packaged `edge-console` image):
+   - `<OMEGA_CONSOLE_STATIC_DIR>/omega/console/console.html` (or `<OMEGA_CONSOLE_STATIC_DIR>/index.html`)
+   - `<OMEGA_CONSOLE_STATIC_DIR>/omega/console/assets/...`
+
+Set `OMEGA_CONSOLE_FRAME_ANCESTORS` to the Future AGI origin that embeds the
+iframe (for example `http://localhost:3080` in local proxy mode or
+`https://app.example.com` in production) so the Console listener emits the
+matching CSP `frame-ancestors` header.
+
+**Point the UI at it (Embedded Console + API + WebSockets).** The UI frames
+the embedded Console from `VITE_OMEGA_CONSOLE_URL` (default
+`/omega/console/?embed=1`) and sends Omega API requests to `/omega/api/*` on
+its own origin. The gateway's Console listener serves `/omega/console/...`
+**without** stripping the `/omega/console` prefix, so any reverse proxy in
+front of port `8089` **must preserve the `/omega/console` path prefix** (no
+trailing slash on nginx `proxy_pass`, and `handle` rather than `handle_path` in
+Caddy). Choose one of two supported setups:
+
+1. **Recommended (isolated Console origin):** Keep the Console on its own
+   origin so browser storage stays isolated from Future AGI. Configure the
+   gateway with `OMEGA_CONSOLE_ORIGIN=https://console.example.com` (or
+   `http://127.0.0.1:3089` behind `services/omega-gateway/config/nginx.conf.example`),
+   `OMEGA_CONSOLE_PORT=8089`, `OMEGA_CONSOLE_STATIC_DIR=/srv/omega-console`,
+   and `OMEGA_CONSOLE_FRAME_ANCESTORS=https://app.example.com` (or
+   `http://localhost:3080`), then set
+   `VITE_OMEGA_CONSOLE_URL=https://console.example.com/omega/console/?embed=1`
+   in Future AGI's `.env` (on Kubernetes, the Helm chart wires this when
+   `omega.gateway.console.enabled=true`).
+2. **Prefix-preserving self-host reverse proxy (nginx or Caddy):** Start the
+   gateway's Console listener on `127.0.0.1:8089` (serving
+   `OMEGA_CONSOLE_STATIC_DIR` with `OMEGA_CONSOLE_FRAME_ANCESTORS=http://localhost:3080`)
+   and proxy `/omega/console/`, `/omega/api/`, `/ws/`, and `/` while preserving
+   the `/omega/console` prefix:
+
+   **nginx** (full dual-origin copy in `services/omega-gateway/config/nginx.conf.example`):
+
+   ```nginx
+   # Preserve the /omega/console prefix (no trailing slash on proxy_pass).
+   location = /omega/console {
+       return 301 /omega/console/$is_args$args;
+   }
+   location /omega/console/ {
+       proxy_pass http://127.0.0.1:8089;
+       proxy_http_version 1.1;
+       proxy_set_header Host $host;
+       proxy_set_header X-Real-IP $remote_addr;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+       proxy_set_header X-Forwarded-Proto $scheme;
+   }
+   location /omega/api/ {
+       access_log /var/log/nginx/omega-api.log omega_no_query;
+       proxy_pass http://127.0.0.1:8088;
+       proxy_http_version 1.1;
+       proxy_buffering off;
+       proxy_cache off;
+       proxy_read_timeout 3600s;
+       proxy_send_timeout 3600s;
+       proxy_set_header Host $host;
+       proxy_set_header X-Real-IP $remote_addr;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       proxy_set_header Connection "";
+   }
+   location /ws/ {
+       proxy_pass http://127.0.0.1:8000;
+       proxy_http_version 1.1;
+       proxy_read_timeout 3600s;
+       proxy_set_header Host $host;
+       proxy_set_header Upgrade $http_upgrade;
+       proxy_set_header Connection $connection_upgrade;
+   }
+   location / {
+       proxy_pass http://127.0.0.1:3000;
+       proxy_http_version 1.1;
+       proxy_set_header Host $host;
+   }
+   ```
+
+   **Caddy** (`Caddyfile`, `caddy run --config Caddyfile`; uses `handle` so the
+   `/omega/console` prefix is preserved):
+
+   ```
+   http://localhost:3080 {
+       bind 127.0.0.1
+       redir /omega/console /omega/console/ 301
+       handle /omega/console/* {
+           reverse_proxy 127.0.0.1:8089
+       }
+       handle /omega/api/* {
+           reverse_proxy 127.0.0.1:8088 {
+               flush_interval -1
+           }
+       }
+       handle /ws/* {
+           reverse_proxy 127.0.0.1:8000
+       }
+       handle {
+           reverse_proxy 127.0.0.1:3000
+       }
+   }
+   ```
+
+`curl -sS http://localhost:3080/omega/api/healthz` then answers
+`{"live":true}` (the UI's own port answers `{"live":false}`), and
+`curl -sSI http://localhost:3080/omega/console/` answers `200`. Open, or
+reload, the UI at `http://localhost:3080`: it asks once per page load.
+`flush_interval -1` (and `proxy_buffering off` in nginx) keeps event streams
+unbuffered.
+
+You can also run the gateway in Docker via the optional Compose stack
+`services/omega-gateway/docker-compose.selfhost.yml` (mounts the default route
+policy, host-events secret, JWKS, and Console static directory).
 
 ---
 
