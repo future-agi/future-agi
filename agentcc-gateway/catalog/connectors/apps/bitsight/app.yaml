@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bitsight"
+version: "1.0.0"
+name: "BitSight"
+description: "Continuous third-party cyber risk ratings platform for enterprises and cyber insurers."
+vendor:
+  name: "BitSight"
+  domains:
+    - "bitsight.com"
+    - "bitsighttech.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "tprm"
+  - "risk-ratings"
+  - "security"
+tags:
+  - "bitsight"
+  - "third-party-risk"
+  - "security-ratings"
+docsUrl: "https://help.bitsighttech.com/hc/en-us/categories/360002153674"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.bitsighttech.com/hc/en-us/categories/360002153674"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

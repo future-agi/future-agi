@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "old-dominion-mcp"
+version: "1.0.0"
+name: "Old Dominion ODFL MCP"
+description: "Quote LTL freight tariffs, transit estimates, and delivery receipts via Old Dominion MCP."
+vendor:
+  name: "Old Dominion Freight Line"
+  domains:
+    - "odfl.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ltl-freight"
+  - "trucking"
+  - "mcp"
+tags:
+  - "odfl"
+  - "ltl"
+  - "transit-time"
+  - "mcp"
+docsUrl: "https://www.odfl.com/us/en/tools/api-integration.html"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.odfl.com/us/en/tools/api-integration.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

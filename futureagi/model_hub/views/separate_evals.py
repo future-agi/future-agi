@@ -183,11 +183,12 @@ from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import reads_every_workspace
+from tfc.utils.base_viewset import no_workspace_q, reads_every_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.functions import calculate_eval_average
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.models.custom_eval_config import CustomEvalConfig, InlineEval, ModelChoices
 from tracer.models.external_eval_config import ExternalEvalConfig
 from tracer.models.observation_span import EvalLogger
@@ -4468,12 +4469,12 @@ class EvalTemplateVersionListView(APIView):
                         output_type_normalized=v.output_type_normalized,
                         pass_threshold=v.pass_threshold,
                         choice_scores=v.choice_scores,
-                        error_localizer_enabled=bool(v.error_localizer_enabled),
+                        error_localizer_enabled=v.error_localizer_enabled,
+                        multi_choice=v.multi_choice,
                         eval_tags=list(v.eval_tags or []),
                         # Derived; tolerate camelCase from older FE round-trips.
                         choices=cs.get("choices") or [],
                         choices_map=cs.get("choices_map") or cs.get("choicesMap") or {},
-                        multi_choice=bool(cs.get("multi_choice", False)),
                     )
                 )
 
@@ -4839,7 +4840,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -7549,12 +7551,13 @@ class TraceEvalView(APIView):
                         )
                     ),
                 )
-            except Exception as eval_error:
+            except Exception as eval_error:  # noqa: BLE001 - returns a failed trace result; class only
                 from tfc.ee_gates import jev_error_message
 
-                logger.exception(
+                logger.error(
                     "trace_evaluation_execution_failed",
                     error_type=type(eval_error).__name__,
+                    exception_traceback=sanitized_exception_traceback(eval_error),
                 )
                 response = TraceEvalResponse(
                     template_id=str(template_id),
@@ -7568,10 +7571,11 @@ class TraceEvalView(APIView):
 
             return self._gm.success_response(response.model_dump())
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
+            logger.error(
                 "trace_evaluation_request_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request("Trace evaluation could not be completed")
 
@@ -8222,7 +8226,7 @@ class EvalPlayGroundAPIView(APIView):
                     error_localizer=error_localizer,
                     source=SourceChoices.EVAL_PLAYGROUND.value,
                     kb_id=kb_id,
-                    workspace=request.workspace,
+                    workspace=getattr(request, "workspace", None),
                     input_data_types=input_data_types,
                     row_context=row_context,
                     span_context=span_context,
@@ -8267,9 +8271,21 @@ class EvalPlayGroundAPIView(APIView):
                 if jev_error is not None:
                     return jev_error
                 # Bring-your-own-key models: say which key to add, from a fixed
-                # template rather than the exception text.
-                return self._gm.bad_request(exc.user_message)
-            except Exception as exc:
+                # template rather than the exception text, pointing to AI Gateway
+                # > Providers as well as Settings > AI Providers.
+                msg = exc.user_message.replace(
+                    "in settings.",
+                    "in AI Gateway > Providers or Settings > AI Providers.",
+                )
+                return self._gm.bad_request(msg)
+            except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
+                from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
+
+                if isinstance(exc, ProviderKeyMissingError):
+                    return self._gm.bad_request(
+                        f"No API key configured for provider '{exc.provider}'. "
+                        "Add a key in AI Gateway > Providers or Settings > AI Providers."
+                    )
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
                         "eval_playground_usage_limit",
@@ -8286,18 +8302,29 @@ class EvalPlayGroundAPIView(APIView):
                         "eval_playground_jev_error", code=jev_error.data["code"]
                     )
                     return jev_error
-                logger.exception(
+                status_code = getattr(exc, "status_code", None)
+                if status_code in (401, 403):
+                    return self._gm.bad_request(
+                        "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."
+                    )
+                if status_code == 429:
+                    return self._gm.bad_request(
+                        "Provider rate limit or quota exceeded. Check your provider account and retry."
+                    )
+                logger.error(
                     "eval_playground_execution_failed",
                     error_type=type(exc).__name__,
+                    exception_traceback=sanitized_exception_traceback(exc),
                 )
                 return self._gm.bad_request(
-                    "Evaluation could not be completed. Please retry."
+                    "Evaluation could not be completed. Please check your provider key and model configuration."
                 )
 
-        except Exception as exc:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
+            logger.error(
                 "eval_playground_request_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Evaluation playground request could not be completed"
@@ -9101,7 +9128,7 @@ class TestEvaluationTemplateAPIView(APIView):
         except EvaluationDenied as denial:
             logger.warning("evaluation_template_test_denied", code=denial.code)
             return denial.response(self._gm)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - template test boundary; fixed reply, class only
             from model_hub.utils.jev_templates import jev_error_response
 
             jev_error = jev_error_response(exc)
@@ -9110,9 +9137,10 @@ class TestEvaluationTemplateAPIView(APIView):
                     "evaluation_template_test_jev_error", code=jev_error.data["code"]
                 )
                 return jev_error
-            logger.exception(
+            logger.error(
                 "evaluation_template_test_failed",
                 error_type=type(exc).__name__,
+                exception_traceback=sanitized_exception_traceback(exc),
             )
             return self._gm.bad_request(
                 "Evaluation template test could not be completed"

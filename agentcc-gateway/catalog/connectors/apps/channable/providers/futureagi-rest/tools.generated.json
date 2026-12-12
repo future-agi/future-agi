@@ -1,0 +1,888 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.channable.com/v1/docs",
+    "sha256": "eb1ab6054e594095e3d211e56120d40af5425622aa69daa118cf4d0af8eda9f2"
+  },
+  "tools": [
+    {
+      "name": "list_ch_orders",
+      "title": "List Channable ch orders",
+      "description": "Retrieve a paginated list of ch orders from Channable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ch orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ch_order",
+      "title": "Get Channable ch order",
+      "description": "Fetch full details for one Channable ch order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Channable ch order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ch_orders",
+      "title": "Search Channable ch orders",
+      "description": "Search and filter Channable ch orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ch orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ch_order",
+      "title": "Update Channable ch order",
+      "description": "Update fields on an existing Channable ch order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Channable ch order identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "not_shipped, shipped, or cancelled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ch_returns",
+      "title": "List Channable ch returns",
+      "description": "Retrieve a paginated list of ch returns from Channable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/returns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ch returns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ch_return",
+      "title": "Get Channable ch return",
+      "description": "Fetch full details for one Channable ch return by return_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/returns/{return_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "return_id": {
+            "type": "string",
+            "description": "Channable ch return identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "return_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ch_returns",
+      "title": "Search Channable ch returns",
+      "description": "Search and filter Channable ch returns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/returns/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ch returns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ch_return",
+      "title": "Update Channable ch return",
+      "description": "Update fields on an existing Channable ch return.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/returns/{return_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "return_id": {
+            "type": "string",
+            "description": "Channable ch return identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "new, accepted, or rejected"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "return_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ch_offers",
+      "title": "List Channable ch offers",
+      "description": "Retrieve a paginated list of ch offers from Channable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ch offers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ch_offer",
+      "title": "Get Channable ch offer",
+      "description": "Fetch full details for one Channable ch offer by offer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/offers/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "offer_id": {
+            "type": "string",
+            "description": "Channable ch offer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ch_offer",
+      "title": "Create Channable ch offer",
+      "description": "Create a new ch offer record in Channable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "id": {
+            "type": "string",
+            "description": "Product offer SKU"
+          },
+          "price": {
+            "type": "number",
+            "description": "Channel price"
+          },
+          "stock": {
+            "type": "integer",
+            "description": "Stock units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "id",
+          "price",
+          "stock"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ch_offer",
+      "title": "Update Channable ch offer",
+      "description": "Update fields on an existing Channable ch offer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/offers/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "offer_id": {
+            "type": "string",
+            "description": "Channable ch offer identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Product offer SKU"
+          },
+          "price": {
+            "type": "number",
+            "description": "Channel price"
+          },
+          "stock": {
+            "type": "integer",
+            "description": "Stock units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ch_offer",
+      "title": "Delete Channable ch offer",
+      "description": "Permanently delete a ch offer from Channable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/offers/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "offer_id": {
+            "type": "string",
+            "description": "Channable ch offer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_feed_channels",
+      "title": "List Channable feed channels",
+      "description": "Retrieve a paginated list of feed channels from Channable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum feed channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_feed_channel",
+      "title": "Get Channable feed channel",
+      "description": "Fetch full details for one Channable feed channel by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Channable feed channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_feed_channel",
+      "title": "Create Channable feed channel",
+      "description": "Create a new feed channel record in Channable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Syndication channel name"
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "bol, amazon, or kaufland"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "name",
+          "marketplace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_feed_channel",
+      "title": "Update Channable feed channel",
+      "description": "Update fields on an existing Channable feed channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Channable feed channel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Syndication channel name"
+          },
+          "marketplace": {
+            "type": "string",
+            "description": "bol, amazon, or kaufland"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ship_channable_order",
+      "title": "Confirm Channable marketplace shipment",
+      "description": "Upload tracking code and transporter to notify the marketplace through Channable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/orders/{order_id}/shipment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "order_id": {
+            "type": "integer",
+            "description": "Order ID"
+          },
+          "tracking_code": {
+            "type": "string",
+            "description": "Tracking code"
+          },
+          "transporter": {
+            "type": "string",
+            "description": "Carrier name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "order_id",
+          "tracking_code",
+          "transporter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "accept_channable_return",
+      "title": "Accept or reject Channable return",
+      "description": "Update return resolution status on a marketplace return synced via Channable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/companies/{company_id}/projects/{project_id}/returns/{return_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Channable project id parameter"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Channable company id parameter"
+          },
+          "return_id": {
+            "type": "integer",
+            "description": "Return ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "accepted or rejected"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.channable.com",
+        "required": [
+          "project_id",
+          "company_id",
+          "return_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

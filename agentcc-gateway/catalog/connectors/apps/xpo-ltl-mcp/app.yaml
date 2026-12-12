@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "xpo-ltl-mcp"
+version: "1.0.0"
+name: "XPO LTL Freight MCP"
+description: "Rate North American LTL pallet shipments, request pickups, and track PRO numbers via XPO MCP."
+vendor:
+  name: "XPO"
+  domains:
+    - "xpo.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ltl-freight"
+  - "trucking"
+  - "mcp"
+tags:
+  - "xpo"
+  - "pro-number"
+  - "bol"
+  - "mcp"
+docsUrl: "https://ltl-solutions.xpo.com/help-center/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ltl-solutions.xpo.com/help-center/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

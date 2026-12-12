@@ -1,9 +1,11 @@
 export const AWAITING_APPROVAL_STAGE = "awaiting_approval";
+export const AWAITING_USER_INPUT_STAGE = "awaiting_user_input";
 export const DESIGN_READING = "reading";
 
 export const ENV_STATUS = {
   // A design, waiting for the person to approve it.
   AWAITING_APPROVAL: "awaiting_approval",
+  NEEDS_INPUT: "needs_input",
   READING: "reading",
   BUILDING: "building",
   NOT_RUN: "not_run",
@@ -30,6 +32,7 @@ export const PARKED_REFETCH_MS = 30000;
 
 export const LIVE_ENV_STATUSES = new Set([
   ENV_STATUS.AWAITING_APPROVAL,
+  ENV_STATUS.NEEDS_INPUT,
   ENV_STATUS.READING,
   ...Object.values(DESIGN_STATE),
   ENV_STATUS.BUILDING,
@@ -44,6 +47,7 @@ export const LIVE_ENV_STATUSES = new Set([
 export const BUILD_STATUS = {
   READY: "ready",
   BUILDING: "building",
+  NEEDS_INPUT: "needs_input",
   FAILED: "failed",
 };
 
@@ -51,6 +55,7 @@ export const BUILD_STATUS = {
 // pill; StatusBadge turns the role into colours.
 export const STATUS_META = {
   awaiting_approval: { label: "Awaiting approval", role: "warning" },
+  needs_input: { label: "Needs input", role: "warning" },
   reading: { label: "Reading the agent", role: "info" },
   building: { label: "Building", role: "info" },
   // A design job drafting its proposal; the list still treats it as building.

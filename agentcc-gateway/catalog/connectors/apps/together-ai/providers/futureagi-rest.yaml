@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "together-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/together-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Together AI API credential"
+      help: "Credential from your Together AI developer dashboard."
+      helpUrl: "https://docs.together.ai/reference/complete"
+  verify:
+    tool: "list_models"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.together.ai/reference/complete"
+    format: "openapi-3"
+    sha256: "1f8e369f2acf5893db455ef59a3f71bcfba72fc971406d7f5452e7738d7d5081"
+    licence: "Vendor API specification at together.xyz"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.together.ai/reference/complete"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

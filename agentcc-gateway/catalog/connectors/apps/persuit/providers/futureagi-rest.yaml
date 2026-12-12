@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "persuit"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/persuit/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "PERSUIT Legal RFP API key"
+      help: "API credential from your PERSUIT Legal RFP developer settings."
+      helpUrl: "https://persuit.com/"
+  verify:
+    tool: "list_prs_requests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://persuit.com/"
+    format: "openapi-3"
+    sha256: "04b008038033590f194359665c10e381ac091bf051e97f93eec53ed4683fe78d"
+    licence: "Vendor API specification at persuit.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://persuit.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

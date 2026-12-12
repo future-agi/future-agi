@@ -34,7 +34,7 @@ func TestKeyPolicyFingerprintExecutionSettings(t *testing.T) {
 		same   bool
 	}{
 		{name: "unchanged", mutate: func(*GuardrailConfig) {}, same: true},
-		{name: "fail open", mutate: func(c *GuardrailConfig) { c.FailOpen = true }},
+		{name: "fail open", mutate: func(c *GuardrailConfig) { v := true; c.FailOpen = &v }},
 		{name: "timeout", mutate: func(c *GuardrailConfig) { c.TimeoutMs = 100 }},
 		{name: "explicit default timeout", mutate: func(c *GuardrailConfig) { c.TimeoutMs = 30000 }, same: true},
 		{name: "negative timeout uses default", mutate: func(c *GuardrailConfig) { c.TimeoutMs = -1 }, same: true},

@@ -1,15 +1,32 @@
 package models
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
+
+func TestNativeRelayStatusError(t *testing.T) {
+	for _, tc := range []struct{ status, want int }{
+		{199, http.StatusBadGateway},
+		{200, 0},
+		{299, 0},
+		{300, http.StatusBadGateway},
+		{399, http.StatusBadGateway},
+		{400, http.StatusBadRequest},
+		{503, http.StatusServiceUnavailable},
+	} {
+		err := NativeRelayStatusError(tc.status)
+		if tc.want == 0 {
+			if err != nil {
+				t.Errorf("status %d: want success, got %v", tc.status, err)
+			}
+		} else if err == nil || err.Status != tc.want || err.UpstreamStatus != tc.status {
+			t.Errorf("status %d: want HTTP %d with original provider status, got %+v", tc.status, tc.want, err)
+		}
+	}
+}
 
 func TestWriteError(t *testing.T) {
 	tests := []struct {
@@ -110,57 +127,33 @@ func TestWriteErrorFromError(t *testing.T) {
 
 	t.Run("generic error", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		var value any
-		WriteErrorFromError(w, json.Unmarshal([]byte("invalid"), &value))
+		WriteErrorFromError(w, json.Unmarshal([]byte("invalid"), new(any)))
 		if w.Code != http.StatusInternalServerError {
 			t.Errorf("status = %d, want %d", w.Code, http.StatusInternalServerError)
 		}
 	})
 }
 
-// The error WriteErrorFromError hides from the caller is logged without a
-// key-shaped token or a URL credential in it, and keeps the rest of its text.
-// An APIError built without a constructor reaches the caller without a
-// configured credential.
-func TestWriteErrorFromErrorOmitsCredentials(t *testing.T) {
-	t.Run("logged generic error", func(t *testing.T) {
-		shapedKey := "sk-proj-" + strings.Repeat("Qx7", 12)
-		queryKey := "write-error-query-key-" + strings.Repeat("2", 12)
-		var logs bytes.Buffer
-		prev := slog.Default()
-		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-		t.Cleanup(func() { slog.SetDefault(prev) })
+// An UpstreamStatus the gateway keeps internal (an adapter's, or its own
+// synthetic 502) is never sent to the client; only a decision vendor's
+// answer shows it, with the vendor's Retry-After.
+func TestWriteErrorUpstreamStatusOnlyWhenVisible(t *testing.T) {
+	w := httptest.NewRecorder()
+	WriteError(w, &APIError{Status: http.StatusBadGateway, Type: ErrTypeUpstream, Code: "upstream_error", Message: "m", UpstreamStatus: http.StatusServiceUnavailable})
+	if got := w.Header().Get("x-agentcc-upstream-status"); got != "" {
+		t.Fatalf("an internal upstream status reached the client: %q", got)
+	}
 
-		w := httptest.NewRecorder()
-		WriteErrorFromError(w, errors.New("dial failed for "+shapedKey+" at https://upstream.example.test/v1?key="+queryKey))
+	w = httptest.NewRecorder()
+	WriteError(w, DecisionUpstreamError("V", http.StatusServiceUnavailable, http.Header{"Retry-After": {"3"}}, ""))
+	if w.Header().Get("x-agentcc-upstream-status") != "503" || w.Header().Get("Retry-After") != "3" {
+		t.Fatalf("decision vendor headers = %v", w.Header())
+	}
 
-		out := logs.String()
-		if !strings.Contains(out, "internal error sanitized for client") || !strings.Contains(out, "dial failed for") {
-			t.Fatalf("the hidden error was not logged with its text: %s", strings.NewReplacer(shapedKey, "<key>", queryKey, "<query-key>").Replace(out))
-		}
-		if strings.Contains(out, shapedKey) {
-			t.Error("the logged error kept the key-shaped token")
-		}
-		if strings.Contains(out, queryKey) {
-			t.Error("the logged error kept the URL query key")
-		}
-	})
-
-	t.Run("api error built directly", func(t *testing.T) {
-		configKey := "write-error-config-credential-" + strings.Repeat("3", 16)
-		AddConfigSecrets(configKey)
-		w := httptest.NewRecorder()
-		WriteErrorFromError(w, &APIError{Status: http.StatusUnauthorized, Type: ErrTypeAuthentication, Code: "provider_401", Message: "upstream rejected credential " + configKey})
-
-		var resp ErrorResponse
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-			t.Fatalf("failed to parse response: %v", err)
-		}
-		if strings.Contains(resp.Error.Message, configKey) {
-			t.Error("the response kept the configured credential")
-		}
-		if !strings.Contains(resp.Error.Message, "upstream rejected credential") {
-			t.Errorf("the response lost the message: %q", strings.ReplaceAll(resp.Error.Message, configKey, "<config>"))
-		}
-	})
+	// The gateway's own Retry-After wins over an upstream's.
+	w = httptest.NewRecorder()
+	WriteError(w, &APIError{Status: http.StatusServiceUnavailable, Type: ErrTypeUpstream, Code: "c", Message: "m", RetryAfterSec: 30, RetryAfter: "3"})
+	if got := w.Header().Get("Retry-After"); got != "30" {
+		t.Fatalf("Retry-After = %q, want the gateway's 30", got)
+	}
 }

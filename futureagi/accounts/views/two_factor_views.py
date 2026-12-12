@@ -13,6 +13,7 @@ from webauthn.helpers import base64url_to_bytes
 
 from accounts.models.user import User
 from accounts.permissions import (
+    RefusesSupportSession,
     RequiresIndependentAuth,
     RequiresPersonalSignIn,
     RequiresUserSignIn,
@@ -65,7 +66,7 @@ from accounts.services.webauthn_service import (
     verify_authentication,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
+from tfc.utils.client_ip import get_client_ip
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -86,11 +87,9 @@ class TOTPRateThrottle(UserRateThrottle):
     rate = "5/min"
 
     def get_ident(self, request):
-        # Anonymous requests are keyed on the client address: through the
-        # configured proxies when AUTH_TRUSTED_PROXY_CIDRS is set.
-        if trusted_proxies_configured():
-            return get_client_ip(request)[0]
-        return super().get_ident(request)
+        # Anonymous requests are keyed on the client address: the connection's
+        # own, or the client's behind a proxy listed in AUTH_TRUSTED_PROXY_CIDRS.
+        return get_client_ip(request)[0]
 
 
 class TwoFactorStatusView(APIView):
@@ -202,6 +201,21 @@ class TOTPConfirmView(APIView):
         # Generate recovery codes
         recovery_codes = generate_recovery_codes(request.user)
 
+        org = getattr(request, "organization", None) or getattr(
+            request.user, "organization", None
+        )
+        if org is not None:
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=org,
+                action=AuditAction.TOTP_ENABLED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=request.user.id,
+                actor=request.user,
+            )
+
         return Response(
             {
                 "success": True,
@@ -239,6 +253,20 @@ class TOTPDisableView(APIView):
             )
 
         disable_totp(request.user)
+        org = getattr(request, "organization", None) or getattr(
+            request.user, "organization", None
+        )
+        if org is not None:
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=org,
+                action=AuditAction.TOTP_DISABLED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=request.user.id,
+                actor=request.user,
+            )
         return Response({"success": True})
 
 
@@ -510,6 +538,20 @@ class RecoveryCodesRegenerateView(APIView):
             )
 
         recovery_codes = generate_recovery_codes(user)
+        org = getattr(request, "organization", None) or getattr(
+            user, "organization", None
+        )
+        if org is not None:
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=org,
+                action=AuditAction.RECOVERY_CODES_REGENERATED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=user.id,
+                actor=user,
+            )
         return Response({"recovery_codes": recovery_codes})
 
 
@@ -527,8 +569,16 @@ class OrgTwoFactorPolicyView(APIView):
     def get_permissions(self):
         permission_classes: list[type[BasePermission]] = [IsAuthenticated]
         if self.request.method == "PUT":
-            # Changing the policy needs the admin's own sign-in.
-            permission_classes.append(RequiresUserSignIn)
+            # Changing the policy needs the admin's own interactive sign-in;
+            # API keys and support sessions may not alter org-wide 2FA policy.
+            permission_classes.extend(
+                [
+                    RequiresIndependentAuth,
+                    RequiresPersonalSignIn,
+                    RequiresUserSignIn,
+                    RefusesSupportSession,
+                ]
+            )
         return [permission() for permission in permission_classes]
 
     @validated_request(
@@ -579,6 +629,8 @@ class OrgTwoFactorPolicyView(APIView):
             return self._gm.bad_request(
                 "You must enable two-factor authentication on your own account before requiring it for the organization."
             )
+        prev_require_2fa = org.require_2fa
+        prev_grace_days = org.require_2fa_grace_period_days
         grace_days = request.validated_data.get("require_2fa_grace_period_days")
 
         update_fields = ["require_2fa"]
@@ -598,6 +650,24 @@ class OrgTwoFactorPolicyView(APIView):
             update_fields.append("require_2fa_grace_period_days")
 
         org.save(update_fields=update_fields)
+
+        from accounts.models.audit_log import AuditAction, AuditScope
+        from tfc.utils.audit import log_audit
+
+        log_audit(
+            organization=org,
+            action=AuditAction.ORG_2FA_POLICY_UPDATED,
+            scope=AuditScope.ORGANIZATION,
+            target_id=org.id,
+            changes={
+                "require_2fa": {"old": prev_require_2fa, "new": org.require_2fa},
+                "require_2fa_grace_period_days": {
+                    "old": prev_grace_days,
+                    "new": org.require_2fa_grace_period_days,
+                },
+            },
+            actor=request.user,
+        )
 
         return Response(
             {

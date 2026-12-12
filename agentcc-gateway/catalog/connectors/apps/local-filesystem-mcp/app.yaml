@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-filesystem-mcp"
+version: "1.0.0"
+name: "Filesystem Local MCP"
+description: "Official stdio MCP server for sandboxed local workspace file reads, edits, and directory search."
+vendor:
+  name: "Model Context Protocol"
+  domains:
+    - "modelcontextprotocol.io"
+    - "github.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "devtools"
+  - "filesystem"
+  - "mcp"
+tags:
+  - "filesystem"
+  - "files"
+  - "workspace"
+  - "stdio"
+docsUrl: "https://github.com/modelcontextprotocol/servers"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/modelcontextprotocol/servers"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

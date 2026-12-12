@@ -1,0 +1,833 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.dayforce.com",
+    "sha256": "f89f178ce238f6cf434c627729e5faa088a789404d76e9eef6ec17bfd793c1e6"
+  },
+  "tools": [
+    {
+      "name": "list_df_employees",
+      "title": "List Dayforce df employees",
+      "description": "Retrieve a paginated list of df employees from Dayforce.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Api/{client_namespace}/V1/Employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum df employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_df_employee",
+      "title": "Get Dayforce df employee",
+      "description": "Fetch full details for one Dayforce df employee by df_employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Api/{client_namespace}/V1/Employees/{df_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "df_employee_id": {
+            "type": "string",
+            "description": "Dayforce df employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "df_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_df_employee",
+      "title": "Create Dayforce df employee",
+      "description": "Create a new df employee record in Dayforce.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Api/{client_namespace}/V1/Employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "x_ref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "x_ref_code",
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_df_employee",
+      "title": "Update Dayforce df employee",
+      "description": "Update fields on an existing Dayforce df employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/Api/{client_namespace}/V1/Employees/{df_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "df_employee_id": {
+            "type": "string",
+            "description": "Dayforce df employee identifier"
+          },
+          "x_ref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "df_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_df_schedules",
+      "title": "List Dayforce df schedules",
+      "description": "Retrieve a paginated list of df schedules from Dayforce.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/Schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum df schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_df_schedule",
+      "title": "Get Dayforce df schedule",
+      "description": "Fetch full details for one Dayforce df schedule by df_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/Schedules/{df_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "df_schedule_id": {
+            "type": "string",
+            "description": "Dayforce df schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code",
+          "df_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_df_schedule",
+      "title": "Create Dayforce df schedule",
+      "description": "Create a new df schedule record in Dayforce.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/Schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "time_start": {
+            "type": "string",
+            "description": "Shift start ISO time"
+          },
+          "time_end": {
+            "type": "string",
+            "description": "Shift end ISO time"
+          },
+          "org_unit_xref": {
+            "type": "string",
+            "description": "Department XRefCode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code",
+          "time_start",
+          "time_end",
+          "org_unit_xref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_df_schedule",
+      "title": "Update Dayforce df schedule",
+      "description": "Update fields on an existing Dayforce df schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/Schedules/{df_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "df_schedule_id": {
+            "type": "string",
+            "description": "Dayforce df schedule identifier"
+          },
+          "time_start": {
+            "type": "string",
+            "description": "Shift start ISO time"
+          },
+          "time_end": {
+            "type": "string",
+            "description": "Shift end ISO time"
+          },
+          "org_unit_xref": {
+            "type": "string",
+            "description": "Department XRefCode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code",
+          "df_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_df_schedule",
+      "title": "Delete Dayforce df schedule",
+      "description": "Permanently delete a df schedule from Dayforce.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/Schedules/{df_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "df_schedule_id": {
+            "type": "string",
+            "description": "Dayforce df schedule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code",
+          "df_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_time_away_records",
+      "title": "List Dayforce time away records",
+      "description": "Retrieve a paginated list of time away records from Dayforce.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/TimeAwayFromWork"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum time away records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_time_away_record",
+      "title": "Get Dayforce time away record",
+      "description": "Fetch full details for one Dayforce time away record by time_away_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/TimeAwayFromWork/{time_away_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "time_away_record_id": {
+            "type": "string",
+            "description": "Dayforce time away record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code",
+          "time_away_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_time_away_record",
+      "title": "Create Dayforce time away record",
+      "description": "Create a new time away record record in Dayforce.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/TimeAwayFromWork"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "Leave start ISO time"
+          },
+          "end_time": {
+            "type": "string",
+            "description": "Leave end ISO time"
+          },
+          "reason_xref": {
+            "type": "string",
+            "description": "Leave reason code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code",
+          "start_time",
+          "end_time",
+          "reason_xref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_time_away_record",
+      "title": "Update Dayforce time away record",
+      "description": "Update fields on an existing Dayforce time away record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/TimeAwayFromWork/{time_away_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "time_away_record_id": {
+            "type": "string",
+            "description": "Dayforce time away record identifier"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "Leave start ISO time"
+          },
+          "end_time": {
+            "type": "string",
+            "description": "Leave end ISO time"
+          },
+          "reason_xref": {
+            "type": "string",
+            "description": "Leave reason code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code",
+          "time_away_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payroll_elections",
+      "title": "List Dayforce payroll elections",
+      "description": "Retrieve a paginated list of payroll elections from Dayforce.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/PayrollElections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payroll elections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payroll_election",
+      "title": "Get Dayforce payroll election",
+      "description": "Fetch full details for one Dayforce payroll election by payroll_election_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/PayrollElections/{payroll_election_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "payroll_election_id": {
+            "type": "string",
+            "description": "Dayforce payroll election identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code",
+          "payroll_election_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_payroll_election",
+      "title": "Create Dayforce payroll election",
+      "description": "Create a new payroll election record in Dayforce.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Api/{client_namespace}/V1/Employees/{xref_code}/PayrollElections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "xref_code": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "code_xref": {
+            "type": "string",
+            "description": "Earning or deduction XRefCode"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Election amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "xref_code",
+          "code_xref",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dayforce_org_units",
+      "title": "Fetch Dayforce org hierarchy",
+      "description": "Retrieve organizational departments, locations, and cost centers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/Api/{client_namespace}/V1/OrgUnits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_df_time_punch",
+      "title": "Submit Dayforce clock punch",
+      "description": "Post a raw employee time clock punch into Dayforce Time & Attendance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/Api/{client_namespace}/V1/EmployeeRawPunches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_namespace": {
+            "type": "string",
+            "description": "Dayforce client namespace"
+          },
+          "employee_xref": {
+            "type": "string",
+            "description": "Employee XRefCode"
+          },
+          "raw_punch_time": {
+            "type": "string",
+            "description": "ISO timestamp"
+          },
+          "punch_type": {
+            "type": "string",
+            "description": "Punch_In or Punch_Out"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dayforcehcm.com",
+        "required": [
+          "client_namespace",
+          "employee_xref",
+          "raw_punch_time",
+          "punch_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

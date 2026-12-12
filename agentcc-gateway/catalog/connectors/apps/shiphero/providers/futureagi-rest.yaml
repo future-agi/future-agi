@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "shiphero"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/shiphero/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "ShipHero API key"
+      help: "API credential from your ShipHero developer settings."
+      helpUrl: "https://developer.shiphero.com/"
+  verify:
+    tool: "list_wms_orders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.shiphero.com/"
+    format: "openapi-3"
+    sha256: "d5f5cdbc375905f02f08a26664de12e4b1c420b4eb898d5a8ecdb5fb8a1fccff"
+    licence: "Vendor API specification at shiphero.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.shiphero.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

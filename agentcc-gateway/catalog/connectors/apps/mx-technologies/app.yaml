@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mx-technologies"
+version: "1.0.0"
+name: "MX Open Finance"
+description: "North American open finance platform providing bank aggregation, transaction cleansing, and IAV."
+vendor:
+  name: "MX Technologies"
+  domains:
+    - "mx.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "open-finance"
+  - "banking"
+  - "data"
+tags:
+  - "mx"
+  - "aggregation"
+  - "cleansing"
+  - "account-verification"
+docsUrl: "https://docs.mx.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mx.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

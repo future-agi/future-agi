@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "felt-maps"
+version: "1.0.0"
+name: "Felt"
+description: "Create collaborative browser-based GIS maps, styled GeoJSON layers, and spatial comments in Felt."
+vendor:
+  name: "Felt"
+  domains:
+    - "felt.com"
+    - "notion.site"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "geospatial"
+  - "collaborative-maps"
+  - "gis"
+tags:
+  - "felt"
+  - "geojson"
+  - "layers"
+  - "cartography"
+docsUrl: "https://feltmaps.notion.site/Felt-Public-API"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://feltmaps.notion.site/Felt-Public-API"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

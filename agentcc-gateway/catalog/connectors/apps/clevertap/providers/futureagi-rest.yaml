@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "clevertap"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/clevertap/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-CleverTap-Passcode"
+      secret: true
+      label: "CleverTap API key"
+      help: "API credential from your CleverTap developer settings."
+      helpUrl: "https://developer.clevertap.com/docs/api-overview"
+  verify:
+    tool: "list_ct_profiles"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.clevertap.com/docs/api-overview"
+    format: "openapi-3"
+    sha256: "e4d30f42dfcfb6c6c8fcb53e5599db203d81a9932fd91166dcfa757a0be82f3e"
+    licence: "Vendor API specification at clevertap.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.clevertap.com/docs/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

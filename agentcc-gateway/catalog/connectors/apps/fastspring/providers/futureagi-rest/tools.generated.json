@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.fastspring.com/reference/getting-started-with-your-api",
+    "sha256": "719dd85ac3831ae116870cf84e0af9da8ff6dc4eda3764b17dd747eca3ec4e9e"
+  },
+  "tools": [
+    {
+      "name": "list_fs_accounts",
+      "title": "List FastSpring fs accounts",
+      "description": "Retrieve a paginated list of fs accounts from FastSpring.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_account",
+      "title": "Get FastSpring fs account",
+      "description": "Fetch full details for one FastSpring fs account by fs_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{fs_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fs_account_id": {
+            "type": "string",
+            "description": "FastSpring fs account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "fs_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fs_account",
+      "title": "Create FastSpring fs account",
+      "description": "Create a new fs account record in FastSpring.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Buyer email address"
+          },
+          "first": {
+            "type": "string",
+            "description": "Buyer first name"
+          },
+          "last": {
+            "type": "string",
+            "description": "Buyer last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "email",
+          "first",
+          "last"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fs_account",
+      "title": "Update FastSpring fs account",
+      "description": "Update fields on an existing FastSpring fs account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{fs_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fs_account_id": {
+            "type": "string",
+            "description": "FastSpring fs account identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Buyer email address"
+          },
+          "first": {
+            "type": "string",
+            "description": "Buyer first name"
+          },
+          "last": {
+            "type": "string",
+            "description": "Buyer last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "fs_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fs_subscriptions",
+      "title": "List FastSpring fs subscriptions",
+      "description": "Retrieve a paginated list of fs subscriptions from FastSpring.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "active/overdue/canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_subscription",
+      "title": "Get FastSpring fs subscription",
+      "description": "Fetch full details for one FastSpring fs subscription by fs_subscription_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{fs_subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "active/overdue/canceled"
+          },
+          "fs_subscription_id": {
+            "type": "string",
+            "description": "FastSpring fs subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "fs_subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fs_subscription",
+      "title": "Create FastSpring fs subscription",
+      "description": "Create a new fs subscription record in FastSpring.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "active/overdue/canceled"
+          },
+          "product": {
+            "type": "string",
+            "description": "Product path slug"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Seat quantity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "product",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fs_subscription",
+      "title": "Delete FastSpring fs subscription",
+      "description": "Permanently delete a fs subscription from FastSpring.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscriptions/{fs_subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "active/overdue/canceled"
+          },
+          "fs_subscription_id": {
+            "type": "string",
+            "description": "FastSpring fs subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "fs_subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fs_coupons",
+      "title": "List FastSpring fs coupons",
+      "description": "Retrieve a paginated list of fs coupons from FastSpring.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active coupons"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs coupons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_coupon",
+      "title": "Get FastSpring fs coupon",
+      "description": "Fetch full details for one FastSpring fs coupon by fs_coupon_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/coupons/{fs_coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active coupons"
+          },
+          "fs_coupon_id": {
+            "type": "string",
+            "description": "FastSpring fs coupon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "fs_coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fs_coupon",
+      "title": "Create FastSpring fs coupon",
+      "description": "Create a new fs coupon record in FastSpring.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/coupons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active coupons"
+          },
+          "coupon_id": {
+            "type": "string",
+            "description": "Coupon batch ID"
+          },
+          "codes": {
+            "type": "array",
+            "description": "Redemption codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "coupon_id",
+          "codes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fs_coupon",
+      "title": "Update FastSpring fs coupon",
+      "description": "Update fields on an existing FastSpring fs coupon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/coupons/{fs_coupon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active coupons"
+          },
+          "fs_coupon_id": {
+            "type": "string",
+            "description": "FastSpring fs coupon identifier"
+          },
+          "coupon_id": {
+            "type": "string",
+            "description": "Coupon batch ID"
+          },
+          "codes": {
+            "type": "array",
+            "description": "Redemption codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "fs_coupon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fs_orders",
+      "title": "List FastSpring fs orders",
+      "description": "Retrieve a paginated list of fs orders from FastSpring.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "begin": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fs orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fs_order",
+      "title": "Get FastSpring fs order",
+      "description": "Fetch full details for one FastSpring fs order by fs_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/{fs_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "begin": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "fs_order_id": {
+            "type": "string",
+            "description": "FastSpring fs order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "fs_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fs_orders",
+      "title": "Search FastSpring fs orders",
+      "description": "Search and filter FastSpring fs orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "begin": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fs orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fs_return",
+      "title": "Process FastSpring Order Return",
+      "description": "Issue a full or partial refund return on a FastSpring order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/returns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "FastSpring order ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Refund reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "order_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_fs_subscription",
+      "title": "Pause FastSpring Subscription",
+      "description": "Pause recurring billing for an active FastSpring subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions/{sub_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Subscription ID"
+          },
+          "pause_period_count": {
+            "type": "integer",
+            "description": "Billing cycles to pause"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fastspring.com",
+        "required": [
+          "sub_id",
+          "pause_period_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

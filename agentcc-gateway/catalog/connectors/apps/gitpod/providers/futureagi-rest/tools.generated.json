@@ -1,0 +1,631 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.gitpod.io/docs/references/api",
+    "sha256": "ec086072df714e7f79c841b178097d45275a1a4b741dd08f4b2cff21375ebc3a"
+  },
+  "tools": [
+    {
+      "name": "list_gpod_environments",
+      "title": "List Gitpod gpod environments",
+      "description": "Retrieve a paginated list of gpod environments from Gitpod.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gitpod.v1/EnvironmentService/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gpod environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gpod_environment",
+      "title": "Get Gitpod gpod environment",
+      "description": "Fetch full details for one Gitpod gpod environment by env_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gitpod.v1/EnvironmentService/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Gitpod gpod environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gpod_environment",
+      "title": "Create Gitpod gpod environment",
+      "description": "Create a new gpod environment record in Gitpod.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/gitpod.v1/EnvironmentService/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contextUrl": {
+            "type": "string",
+            "description": "Git repository or PR URL"
+          },
+          "environmentClassId": {
+            "type": "string",
+            "description": "Compute class UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "contextUrl",
+          "environmentClassId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gpod_environment",
+      "title": "Delete Gitpod gpod environment",
+      "description": "Permanently delete a gpod environment from Gitpod.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/gitpod.v1/EnvironmentService/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Gitpod gpod environment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gpod_projects",
+      "title": "List Gitpod gpod projects",
+      "description": "Retrieve a paginated list of gpod projects from Gitpod.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gitpod.v1/ProjectService/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gpod projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gpod_project",
+      "title": "Get Gitpod gpod project",
+      "description": "Fetch full details for one Gitpod gpod project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gitpod.v1/ProjectService/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Gitpod gpod project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gpod_project",
+      "title": "Create Gitpod gpod project",
+      "description": "Create a new gpod project record in Gitpod.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/gitpod.v1/ProjectService/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project display name"
+          },
+          "initializer": {
+            "type": "object",
+            "description": "Git repo initializer spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "name",
+          "initializer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gpod_project",
+      "title": "Update Gitpod gpod project",
+      "description": "Update fields on an existing Gitpod gpod project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/gitpod.v1/ProjectService/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Gitpod gpod project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project display name"
+          },
+          "initializer": {
+            "type": "object",
+            "description": "Git repo initializer spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gpod_project",
+      "title": "Delete Gitpod gpod project",
+      "description": "Permanently delete a gpod project from Gitpod.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/gitpod.v1/ProjectService/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Gitpod gpod project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gpod_runners",
+      "title": "List Gitpod gpod runners",
+      "description": "Retrieve a paginated list of gpod runners from Gitpod.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gitpod.v1/RunnerService/runners"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gpod runners per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gpod_runner",
+      "title": "Get Gitpod gpod runner",
+      "description": "Fetch full details for one Gitpod gpod runner by runner_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gitpod.v1/RunnerService/runners/{runner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runner_id": {
+            "type": "string",
+            "description": "Gitpod gpod runner identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "runner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gpod_runner",
+      "title": "Create Gitpod gpod runner",
+      "description": "Create a new gpod runner record in Gitpod.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/gitpod.v1/RunnerService/runners"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Runner name"
+          },
+          "kind": {
+            "type": "string",
+            "description": "RUNNER_KIND_LOCAL or AWS_EC2"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "name",
+          "kind"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gpod_runner",
+      "title": "Delete Gitpod gpod runner",
+      "description": "Permanently delete a gpod runner from Gitpod.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/gitpod.v1/RunnerService/runners/{runner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runner_id": {
+            "type": "string",
+            "description": "Gitpod gpod runner identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "runner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gpod_secrets",
+      "title": "List Gitpod gpod secrets",
+      "description": "Retrieve a paginated list of gpod secrets from Gitpod.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/gitpod.v1/SecretService/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gpod secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gpod_secret",
+      "title": "Create Gitpod gpod secret",
+      "description": "Create a new gpod secret record in Gitpod.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/gitpod.v1/SecretService/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Env var secret name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Secret value"
+          },
+          "projectId": {
+            "type": "string",
+            "description": "Scoped project UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gpod_secret",
+      "title": "Delete Gitpod gpod secret",
+      "description": "Permanently delete a gpod secret from Gitpod.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/gitpod.v1/SecretService/secrets/{secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret_id": {
+            "type": "string",
+            "description": "Gitpod gpod secret identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_gpod_environment",
+      "title": "Start Gitpod dev environment",
+      "description": "Boot a stopped Gitpod cloud development environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/gitpod.v1/EnvironmentService/StartEnvironment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "description": "Environment UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "environmentId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_gpod_environment",
+      "title": "Stop Gitpod dev environment",
+      "description": "Hibernate a running Gitpod cloud development environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/gitpod.v1/EnvironmentService/StopEnvironment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environmentId": {
+            "type": "string",
+            "description": "Environment UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gitpod.io",
+        "required": [
+          "environmentId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

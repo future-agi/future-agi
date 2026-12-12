@@ -52,6 +52,37 @@ class PromptBaseTemplateSerializer(serializers.ModelSerializer):
             return obj.created_by.name
         return obj.organization.name if obj.organization else None
 
+    @staticmethod
+    def _normalize_message_content(snapshot):
+        """Ensure message content uses the list-of-text-parts shape expected by
+        the Prompt Templates cards and preview UI."""
+        if not isinstance(snapshot, dict):
+            return snapshot
+        messages = snapshot.get("messages")
+        if not isinstance(messages, list):
+            return snapshot
+        normalized_messages = []
+        changed = False
+        for msg in messages:
+            if isinstance(msg, dict) and isinstance(msg.get("content"), str):
+                normalized_messages.append(
+                    {**msg, "content": [{"type": "text", "text": msg["content"]}]}
+                )
+                changed = True
+            else:
+                normalized_messages.append(msg)
+        if not changed:
+            return snapshot
+        return {**snapshot, "messages": normalized_messages}
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "prompt_config_snapshot" in data:
+            data["prompt_config_snapshot"] = self._normalize_message_content(
+                data["prompt_config_snapshot"]
+            )
+        return data
+
     def validate_prompt_version(self, value):
         """
         Validate that the prompt version exists, belongs to the user's organization,

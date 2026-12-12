@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "invideo-mcp"
+version: "1.0.0"
+name: "InVideo MCP"
+description: "Turn creative scripts into narrated stock-edited marketing videos via InVideo MCP."
+vendor:
+  name: "InVideo"
+  domains:
+    - "invideo.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ai-video"
+  - "creative"
+  - "mcp"
+tags:
+  - "invideo"
+  - "script-to-video"
+  - "voiceover"
+  - "mcp"
+docsUrl: "https://invideo.io/make/ai-video-generator/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://invideo.io/make/ai-video-generator/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

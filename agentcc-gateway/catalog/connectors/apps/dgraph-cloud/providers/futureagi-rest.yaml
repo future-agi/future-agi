@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "dgraph-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dgraph-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Auth-Token"
+      secret: true
+      label: "Dgraph Cloud API key"
+      help: "API credential from your Dgraph Cloud developer settings."
+      helpUrl: "https://dgraph.io/docs/cloud/"
+  verify:
+    tool: "list_dgraph_deployments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://dgraph.io/docs/cloud/"
+    format: "openapi-3"
+    sha256: "5f1a79046dc3169b793ebd376d372b6e359c00311cb380a1589f38225a9bc977"
+    licence: "Vendor API specification at dgraph.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://dgraph.io/docs/cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

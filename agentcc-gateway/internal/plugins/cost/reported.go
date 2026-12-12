@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"math"
 	"strconv"
-
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Some vendors state in their response what the request cost, in a unit the
@@ -49,42 +47,6 @@ var reportedCostReaders = map[string]func(extra map[string]json.RawMessage) (usd
 // costs more than $1,000, and a value like 1e13 would overflow the int64
 // micro-dollar ledgers (credits, budgets, metrics).
 const MaxReportedCostUSD = 1000.0
-
-// AccountingUsage projects a provider usage object onto billing inputs only.
-// Vendor trust and price precedence are still evaluated by the cost plugin.
-func AccountingUsage(u *models.Usage) *models.Usage {
-	if u == nil {
-		return nil
-	}
-	out := &models.Usage{
-		PromptTokens:             u.PromptTokens,
-		CompletionTokens:         u.CompletionTokens,
-		TotalTokens:              u.TotalTokens,
-		PromptTokensDetails:      models.CachedTokensDetails(u.CachedTokens()),
-		CacheCreationInputTokens: u.CacheCreationInputTokens,
-		ServerToolUse:            u.ServerToolUse,
-	}
-	if c := u.CacheCreation; c != nil {
-		out.CacheCreation = &models.CacheCreation{FiveMinuteTokens: c.FiveMinuteTokens, OneHourTokens: c.OneHourTokens}
-	}
-	extra := make(map[string]json.RawMessage)
-	if _, ok := nonNegativeNumber(u.Extra["cost"]); ok {
-		extra["cost"] = u.Extra["cost"]
-	} else if usd, _, _, ok := readPerplexityCost(u.Extra); ok {
-		extra["cost"], _ = json.Marshal(map[string]any{"total_cost": usd, "currency": "USD"})
-	}
-	if usd, _, byok, ok := readOpenRouterCost(u.Extra); byok {
-		extra["is_byok"] = json.RawMessage(`true`)
-		if ok {
-			extra["cost_details"], _ = json.Marshal(map[string]float64{"upstream_inference_cost": usd})
-		}
-	}
-	if _, _, _, ok := readXAICost(u.Extra); ok {
-		extra["cost_in_usd_ticks"] = u.Extra["cost_in_usd_ticks"]
-	}
-	out.Extra = extra
-	return out
-}
 
 // readReportedCost reads vendor's stated cost from a response's usage extras.
 func readReportedCost(vendor string, extra map[string]json.RawMessage) (usd float64, unit string, byok, ok bool) {

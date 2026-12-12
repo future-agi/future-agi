@@ -68,7 +68,7 @@ describe("RunCostDrawer", () => {
       "965 credits",
     );
     expect(screen.getByTestId("run-cost-drawer-meta")).toHaveTextContent(
-      "Final · Run limit 1,000 credits · reached · at list rates",
+      "Final · Run limit 1,000 credits · reached · standard rates",
     );
 
     const simRow = screen.getByTestId("run-cost-action-simulation");

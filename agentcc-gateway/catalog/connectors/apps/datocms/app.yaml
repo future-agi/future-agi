@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "datocms"
+version: "1.0.0"
+name: "DatoCMS"
+description: "Headless CMS with Structured Text, modular content blocks, image CDN, and sandbox environments."
+vendor:
+  name: "Dato"
+  domains:
+    - "datocms.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "headless-cms"
+  - "cms"
+  - "structured-content"
+tags:
+  - "datocms"
+  - "structured-text"
+  - "modular-blocks"
+  - "cma"
+docsUrl: "https://www.datocms.com/docs/content-management-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.datocms.com/docs/content-management-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

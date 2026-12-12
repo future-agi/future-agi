@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -52,8 +53,10 @@ func TestClosedStdioTransportCannotLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := tr.Start(context.Background()); err == nil {
-		_ = tr.cmd.Process.Kill() // failing implementation has lost Close ownership
-		_ = tr.cmd.Wait()
+		if tr.proc != nil {
+			_ = tr.proc.Signal(syscall.SIGKILL)
+			<-tr.proc.Exited()
+		}
 		t.Fatal("launched a command on an already closed transport")
 	}
 }
