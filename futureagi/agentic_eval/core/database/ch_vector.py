@@ -672,6 +672,29 @@ class ClickHouseVectorDB:
             elapsed_sec=round(elapsed_time, 3),
         )
 
+    def mark_file_chunks_deleted(
+        self,
+        table_name: str,
+        kb_id: str,
+        file_id: str,
+        organization_id: str,
+    ) -> None:
+        """
+        Tombstone (``deleted = 1``) every live chunk of one knowledge-base file.
+
+        Used by ``EmbeddingManager.soft_delete_file_chunks``. Scopes by
+        ``eval_id`` (the KB id) plus the ``file_id`` and ``organization_id``
+        metadata entries. All three scopes are required so the mutation can
+        never widen to a whole KB or another tenant.
+        """
+        if not kb_id or not file_id or not organization_id:
+            raise ValueError("kb_id, file_id and organization_id are required")
+        self.mark_deleted_by_metadata(
+            table_name,
+            {"file_id": str(file_id), "organization_id": str(organization_id)},
+            eval_id=str(kb_id),
+        )
+
     def fetch_vector_by_id(
         self, table_name: str, id: str
     ) -> dict[str, str | list[float] | dict[str, str]] | None:
@@ -930,7 +953,7 @@ class ClickHouseVectorDB:
     def get_num_vectors(self, doc_ids, table_name):
         ids_sql = ", ".join(f"'{u}'" for u in doc_ids)
 
-        query = f"SELECT COUNT(*) FROM {table_name} WHERE id IN ({ids_sql})"
+        query = f"SELECT COUNT(*) FROM {table_name} WHERE id IN ({ids_sql}) AND deleted = 0"
         return self.execute_read(query)
 
     def get_random_examples(
@@ -948,7 +971,7 @@ class ClickHouseVectorDB:
         query = f"""
         SELECT *
         FROM {table_name}
-        WHERE id IN ({ids_sql})
+        WHERE id IN ({ids_sql}) AND deleted = 0
         ORDER BY rand()
         LIMIT {limit}
         """
