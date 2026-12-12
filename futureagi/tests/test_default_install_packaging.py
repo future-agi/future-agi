@@ -449,7 +449,11 @@ def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
     assert not [line for line in directives if "/tmp" in line]
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert f"> {SECRETS_DIR}/redis.conf" in start
-    assert "requirepass" in start and "umask 077" in start
+    assert (
+        "requirepass" in start
+        and "umask 037" in start
+        and "chmod 0640 /etc/futureagi/secrets/redis.conf" in start
+    )
 
 
 def test_a_fatal_program_stops_the_container() -> None:

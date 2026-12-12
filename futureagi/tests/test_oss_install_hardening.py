@@ -540,7 +540,7 @@ case "$1" in
     case "${last_arg#cid-}" in
       property-catalog-kafka)
         printf 'running|0|0|%s|%s\n' "$FAGI_STUB_KAFKA_HEALTH" "$started" ;;
-      fi-collector|fi-property-catalog-consumer)
+      fi-collector|fi-property-catalog-consumer|backend)
         printf 'running|0|0|none|%s\n' "$started" ;;
       app)
         restarts=0

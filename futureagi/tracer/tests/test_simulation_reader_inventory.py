@@ -2927,6 +2927,20 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tfc.management.commands.reconcile_oss_upgrade_data": {
+        "reconcile_monitor_delivery_credentials": filed(
+            NO_SPAN_TABLE,
+            why="re-encrypts UserAlertMonitor delivery webhook URLs on OSS upgrade",
+            table="tracer_useralertmonitor",
+        ),
+    },
+    "tracer.models.monitor": {
+        "backfill_encrypted_monitor_webhooks": filed(
+            NO_SPAN_TABLE,
+            why="backfills enc:v1 encryption on UserAlertMonitor delivery webhook URLs",
+            table="tracer_useralertmonitor",
+        ),
+    },
     "tracer.views.trace_session": {
         "TraceSessionView._fetch_end_user_info": filed(
             PROJECT_SET,
@@ -2963,6 +2977,7 @@ TOKEN_FILES = {
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
     "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
+    "tracer/services/falcon_analysis_scope.py": "excludes hidden simulation projects when resolving delegated trace analysis scope",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"

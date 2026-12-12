@@ -403,7 +403,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     async def _handle_chat(self, content):
         if not await self._write_destination_available(content):
             return
-        if await self._workspace_is_deactivated() and not await self._workspace_still_allowed():
+        if (
+            await self._workspace_is_deactivated()
+            and not await self._workspace_still_allowed()
+        ):
             await self._ensure_workspace()
             return
         # This is the interactive turn entry, before slash skills, files, URL
@@ -740,11 +743,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         rows: list[QuerySet[Any]] = []
         token: QuerySet[Any] | None = None
         if getattr(self, "scope", {}).get("auth_scope") is not None:
-            token = AuthToken.objects.filter(
-                pk=getattr(self, "scope", {}).get("auth_token_id")
-            )
-            idp_id = token.values_list("origin_idp_id", flat=True).first()
-            rows.append(SAMLMetadataModel.no_workspace_objects.filter(pk=idp_id))
+            auth_token_id = getattr(self, "scope", {}).get("auth_token_id")
+            if auth_token_id is not None:
+                token = AuthToken.objects.filter(pk=str(auth_token_id))
+                idp_id = token.values_list("origin_idp_id", flat=True).first()
+                rows.append(SAMLMetadataModel.no_workspace_objects.filter(pk=idp_id))
         rows.extend(
             [
                 User.objects.filter(pk=self.user.pk),
@@ -1424,8 +1427,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         user = self.user
         if user is None:
             return False
+        auth_token_id = getattr(self, "scope", {}).get("auth_token_id")
+        if auth_token_id is None:
+            return False
         token_row = (
-            AuthToken.objects.filter(id=getattr(self, "scope", {}).get("auth_token_id"))
+            AuthToken.objects.filter(id=str(auth_token_id))
             .values(
                 "id",
                 "user_id",

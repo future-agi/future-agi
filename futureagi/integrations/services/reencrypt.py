@@ -34,6 +34,10 @@ import logging
 from django.apps import apps
 from django.db import connections, models, router, transaction
 
+from agentcc.models.account_pool import (
+    AgentccAccountPoolOAuthConfig,
+    AgentccAccountPoolRecord,
+)
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -57,6 +61,8 @@ ENC_PREFIX = "enc::"
 
 COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (IntegrationConnection, ("encrypted_credentials",)),
+    (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
+    (AgentccAccountPoolRecord, ("encrypted_credentials",)),
     (AgentccProviderCredential, ("encrypted_credentials",)),
     (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
     (AgentccEmailAlert, ("encrypted_config",)),
