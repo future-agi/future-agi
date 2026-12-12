@@ -391,6 +391,72 @@ def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) ->
     job.save(update_fields=["agent_version", "payload", "updated_at"])
 
 
+def carry_design_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> bool:
+    from simulate.services.agent_contracts import (
+        reading_digest,
+        stored_read_contract,
+        version_contract_key,
+    )
+
+    review = stored_review(job)
+    if review is None or review.get("status") != APPROVED:
+        return False
+    version_id = runtime.agent_version_id
+    if str(review.get("agent_version_id") or "") == str(version_id):
+        return False
+    contract = stored_read_contract(version_id)
+    _write(
+        job,
+        {
+            **review,
+            "agent_version_id": str(version_id),
+            "source_contract_key": version_contract_key(version_id),
+            "source_reading": (
+                reading_digest(contract)
+                if contract is not None
+                else review.get("source_reading")
+            ),
+            "carried_from_agent_version_id": review.get("agent_version_id"),
+        },
+    )
+    job.save(update_fields=["payload", "updated_at"])
+    return True
+
+
+def read_design_again(
+    job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime
+) -> None:
+    _build_as_read(job, runtime)
+    _write(
+        job,
+        {
+            "status": READING,
+            "agent_version_id": str(runtime.agent_version_id),
+            "created_at": timezone.now().isoformat(),
+        },
+    )
+    job.state = HostedHarnessJob.State.RECEIVED
+    job.current_stage = READING_STAGE
+    job.failure = None
+    job.terminal_at = None
+    job.cancel_requested_at = None
+    job.cancel_reason = None
+    job.save(
+        update_fields=[
+            "payload",
+            "state",
+            "current_stage",
+            "failure",
+            "terminal_at",
+            "cancel_requested_at",
+            "cancel_reason",
+            "updated_at",
+        ]
+    )
+    job_id = str(job.id)
+    transaction.on_commit(lambda: _start_reading(job_id))
+
+
 def _build_as_read(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> None:
     from simulate.services.agent_reading_sandbox import hosted_reading_agent
 
@@ -443,6 +509,53 @@ def reading_version_id(job_id: str) -> str | None:
     if waiting is None:
         return None
     return str(waiting[1].get("agent_version_id") or "") or None
+
+
+def _readings_of(version_ids: list[str], organization_ids: set[str]):
+    return HostedHarnessJob.no_workspace_objects.filter(
+        organization_id__in=organization_ids,
+        state=HostedHarnessJob.State.RECEIVED,
+        deleted=False,
+        payload__metadata__design_review__status=READING,
+        payload__metadata__design_review__agent_version_id__in=version_ids,
+    ).order_by("created_at")
+
+
+def reading_environment(
+    version_id: Any, *, organization_id: Any, exclude_job_id: Any = None
+) -> dict[str, str] | None:
+    """The environment of the version's own organization still reading this
+    version, if one is."""
+    from simulate.services.harness_environment import environment_name
+
+    jobs = _readings_of([str(version_id)], {str(organization_id)})
+    if exclude_job_id is not None:
+        jobs = jobs.exclude(id=exclude_job_id)
+    job = jobs.first()
+    if job is None:
+        return None
+    return {"id": str(job.id), "name": environment_name(job)}
+
+
+def reading_environments(versions: list[Any]) -> dict[str, dict[str, str]]:
+    """For each of these versions an environment of its own organization is still
+    reading, that environment."""
+    from simulate.services.harness_environment import environment_name
+
+    found: dict[str, dict[str, str]] = {}
+    owners = {str(version.id): str(version.organization_id) for version in versions}
+    if not owners:
+        return found
+    for job in _readings_of(list(owners), set(owners.values())):
+        version_id = str(
+            ((job.payload or {}).get("metadata") or {})
+            .get(REVIEW_KEY, {})
+            .get("agent_version_id")
+        )
+        if owners.get(version_id) != str(job.organization_id):
+            continue
+        found.setdefault(version_id, {"id": str(job.id), "name": environment_name(job)})
+    return found
 
 
 def _close_reading(

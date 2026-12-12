@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "pigment"
+version: "1.0.0"
+name: "Pigment"
+description: "Enterprise planning platform unifying FP&A models, workforce plans, and revenue forecasts."
+vendor:
+  name: "Pigment"
+  domains:
+    - "pigment.com"
+    - "pigment.app"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fpa"
+  - "planning"
+  - "finance"
+tags:
+  - "pigment"
+  - "business-planning"
+  - "scenarios"
+  - "headcount"
+docsUrl: "https://community.pigment.com/api-documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://community.pigment.com/api-documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

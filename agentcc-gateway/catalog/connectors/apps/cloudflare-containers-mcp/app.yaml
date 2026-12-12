@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudflare-containers-mcp"
+version: "1.0.0"
+name: "Cloudflare Containers MCP"
+description: "Remote MCP server for provisioning isolated edge container sandboxes on Cloudflare."
+vendor:
+  name: "Cloudflare"
+  domains:
+    - "cloudflare.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "containers"
+  - "edge-compute"
+  - "mcp"
+tags:
+  - "cloudflare"
+  - "containers"
+  - "sandboxes"
+  - "mcp"
+docsUrl: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

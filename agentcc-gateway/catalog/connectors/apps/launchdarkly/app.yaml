@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: launchdarkly
+version: 1.0.0
+name: LaunchDarkly
+description: "Feature flags, experiments and releases."
+vendor:
+  name: LaunchDarkly
+  domains: [launchdarkly.com]
+eeCategory: developer
+group: other
+categories: [developer]
+tags: [feature-flags, experiments]
+docsUrl: https://launchdarkly.com/docs/home/getting-started/mcp-hosted
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://launchdarkly.com/docs/home/getting-started/mcp-hosted
+    fetchedAt: 2026-11-19

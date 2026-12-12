@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ooma"
+version: "1.0.0"
+name: "Ooma Office"
+description: "Small-business cloud VoIP phone, virtual receptionist, and messaging system by Ooma."
+vendor:
+  name: "Ooma"
+  domains:
+    - "ooma.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "business-voip"
+  - "ucaas"
+  - "smb-phone"
+tags:
+  - "voip"
+  - "virtual-receptionist"
+  - "sms"
+  - "fax"
+docsUrl: "https://developers.ooma.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.ooma.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "grafana-k6"
+version: "1.0.0"
+name: "Grafana k6 Cloud"
+description: "Execute Grafana k6 Cloud load tests, analyze p95 latency thresholds, projects, and cloud test runs."
+vendor:
+  name: "Grafana Labs"
+  domains:
+    - "k6.io"
+    - "grafana.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "load-testing"
+  - "performance-testing"
+  - "qa-testing"
+tags:
+  - "k6"
+  - "load-testing"
+  - "thresholds"
+  - "stress"
+docsUrl: "https://grafana.com/docs/grafana-cloud/testing/k6/author-run/k6-cloud-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://grafana.com/docs/grafana-cloud/testing/k6/author-run/k6-cloud-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

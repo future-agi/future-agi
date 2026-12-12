@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "uspto-patentsview"
+version: "1.0.0"
+name: "USPTO PatentsView"
+description: "Search US granted patents, applications, assignees, CPC classes, and citations via PatentsView."
+vendor:
+  name: "U.S. Patent and Trademark Office"
+  domains:
+    - "patentsview.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "patents"
+  - "intellectual-property"
+tags:
+  - "uspto"
+  - "patents"
+  - "cpc"
+  - "inventors"
+docsUrl: "https://search.patentsview.org/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://search.patentsview.org/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "swell-commerce"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/swell-commerce/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Swell API key"
+      help: "API credential from your Swell developer settings."
+      helpUrl: "https://developers.swell.is/backend-api/introduction"
+  verify:
+    tool: "list_swell_products"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.swell.is/backend-api/introduction"
+    format: "openapi-3"
+    sha256: "ca2c433eb23f47fdad1b9b3c555cabb12c3588ca7ec968acf99f6e0f0420ed54"
+    licence: "Vendor API specification at swell.is"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.swell.is/backend-api/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

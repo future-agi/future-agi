@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "recorded-future"
+version: "1.0.0"
+name: "Recorded Future"
+description: "Enterprise threat intelligence cloud scoring domains, IPs, CVEs, and dark web brand risks."
+vendor:
+  name: "Recorded Future"
+  domains:
+    - "recordedfuture.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "threat-intel"
+  - "security"
+  - "risk"
+tags:
+  - "recorded-future"
+  - "ioc"
+  - "darkweb"
+  - "vuln-intel"
+docsUrl: "https://api.recordedfuture.com/v2/index.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.recordedfuture.com/v2/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

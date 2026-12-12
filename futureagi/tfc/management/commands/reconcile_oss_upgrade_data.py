@@ -65,7 +65,10 @@ def default_reconcile_phase(env=None) -> str:
         return explicit
     env_type = (env.get("ENV_TYPE") or "local").strip().lower()
     mutation_mode = (env.get("STARTUP_DB_MUTATION_MODE") or "").strip().lower()
-    if env_type in HOSTED_ENV_TYPES or mutation_mode == "operator":
+    service_type = (env.get("SERVICE_TYPE") or "").strip().lower()
+    if env_type in HOSTED_ENV_TYPES or (
+        mutation_mode == "operator" and service_type == "bootstrap"
+    ):
         return "expand"
     return "all"
 

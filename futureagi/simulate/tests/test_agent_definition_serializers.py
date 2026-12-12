@@ -614,6 +614,7 @@ class TestAgentVersionResponseSerializer:
             "check_step",
             "check_failure",
             "check_started_at",
+            "reading_environment",
             "environments_count",
             "api_key",
             "created_at",
@@ -804,6 +805,50 @@ class TestAgentConnectRequestSerializer:
         assert serializer.errors["commit_sha"] == [
             "only a github source names a commit"
         ]
+
+    def _upload(self, **fields):
+        from simulate.serializers.requests.agent_connect import (
+            AgentConnectRequestSerializer,
+        )
+
+        body = {
+            "kind": "archive",
+            "archive_artifact_id": str(uuid.uuid4()),
+            "name": "Support",
+        }
+        return AgentConnectRequestSerializer(data={**body, **fields})
+
+    @pytest.mark.parametrize("entry", ["src/server.ts", "server.py", "a/b-c/d_e.js"])
+    def test_an_upload_takes_the_entry_picked(self, entry):
+        serializer = self._upload(entry=entry)
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["entry"] == entry
+
+    def test_a_github_source_takes_the_entry_picked(self):
+        serializer = self._connect(subfolder="agents", entry="agents/server.py")
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["entry"] == "agents/server.py"
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            "../server.ts",
+            "src/../server.ts",
+            "/src/server.ts",
+            "src/",
+            "src//server.ts",
+            "./server.ts",
+            "src/my server.ts",
+            "a" * 513,
+        ],
+    )
+    def test_an_entry_that_is_not_a_relative_file_path_is_refused(self, entry):
+        serializer = self._upload(entry=entry)
+
+        assert not serializer.is_valid()
+        assert "entry" in serializer.errors
 
     def test_staged_credential_files_are_accepted(self):
         ref = {

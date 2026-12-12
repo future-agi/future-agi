@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mojo-helpdesk"
+version: "1.0.0"
+name: "Mojo Helpdesk"
+description: "Cloud helpdesk ticketing software with customizable queues, forms, and SLA tracking."
+vendor:
+  name: "Metadot"
+  domains:
+    - "mojohelpdesk.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "ticketing"
+  - "customer-support"
+tags:
+  - "ticketing"
+  - "queues"
+  - "helpdesk"
+  - "smb"
+docsUrl: "https://api-docs.mojohelpdesk.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.mojohelpdesk.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

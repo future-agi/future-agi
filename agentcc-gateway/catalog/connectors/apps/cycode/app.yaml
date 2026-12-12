@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "cycode"
+version: "1.0.0"
+name: "Cycode ASPM"
+description: "Application Security Posture Management securing source code, CI/CD pipelines, and artifacts."
+vendor:
+  name: "Cycode"
+  domains:
+    - "cycode.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "aspm"
+  - "appsec"
+  - "security"
+tags:
+  - "cycode"
+  - "pipeline-security"
+  - "risk-intelligence"
+docsUrl: "https://docs.cycode.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cycode.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

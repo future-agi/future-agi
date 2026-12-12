@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ebay"
+version: "1.0.0"
+name: "eBay"
+description: "Global eBay Sell APIs managing inventory offers, marketplace listings, orders, and browse search."
+vendor:
+  name: "eBay"
+  domains:
+    - "ebay.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "marketplace"
+  - "ecommerce"
+  - "retail"
+tags:
+  - "marketplace"
+  - "listings"
+  - "fulfillment"
+  - "inventory"
+docsUrl: "https://developer.ebay.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.ebay.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

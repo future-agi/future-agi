@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sauce-labs"
+version: "1.0.0"
+name: "Sauce Labs"
+description: "Run cross-browser Selenium, Playwright, and real-device Appium tests and tunnels on Sauce Labs."
+vendor:
+  name: "Sauce Labs"
+  domains:
+    - "saucelabs.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "qa-testing"
+  - "browser-testing"
+  - "mobile-testing"
+tags:
+  - "sauce-labs"
+  - "selenium"
+  - "appium"
+  - "real-devices"
+docsUrl: "https://docs.saucelabs.com/dev/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.saucelabs.com/dev/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

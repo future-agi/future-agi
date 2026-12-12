@@ -50,7 +50,7 @@ func storedUnavailablePlugin(kind, mode, pipelineMode string, failOpen bool) *Gu
 	case "invalid-stage":
 		registry = map[string]Guardrail{"secret": &runtimeAdmissionCheck{name: "secret", stage: Stage(99)}}
 	}
-	return keyTestPlugin(&tenant.GuardrailConfig{FailOpen: failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{pol}}, registry)
+	return keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{pol}}, registry)
 }
 
 func TestStoredReadUnavailableChecksCannotDisappearIntoInputNA(t *testing.T) {

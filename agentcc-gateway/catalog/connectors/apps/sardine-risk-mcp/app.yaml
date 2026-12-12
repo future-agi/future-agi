@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sardine-risk-mcp"
+version: "1.0.0"
+name: "Sardine Fraud & KYC MCP"
+description: "Evaluate real-time device behavior biometrics, sanctions screening, and AML alerts via Sardine MCP."
+vendor:
+  name: "Sardine"
+  domains:
+    - "sardine.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fraud-prevention"
+  - "aml"
+  - "mcp"
+tags:
+  - "sardine"
+  - "device-intel"
+  - "sanctions"
+  - "mcp"
+docsUrl: "https://docs.sardine.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sardine.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

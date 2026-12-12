@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "port-idp-mcp"
+version: "1.0.0"
+name: "Port Developer Portal MCP"
+description: "Official Port remote MCP server for software catalog entities, scorecards, and self-service."
+vendor:
+  name: "Port"
+  domains:
+    - "getport.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "developer-portal"
+  - "service-catalog"
+  - "mcp"
+tags:
+  - "port"
+  - "idp"
+  - "scorecards"
+  - "mcp"
+docsUrl: "https://docs.getport.io/ai-agents/port-mcp-server"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.getport.io/ai-agents/port-mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

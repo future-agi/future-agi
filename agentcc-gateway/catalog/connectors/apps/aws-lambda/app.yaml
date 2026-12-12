@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "aws-lambda"
+version: "1.0.0"
+name: "AWS Lambda"
+description: "List, inspect, invoke, update configuration, and delete serverless functions via the AWS Lambda."
+vendor:
+  name: "AWS Lambda"
+  domains:
+    - "amazonaws.com"
+    - "aws.amazon.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-infrastructure"
+  - "serverless"
+tags:
+  - "cloud-infrastructure"
+  - "engineering"
+  - "serverless"
+docsUrl: "https://docs.aws.amazon.com/lambda/latest/api/welcome.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/lambda/latest/api/welcome.html"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://docs.aws.amazon.com/lambda/latest/api/welcome.html"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
