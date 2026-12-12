@@ -387,8 +387,12 @@ class TestGatewayCacheEnforcedProbeAndGuardrailSecretHardening:
         assert resp3.json()["result"]["gateway"]["cache_enabled"] is False
 
     def test_update_guardrail_refuses_plaintext_secrets_and_org_config_encrypts_list_checks_and_scrubs_rows(
-        self, auth_client, organization
+        self, auth_client, organization, settings
     ):
+        from cryptography.fernet import Fernet
+
+        settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
+        settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
         """SENSITIVE_KEYS includes token, client_id, client_secret
         - update-guardrail refuses plaintext secrets (400) and allows sentinel/non-secret edits
         - POST /agentcc/org-configs/ encrypts list-shaped guardrails.checks
