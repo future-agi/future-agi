@@ -1,13 +1,12 @@
-
 """Unit tests for built-in RBAC role gating, Security Pack CTAs, retention
 data-type normalization, and additional-org subscription provisioning."""
 
 from __future__ import annotations
 
-import pytest
-
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from accounts.views.rbac_views import _is_custom_role_assignment
 from tfc.constants.levels import Level
@@ -209,7 +208,7 @@ def test_create_additional_org_provisions_real_subscription_in_db():
     from accounts.models.organization import Organization
     from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
-    from accounts.views.organization_views import AdditionalOrganizationCreateAPIView
+    from accounts.views.organization_views import CreateAdditionalOrganizationView
     from ee.usage.models.usage import OrganizationSubscription
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
@@ -217,8 +216,6 @@ def test_create_additional_org_provisions_real_subscription_in_db():
     primary_org = Organization.objects.create(name="Primary Org Real DB")
     user = User.objects.create(
         email="multi-org-owner@example.com",
-        first_name="Multi",
-        last_name="Owner",
         organization=primary_org,
         organization_role=OrganizationRoles.OWNER.value,
     )
@@ -238,7 +235,7 @@ def test_create_additional_org_provisions_real_subscription_in_db():
     )
     force_authenticate(request, user=user)
 
-    response = AdditionalOrganizationCreateAPIView.as_view()(request)
+    response = CreateAdditionalOrganizationView.as_view()(request)
     assert response.status_code == 201
     new_org_id = response.data["result"]["organization"]["id"]
     sub = OrganizationSubscription.objects.filter(organization_id=new_org_id).first()
