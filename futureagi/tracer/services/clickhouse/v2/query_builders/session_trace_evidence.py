@@ -68,8 +68,8 @@ from tracer.services.simulation_recordings import (
     TraceEvidenceUnavailable,
     TraceKey,
     evidence_aggregates_sql,
-    evidence_aliases_sql,
     evidence_row_elements,
+    evidence_row_select_sql,
     evidence_statement_settings,
     is_cap_overrun,
     probe_statement_settings,
@@ -340,17 +340,19 @@ class SessionTraceEvidenceQuery:
         )"""  # noqa: S608 - fragments built in code; values are bound
         return sql, params
 
-    def _key_rows_sql(self) -> str:
+    def _key_rows_sql(self, *, grouped: bool = True) -> str:
         """Where a statement reads the rows of every key of ``ev_cell_keys``:
         every version of it, with no row limit and no time bound."""
         project_filter = _fragment(self._builder, "project_filter_sql")()
-        return f"""FROM {self._builder.TABLE}
+        scan = f"""FROM {self._builder.TABLE}
             PREWHERE {project_filter}
                 AND trace_id IN (SELECT trace_id FROM ev_cell_keys)
             WHERE (project_id, trace_id) IN (
                 SELECT project_id, trace_id FROM ev_cell_keys
-            )
-            GROUP BY project_id, trace_id"""  # noqa: S608 - fragments built in code; values are bound
+            )"""  # noqa: S608 - fragments built in code; values are bound
+        if not grouped:
+            return scan
+        return f"{scan}\n            GROUP BY project_id, trace_id"
 
     def probe(self, sessions: Sequence[str]) -> tuple[str, dict[str, Any]]:
         """The size probe of ``sessions`` (the page's): one row per
@@ -418,6 +420,7 @@ class SessionTraceEvidenceQuery:
         the sessions of the cells that name it (``ev_sessions``)."""
         prefix, params = self._cells_prefix(cells)
         aggregates = evidence_aggregates_sql(simulation_recordings.EVIDENCE_CAP)
+        rows_sql = evidence_row_select_sql(self._key_rows_sql(grouped=False))
         sql = f"""{prefix}
         SELECT
             ev_read.ev_project_id AS ev_project_id,
@@ -427,15 +430,16 @@ class SessionTraceEvidenceQuery:
             ev_named.ev_cell_bucket AS ev_bucket,
             ev_named.ev_cell_sessions AS ev_sessions
         FROM (
-            WITH
-                {evidence_aliases_sql()}
             SELECT
                 project_id,
                 trace_id,
                 toString(project_id) AS ev_project_id,
                 trace_id AS ev_trace_id,
                 {aggregates}
-            {self._key_rows_sql()}
+            FROM (
+                {rows_sql}
+            )
+            GROUP BY project_id, trace_id
         ) AS ev_read
         INNER JOIN ev_cell_keys AS ev_named
             ON ev_read.project_id = ev_named.project_id
