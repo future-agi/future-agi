@@ -111,8 +111,11 @@ def sync_guardrail_policies(org, user=None, *, push=True):
     # org-wide checks" and keeps the org's payload valid.
     checks = list(merged_checks.values()) if merged_checks else {}
 
+    from agentcc.services.config_push import lock_org_payload
+
     try:
         with transaction.atomic():
+            lock_org_payload(org)
             active_config = lock_active_org_config(org)
 
             if not active_config:

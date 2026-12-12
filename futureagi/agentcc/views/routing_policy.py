@@ -13,6 +13,7 @@ from agentcc.services.config_push import (
     ROUTING_POLICY_NOT_SENT_WARNING,
     OrgConfigRejected,
     error_log_fields,
+    lock_org_payload,
 )
 from agentcc.services.routing_policy_merge import (
     RoutingPolicyRejected,
@@ -74,6 +75,7 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
             name = serializer.validated_data["name"]
 
             with transaction.atomic():
+                lock_org_payload(org.id)
                 max_version = (
                     AgentccRoutingPolicy.no_workspace_objects.filter(
                         organization=org, name=name, deleted=False
@@ -112,7 +114,9 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
-            instance.delete()
+            with transaction.atomic():
+                lock_org_payload(instance.organization_id)
+                instance.delete()
             synced = self._sync_routing_to_gateway(instance.organization)
             data = {"deleted": True, **self._sync_fields(synced)}
             return self._gm.success_response(data)
@@ -132,6 +136,7 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
             merge_routing_policies([instance])
 
             with transaction.atomic():
+                lock_org_payload(org.id)
                 AgentccRoutingPolicy.no_workspace_objects.filter(
                     organization=org, name=instance.name, is_active=True, deleted=False
                 ).update(is_active=False)
@@ -214,6 +219,7 @@ class AgentccRoutingPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet
                 merge_routing_policies(active_policies)
 
             with transaction.atomic():
+                lock_org_payload(org.id)
                 config = (
                     AgentccOrgConfig.no_workspace_objects.select_for_update()
                     .filter(organization=org, is_active=True, deleted=False)

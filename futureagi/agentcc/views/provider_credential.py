@@ -31,6 +31,7 @@ from agentcc.services.config_push import (
     error_log_fields,
     extra_config_secret_fallback,
     kept_extra_config_secrets,
+    lock_org_payload,
     measure_org_payload,
     provider_write_error,
     push_org_config,
@@ -249,6 +250,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             encrypted = CredentialManager.encrypt(data["credentials"])
 
             with transaction.atomic():
+                lock_org_payload(org.id)
                 before = measure_org_payload(org.id)
                 credential = AgentccProviderCredential.no_workspace_objects.create(
                     organization=org,
@@ -320,6 +322,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 return self._gm.bad_request(str(e))
 
             with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
                 instance = self._lock_scoped(scoped)
                 serializer = AgentccProviderCredentialUpdateSerializer(
                     instance, data=request.data
@@ -413,10 +416,13 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
 
     def destroy(self, request, *args, **kwargs):
         try:
-            instance = self.get_object()
-            instance.deleted = True
-            instance.deleted_at = timezone.now()
-            instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            scoped = self.get_object()
+            with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
+                instance = self._lock_scoped(scoped)
+                instance.deleted = True
+                instance.deleted_at = timezone.now()
+                instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
             # Never refused: removing a provider only shrinks the config. The
             # push reports it not synced while the organization is still over
             # its size limit, or the last bulk sync left it out.
@@ -442,6 +448,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 )
 
             with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
                 # Checked on the row as it is now, not as first read, and on
                 # the values as sent: an older mask can end in a space or
                 # line break that trimming would take away.
