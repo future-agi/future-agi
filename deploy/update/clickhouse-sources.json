@@ -415,7 +415,7 @@
     {
       "pattern": "futureagi/conftest.py",
       "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup.",
-      "sha256": "2669f5a2291db1fe6bb7e951e127d079837f3c669bf58963126bcbe86d6f762a"
+      "sha256": "5dc051ba0e31163e7e59d4a8f7eb14abf5fdc91ed92ebea055b69c8cfd55830c"
     },
     {
       "pattern": "futureagi/tracer/services/clickhouse/v2/test_property_catalog_schema_contract.py",
