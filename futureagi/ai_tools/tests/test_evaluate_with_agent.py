@@ -449,6 +449,8 @@ class TestOptionalParams:
                 organization_id=str(tool_context.organization_id),
                 eval_template_id=None,
                 kb_id=kb_id,
+                user=tool_context.user,
+                workspace=tool_context.workspace,
             )
 
     def test_eval_template_id_passed_to_gather_resources(self, tool_context):
@@ -482,6 +484,8 @@ class TestOptionalParams:
                 organization_id=str(tool_context.organization_id),
                 eval_template_id=_FAKE_TEMPLATE_ID,
                 kb_id=None,
+                user=tool_context.user,
+                workspace=tool_context.workspace,
             )
 
     def test_eval_config_carries_kb_and_template(
