@@ -5455,6 +5455,72 @@ export const AgentccBlocklistsRemoveWordsBody = zod.object({
   is_active: zod.boolean().optional(),
 });
 
+export const agentccConnectorsCatalogListQueryCategoryRegExp = new RegExp(
+  "^[a-z][a-z0-9-]{0,31}$",
+);
+export const agentccConnectorsCatalogListQueryQMax = 100;
+
+export const agentccConnectorsCatalogListQueryKindMax = 64;
+
+export const agentccConnectorsCatalogListQueryTierMax = 32;
+
+export const agentccConnectorsCatalogListQueryPageDefault = 1;
+
+export const agentccConnectorsCatalogListQueryLimitDefault = 50;
+export const agentccConnectorsCatalogListQueryLimitMax = 200;
+
+export const AgentccConnectorsCatalogListQueryParams = zod.object({
+  category: zod
+    .string()
+    .min(1)
+    .regex(agentccConnectorsCatalogListQueryCategoryRegExp)
+    .optional(),
+  q: zod.string().min(1).max(agentccConnectorsCatalogListQueryQMax).optional(),
+  kind: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsCatalogListQueryKindMax)
+    .optional(),
+  tier: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsCatalogListQueryTierMax)
+    .optional(),
+  connected: zod.enum(["true", "false"]).optional(),
+  page: zod
+    .number()
+    .min(1)
+    .default(agentccConnectorsCatalogListQueryPageDefault),
+  limit: zod
+    .number()
+    .min(1)
+    .max(agentccConnectorsCatalogListQueryLimitMax)
+    .default(agentccConnectorsCatalogListQueryLimitDefault),
+});
+
+export const AgentccConnectorsCatalogListResponse = zod.object({
+  count: zod.number(),
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  total_pages: zod.number(),
+  current_page: zod.number(),
+  results: zod.array(zod.record(zod.string(), zod.string())),
+  catalog: zod.object({
+    version: zod.string(),
+    sha256: zod.string(),
+    source_commit: zod.string(),
+  }),
+});
+
+export const AgentccConnectorsCatalogReadParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const AgentccConnectorsCatalogReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.record(zod.string(), zod.string()),
+});
+
 /**
  * CRUD for custom property schemas. Org-scoped.
  */
@@ -7347,6 +7413,197 @@ export const AgentccGuardrailPoliciesApplyBody = zod.object({
   applied_projects: zod.object({}).passthrough().optional(),
 });
 
+export const agentccMcpRegistryListQueryLimitMax = 200;
+
+export const AgentccMcpRegistryListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(agentccMcpRegistryListQueryLimitMax)
+    .optional(),
+});
+
+export const AgentccMcpRegistryListResponse = zod.object({
+  count: zod.number(),
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  total_pages: zod.number(),
+  current_page: zod.number(),
+  results: zod.array(
+    zod.object({
+      id: zod.number(),
+      name: zod.string().min(1),
+      version: zod.string().min(1),
+      description: zod.string(),
+      remote_url: zod.string(),
+      transport: zod.string().min(1),
+      source: zod.enum(["official", "org", "futureagi"]),
+      review_status: zod.enum(["pending", "approved", "rejected"]),
+      mirror: zod.boolean(),
+      editable: zod.boolean(),
+      server_json: zod.object({}).passthrough(),
+      probe: zod.object({}).passthrough(),
+      reviewed_at: zod.string().datetime({ offset: true }),
+      created_at: zod.string().datetime({ offset: true }),
+      updated_at: zod.string().datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const agentccMcpRegistryCreateBodyNameMax = 255;
+
+export const agentccMcpRegistryCreateBodyNameRegExp = new RegExp(
+  "^[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\\n)",
+);
+export const agentccMcpRegistryCreateBodyVersionMax = 64;
+
+export const agentccMcpRegistryCreateBodyVersionRegExp = new RegExp(
+  "^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\\n)",
+);
+export const agentccMcpRegistryCreateBodyDescriptionDefault = ``;
+export const agentccMcpRegistryCreateBodyDescriptionMax = 1000;
+
+export const agentccMcpRegistryCreateBodyRemoteUrlDefault = ``;
+export const agentccMcpRegistryCreateBodyRemoteUrlMax = 2048;
+
+export const agentccMcpRegistryCreateBodyTransportDefault = `streamable-http`;
+export const agentccMcpRegistryCreateBodyReviewStatusDefault = `approved`;
+
+export const AgentccMcpRegistryCreateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccMcpRegistryCreateBodyNameMax)
+    .regex(agentccMcpRegistryCreateBodyNameRegExp),
+  version: zod
+    .string()
+    .min(1)
+    .max(agentccMcpRegistryCreateBodyVersionMax)
+    .regex(agentccMcpRegistryCreateBodyVersionRegExp),
+  description: zod
+    .string()
+    .max(agentccMcpRegistryCreateBodyDescriptionMax)
+    .default(agentccMcpRegistryCreateBodyDescriptionDefault),
+  remote_url: zod
+    .string()
+    .max(agentccMcpRegistryCreateBodyRemoteUrlMax)
+    .default(agentccMcpRegistryCreateBodyRemoteUrlDefault)
+    .describe(
+      "Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.",
+    ),
+  transport: zod
+    .enum(["streamable-http", "sse"])
+    .default(agentccMcpRegistryCreateBodyTransportDefault),
+  review_status: zod
+    .enum(["pending", "approved", "rejected"])
+    .default(agentccMcpRegistryCreateBodyReviewStatusDefault),
+});
+
+export const AgentccMcpRegistryReadParams = zod.object({
+  entry_id: zod.number(),
+});
+
+export const AgentccMcpRegistryReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.number(),
+    name: zod.string().min(1),
+    version: zod.string().min(1),
+    description: zod.string(),
+    remote_url: zod.string(),
+    transport: zod.string().min(1),
+    source: zod.enum(["official", "org", "futureagi"]),
+    review_status: zod.enum(["pending", "approved", "rejected"]),
+    mirror: zod.boolean(),
+    editable: zod.boolean(),
+    server_json: zod.object({}).passthrough(),
+    probe: zod.object({}).passthrough(),
+    reviewed_at: zod.string().datetime({ offset: true }),
+    created_at: zod.string().datetime({ offset: true }),
+    updated_at: zod.string().datetime({ offset: true }),
+  }),
+});
+
+export const AgentccMcpRegistryPartialUpdateParams = zod.object({
+  entry_id: zod.number(),
+});
+
+export const agentccMcpRegistryPartialUpdateBodyNameMax = 255;
+
+export const agentccMcpRegistryPartialUpdateBodyNameRegExp = new RegExp(
+  "^[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\\n)",
+);
+export const agentccMcpRegistryPartialUpdateBodyVersionMax = 64;
+
+export const agentccMcpRegistryPartialUpdateBodyVersionRegExp = new RegExp(
+  "^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\\n)",
+);
+export const agentccMcpRegistryPartialUpdateBodyDescriptionMax = 1000;
+
+export const agentccMcpRegistryPartialUpdateBodyRemoteUrlMax = 2048;
+
+export const AgentccMcpRegistryPartialUpdateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccMcpRegistryPartialUpdateBodyNameMax)
+    .regex(agentccMcpRegistryPartialUpdateBodyNameRegExp)
+    .optional(),
+  version: zod
+    .string()
+    .min(1)
+    .max(agentccMcpRegistryPartialUpdateBodyVersionMax)
+    .regex(agentccMcpRegistryPartialUpdateBodyVersionRegExp)
+    .optional(),
+  description: zod
+    .string()
+    .max(agentccMcpRegistryPartialUpdateBodyDescriptionMax)
+    .optional(),
+  remote_url: zod
+    .string()
+    .max(agentccMcpRegistryPartialUpdateBodyRemoteUrlMax)
+    .optional()
+    .describe(
+      "Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.",
+    ),
+  transport: zod.enum(["streamable-http", "sse"]).optional(),
+  review_status: zod.enum(["pending", "approved", "rejected"]).optional(),
+});
+
+export const AgentccMcpRegistryPartialUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.number(),
+    name: zod.string().min(1),
+    version: zod.string().min(1),
+    description: zod.string(),
+    remote_url: zod.string(),
+    transport: zod.string().min(1),
+    source: zod.enum(["official", "org", "futureagi"]),
+    review_status: zod.enum(["pending", "approved", "rejected"]),
+    mirror: zod.boolean(),
+    editable: zod.boolean(),
+    server_json: zod.object({}).passthrough(),
+    probe: zod.object({}).passthrough(),
+    reviewed_at: zod.string().datetime({ offset: true }),
+    created_at: zod.string().datetime({ offset: true }),
+    updated_at: zod.string().datetime({ offset: true }),
+  }),
+});
+
+export const AgentccMcpRegistryDeleteParams = zod.object({
+  entry_id: zod.number(),
+});
+
+export const AgentccMcpRegistryDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deleted: zod.boolean(),
+    id: zod.number(),
+  }),
+});
+
 /**
  * Per-org gateway configuration management. Configs are versioned and immutable.
  */
@@ -8374,6 +8631,10 @@ export const AgentccRequestLogsListQueryParams = zod.object({
     .max(agentccRequestLogsListQueryApiKeyIdMax)
     .optional()
     .describe("Gateway key id (not the API key's UUID primary key)."),
+  account_pool_id: zod
+    .string()
+    .optional()
+    .describe("Comma-separated connected account pool IDs."),
   request_id: zod.string().optional(),
   model: zod
     .string()
@@ -10384,8 +10645,8 @@ export const ApiDeploymentInfoListResponse = zod.object({
       }),
       zod.null(),
     ]),
-    account_exists: zod.union([zod.boolean(), zod.null()]).optional(),
     public_signup_open: zod.union([zod.boolean(), zod.null()]).optional(),
+    account_exists: zod.union([zod.boolean(), zod.null()]).optional(),
   }),
 });
 
@@ -12799,6 +13060,10 @@ export const falconAiMcpConnectorsCreateBodyAuthHeaderNameDefault = `Authorizati
 export const falconAiMcpConnectorsCreateBodyAuthHeaderNameMax = 100;
 
 export const falconAiMcpConnectorsCreateBodyAuthHeaderValueDefault = ``;
+export const falconAiMcpConnectorsCreateBodyOauthClientIdDefault = ``;
+export const falconAiMcpConnectorsCreateBodyOauthClientIdMax = 500;
+
+export const falconAiMcpConnectorsCreateBodyOauthClientSecretDefault = ``;
 
 export const FalconAiMcpConnectorsCreateBody = zod.object({
   name: zod.string().min(1).max(falconAiMcpConnectorsCreateBodyNameMax),
@@ -12816,6 +13081,13 @@ export const FalconAiMcpConnectorsCreateBody = zod.object({
   auth_header_value: zod
     .string()
     .default(falconAiMcpConnectorsCreateBodyAuthHeaderValueDefault),
+  oauth_client_id: zod
+    .string()
+    .max(falconAiMcpConnectorsCreateBodyOauthClientIdMax)
+    .default(falconAiMcpConnectorsCreateBodyOauthClientIdDefault),
+  oauth_client_secret: zod
+    .string()
+    .default(falconAiMcpConnectorsCreateBodyOauthClientSecretDefault),
 });
 
 /**
@@ -12830,6 +13102,8 @@ export const falconAiMcpConnectorsReadResponseResultNameMax = 100;
 export const falconAiMcpConnectorsReadResponseResultServerUrlMax = 200;
 
 export const falconAiMcpConnectorsReadResponseResultAuthHeaderNameMax = 100;
+
+export const falconAiMcpConnectorsReadResponseResultOauthClientIdMax = 500;
 
 export const FalconAiMcpConnectorsReadResponse = zod.object({
   status: zod.boolean(),
@@ -12850,6 +13124,11 @@ export const FalconAiMcpConnectorsReadResponse = zod.object({
       .string()
       .max(falconAiMcpConnectorsReadResponseResultAuthHeaderNameMax)
       .optional(),
+    oauth_client_id: zod
+      .string()
+      .max(falconAiMcpConnectorsReadResponseResultOauthClientIdMax)
+      .optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),
@@ -12872,6 +13151,8 @@ export const falconAiMcpConnectorsPartialUpdateBodyNameMax = 100;
 
 export const falconAiMcpConnectorsPartialUpdateBodyAuthHeaderNameMax = 100;
 
+export const falconAiMcpConnectorsPartialUpdateBodyOauthClientIdMax = 500;
+
 export const FalconAiMcpConnectorsPartialUpdateBody = zod.object({
   name: zod
     .string()
@@ -12885,6 +13166,11 @@ export const FalconAiMcpConnectorsPartialUpdateBody = zod.object({
     .max(falconAiMcpConnectorsPartialUpdateBodyAuthHeaderNameMax)
     .optional(),
   auth_header_value: zod.string().optional(),
+  oauth_client_id: zod
+    .string()
+    .max(falconAiMcpConnectorsPartialUpdateBodyOauthClientIdMax)
+    .optional(),
+  oauth_client_secret: zod.string().optional(),
   is_active: zod.boolean().optional(),
 });
 
@@ -12893,6 +13179,8 @@ export const falconAiMcpConnectorsPartialUpdateResponseResultNameMax = 100;
 export const falconAiMcpConnectorsPartialUpdateResponseResultServerUrlMax = 200;
 
 export const falconAiMcpConnectorsPartialUpdateResponseResultAuthHeaderNameMax = 100;
+
+export const falconAiMcpConnectorsPartialUpdateResponseResultOauthClientIdMax = 500;
 
 export const FalconAiMcpConnectorsPartialUpdateResponse = zod.object({
   status: zod.boolean(),
@@ -12913,6 +13201,11 @@ export const FalconAiMcpConnectorsPartialUpdateResponse = zod.object({
       .string()
       .max(falconAiMcpConnectorsPartialUpdateResponseResultAuthHeaderNameMax)
       .optional(),
+    oauth_client_id: zod
+      .string()
+      .max(falconAiMcpConnectorsPartialUpdateResponseResultOauthClientIdMax)
+      .optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),
@@ -12950,6 +13243,8 @@ export const falconAiMcpConnectorsAuthenticateCreateResponseResultServerUrlMax =
 
 export const falconAiMcpConnectorsAuthenticateCreateResponseResultAuthHeaderNameMax = 100;
 
+export const falconAiMcpConnectorsAuthenticateCreateResponseResultOauthClientIdMax = 500;
+
 export const FalconAiMcpConnectorsAuthenticateCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod
@@ -12972,6 +13267,13 @@ export const FalconAiMcpConnectorsAuthenticateCreateResponse = zod.object({
           falconAiMcpConnectorsAuthenticateCreateResponseResultAuthHeaderNameMax,
         )
         .optional(),
+      oauth_client_id: zod
+        .string()
+        .max(
+          falconAiMcpConnectorsAuthenticateCreateResponseResultOauthClientIdMax,
+        )
+        .optional(),
+      has_oauth_client_secret: zod.boolean().optional(),
       is_active: zod.boolean().optional(),
       is_verified: zod.boolean().optional(),
       discovered_tools: zod.object({}).passthrough().optional(),
@@ -13004,6 +13306,8 @@ export const falconAiMcpConnectorsDiscoverCreateResponseResultServerUrlMax = 200
 
 export const falconAiMcpConnectorsDiscoverCreateResponseResultAuthHeaderNameMax = 100;
 
+export const falconAiMcpConnectorsDiscoverCreateResponseResultOauthClientIdMax = 500;
+
 export const FalconAiMcpConnectorsDiscoverCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -13023,6 +13327,11 @@ export const FalconAiMcpConnectorsDiscoverCreateResponse = zod.object({
       .string()
       .max(falconAiMcpConnectorsDiscoverCreateResponseResultAuthHeaderNameMax)
       .optional(),
+    oauth_client_id: zod
+      .string()
+      .max(falconAiMcpConnectorsDiscoverCreateResponseResultOauthClientIdMax)
+      .optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),
@@ -13095,6 +13404,8 @@ export const falconAiMcpConnectorsToolsPartialUpdateResponseResultServerUrlMax =
 
 export const falconAiMcpConnectorsToolsPartialUpdateResponseResultAuthHeaderNameMax = 100;
 
+export const falconAiMcpConnectorsToolsPartialUpdateResponseResultOauthClientIdMax = 500;
+
 export const FalconAiMcpConnectorsToolsPartialUpdateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -13116,6 +13427,13 @@ export const FalconAiMcpConnectorsToolsPartialUpdateResponse = zod.object({
         falconAiMcpConnectorsToolsPartialUpdateResponseResultAuthHeaderNameMax,
       )
       .optional(),
+    oauth_client_id: zod
+      .string()
+      .max(
+        falconAiMcpConnectorsToolsPartialUpdateResponseResultOauthClientIdMax,
+      )
+      .optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),
@@ -20221,6 +20539,8 @@ export const ModelHubApiKeysListQueryParams = zod.object({
 
 export const modelHubApiKeysListResponseResultsItemProviderMax = 50;
 
+export const modelHubApiKeysListResponseResultsItemSourceDefault = `model_hub`;
+
 export const ModelHubApiKeysListResponse = zod.object({
   count: zod.number(),
   next: zod.string().optional(),
@@ -20246,6 +20566,12 @@ export const ModelHubApiKeysListResponse = zod.object({
         .min(1)
         .optional()
         .describe("The provider's error class for that rejection."),
+      source: zod
+        .enum(["model_hub", "gateway"])
+        .default(modelHubApiKeysListResponseResultsItemSourceDefault)
+        .describe(
+          "Origin of the provider key entry ('model_hub' or 'gateway').",
+        ),
     }),
   ),
 });
@@ -20261,6 +20587,8 @@ export const ModelHubApiKeysCreateBody = zod.object({
 });
 
 export const modelHubApiKeysCreateResponseResultProviderMax = 50;
+
+export const modelHubApiKeysCreateResponseResultSourceDefault = `model_hub`;
 
 export const ModelHubApiKeysCreateResponse = zod.object({
   status: zod.boolean(),
@@ -20284,6 +20612,10 @@ export const ModelHubApiKeysCreateResponse = zod.object({
       .min(1)
       .optional()
       .describe("The provider's error class for that rejection."),
+    source: zod
+      .enum(["model_hub", "gateway"])
+      .default(modelHubApiKeysCreateResponseResultSourceDefault)
+      .describe("Origin of the provider key entry ('model_hub' or 'gateway')."),
   }),
 });
 
@@ -20292,6 +20624,8 @@ export const ModelHubApiKeysReadParams = zod.object({
 });
 
 export const modelHubApiKeysReadResponseResultProviderMax = 50;
+
+export const modelHubApiKeysReadResponseResultSourceDefault = `model_hub`;
 
 export const ModelHubApiKeysReadResponse = zod.object({
   status: zod.boolean(),
@@ -20315,6 +20649,10 @@ export const ModelHubApiKeysReadResponse = zod.object({
       .min(1)
       .optional()
       .describe("The provider's error class for that rejection."),
+    source: zod
+      .enum(["model_hub", "gateway"])
+      .default(modelHubApiKeysReadResponseResultSourceDefault)
+      .describe("Origin of the provider key entry ('model_hub' or 'gateway')."),
   }),
 });
 
@@ -20334,6 +20672,8 @@ export const ModelHubApiKeysUpdateBody = zod.object({
 
 export const modelHubApiKeysUpdateResponseProviderMax = 50;
 
+export const modelHubApiKeysUpdateResponseSourceDefault = `model_hub`;
+
 export const ModelHubApiKeysUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
   provider: zod.string().min(1).max(modelHubApiKeysUpdateResponseProviderMax),
@@ -20351,6 +20691,10 @@ export const ModelHubApiKeysUpdateResponse = zod.object({
     .min(1)
     .optional()
     .describe("The provider's error class for that rejection."),
+  source: zod
+    .enum(["model_hub", "gateway"])
+    .default(modelHubApiKeysUpdateResponseSourceDefault)
+    .describe("Origin of the provider key entry ('model_hub' or 'gateway')."),
 });
 
 export const ModelHubApiKeysPartialUpdateParams = zod.object({
@@ -20372,6 +20716,8 @@ export const ModelHubApiKeysPartialUpdateBody = zod.object({
 
 export const modelHubApiKeysPartialUpdateResponseProviderMax = 50;
 
+export const modelHubApiKeysPartialUpdateResponseSourceDefault = `model_hub`;
+
 export const ModelHubApiKeysPartialUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
   provider: zod
@@ -20392,6 +20738,10 @@ export const ModelHubApiKeysPartialUpdateResponse = zod.object({
     .min(1)
     .optional()
     .describe("The provider's error class for that rejection."),
+  source: zod
+    .enum(["model_hub", "gateway"])
+    .default(modelHubApiKeysPartialUpdateResponseSourceDefault)
+    .describe("Origin of the provider key entry ('model_hub' or 'gateway')."),
 });
 
 /**
@@ -122508,6 +122858,63 @@ export const TracerBulkAnnotationCreateResponse = zod.object({
   }),
 });
 
+export const tracerBulkExportsListQueryFiltersDefault = `{}`;
+
+export const TracerBulkExportsListQueryParams = zod.object({
+  project_id: zod.string().uuid(),
+  row_type: zod.enum(["traces", "spans", "sessions"]),
+  filters: zod.string().default(tracerBulkExportsListQueryFiltersDefault),
+});
+
+export const tracerBulkExportsCreateBodyFieldsItemMax = 512;
+
+export const tracerBulkExportsCreateBodyFieldsDefault = [];
+export const tracerBulkExportsCreateBodyFieldsMax = 1000;
+
+export const tracerBulkExportsCreateBodyCompressionDefault = `none`;
+export const tracerBulkExportsCreateBodyFiltersDefault = {};
+export const tracerBulkExportsCreateBodyFormatDefault = `csv`;
+
+export const TracerBulkExportsCreateBody = zod.object({
+  fields: zod
+    .array(zod.string().min(1).max(tracerBulkExportsCreateBodyFieldsItemMax))
+    .max(tracerBulkExportsCreateBodyFieldsMax)
+    .default(tracerBulkExportsCreateBodyFieldsDefault),
+  compression: zod
+    .enum(["none", "gzip"])
+    .default(tracerBulkExportsCreateBodyCompressionDefault),
+  project_id: zod.string().uuid(),
+  row_type: zod.enum(["traces", "spans", "sessions"]),
+  filters: zod
+    .object({})
+    .passthrough()
+    .default(tracerBulkExportsCreateBodyFiltersDefault),
+  format: zod
+    .enum(["csv", "parquet"])
+    .default(tracerBulkExportsCreateBodyFormatDefault),
+});
+
+export const TracerBulkExportsReadParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const TracerBulkExportsReadResponse = zod.object({
+  id: zod.string().uuid().optional(),
+  project_id: zod.string().optional(),
+  row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
+  format: zod.enum(["csv", "parquet"]).optional(),
+  fields: zod.object({}).passthrough().optional(),
+  compression: zod.enum(["none", "gzip"]).optional(),
+  status: zod.enum(["queued", "running", "completed", "failed"]).optional(),
+  row_count: zod.number().optional(),
+  error: zod.string().min(1).optional(),
+  created_at: zod.string().datetime({ offset: true }).optional(),
+  updated_at: zod.string().datetime({ offset: true }).optional(),
+  started_at: zod.string().datetime({ offset: true }).optional(),
+  finished_at: zod.string().datetime({ offset: true }).optional(),
+  download_url: zod.string().min(1).optional(),
+});
+
 /**
  * Handles 1M+ datapoints efficiently with:
 - Database-level time bucketing and aggregation
@@ -135535,6 +135942,44 @@ export const tracerDerivedMetricsUnitValuesCreateResponseResultsItemMissingCount
 export const TracerDerivedMetricsUnitValuesCreateResponse =
   TracerDerivedMetricsUnitValuesResponse;
 
+export const TracerEmbeddingProjectionListQueryParams = zod.object({
+  project_id: zod.string().uuid(),
+  start_date: zod.string().datetime({ offset: true }),
+  end_date: zod.string().datetime({ offset: true }),
+});
+
+export const tracerEmbeddingProjectionListResponseStatusDefault = true;
+export const tracerEmbeddingProjectionListResponseResultStaleDefault = false;
+
+export const TracerEmbeddingProjectionListResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerEmbeddingProjectionListResponseStatusDefault),
+  result: zod.object({
+    status: zod.enum(["pending", "ready", "failed", "busy"]),
+    stale: zod
+      .boolean()
+      .default(tracerEmbeddingProjectionListResponseResultStaleDefault),
+    method: zod.string().min(1),
+    sample_size: zod.number(),
+    sample_limit: zod.number(),
+    points: zod.array(
+      zod.object({
+        trace_id: zod.string().min(1),
+        x: zod.number(),
+        y: zod.number(),
+        cluster_id: zod.string().min(1),
+        has_issues: zod.boolean(),
+        eval_score: zod.number(),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Return one finite page without per-task progress queries.
+ */
+
 export const tracerEvalTaskListQueryLimitDefault = 10;
 export const tracerEvalTaskListQueryLimitMax = 100;
 
@@ -143768,6 +144213,429 @@ export const TracerEvalTaskDeleteParams = zod.object({
   id: zod.string(),
 });
 
+/**
+ * Return live dataset scoring progress for a tenant-scoped EvalTask.
+ */
+export const TracerEvalTaskDatasetProgressListParams = zod.object({
+  task_id: zod.string(),
+});
+
+/**
+ * Trigger idempotent row scoring for a dataset-sourced EvalTask.
+ */
+export const TracerEvalTaskDatasetRunCreateParams = zod.object({
+  task_id: zod.string(),
+});
+
+export const TracerExportSchedulesListQueryParams = zod.object({
+  project_id: zod.string().uuid(),
+});
+
+export const TracerExportSchedulesListResponse = zod.object({
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid().optional(),
+      project_id: zod.string().optional(),
+      row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
+      filters: zod.object({}).passthrough().optional(),
+      format: zod.enum(["csv", "parquet"]).optional(),
+      fields: zod.object({}).passthrough().optional(),
+      compression: zod.enum(["none", "gzip"]).optional(),
+      destination: zod
+        .object({
+          type: zod.string().optional(),
+          bucket: zod.string().min(1).optional(),
+          prefix: zod.string().min(1).optional(),
+          region: zod.string().min(1).optional(),
+          endpoint_url: zod.string().min(1).optional(),
+          project_id: zod.string().min(1).optional(),
+          dataset: zod.string().min(1).optional(),
+          table: zod.string().min(1).optional(),
+          location: zod.string().min(1).optional(),
+          account: zod.string().min(1).optional(),
+          user: zod.string().min(1).optional(),
+          warehouse: zod.string().min(1).optional(),
+          database: zod.string().min(1).optional(),
+          schema: zod.string().min(1).optional(),
+          role: zod.string().min(1).optional(),
+        })
+        .optional(),
+      interval: zod.enum(["hourly", "daily"]).optional(),
+      last_run_at: zod.string().datetime({ offset: true }).optional(),
+      enabled: zod.boolean().optional(),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+      updated_at: zod.string().datetime({ offset: true }).optional(),
+    }),
+  ),
+});
+
+export const tracerExportSchedulesCreateBodyFieldsItemMax = 512;
+
+export const tracerExportSchedulesCreateBodyFieldsDefault = [];
+export const tracerExportSchedulesCreateBodyFieldsMax = 1000;
+
+export const tracerExportSchedulesCreateBodyCompressionDefault = `none`;
+export const tracerExportSchedulesCreateBodyFiltersDefault = {};
+export const tracerExportSchedulesCreateBodyFormatDefault = `csv`;
+
+export const tracerExportSchedulesCreateBodyCredentialsAwsAccessKeyIdMax = 256;
+
+export const tracerExportSchedulesCreateBodyCredentialsAwsSecretAccessKeyMax = 1024;
+
+export const tracerExportSchedulesCreateBodyCredentialsAwsSessionTokenMax = 16384;
+
+export const tracerExportSchedulesCreateBodyCredentialsServiceAccountJsonMax = 16384;
+
+export const tracerExportSchedulesCreateBodyCredentialsPrivateKeyMax = 16384;
+
+export const tracerExportSchedulesCreateBodyCredentialsPrivateKeyPassphraseMax = 1024;
+
+export const tracerExportSchedulesCreateBodyEnabledDefault = true;
+
+export const TracerExportSchedulesCreateBody = zod.object({
+  fields: zod
+    .array(
+      zod.string().min(1).max(tracerExportSchedulesCreateBodyFieldsItemMax),
+    )
+    .max(tracerExportSchedulesCreateBodyFieldsMax)
+    .default(tracerExportSchedulesCreateBodyFieldsDefault),
+  compression: zod
+    .enum(["none", "gzip"])
+    .default(tracerExportSchedulesCreateBodyCompressionDefault),
+  project_id: zod.string().uuid(),
+  row_type: zod.enum(["traces", "spans", "sessions"]),
+  filters: zod
+    .object({})
+    .passthrough()
+    .default(tracerExportSchedulesCreateBodyFiltersDefault),
+  format: zod
+    .enum(["csv", "parquet"])
+    .default(tracerExportSchedulesCreateBodyFormatDefault),
+  destination: zod.object({
+    type: zod.enum(["s3", "bigquery", "snowflake"]).optional(),
+    bucket: zod.string().min(1).optional(),
+    prefix: zod.string().optional(),
+    region: zod.string().min(1).optional(),
+    endpoint_url: zod.string().min(1).optional(),
+    project_id: zod.string().min(1).optional(),
+    dataset: zod.string().min(1).optional(),
+    table: zod.string().min(1).optional(),
+    location: zod.string().min(1).optional(),
+    account: zod.string().min(1).optional(),
+    user: zod.string().min(1).optional(),
+    warehouse: zod.string().min(1).optional(),
+    database: zod.string().min(1).optional(),
+    schema: zod.string().min(1).optional(),
+    role: zod.string().min(1).optional(),
+  }),
+  credentials: zod.object({
+    aws_access_key_id: zod
+      .string()
+      .min(1)
+      .max(tracerExportSchedulesCreateBodyCredentialsAwsAccessKeyIdMax)
+      .optional(),
+    aws_secret_access_key: zod
+      .string()
+      .min(1)
+      .max(tracerExportSchedulesCreateBodyCredentialsAwsSecretAccessKeyMax)
+      .optional(),
+    aws_session_token: zod
+      .string()
+      .min(1)
+      .max(tracerExportSchedulesCreateBodyCredentialsAwsSessionTokenMax)
+      .optional(),
+    service_account_json: zod
+      .string()
+      .min(1)
+      .max(tracerExportSchedulesCreateBodyCredentialsServiceAccountJsonMax)
+      .optional(),
+    private_key: zod
+      .string()
+      .min(1)
+      .max(tracerExportSchedulesCreateBodyCredentialsPrivateKeyMax)
+      .optional(),
+    private_key_passphrase: zod
+      .string()
+      .min(1)
+      .max(tracerExportSchedulesCreateBodyCredentialsPrivateKeyPassphraseMax)
+      .optional(),
+  }),
+  interval: zod.enum(["hourly", "daily"]),
+  enabled: zod.boolean().default(tracerExportSchedulesCreateBodyEnabledDefault),
+});
+
+/**
+ * Check warehouse credentials before saving; returns only safe messages.
+ */
+
+export const tracerExportSchedulesTestConnectionCreateBodyCredentialsAwsAccessKeyIdMax = 256;
+
+export const tracerExportSchedulesTestConnectionCreateBodyCredentialsAwsSecretAccessKeyMax = 1024;
+
+export const tracerExportSchedulesTestConnectionCreateBodyCredentialsAwsSessionTokenMax = 16384;
+
+export const tracerExportSchedulesTestConnectionCreateBodyCredentialsServiceAccountJsonMax = 16384;
+
+export const tracerExportSchedulesTestConnectionCreateBodyCredentialsPrivateKeyMax = 16384;
+
+export const tracerExportSchedulesTestConnectionCreateBodyCredentialsPrivateKeyPassphraseMax = 1024;
+
+export const TracerExportSchedulesTestConnectionCreateBody = zod.object({
+  project_id: zod.string().uuid(),
+  destination: zod.object({
+    type: zod.enum(["s3", "bigquery", "snowflake"]).optional(),
+    bucket: zod.string().min(1).optional(),
+    prefix: zod.string().optional(),
+    region: zod.string().min(1).optional(),
+    endpoint_url: zod.string().min(1).optional(),
+    project_id: zod.string().min(1).optional(),
+    dataset: zod.string().min(1).optional(),
+    table: zod.string().min(1).optional(),
+    location: zod.string().min(1).optional(),
+    account: zod.string().min(1).optional(),
+    user: zod.string().min(1).optional(),
+    warehouse: zod.string().min(1).optional(),
+    database: zod.string().min(1).optional(),
+    schema: zod.string().min(1).optional(),
+    role: zod.string().min(1).optional(),
+  }),
+  credentials: zod.object({
+    aws_access_key_id: zod
+      .string()
+      .min(1)
+      .max(
+        tracerExportSchedulesTestConnectionCreateBodyCredentialsAwsAccessKeyIdMax,
+      )
+      .optional(),
+    aws_secret_access_key: zod
+      .string()
+      .min(1)
+      .max(
+        tracerExportSchedulesTestConnectionCreateBodyCredentialsAwsSecretAccessKeyMax,
+      )
+      .optional(),
+    aws_session_token: zod
+      .string()
+      .min(1)
+      .max(
+        tracerExportSchedulesTestConnectionCreateBodyCredentialsAwsSessionTokenMax,
+      )
+      .optional(),
+    service_account_json: zod
+      .string()
+      .min(1)
+      .max(
+        tracerExportSchedulesTestConnectionCreateBodyCredentialsServiceAccountJsonMax,
+      )
+      .optional(),
+    private_key: zod
+      .string()
+      .min(1)
+      .max(
+        tracerExportSchedulesTestConnectionCreateBodyCredentialsPrivateKeyMax,
+      )
+      .optional(),
+    private_key_passphrase: zod
+      .string()
+      .min(1)
+      .max(
+        tracerExportSchedulesTestConnectionCreateBodyCredentialsPrivateKeyPassphraseMax,
+      )
+      .optional(),
+  }),
+});
+
+export const TracerExportSchedulesTestConnectionCreateResponse = zod.object({
+  ok: zod.boolean(),
+  error: zod.string().min(1),
+});
+
+export const TracerExportSchedulesReadParams = zod.object({
+  schedule_id: zod.string(),
+});
+
+export const TracerExportSchedulesReadResponse = zod.object({
+  id: zod.string().uuid().optional(),
+  project_id: zod.string().optional(),
+  row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
+  filters: zod.object({}).passthrough().optional(),
+  format: zod.enum(["csv", "parquet"]).optional(),
+  fields: zod.object({}).passthrough().optional(),
+  compression: zod.enum(["none", "gzip"]).optional(),
+  destination: zod
+    .object({
+      type: zod.string().optional(),
+      bucket: zod.string().min(1).optional(),
+      prefix: zod.string().min(1).optional(),
+      region: zod.string().min(1).optional(),
+      endpoint_url: zod.string().min(1).optional(),
+      project_id: zod.string().min(1).optional(),
+      dataset: zod.string().min(1).optional(),
+      table: zod.string().min(1).optional(),
+      location: zod.string().min(1).optional(),
+      account: zod.string().min(1).optional(),
+      user: zod.string().min(1).optional(),
+      warehouse: zod.string().min(1).optional(),
+      database: zod.string().min(1).optional(),
+      schema: zod.string().min(1).optional(),
+      role: zod.string().min(1).optional(),
+    })
+    .optional(),
+  interval: zod.enum(["hourly", "daily"]).optional(),
+  last_run_at: zod.string().datetime({ offset: true }).optional(),
+  enabled: zod.boolean().optional(),
+  created_at: zod.string().datetime({ offset: true }).optional(),
+  updated_at: zod.string().datetime({ offset: true }).optional(),
+});
+
+export const TracerExportSchedulesPartialUpdateParams = zod.object({
+  schedule_id: zod.string(),
+});
+
+export const tracerExportSchedulesPartialUpdateBodyFieldsItemMax = 512;
+
+export const tracerExportSchedulesPartialUpdateBodyFieldsDefault = [];
+export const tracerExportSchedulesPartialUpdateBodyFieldsMax = 1000;
+
+export const tracerExportSchedulesPartialUpdateBodyCompressionDefault = `none`;
+export const tracerExportSchedulesPartialUpdateBodyFiltersDefault = {};
+export const tracerExportSchedulesPartialUpdateBodyFormatDefault = `csv`;
+
+export const tracerExportSchedulesPartialUpdateBodyCredentialsAwsAccessKeyIdMax = 256;
+
+export const tracerExportSchedulesPartialUpdateBodyCredentialsAwsSecretAccessKeyMax = 1024;
+
+export const tracerExportSchedulesPartialUpdateBodyCredentialsAwsSessionTokenMax = 16384;
+
+export const tracerExportSchedulesPartialUpdateBodyCredentialsServiceAccountJsonMax = 16384;
+
+export const tracerExportSchedulesPartialUpdateBodyCredentialsPrivateKeyMax = 16384;
+
+export const tracerExportSchedulesPartialUpdateBodyCredentialsPrivateKeyPassphraseMax = 1024;
+
+export const tracerExportSchedulesPartialUpdateBodyEnabledDefault = true;
+
+export const TracerExportSchedulesPartialUpdateBody = zod.object({
+  fields: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(tracerExportSchedulesPartialUpdateBodyFieldsItemMax),
+    )
+    .max(tracerExportSchedulesPartialUpdateBodyFieldsMax)
+    .default(tracerExportSchedulesPartialUpdateBodyFieldsDefault),
+  compression: zod
+    .enum(["none", "gzip"])
+    .default(tracerExportSchedulesPartialUpdateBodyCompressionDefault),
+  project_id: zod.string().uuid(),
+  row_type: zod.enum(["traces", "spans", "sessions"]),
+  filters: zod
+    .object({})
+    .passthrough()
+    .default(tracerExportSchedulesPartialUpdateBodyFiltersDefault),
+  format: zod
+    .enum(["csv", "parquet"])
+    .default(tracerExportSchedulesPartialUpdateBodyFormatDefault),
+  destination: zod.object({
+    type: zod.enum(["s3", "bigquery", "snowflake"]).optional(),
+    bucket: zod.string().min(1).optional(),
+    prefix: zod.string().optional(),
+    region: zod.string().min(1).optional(),
+    endpoint_url: zod.string().min(1).optional(),
+    project_id: zod.string().min(1).optional(),
+    dataset: zod.string().min(1).optional(),
+    table: zod.string().min(1).optional(),
+    location: zod.string().min(1).optional(),
+    account: zod.string().min(1).optional(),
+    user: zod.string().min(1).optional(),
+    warehouse: zod.string().min(1).optional(),
+    database: zod.string().min(1).optional(),
+    schema: zod.string().min(1).optional(),
+    role: zod.string().min(1).optional(),
+  }),
+  credentials: zod.object({
+    aws_access_key_id: zod
+      .string()
+      .min(1)
+      .max(tracerExportSchedulesPartialUpdateBodyCredentialsAwsAccessKeyIdMax)
+      .optional(),
+    aws_secret_access_key: zod
+      .string()
+      .min(1)
+      .max(
+        tracerExportSchedulesPartialUpdateBodyCredentialsAwsSecretAccessKeyMax,
+      )
+      .optional(),
+    aws_session_token: zod
+      .string()
+      .min(1)
+      .max(tracerExportSchedulesPartialUpdateBodyCredentialsAwsSessionTokenMax)
+      .optional(),
+    service_account_json: zod
+      .string()
+      .min(1)
+      .max(
+        tracerExportSchedulesPartialUpdateBodyCredentialsServiceAccountJsonMax,
+      )
+      .optional(),
+    private_key: zod
+      .string()
+      .min(1)
+      .max(tracerExportSchedulesPartialUpdateBodyCredentialsPrivateKeyMax)
+      .optional(),
+    private_key_passphrase: zod
+      .string()
+      .min(1)
+      .max(
+        tracerExportSchedulesPartialUpdateBodyCredentialsPrivateKeyPassphraseMax,
+      )
+      .optional(),
+  }),
+  interval: zod.enum(["hourly", "daily"]),
+  enabled: zod
+    .boolean()
+    .default(tracerExportSchedulesPartialUpdateBodyEnabledDefault),
+});
+
+export const TracerExportSchedulesPartialUpdateResponse = zod.object({
+  id: zod.string().uuid().optional(),
+  project_id: zod.string().optional(),
+  row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
+  filters: zod.object({}).passthrough().optional(),
+  format: zod.enum(["csv", "parquet"]).optional(),
+  fields: zod.object({}).passthrough().optional(),
+  compression: zod.enum(["none", "gzip"]).optional(),
+  destination: zod
+    .object({
+      type: zod.string().optional(),
+      bucket: zod.string().min(1).optional(),
+      prefix: zod.string().min(1).optional(),
+      region: zod.string().min(1).optional(),
+      endpoint_url: zod.string().min(1).optional(),
+      project_id: zod.string().min(1).optional(),
+      dataset: zod.string().min(1).optional(),
+      table: zod.string().min(1).optional(),
+      location: zod.string().min(1).optional(),
+      account: zod.string().min(1).optional(),
+      user: zod.string().min(1).optional(),
+      warehouse: zod.string().min(1).optional(),
+      database: zod.string().min(1).optional(),
+      schema: zod.string().min(1).optional(),
+      role: zod.string().min(1).optional(),
+    })
+    .optional(),
+  interval: zod.enum(["hourly", "daily"]).optional(),
+  last_run_at: zod.string().datetime({ offset: true }).optional(),
+  enabled: zod.boolean().optional(),
+  created_at: zod.string().datetime({ offset: true }).optional(),
+  updated_at: zod.string().datetime({ offset: true }).optional(),
+});
+
+export const TracerExportSchedulesDeleteParams = zod.object({
+  schedule_id: zod.string(),
+});
+
 export const tracerFeedEscalationSettingsListResponseStatusDefault = true;
 export const tracerFeedEscalationSettingsListResponseResultValuesMinFindingsMin = 2;
 export const tracerFeedEscalationSettingsListResponseResultValuesMinFindingsMax = 1000000;
@@ -148828,6 +149696,31 @@ export const TracerInternalErrorFeedV2ReportsCreateResponse = zod.object({
   grouping_status: zod.string().min(1),
 });
 
+export const observeMediaCollectorStoreBodyDataMax = 13981016;
+
+export const ObserveMediaCollectorStoreBody = zod.object({
+  project_id: zod.string().uuid(),
+  mime_type: zod.enum([
+    "audio/mpeg",
+    "audio/ogg",
+    "audio/wav",
+    "image/gif",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "video/mp4",
+    "video/webm",
+  ]),
+  data: zod.string().min(1).max(observeMediaCollectorStoreBodyDataMax),
+});
+
+export const ObserveMediaCollectorStoreResponse = zod.object({
+  id: zod.string().uuid(),
+  mime_type: zod.string().min(1),
+  size_bytes: zod.number(),
+  token: zod.string().min(1),
+});
+
 /**
  * API endpoints for managing Observability Providers.
  */
@@ -152079,6 +152972,98 @@ export const TracerObservationSpanDeleteParams = zod.object({
   id: zod.string(),
 });
 
+export const observeCommentsListQueryTargetIdMax = 255;
+
+export const ObserveCommentsListQueryParams = zod.object({
+  project_id: zod.string().uuid(),
+  target_type: zod.enum(["span", "trace", "session"]),
+  target_id: zod.string().min(1).max(observeCommentsListQueryTargetIdMax),
+});
+
+export const observeCommentsListResponseStatusDefault = true;
+
+export const ObserveCommentsListResponse = zod.object({
+  status: zod.boolean().default(observeCommentsListResponseStatusDefault),
+  result: zod.object({
+    comments: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        target_type: zod.enum(["span", "trace", "session"]),
+        target_id: zod.string().min(1),
+        body: zod.string().min(1),
+        author: zod.object({}).passthrough().optional(),
+        mentioned_users: zod.array(zod.string()).optional(),
+        created_at: zod.string().datetime({ offset: true }),
+        can_delete: zod.boolean().optional(),
+      }),
+    ),
+    count: zod.number(),
+    has_more: zod
+      .boolean()
+      .describe(
+        "True when older comments exist beyond the newest 200 returned.",
+      ),
+  }),
+});
+
+export const observeCommentsCreateBodyTargetIdMax = 255;
+
+export const observeCommentsCreateBodyBodyMax = 10000;
+
+export const observeCommentsCreateBodyMentionedUserIdsDefault = [];
+export const observeCommentsCreateBodyMentionedUserIdsMax = 50;
+
+export const ObserveCommentsCreateBody = zod.object({
+  project_id: zod.string().uuid(),
+  target_type: zod.enum(["span", "trace", "session"]),
+  target_id: zod.string().min(1).max(observeCommentsCreateBodyTargetIdMax),
+  body: zod.string().min(1).max(observeCommentsCreateBodyBodyMax),
+  mentioned_user_ids: zod
+    .array(zod.string().uuid())
+    .max(observeCommentsCreateBodyMentionedUserIdsMax)
+    .default(observeCommentsCreateBodyMentionedUserIdsDefault),
+});
+
+export const ObserveCommentsCountsQueryParams = zod.object({
+  project_id: zod.string().uuid(),
+  target_type: zod.enum(["span", "trace", "session"]),
+  target_ids: zod.string().min(1).describe("Comma-separated target ids."),
+});
+
+export const observeCommentsCountsResponseStatusDefault = true;
+
+export const ObserveCommentsCountsResponse = zod.object({
+  status: zod.boolean().default(observeCommentsCountsResponseStatusDefault),
+  result: zod.object({
+    counts: zod.record(zod.string(), zod.number()),
+  }),
+});
+
+export const ObserveCommentsDeleteParams = zod.object({
+  comment_id: zod.string(),
+});
+
+export const observeCommentsDeleteResponseStatusDefault = true;
+
+export const ObserveCommentsDeleteResponse = zod.object({
+  status: zod.boolean().default(observeCommentsDeleteResponseStatusDefault),
+  result: zod.object({
+    id: zod.string().uuid(),
+    deleted: zod.boolean(),
+  }),
+});
+
+export const ObserveMediaUrlParams = zod.object({
+  media_id: zod.string(),
+});
+
+export const ObserveMediaUrlResponse = zod.object({
+  url: zod.string().min(1),
+  mime_type: zod.string().min(1),
+  size_bytes: zod.number(),
+  expires_in: zod.number(),
+});
+
 export const TracerProjectVersionListQueryParams = zod.object({
   page: zod
     .number()
@@ -153551,6 +154536,63 @@ export const TracerProjectProjectSdkCodeResponse = zod.object({
   ),
 });
 
+export const TracerProjectRunSummaryBatchQueryParams = zod.object({
+  window: zod
+    .string()
+    .optional()
+    .describe("Rolling window ending now: 24h (default), 7d or 30d."),
+  project_ids: zod
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated project ids, at most 50. Ids outside the caller's scope are omitted from the items.",
+    ),
+});
+
+export const tracerProjectRunSummaryBatchResponseStatusDefault = true;
+export const tracerProjectRunSummaryBatchResponseResultItemsItemRunsMin = 0;
+
+export const tracerProjectRunSummaryBatchResponseResultItemsItemErrorsMin = 0;
+
+export const tracerProjectRunSummaryBatchResponseResultItemsItemErrorRateMin = 0;
+export const tracerProjectRunSummaryBatchResponseResultItemsItemErrorRateMax = 1;
+
+export const TracerProjectRunSummaryBatchResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerProjectRunSummaryBatchResponseStatusDefault),
+  result: zod.object({
+    window: zod.enum(["24h", "7d", "30d"]),
+    items: zod.array(
+      zod.object({
+        project_id: zod.string().uuid(),
+        window: zod.enum(["24h", "7d", "30d"]),
+        window_start: zod.string().datetime({ offset: true }),
+        window_end: zod.string().datetime({ offset: true }),
+        runs: zod
+          .number()
+          .min(tracerProjectRunSummaryBatchResponseResultItemsItemRunsMin),
+        errors: zod
+          .number()
+          .min(tracerProjectRunSummaryBatchResponseResultItemsItemErrorsMin),
+        error_rate: zod
+          .number()
+          .min(tracerProjectRunSummaryBatchResponseResultItemsItemErrorRateMin)
+          .max(tracerProjectRunSummaryBatchResponseResultItemsItemErrorRateMax),
+        latency_ms: zod.object({
+          p50: zod.number(),
+          p95: zod.number(),
+        }),
+        cost: zod.object({
+          estimated_usd: zod.number(),
+          source: zod.enum(["traces"]),
+        }),
+        last_run_at: zod.string().datetime({ offset: true }),
+      }),
+    ),
+  }),
+});
+
 export const tracerProjectUpdateProjectConfigBodyNameMax = 255;
 
 export const tracerProjectUpdateProjectConfigBodySamplingContactAttributeMax = 200;
@@ -154042,6 +155084,108 @@ export const TracerProjectUpdateTagsResponse = zod.object({
     .passthrough()
     .optional()
     .describe("Any valid JSON value."),
+});
+
+export const TracerProjectOtlpForwardingListParams = zod.object({
+  project_id: zod.string(),
+});
+
+export const TracerProjectOtlpForwardingListResponse = zod.object({
+  endpoint_url: zod.string().min(1),
+  enabled: zod.boolean(),
+  sampling_ratio: zod.number(),
+  has_headers: zod.boolean(),
+});
+
+export const TracerProjectOtlpForwardingUpdateParams = zod.object({
+  project_id: zod.string(),
+});
+
+export const tracerProjectOtlpForwardingUpdateBodyEndpointUrlMax = 2048;
+
+export const tracerProjectOtlpForwardingUpdateBodySamplingRatioMin = 0;
+export const tracerProjectOtlpForwardingUpdateBodySamplingRatioMax = 1;
+
+export const TracerProjectOtlpForwardingUpdateBody = zod.object({
+  endpoint_url: zod
+    .string()
+    .min(1)
+    .max(tracerProjectOtlpForwardingUpdateBodyEndpointUrlMax),
+  headers: zod.record(zod.string(), zod.string()).optional(),
+  enabled: zod.boolean(),
+  sampling_ratio: zod
+    .number()
+    .min(tracerProjectOtlpForwardingUpdateBodySamplingRatioMin)
+    .max(tracerProjectOtlpForwardingUpdateBodySamplingRatioMax),
+});
+
+export const TracerProjectOtlpForwardingUpdateResponse = zod.object({
+  endpoint_url: zod.string().min(1),
+  enabled: zod.boolean(),
+  sampling_ratio: zod.number(),
+  has_headers: zod.boolean(),
+});
+
+export const TracerProjectOtlpForwardingDeleteParams = zod.object({
+  project_id: zod.string(),
+});
+
+export const TracerProjectOtlpForwardingTestCreateParams = zod.object({
+  project_id: zod.string(),
+});
+
+export const TracerProjectOtlpForwardingTestCreateResponse = zod.object({
+  ok: zod.boolean(),
+  status_code: zod.number().optional(),
+  error: zod.string().min(1).optional(),
+});
+
+export const TracerProjectRunSummaryReadParams = zod.object({
+  project_id: zod.string(),
+});
+
+export const TracerProjectRunSummaryReadQueryParams = zod.object({
+  window: zod
+    .string()
+    .optional()
+    .describe("Rolling window ending now: 24h (default), 7d or 30d."),
+});
+
+export const tracerProjectRunSummaryReadResponseStatusDefault = true;
+export const tracerProjectRunSummaryReadResponseResultRunsMin = 0;
+
+export const tracerProjectRunSummaryReadResponseResultErrorsMin = 0;
+
+export const tracerProjectRunSummaryReadResponseResultErrorRateMin = 0;
+export const tracerProjectRunSummaryReadResponseResultErrorRateMax = 1;
+
+export const TracerProjectRunSummaryReadResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerProjectRunSummaryReadResponseStatusDefault),
+  result: zod.object({
+    project_id: zod.string().uuid(),
+    window: zod.enum(["24h", "7d", "30d"]),
+    window_start: zod.string().datetime({ offset: true }),
+    window_end: zod.string().datetime({ offset: true }),
+    runs: zod.number().min(tracerProjectRunSummaryReadResponseResultRunsMin),
+    errors: zod
+      .number()
+      .min(tracerProjectRunSummaryReadResponseResultErrorsMin),
+    error_rate: zod
+      .number()
+      .min(tracerProjectRunSummaryReadResponseResultErrorRateMin)
+      .max(tracerProjectRunSummaryReadResponseResultErrorRateMax),
+    latency_ms: zod.object({
+      p50: zod.number(),
+      p95: zod.number(),
+    }),
+    cost: zod.object({
+      estimated_usd: zod.number(),
+      source: zod.enum(["traces"]),
+    }),
+    last_run_at: zod.string().datetime({ offset: true }),
+  }),
 });
 
 /**
@@ -154563,6 +155707,7 @@ export const TracerSavedViewsListResponse = zod.object({
           "users",
           "user_detail",
           "sessions",
+          "trace_drawer",
         ]),
         visibility: zod.enum(["personal", "project"]).optional(),
         position: zod
@@ -154606,6 +155751,7 @@ export const TracerSavedViewsCreateBody = zod.object({
     "users",
     "user_detail",
     "sessions",
+    "trace_drawer",
   ]),
   visibility: zod.enum(["personal", "project"]).optional(),
   position: zod
@@ -154645,6 +155791,7 @@ export const TracerSavedViewsCreateResponse = zod.object({
       "users",
       "user_detail",
       "sessions",
+      "trace_drawer",
     ]),
     visibility: zod.enum(["personal", "project"]).optional(),
     position: zod
@@ -154694,6 +155841,7 @@ export const TracerSavedViewsReorderBody = zod.object({
     "users",
     "user_detail",
     "sessions",
+    "trace_drawer",
   ]),
   visibility: zod.enum(["personal", "project"]).optional(),
   position: zod
@@ -154746,6 +155894,7 @@ export const TracerSavedViewsReadResponse = zod.object({
       "users",
       "user_detail",
       "sessions",
+      "trace_drawer",
     ]),
     visibility: zod.enum(["personal", "project"]).optional(),
     position: zod
@@ -154799,6 +155948,7 @@ export const TracerSavedViewsUpdateBody = zod.object({
     "users",
     "user_detail",
     "sessions",
+    "trace_drawer",
   ]),
   visibility: zod.enum(["personal", "project"]).optional(),
   position: zod
@@ -154838,6 +155988,7 @@ export const TracerSavedViewsUpdateResponse = zod.object({
       "users",
       "user_detail",
       "sessions",
+      "trace_drawer",
     ]),
     visibility: zod.enum(["personal", "project"]).optional(),
     position: zod
@@ -154891,6 +156042,7 @@ export const TracerSavedViewsPartialUpdateBody = zod.object({
     "users",
     "user_detail",
     "sessions",
+    "trace_drawer",
   ]),
   visibility: zod.enum(["personal", "project"]).optional(),
   position: zod
@@ -154936,6 +156088,7 @@ export const TracerSavedViewsPartialUpdateResponse = zod.object({
       "users",
       "user_detail",
       "sessions",
+      "trace_drawer",
     ]),
     visibility: zod.enum(["personal", "project"]).optional(),
     position: zod
@@ -155002,6 +156155,7 @@ export const TracerSavedViewsDuplicateBody = zod.object({
     "users",
     "user_detail",
     "sessions",
+    "trace_drawer",
   ]),
   visibility: zod.enum(["personal", "project"]).optional(),
   position: zod
@@ -155044,6 +156198,7 @@ export const TracerSavedViewsDuplicateResponse = zod.object({
       "users",
       "user_detail",
       "sessions",
+      "trace_drawer",
     ]),
     visibility: zod.enum(["personal", "project"]).optional(),
     position: zod
@@ -155106,6 +156261,7 @@ export const TracerSharedLinksListResponse = zod.object({
           "project",
           "call_execution",
           "error_feed_issue",
+          "session",
         ])
         .optional(),
       resource_id: zod.string().min(1).optional(),
@@ -155174,6 +156330,7 @@ export const TracerSharedLinksReadResponse = zod.object({
       "project",
       "call_execution",
       "error_feed_issue",
+      "session",
     ])
     .optional(),
   resource_id: zod.string().min(1).optional(),
@@ -155302,6 +156459,7 @@ export const TracerSharedReadResponse = zod.object({
     "project",
     "call_execution",
     "error_feed_issue",
+    "session",
   ]),
   resource_id: zod.string().min(1),
   access_type: zod.enum(["public", "restricted"]),
@@ -160638,6 +161796,10 @@ export const TracerUserAlertsListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
+export const tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsListResponseResultsItemWebhookUrlMax = 200;
+
 export const tracerUserAlertsListResponseResultsItemMetricMax = 2556;
 
 export const tracerUserAlertsListResponseResultsItemThresholdMetricValueMax = 255;
@@ -160652,9 +161814,16 @@ export const tracerUserAlertsListResponseResultsItemAlertFrequencyMax = 21474836
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax = 200;
+export const tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMax = 2147483647;
 
-export const tracerUserAlertsListResponseResultsItemWebhookUrlMax = 200;
+export const tracerUserAlertsListResponseResultsItemLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsListResponseResultsItemPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsListResponseResultsItemDynatraceEnvironmentUrlMax = 200;
+
+export const tracerUserAlertsListResponseResultsItemDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsListResponse = zod.object({
   count: zod.number(),
@@ -160667,6 +161836,16 @@ export const TracerUserAlertsListResponse = zod.object({
       name: zod.string().min(1),
       metric_name: zod.string().optional(),
       notification_emails: zod.array(zod.string().email().min(1)).optional(),
+      slack_webhook_url: zod
+        .string()
+        .url()
+        .max(tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax)
+        .optional(),
+      webhook_url: zod
+        .string()
+        .url()
+        .max(tracerUserAlertsListResponseResultsItemWebhookUrlMax)
+        .optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
       updated_at: zod.string().datetime({ offset: true }).optional(),
       deleted: zod.boolean().optional(),
@@ -160682,8 +161861,10 @@ export const TracerUserAlertsListResponse = zod.object({
         "token_usage",
         "daily_tokens_spent",
         "monthly_tokens_spent",
+        "daily_cost",
         "evaluation_metrics",
         "derived_metric",
+        "annotation_score",
       ]),
       metric: zod
         .string()
@@ -160693,10 +161874,10 @@ export const TracerUserAlertsListResponse = zod.object({
       alert_when: zod.enum(["point", "confident"]).optional(),
       threshold_operator: zod.enum(["greater_than", "less_than"]),
       threshold_type: zod
-        .enum(["static", "percentage_change"])
+        .enum(["static", "percentage_change", "anomaly_detection"])
         .optional()
         .describe(
-          "Method to set the threshold for the monitor (Static or Percentage change).",
+          "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
         ),
       threshold_metric_value: zod
         .string()
@@ -160727,22 +161908,57 @@ export const TracerUserAlertsListResponse = zod.object({
         .describe(
           "For auto-thresholding. The time window in minutes to calculate the historical mean",
         ),
+      threshold_rule: zod
+        .enum(["earlier", "current"])
+        .optional()
+        .describe(
+          "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+        ),
+      anomaly_std_multiplier: zod
+        .number()
+        .optional()
+        .describe(
+          "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+        ),
+      anomaly_history_periods: zod
+        .number()
+        .min(tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMin)
+        .max(tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMax)
+        .optional()
+        .describe(
+          "Anomaly detection: how many past evaluation periods form the baseline.",
+        ),
+      last_evaluation_state: zod
+        .string()
+        .max(tracerUserAlertsListResponseResultsItemLastEvaluationStateMax)
+        .optional()
+        .describe(
+          "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+        ),
+      last_evaluation_at: zod
+        .string()
+        .datetime({ offset: true })
+        .optional()
+        .describe("Anomaly detection: when the last check ran."),
       last_checked_at: zod
         .string()
         .datetime({ offset: true })
         .optional()
         .describe("The last time the monitor was checked for alerts."),
       last_derived_run_id: zod.string().uuid().optional(),
-      slack_webhook_url: zod
-        .string()
-        .url()
-        .max(tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax)
-        .optional(),
       slack_notes: zod.string().optional(),
-      webhook_url: zod
+      pagerduty_routing_key: zod
+        .string()
+        .max(tracerUserAlertsListResponseResultsItemPagerdutyRoutingKeyMax)
+        .optional(),
+      dynatrace_environment_url: zod
         .string()
         .url()
-        .max(tracerUserAlertsListResponseResultsItemWebhookUrlMax)
+        .max(tracerUserAlertsListResponseResultsItemDynatraceEnvironmentUrlMax)
+        .optional(),
+      dynatrace_api_token: zod
+        .string()
+        .max(tracerUserAlertsListResponseResultsItemDynatraceApiTokenMax)
         .optional(),
       is_mute: zod.boolean().optional(),
       filters: zod.object({}).passthrough().optional(),
@@ -160753,6 +161969,10 @@ export const TracerUserAlertsListResponse = zod.object({
     }),
   ),
 });
+
+export const tracerUserAlertsCreateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsCreateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsCreateBodyMetricMax = 2556;
 
@@ -160768,14 +161988,31 @@ export const tracerUserAlertsCreateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsCreateBodySlackWebhookUrlMax = 200;
+export const tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMax = 2147483647;
 
-export const tracerUserAlertsCreateBodyWebhookUrlMax = 200;
+export const tracerUserAlertsCreateBodyLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsCreateBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsCreateBodyDynatraceEnvironmentUrlMax = 200;
+
+export const tracerUserAlertsCreateBodyDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsCreateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsCreateBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsCreateBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -160787,8 +162024,10 @@ export const TracerUserAlertsCreateBody = zod.object({
     "token_usage",
     "daily_tokens_spent",
     "monthly_tokens_spent",
+    "daily_cost",
     "evaluation_metrics",
     "derived_metric",
+    "annotation_score",
   ]),
   metric: zod
     .string()
@@ -160798,10 +162037,10 @@ export const TracerUserAlertsCreateBody = zod.object({
   alert_when: zod.enum(["point", "confident"]).optional(),
   threshold_operator: zod.enum(["greater_than", "less_than"]),
   threshold_type: zod
-    .enum(["static", "percentage_change"])
+    .enum(["static", "percentage_change", "anomaly_detection"])
     .optional()
     .describe(
-      "Method to set the threshold for the monitor (Static or Percentage change).",
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
     ),
   threshold_metric_value: zod
     .string()
@@ -160832,16 +162071,51 @@ export const TracerUserAlertsCreateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
     .string()
-    .url()
-    .max(tracerUserAlertsCreateBodySlackWebhookUrlMax)
-    .optional(),
+    .max(tracerUserAlertsCreateBodyLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsCreateBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_environment_url: zod
     .string()
     .url()
-    .max(tracerUserAlertsCreateBodyWebhookUrlMax)
+    .max(tracerUserAlertsCreateBodyDynatraceEnvironmentUrlMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsCreateBodyDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
@@ -161019,6 +162293,10 @@ export const TracerUserAlertsMetricOptionsResponse = zod.object({
 Accepts monitor configuration in the request body.
  */
 
+export const tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewGraphBodyWebhookUrlMax = 200;
+
 export const tracerUserAlertsPreviewGraphBodyMetricMax = 2556;
 
 export const tracerUserAlertsPreviewGraphBodyThresholdMetricValueMax = 255;
@@ -161033,14 +162311,31 @@ export const tracerUserAlertsPreviewGraphBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax = 200;
+export const tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMax = 2147483647;
 
-export const tracerUserAlertsPreviewGraphBodyWebhookUrlMax = 200;
+export const tracerUserAlertsPreviewGraphBodyLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsPreviewGraphBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsPreviewGraphBodyDynatraceEnvironmentUrlMax = 200;
+
+export const tracerUserAlertsPreviewGraphBodyDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsPreviewGraphBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPreviewGraphBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -161052,8 +162347,10 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
     "token_usage",
     "daily_tokens_spent",
     "monthly_tokens_spent",
+    "daily_cost",
     "evaluation_metrics",
     "derived_metric",
+    "annotation_score",
   ]),
   metric: zod
     .string()
@@ -161063,10 +162360,10 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
   alert_when: zod.enum(["point", "confident"]).optional(),
   threshold_operator: zod.enum(["greater_than", "less_than"]),
   threshold_type: zod
-    .enum(["static", "percentage_change"])
+    .enum(["static", "percentage_change", "anomaly_detection"])
     .optional()
     .describe(
-      "Method to set the threshold for the monitor (Static or Percentage change).",
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
     ),
   threshold_metric_value: zod
     .string()
@@ -161097,16 +162394,51 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
     .string()
-    .url()
-    .max(tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax)
-    .optional(),
+    .max(tracerUserAlertsPreviewGraphBodyLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsPreviewGraphBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_environment_url: zod
     .string()
     .url()
-    .max(tracerUserAlertsPreviewGraphBodyWebhookUrlMax)
+    .max(tracerUserAlertsPreviewGraphBodyDynatraceEnvironmentUrlMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsPreviewGraphBodyDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
@@ -161151,6 +162483,10 @@ export const TracerUserAlertsReadParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerUserAlertsReadResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsReadResponseWebhookUrlMax = 200;
+
 export const tracerUserAlertsReadResponseMetricMax = 2556;
 
 export const tracerUserAlertsReadResponseThresholdMetricValueMax = 255;
@@ -161165,9 +162501,16 @@ export const tracerUserAlertsReadResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsReadResponseSlackWebhookUrlMax = 200;
+export const tracerUserAlertsReadResponseAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsReadResponseAnomalyHistoryPeriodsMax = 2147483647;
 
-export const tracerUserAlertsReadResponseWebhookUrlMax = 200;
+export const tracerUserAlertsReadResponseLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsReadResponsePagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsReadResponseDynatraceEnvironmentUrlMax = 200;
+
+export const tracerUserAlertsReadResponseDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsReadResponse = zod.object({
   id: zod.string().uuid().optional(),
@@ -161175,6 +162518,16 @@ export const TracerUserAlertsReadResponse = zod.object({
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsReadResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsReadResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -161190,8 +162543,10 @@ export const TracerUserAlertsReadResponse = zod.object({
     "token_usage",
     "daily_tokens_spent",
     "monthly_tokens_spent",
+    "daily_cost",
     "evaluation_metrics",
     "derived_metric",
+    "annotation_score",
   ]),
   metric: zod
     .string()
@@ -161201,10 +162556,10 @@ export const TracerUserAlertsReadResponse = zod.object({
   alert_when: zod.enum(["point", "confident"]).optional(),
   threshold_operator: zod.enum(["greater_than", "less_than"]),
   threshold_type: zod
-    .enum(["static", "percentage_change"])
+    .enum(["static", "percentage_change", "anomaly_detection"])
     .optional()
     .describe(
-      "Method to set the threshold for the monitor (Static or Percentage change).",
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
     ),
   threshold_metric_value: zod
     .string()
@@ -161235,22 +162590,57 @@ export const TracerUserAlertsReadResponse = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsReadResponseAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsReadResponseAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
+    .string()
+    .max(tracerUserAlertsReadResponseLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
   last_checked_at: zod
     .string()
     .datetime({ offset: true })
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsReadResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsReadResponsePagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_environment_url: zod
     .string()
     .url()
-    .max(tracerUserAlertsReadResponseWebhookUrlMax)
+    .max(tracerUserAlertsReadResponseDynatraceEnvironmentUrlMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsReadResponseDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
@@ -161263,6 +162653,10 @@ export const TracerUserAlertsReadResponse = zod.object({
 export const TracerUserAlertsUpdateParams = zod.object({
   id: zod.string(),
 });
+
+export const tracerUserAlertsUpdateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsUpdateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsUpdateBodyMetricMax = 2556;
 
@@ -161278,14 +162672,31 @@ export const tracerUserAlertsUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsUpdateBodySlackWebhookUrlMax = 200;
+export const tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMax = 2147483647;
 
-export const tracerUserAlertsUpdateBodyWebhookUrlMax = 200;
+export const tracerUserAlertsUpdateBodyLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsUpdateBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsUpdateBodyDynatraceEnvironmentUrlMax = 200;
+
+export const tracerUserAlertsUpdateBodyDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsUpdateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -161297,8 +162708,10 @@ export const TracerUserAlertsUpdateBody = zod.object({
     "token_usage",
     "daily_tokens_spent",
     "monthly_tokens_spent",
+    "daily_cost",
     "evaluation_metrics",
     "derived_metric",
+    "annotation_score",
   ]),
   metric: zod
     .string()
@@ -161308,10 +162721,10 @@ export const TracerUserAlertsUpdateBody = zod.object({
   alert_when: zod.enum(["point", "confident"]).optional(),
   threshold_operator: zod.enum(["greater_than", "less_than"]),
   threshold_type: zod
-    .enum(["static", "percentage_change"])
+    .enum(["static", "percentage_change", "anomaly_detection"])
     .optional()
     .describe(
-      "Method to set the threshold for the monitor (Static or Percentage change).",
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
     ),
   threshold_metric_value: zod
     .string()
@@ -161342,16 +162755,51 @@ export const TracerUserAlertsUpdateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
     .string()
-    .url()
-    .max(tracerUserAlertsUpdateBodySlackWebhookUrlMax)
-    .optional(),
+    .max(tracerUserAlertsUpdateBodyLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsUpdateBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_environment_url: zod
     .string()
     .url()
-    .max(tracerUserAlertsUpdateBodyWebhookUrlMax)
+    .max(tracerUserAlertsUpdateBodyDynatraceEnvironmentUrlMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsUpdateBodyDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
@@ -161359,6 +162807,10 @@ export const TracerUserAlertsUpdateBody = zod.object({
   workspace: zod.string().uuid().optional(),
   created_by: zod.string().uuid().optional(),
 });
+
+export const tracerUserAlertsUpdateResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsUpdateResponseWebhookUrlMax = 200;
 
 export const tracerUserAlertsUpdateResponseMetricMax = 2556;
 
@@ -161374,9 +162826,16 @@ export const tracerUserAlertsUpdateResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsUpdateResponseSlackWebhookUrlMax = 200;
+export const tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMax = 2147483647;
 
-export const tracerUserAlertsUpdateResponseWebhookUrlMax = 200;
+export const tracerUserAlertsUpdateResponseLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsUpdateResponsePagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsUpdateResponseDynatraceEnvironmentUrlMax = 200;
+
+export const tracerUserAlertsUpdateResponseDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
@@ -161384,6 +162843,16 @@ export const TracerUserAlertsUpdateResponse = zod.object({
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -161399,8 +162868,10 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     "token_usage",
     "daily_tokens_spent",
     "monthly_tokens_spent",
+    "daily_cost",
     "evaluation_metrics",
     "derived_metric",
+    "annotation_score",
   ]),
   metric: zod
     .string()
@@ -161410,10 +162881,10 @@ export const TracerUserAlertsUpdateResponse = zod.object({
   alert_when: zod.enum(["point", "confident"]).optional(),
   threshold_operator: zod.enum(["greater_than", "less_than"]),
   threshold_type: zod
-    .enum(["static", "percentage_change"])
+    .enum(["static", "percentage_change", "anomaly_detection"])
     .optional()
     .describe(
-      "Method to set the threshold for the monitor (Static or Percentage change).",
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
     ),
   threshold_metric_value: zod
     .string()
@@ -161444,22 +162915,57 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
+    .string()
+    .max(tracerUserAlertsUpdateResponseLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
   last_checked_at: zod
     .string()
     .datetime({ offset: true })
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsUpdateResponsePagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_environment_url: zod
     .string()
     .url()
-    .max(tracerUserAlertsUpdateResponseWebhookUrlMax)
+    .max(tracerUserAlertsUpdateResponseDynatraceEnvironmentUrlMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsUpdateResponseDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
@@ -161472,6 +162978,10 @@ export const TracerUserAlertsUpdateResponse = zod.object({
 export const TracerUserAlertsPartialUpdateParams = zod.object({
   id: zod.string(),
 });
+
+export const tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsPartialUpdateBodyMetricMax = 2556;
 
@@ -161487,14 +162997,31 @@ export const tracerUserAlertsPartialUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax = 200;
+export const tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateBodyWebhookUrlMax = 200;
+export const tracerUserAlertsPartialUpdateBodyLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsPartialUpdateBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsPartialUpdateBodyDynatraceEnvironmentUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateBodyDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsPartialUpdateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -161506,8 +163033,10 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
     "token_usage",
     "daily_tokens_spent",
     "monthly_tokens_spent",
+    "daily_cost",
     "evaluation_metrics",
     "derived_metric",
+    "annotation_score",
   ]),
   metric: zod
     .string()
@@ -161517,10 +163046,10 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
   alert_when: zod.enum(["point", "confident"]).optional(),
   threshold_operator: zod.enum(["greater_than", "less_than"]),
   threshold_type: zod
-    .enum(["static", "percentage_change"])
+    .enum(["static", "percentage_change", "anomaly_detection"])
     .optional()
     .describe(
-      "Method to set the threshold for the monitor (Static or Percentage change).",
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
     ),
   threshold_metric_value: zod
     .string()
@@ -161551,16 +163080,51 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
     .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax)
-    .optional(),
+    .max(tracerUserAlertsPartialUpdateBodyLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsPartialUpdateBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_environment_url: zod
     .string()
     .url()
-    .max(tracerUserAlertsPartialUpdateBodyWebhookUrlMax)
+    .max(tracerUserAlertsPartialUpdateBodyDynatraceEnvironmentUrlMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsPartialUpdateBodyDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
@@ -161568,6 +163132,10 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
   workspace: zod.string().uuid().optional(),
   created_by: zod.string().uuid().optional(),
 });
+
+export const tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateResponseWebhookUrlMax = 200;
 
 export const tracerUserAlertsPartialUpdateResponseMetricMax = 2556;
 
@@ -161583,9 +163151,16 @@ export const tracerUserAlertsPartialUpdateResponseAlertFrequencyMax = 2147483647
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax = 200;
+export const tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateResponseWebhookUrlMax = 200;
+export const tracerUserAlertsPartialUpdateResponseLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsPartialUpdateResponsePagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsPartialUpdateResponseDynatraceEnvironmentUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateResponseDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsPartialUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
@@ -161593,6 +163168,16 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -161608,8 +163193,10 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     "token_usage",
     "daily_tokens_spent",
     "monthly_tokens_spent",
+    "daily_cost",
     "evaluation_metrics",
     "derived_metric",
+    "annotation_score",
   ]),
   metric: zod
     .string()
@@ -161619,10 +163206,10 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
   alert_when: zod.enum(["point", "confident"]).optional(),
   threshold_operator: zod.enum(["greater_than", "less_than"]),
   threshold_type: zod
-    .enum(["static", "percentage_change"])
+    .enum(["static", "percentage_change", "anomaly_detection"])
     .optional()
     .describe(
-      "Method to set the threshold for the monitor (Static or Percentage change).",
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
     ),
   threshold_metric_value: zod
     .string()
@@ -161653,22 +163240,57 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
+    .string()
+    .max(tracerUserAlertsPartialUpdateResponseLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
   last_checked_at: zod
     .string()
     .datetime({ offset: true })
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsPartialUpdateResponsePagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_environment_url: zod
     .string()
     .url()
-    .max(tracerUserAlertsPartialUpdateResponseWebhookUrlMax)
+    .max(tracerUserAlertsPartialUpdateResponseDynatraceEnvironmentUrlMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsPartialUpdateResponseDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
@@ -161686,6 +163308,10 @@ export const TracerUserAlertsMonitorDetailsParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsMonitorDetailsResponseWebhookUrlMax = 200;
+
 export const tracerUserAlertsMonitorDetailsResponseMetricMax = 2556;
 
 export const tracerUserAlertsMonitorDetailsResponseThresholdMetricValueMax = 255;
@@ -161700,9 +163326,16 @@ export const tracerUserAlertsMonitorDetailsResponseAlertFrequencyMax = 214748364
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax = 200;
+export const tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMax = 2147483647;
 
-export const tracerUserAlertsMonitorDetailsResponseWebhookUrlMax = 200;
+export const tracerUserAlertsMonitorDetailsResponseLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsMonitorDetailsResponsePagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsMonitorDetailsResponseDynatraceEnvironmentUrlMax = 200;
+
+export const tracerUserAlertsMonitorDetailsResponseDynatraceApiTokenMax = 255;
 
 export const TracerUserAlertsMonitorDetailsResponse = zod.object({
   id: zod.string().uuid().optional(),
@@ -161710,6 +163343,16 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsMonitorDetailsResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -161725,8 +163368,10 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     "token_usage",
     "daily_tokens_spent",
     "monthly_tokens_spent",
+    "daily_cost",
     "evaluation_metrics",
     "derived_metric",
+    "annotation_score",
   ]),
   metric: zod
     .string()
@@ -161736,10 +163381,10 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
   alert_when: zod.enum(["point", "confident"]).optional(),
   threshold_operator: zod.enum(["greater_than", "less_than"]),
   threshold_type: zod
-    .enum(["static", "percentage_change"])
+    .enum(["static", "percentage_change", "anomaly_detection"])
     .optional()
     .describe(
-      "Method to set the threshold for the monitor (Static or Percentage change).",
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
     ),
   threshold_metric_value: zod
     .string()
@@ -161770,22 +163415,57 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
+    .string()
+    .max(tracerUserAlertsMonitorDetailsResponseLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
   last_checked_at: zod
     .string()
     .datetime({ offset: true })
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsMonitorDetailsResponsePagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_environment_url: zod
     .string()
     .url()
-    .max(tracerUserAlertsMonitorDetailsResponseWebhookUrlMax)
+    .max(tracerUserAlertsMonitorDetailsResponseDynatraceEnvironmentUrlMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsMonitorDetailsResponseDynatraceApiTokenMax)
     .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
