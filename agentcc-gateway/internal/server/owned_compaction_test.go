@@ -207,7 +207,7 @@ func TestOwnedCompactionMoreThan16SettlesExactly(t *testing.T) {
 				if r.status != http.StatusOK || r.calls != 19 {
 					t.Fatalf("status=%d calls=%d", r.status, r.calls)
 				}
-				ownedCompactAssertMoney(t, r, 53, 19, 19)
+				ownedCompactAssertMoney(t, r, 50, 19, 19)
 				ownedCompactAssertLog(t, r)
 			})
 		}
@@ -222,7 +222,7 @@ func TestOwnedCompactionDifferentModelsNeverConflict(t *testing.T) {
 				if r.status != http.StatusOK || r.calls != 20 {
 					t.Fatalf("differing-model dispatch refused: status=%d calls=%d", r.status, r.calls)
 				}
-				ownedCompactAssertMoney(t, r, 53, 20, 20)
+				ownedCompactAssertMoney(t, r, 50, 20, 20)
 				ownedCompactAssertLog(t, r)
 				for id, a := range r.money.journal.Attempts {
 					want := ownedCompactPrimary

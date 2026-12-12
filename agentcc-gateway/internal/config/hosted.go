@@ -192,6 +192,9 @@ func (c *Config) validateHosted() error {
 	if c.Managed.MarkupPercent > 0 {
 		return fmt.Errorf("hosted profile refuses managed.markup_percent above 0")
 	}
+	if c.Managed.ToolMarkupPercent > 0 {
+		return fmt.Errorf("hosted profile refuses managed.tool_markup_percent above 0")
+	}
 	if c.hostedOneKeyActivation {
 		// These are startup invariants, not org/request policy. Keep preparation
 		// and self-hosted settings unchanged; report names, never operator values.

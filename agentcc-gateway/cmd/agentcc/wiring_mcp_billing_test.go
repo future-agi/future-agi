@@ -8,6 +8,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -326,6 +329,139 @@ func TestMCPOrgCreditHoldLogsSettleAndVoidErrors(t *testing.T) {
 	} {
 		if !strings.Contains(logged, want) {
 			t.Errorf("expected structured error log to contain %q, got:\n%s", want, logged)
+		}
+	}
+}
+
+type capturingLedger struct {
+	*billing.MemoryLedger
+	mu      sync.Mutex
+	records []billing.Settlement
+}
+
+func (c *capturingLedger) Settle(ctx context.Context, orgID, requestID string, rec billing.Settlement) (billing.SettleResult, error) {
+	c.mu.Lock()
+	c.records = append(c.records, rec)
+	c.mu.Unlock()
+	return c.MemoryLedger.Settle(ctx, orgID, requestID, rec)
+}
+
+func (c *capturingLedger) Void(ctx context.Context, orgID, requestID string, rec billing.Settlement) (billing.SettleResult, error) {
+	c.mu.Lock()
+	c.records = append(c.records, rec)
+	c.mu.Unlock()
+	return c.MemoryLedger.Void(ctx, orgID, requestID, rec)
+}
+
+func TestMCPBillingSettlementRecordsMatchManagedSettlementV2Schema(t *testing.T) {
+	capLedger := &capturingLedger{MemoryLedger: billing.NewMemoryLedger()}
+	orgLedger := creditsplugin.NewOrgLedger(capLedger)
+	orgLedger.SetMicros("org-schema-v2", 100_000)
+
+	holder := &mcpOrgCreditsHolder{ledger: orgLedger}
+
+	spendCC := &mcp.CallContext{
+		RequestID:  "req-mcp-spend",
+		ToolCallID: "tc-mcp-spend",
+		Principal:  mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-schema-v2", KeyID: "key-1"},
+		Upstream:   mcp.UpstreamRef{ServerID: "fagi.exa", Managed: true},
+		Tool:       mcp.ToolRef{ExposedName: "exa__search", UpstreamName: "search"},
+		Billing:    mcp.CallBilling{UpstreamMicros: 5000, BilledMicros: 5000, MarkupMicros: 0, MarkupBps: 0, CostSource: "price_card"},
+	}
+	spendHold, denial := holder.Hold(spendCC, 5000)
+	if denial != nil || spendHold == nil {
+		t.Fatalf("unexpected spend hold denial: %+v", denial)
+	}
+	spendHold.Settle(5000)
+
+	voidCC := &mcp.CallContext{
+		RequestID:  "req-mcp-void",
+		ToolCallID: "tc-mcp-void",
+		Principal:  mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-schema-v2", KeyID: "key-1"},
+		Upstream:   mcp.UpstreamRef{ServerID: "fagi.exa", Managed: true},
+		Tool:       mcp.ToolRef{ExposedName: "exa__search", UpstreamName: "search"},
+		Billing:    mcp.CallBilling{UpstreamMicros: 5000, BilledMicros: 5000, MarkupMicros: 0, MarkupBps: 0, CostSource: "price_card"},
+	}
+	voidHold, denial := holder.Hold(voidCC, 5000)
+	if denial != nil || voidHold == nil {
+		t.Fatalf("unexpected void hold denial: %+v", denial)
+	}
+	voidHold.Void()
+
+	if len(capLedger.records) != 2 {
+		t.Fatalf("expected 2 settlement records (spend + void), got %d", len(capLedger.records))
+	}
+
+	rawSchema, err := os.ReadFile(filepath.Join("..", "..", "..", "api_contracts", "gateway", "examples", "managed-settlement-v2.schema.json"))
+	if err != nil {
+		t.Fatalf("read managed-settlement-v2.schema.json: %v", err)
+	}
+	var schema struct {
+		Required   []string `json:"required"`
+		Properties map[string]struct {
+			Enum []string `json:"enum"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(rawSchema, &schema); err != nil {
+		t.Fatalf("parse managed-settlement-v2.schema.json: %v", err)
+	}
+	validateV2 := func(label string, fields map[string]string) {
+		t.Helper()
+		for _, req := range schema.Required {
+			if _, ok := fields[req]; !ok {
+				t.Fatalf("%s missing required managed-settlement-v2 field %q", label, req)
+			}
+		}
+		for k, v := range fields {
+			prop, ok := schema.Properties[k]
+			if !ok {
+				t.Fatalf("%s emitted undeclared managed-settlement-v2 field %q", label, k)
+			}
+			if len(prop.Enum) > 0 && !slices.Contains(prop.Enum, v) {
+				t.Fatalf("%s field %q = %q, want one of %v", label, k, v, prop.Enum)
+			}
+		}
+	}
+
+	spendFields := capLedger.records[0].FieldMap()
+	if spendFields["v"] != "2" || spendFields["cost_source"] != "price_card" || spendFields["charge_state"] != "priced" || spendFields["product"] != "tool" {
+		t.Fatalf("unexpected spend fields: %+v", spendFields)
+	}
+	validateV2("spend", spendFields)
+
+	rawV1Schema, err := os.ReadFile(filepath.Join("..", "..", "..", "api_contracts", "gateway", "examples", "managed-settlement-v1.schema.json"))
+	if err != nil {
+		t.Fatalf("read managed-settlement-v1.schema.json: %v", err)
+	}
+	var v1Schema struct {
+		Required   []string `json:"required"`
+		Properties map[string]struct {
+			Enum []string `json:"enum"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(rawV1Schema, &v1Schema); err != nil {
+		t.Fatalf("parse managed-settlement-v1.schema.json: %v", err)
+	}
+
+	voidFields := capLedger.records[1].FieldMap()
+	if voidFields["v"] != "1" || voidFields["cost_source"] != "price_card" || voidFields["kind"] != "void" {
+		t.Fatalf("unexpected void fields: %+v", voidFields)
+	}
+	if _, hasProduct := voidFields["product"]; hasProduct {
+		t.Fatalf("void record must not emit product field: %+v", voidFields)
+	}
+	for _, req := range v1Schema.Required {
+		if _, ok := voidFields[req]; !ok {
+			t.Fatalf("void missing required managed-settlement-v1 field %q", req)
+		}
+	}
+	for k, v := range voidFields {
+		prop, ok := v1Schema.Properties[k]
+		if !ok {
+			t.Fatalf("void emitted undeclared managed-settlement-v1 field %q", k)
+		}
+		if len(prop.Enum) > 0 && !slices.Contains(prop.Enum, v) {
+			t.Fatalf("void field %q = %q, want one of %v", k, v, prop.Enum)
 		}
 	}
 }

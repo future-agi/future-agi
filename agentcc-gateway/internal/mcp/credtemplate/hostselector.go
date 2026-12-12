@@ -37,6 +37,14 @@ var hostPathPattern = regexp.MustCompile(`^(/[A-Za-z0-9._~-]*)*$`)
 // hosts must be lower-case A-label domains (the manifest holds them to that);
 // with none, nothing matches.
 func CheckHostSelector(value string, hosts []string, ports []int) string {
+	return CheckHostSelectorRule(value, HostRule{Hosts: hosts, Ports: ports})
+}
+
+// CheckHostSelectorRule validates a host selector value against rule. When
+// rule.SelfHosted is true, any customer-owned multi-label lower-case ASCII
+// HTTPS DNS hostname is allowed (blocking IP literals and public demo,
+// sandbox, placeholder, or shared public project hosts).
+func CheckHostSelectorRule(value string, rule HostRule) string {
 	rest, ok := strings.CutPrefix(value, "https://")
 	switch {
 	case !ok:
@@ -56,7 +64,7 @@ func CheckHostSelector(value string, hosts []string, ports []int) string {
 		n, err := strconv.Atoi(port)
 		// Plain decimal only: Atoi alone would take a sign ("+443"), and a
 		// leading zero ("08443") is not how a client writes the port.
-		if port == "" || len(port) > 5 || port[0] == '0' || strings.Trim(port, "0123456789") != "" || err != nil || !slices.Contains(ports, n) {
+		if port == "" || len(port) > 5 || port[0] == '0' || strings.Trim(port, "0123456789") != "" || err != nil || !slices.Contains(rule.Ports, n) {
 			return "names a port the vendor does not use"
 		}
 	}
@@ -72,8 +80,15 @@ func CheckHostSelector(value string, hosts []string, ports []int) string {
 			return "has a host that is not a lower-case DNS name (write an IDNA name as its xn-- form)"
 		}
 	}
-	if !slices.ContainsFunc(hosts, func(h string) bool { return host == h || strings.HasSuffix(host, "."+h) }) {
-		return "is not on the vendor's domains (" + strings.Join(hosts, ", ") + ")"
+	if rule.SelfHosted {
+		if !strings.Contains(host, ".") {
+			return "must name a fully qualified domain name for a self-hosted instance"
+		}
+		if isBlockedSelfHostedTarget(host) {
+			return "targets a public demo, sandbox, or placeholder host and cannot receive credentials"
+		}
+	} else if !slices.ContainsFunc(rule.Hosts, func(h string) bool { return host == h || strings.HasSuffix(host, "."+h) }) {
+		return "is not on the vendor's domains (" + strings.Join(rule.Hosts, ", ") + ")"
 	}
 	if !hostPathPattern.MatchString(path) {
 		return "has a path that is not made of unreserved characters"
@@ -84,6 +99,28 @@ func CheckHostSelector(value string, hosts []string, ports []int) string {
 		}
 	}
 	return ""
+}
+
+func isBlockedSelfHostedTarget(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".test") || strings.HasSuffix(host, ".invalid") || strings.HasSuffix(host, ".localhost") {
+		return false
+	}
+	switch host {
+	case "moodledemo.net", "ci.jenkins.io", "meta.discourse.org", "dev.coder.com",
+		"registry.goharbor.io", "try.access.worldpay.com", "codeberg.org":
+		return true
+	}
+	if strings.HasSuffix(host, ".moodledemo.net") {
+		return true
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "demo" || label == "sandbox" || label == "example" ||
+			strings.HasPrefix(label, "demo-") || strings.HasPrefix(label, "sandbox-") ||
+			strings.HasPrefix(label, "your-") {
+			return true
+		}
+	}
+	return false
 }
 
 // hostIsIP reports whether host looks like an IP literal in any form a

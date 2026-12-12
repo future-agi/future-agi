@@ -62,8 +62,8 @@ func TestOwnedR6MergedExactLexemeSurvivesLaterInvalidCost(t *testing.T) {
 			rc.Billing.OwnedRequest = true
 			addAttempt(rc, models.Attempt{AttemptID: "r6.1", Outcome: models.OutcomeSuccess, Usage: merged, Pricing: &models.AttemptPricing{HoldMicros: 41580}})
 			billingPlugin(nil).FinalizeRequest(rc)
-			if b := rc.Billing; b.UpstreamMicros != 39600 || b.BilledMicros != 41580 {
-				t.Fatalf("got=(%d,%d) want=(39600,41580)", b.UpstreamMicros, b.BilledMicros)
+			if b := rc.Billing; b.UpstreamMicros != 41580 || b.BilledMicros != 41580 {
+				t.Fatalf("got=(%d,%d) want=(41580,41580)", b.UpstreamMicros, b.BilledMicros)
 			}
 		})
 	}

@@ -17,6 +17,7 @@ import (
 func TestIsBlockedDemoOrPlaceholderHost(t *testing.T) {
 	blocked := []string{
 		"demo.goharbor.io",
+		"registry.goharbor.io",
 		"demo.promlabs.com",
 		"demo.backstage.io",
 		"demo.orthanc-server.com",
@@ -24,6 +25,11 @@ func TestIsBlockedDemoOrPlaceholderHost(t *testing.T) {
 		"sandbox-api.marqeta.com",
 		"finix.sandbox-payments-api.com",
 		"demo.akeneo.com",
+		"ci.jenkins.io",
+		"meta.discourse.org",
+		"dev.coder.com",
+		"codeberg.org",
+		"try.access.worldpay.com",
 		"your-tenant.us.auth0.com",
 		"your-site.atlassian.net",
 		"api.example.com",
@@ -208,10 +214,26 @@ func TestEmbeddedCatalogHasNoDemoOrUnselectedPlaceholderRestOriginsAndCompilesMa
 		}
 	}
 
-	// OME-1686 AC3: The 6 self-hosted apps + Finix + Marqeta declare host_selector.
+	// All 10 self-hosted apps + Finix + Marqeta declare host_selector, and
+	// the 10 self-hosted apps accept customer-owned domains while refusing
+	// public demo/fixed project origins.
+	selfHostedSlugs := map[string]string{
+		"harbor-registry":   "X-Harbor-URL",
+		"prometheus-api":    "X-Prometheus-URL",
+		"backstage-spotify": "X-Backstage-URL",
+		"orthanc-dicom":     "X-Orthanc-URL",
+		"moodle-lms":        "X-Moodle-URL",
+		"akeneo":            "X-Akeneo-URL",
+		"jenkins":           "X-Jenkins-URL",
+		"discourse":         "X-Discourse-URL",
+		"coder-workspaces":  "X-Coder-URL",
+		"forgejo":           "X-Forgejo-URL",
+	}
 	for _, slug := range []string{
 		"harbor-registry", "prometheus-api", "backstage-spotify",
-		"orthanc-dicom", "moodle-lms", "akeneo", "finix", "marqeta",
+		"orthanc-dicom", "moodle-lms", "akeneo",
+		"jenkins", "discourse", "coder-workspaces", "forgejo",
+		"finix", "marqeta",
 	} {
 		compiled := byID[slug]
 		if compiled == nil {
@@ -219,6 +241,34 @@ func TestEmbeddedCatalogHasNoDemoOrUnselectedPlaceholderRestOriginsAndCompilesMa
 		}
 		if compiled.cred == nil || compiled.cred.host == nil {
 			t.Errorf("%s: expected host_selector on compiled credentialSpec", slug)
+			continue
+		}
+		if hdr, isSelfHosted := selfHostedSlugs[slug]; isSelfHosted {
+			if !compiled.cred.host.selfHosted {
+				t.Errorf("%s: expected self_hosted hostMatch", slug)
+			}
+			if compiled.cred.host.name != hdr {
+				t.Errorf("%s: host header = %q, want %q", slug, compiled.cred.host.name, hdr)
+			}
+			// Customer self-hosted domain is accepted.
+			if h, reason := selectHostWithMode("https://instance.acme-corp.internal.example-customer.com", compiled.cred.host.domains, compiled.cred.host.ports, compiled.cred.host.selfHosted); reason != "" || h.host == "" {
+				t.Errorf("%s: customer self-hosted domain refused: %q", slug, reason)
+			}
+			// Public demo / fixed project origins and IP literals are refused.
+			for _, bad := range []string{
+				"https://demo.goharbor.io",
+				"https://registry.goharbor.io",
+				"https://ci.jenkins.io",
+				"https://meta.discourse.org",
+				"https://dev.coder.com",
+				"https://codeberg.org",
+				"http://harbor.acme-corp.com",
+				"https://169.254.169.254",
+			} {
+				if _, reason := selectHostWithMode(bad, compiled.cred.host.domains, compiled.cred.host.ports, compiled.cred.host.selfHosted); reason == "" {
+					t.Errorf("%s: expected %q to be refused by self-hosted selector", slug, bad)
+				}
+			}
 		}
 	}
 

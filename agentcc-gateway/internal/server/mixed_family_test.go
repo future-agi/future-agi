@@ -33,7 +33,7 @@ func TestMixedFamilyFallbackAndRetryHTTP(t *testing.T) {
 						store := redisstate.NewManagedCreditStore(client, prefix)
 						g.ledger = creditsplugin.NewOrgLedger(store)
 						g.credits.SetOrgLedger(g.ledger, true)
-						g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 5, RequireCredits: true})
+						g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 0, RequireCredits: true})
 						if _, err := store.Grant(context.Background(), "org-m", billing.GrantPush{GrantedTotalMicros: 2000000000, Version: 1}); err != nil {
 							t.Fatal(err)
 						}
@@ -86,13 +86,13 @@ func TestMixedFamilyFallbackAndRetryHTTP(t *testing.T) {
 								}
 								return
 							}
-							// A billable fixed-model failure still costs 53. The router
+							// A billable fixed-model failure still costs 50 (0% pass-through). The router
 							// fallback must add neither a dispatch nor a credit charge.
-							if err != nil || status != 502 || calls.Load() != 1 || acct.HeldMicros != 0 || acct.SpentMicros != 53 || len(rows) != 1 {
+							if err != nil || status != 502 || calls.Load() != 1 || acct.HeldMicros != 0 || acct.SpentMicros != 50 || len(rows) != 1 {
 								t.Fatalf("router fallback changed the primary-only settlement: status=%d calls=%d acct=%+v rows=%v err=%v", status, calls.Load(), acct, rows, err)
 							}
 							var attempts []billing.AttemptSummary
-							if err := json.Unmarshal([]byte(fmt.Sprint(rows[0].Values["attempts"])), &attempts); err != nil || len(attempts) != 1 || attempts[0].Model != primary || attempts[0].BilledMicros != 53 {
+							if err := json.Unmarshal([]byte(fmt.Sprint(rows[0].Values["attempts"])), &attempts); err != nil || len(attempts) != 1 || attempts[0].Model != primary || attempts[0].BilledMicros != 50 {
 								t.Fatalf("unexpected router attempt: %+v err=%v", attempts, err)
 							}
 							return
@@ -104,7 +104,7 @@ func TestMixedFamilyFallbackAndRetryHTTP(t *testing.T) {
 						if err := json.Unmarshal([]byte(fmt.Sprint(rows[0].Values["attempts"])), &attempts); err != nil {
 							t.Fatal(err)
 						}
-						if len(attempts) != 2 || acct.SpentMicros != 64 || attempts[0].BilledMicros != 53 || attempts[1].BilledMicros != 11 {
+						if len(attempts) != 2 || acct.SpentMicros != 60 || attempts[0].BilledMicros != 50 || attempts[1].BilledMicros != 10 {
 							t.Fatalf("lost charge acct=%+v attempts=%+v", acct, attempts)
 						}
 					})

@@ -93,7 +93,7 @@ func TestOwnedR6CleanTokenRejectionReleasesHold(t *testing.T) {
 					switch shape {
 					case "then-managed":
 						cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{primary: {managedFinal}}}
-						want, wantStatus, wantManaged = 11, http.StatusOK, 2
+						want, wantStatus, wantManaged = 10, http.StatusOK, 2
 					case "then-byok", "then-byok-mixed":
 						cfg.Providers = map[string]*tenant.ProviderConfig{"operator": {APIKey: "synthetic-owned-bridge", APIFormat: "openai", Models: []string{bridge}, Enabled: true}}
 						cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{primary: {bridge}}}
@@ -112,7 +112,7 @@ func TestOwnedR6CleanTokenRejectionReleasesHold(t *testing.T) {
 						wantManaged = 2
 					case "retry-served":
 						cfg.Routing = &tenant.RoutingConfig{Retry: retry}
-						want, wantStatus, wantManaged = 53, http.StatusOK, 2
+						want, wantStatus, wantManaged = 50, http.StatusOK, 2
 					}
 					g.tenants.Set("org-m", cfg)
 					var calls atomic.Int32

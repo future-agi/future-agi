@@ -25,7 +25,7 @@ func TestR601FamilyRedisHTTP(t *testing.T) {
 				for _, tc := range []struct {
 					name, cost string
 					want       int64
-				}{{"actual", "0.0000095", 11}, {"missing", "missing", -1}, {"zero", "0", 0}, {"overhold", "100", 105000000}} {
+				}{{"actual", "0.0000095", 10}, {"missing", "missing", -1}, {"zero", "0", 0}, {"overhold", "100", 100000000}} {
 					t.Run(fmt.Sprintf("%s/%s/%t/%s", id, surface, stream, tc.name), func(t *testing.T) {
 						prefix := fmt.Sprintf("test-r601-%d:", time.Now().UnixNano())
 						client := r7AgentRedis(t, prefix)
@@ -33,7 +33,7 @@ func TestR601FamilyRedisHTTP(t *testing.T) {
 						store := redisstate.NewManagedCreditStore(client, prefix)
 						g.ledger = creditsplugin.NewOrgLedger(store)
 						g.credits.SetOrgLedger(g.ledger, true)
-						g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 5, RequireCredits: true})
+						g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 0, RequireCredits: true})
 						if _, e := store.Grant(context.Background(), "org-m", billing.GrantPush{GrantedTotalMicros: 1000_000_000, Version: 1}); e != nil {
 							t.Fatal(e)
 						}

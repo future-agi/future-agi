@@ -152,12 +152,12 @@ func TestPersonalVsWorkspaceRBACIsolation(t *testing.T) {
 	mallory := Caller{WorkspaceID: "ws-evil", UserID: "alice", IsAdmin: true}
 
 	personalAcct, err := mgr.CreateAccount(alice, CreateAccountRequest{
-		Provider:         "anthropic",
-		Label:            "Alice Personal Claude",
+		Provider:         "google",
+		Label:            "Alice Personal Gemini",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopePersonal,
-		OAuthAccessToken: "oa-ant-alice-personal-1111",
-		Models:           []string{"claude-sonnet-4-20250514"},
+		OAuthAccessToken: "oa-google-alice-personal-1111",
+		Models:           []string{"gemini-2.5-pro"},
 	})
 	if err != nil {
 		t.Fatalf("create personal: %v", err)
@@ -188,7 +188,7 @@ func TestPersonalVsWorkspaceRBACIsolation(t *testing.T) {
 	}
 
 	// Bob cannot Select Alice's personal model
-	if _, err := mgr.Select(context.Background(), bob, SelectRequest{Model: "claude-sonnet-4-20250514"}); !errors.Is(err, ErrNoEligibleAccount) {
+	if _, err := mgr.Select(context.Background(), bob, SelectRequest{Model: "gemini-2.5-pro"}); !errors.Is(err, ErrNoEligibleAccount) {
 		t.Fatalf("bob should not select alice personal account, got %v", err)
 	}
 	// Bob CAN select workspace_pool model
@@ -570,12 +570,12 @@ func TestCacheStickyBalancedAffinitySoftCapAnd429Migration(t *testing.T) {
 	caller := Caller{WorkspaceID: "ws-cache", UserID: "alice", IsAdmin: true}
 
 	a1, _ := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "anthropic", Label: "Claude Pool #1", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool,
-		OAuthAccessToken: "test-fixture-ant-1111", Models: []string{"claude-sonnet-4-5"},
+		Provider: "google", Label: "Gemini Pool #1", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool,
+		OAuthAccessToken: "test-fixture-google-1111", Models: []string{"gemini-2.5-pro"},
 	})
 	a2, _ := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "anthropic", Label: "Claude Pool #2", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool,
-		OAuthAccessToken: "test-fixture-ant-2222", Models: []string{"claude-sonnet-4-5"},
+		Provider: "google", Label: "Gemini Pool #2", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool,
+		OAuthAccessToken: "test-fixture-google-2222", Models: []string{"gemini-2.5-pro"},
 	})
 
 	fp1 := ComputePrefixFingerprint("You are a helpful coding assistant.", []string{"read_file", "edit_file"}, []string{"Inspect router.go"})
@@ -585,7 +585,7 @@ func TestCacheStickyBalancedAffinitySoftCapAnd429Migration(t *testing.T) {
 
 	// 1. First turn binds sticky affinity to an account; repeat turns hit the SAME account
 	first, err := mgr.Select(context.Background(), caller, SelectRequest{
-		Model:           "claude-sonnet-4-5",
+		Model:           "gemini-2.5-pro",
 		SystemPrompt:    "You are a helpful coding assistant.",
 		Tools:           []string{"read_file", "edit_file"},
 		OpeningMessages: []string{"Inspect router.go"},
@@ -601,7 +601,7 @@ func TestCacheStickyBalancedAffinitySoftCapAnd429Migration(t *testing.T) {
 
 	for i := 0; i < 8; i++ {
 		next, err := mgr.Select(context.Background(), caller, SelectRequest{
-			Model:      "claude-sonnet-4-5",
+			Model:      "gemini-2.5-pro",
 			PrefixHash: fp1,
 		})
 		if err != nil {
@@ -615,7 +615,7 @@ func TestCacheStickyBalancedAffinitySoftCapAnd429Migration(t *testing.T) {
 	// 2. A distinct prompt prefix spreads across the other account to balance sticky sessions
 	fp2 := ComputePrefixFingerprint("You are a SQL analyst.", []string{"run_query"}, []string{"Show weekly revenue"})
 	secondSess, err := mgr.Select(context.Background(), caller, SelectRequest{
-		Model:      "claude-sonnet-4-5",
+		Model:      "gemini-2.5-pro",
 		PrefixHash: fp2,
 	})
 	if err != nil || secondSess.Account.ID != otherID {
@@ -629,7 +629,7 @@ func TestCacheStickyBalancedAffinitySoftCapAnd429Migration(t *testing.T) {
 	mgr.Quota().ObserveResponse(primaryID, http.StatusOK, hHighUtil)
 
 	rebalanced, err := mgr.Select(context.Background(), caller, SelectRequest{
-		Model:      "claude-sonnet-4-5",
+		Model:      "gemini-2.5-pro",
 		PrefixHash: fp1,
 	})
 	if err != nil || rebalanced.Account.ID != otherID {
@@ -641,7 +641,7 @@ func TestCacheStickyBalancedAffinitySoftCapAnd429Migration(t *testing.T) {
 	hCool.Set("retry-after", "30")
 	mgr.Quota().ObserveResponse(otherID, http.StatusTooManyRequests, hCool)
 	migrated, err := mgr.Select(context.Background(), caller, SelectRequest{
-		Model:      "claude-sonnet-4-5",
+		Model:      "gemini-2.5-pro",
 		PrefixHash: fp1,
 	})
 	if err != nil || migrated.Account.ID != primaryID {
@@ -668,10 +668,10 @@ func TestPromptCacheTelemetryAnd16ProvidersCatalog(t *testing.T) {
 	caller := Caller{WorkspaceID: "ws-16", UserID: "alice"}
 	adminCaller := Caller{WorkspaceID: "ws-16", UserID: "alice", IsAdmin: true}
 
-	// Verify all 16 official providers exist, advertise OAuth-only modes, and carry no retired/unverified placeholders.
+	// Verify all 15 official OAuth providers exist (Anthropic subscription OAuth excluded), advertise OAuth-only modes, and carry no retired/unverified placeholders.
 	catalog := OfficialProviderCatalog()
-	if len(catalog) != 16 {
-		t.Fatalf("expected 16 official providers, got %d", len(catalog))
+	if len(catalog) != 15 {
+		t.Fatalf("expected 15 official providers, got %d", len(catalog))
 	}
 	for _, p := range catalog {
 		for _, mode := range p.AuthModes {
@@ -724,7 +724,7 @@ func TestPromptCacheTelemetryAnd16ProvidersCatalog(t *testing.T) {
 	// Verify RefreshModels returns all 16 catalog providers, connected_provider_count=1,
 	// attempt timestamp, and counts only actual pooled models (never faking LastRefreshedAt without live sync).
 	refreshed, err := mgr.RefreshModels(context.Background(), caller)
-	if err != nil || refreshed.ProviderCount != 16 || refreshed.ConnectedProviderCount != 1 || refreshed.ModelCount != len(refreshed.Models) || refreshed.CatalogModelCount < 16 || refreshed.LastAttemptAt.IsZero() {
+	if err != nil || refreshed.ProviderCount != 15 || refreshed.ConnectedProviderCount != 1 || refreshed.ModelCount != len(refreshed.Models) || refreshed.CatalogModelCount < 15 || refreshed.LastAttemptAt.IsZero() {
 		t.Fatalf("RefreshModels mismatch: %+v (err=%v)", refreshed, err)
 	}
 	// Workspace with no connected accounts must report 0 pooled models and 0 connected providers.

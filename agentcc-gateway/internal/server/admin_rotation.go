@@ -31,6 +31,7 @@ const rotationValidateTimeout = 15 * time.Second
 type RotationHandlers struct {
 	manager    *rotation.Manager
 	adminToken string
+	adminAuth  adminBearerCheck
 }
 
 // rotationAnswer is what every rotation endpoint answers: the state, keys
@@ -53,7 +54,27 @@ func NewRotationHandlers(manager *rotation.Manager, adminToken string) *Rotation
 	}
 }
 
+// SetAdminAuth configures a live admin bearer check (supporting token rotation and config reloads).
+func (h *RotationHandlers) SetAdminAuth(check adminBearerCheck) {
+	h.adminAuth = check
+}
+
 func (h *RotationHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if h.adminAuth != nil {
+		configured, ok := h.adminAuth(r.Header.Get("Authorization"))
+		if !configured {
+			slog.Warn("admin request denied: no admin token configured")
+			http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
+			return false
+		}
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error":"unauthorized - admin token required"}`))
+			return false
+		}
+		return true
+	}
 	if h.adminToken == "" {
 		slog.Warn("admin request denied: no admin token configured")
 		http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)

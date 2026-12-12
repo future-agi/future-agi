@@ -18,7 +18,7 @@ Route · cache · govern · guard · observe. Single Go binary. Drop-in OpenAI A
 <p>
   <a href="https://github.com/future-agi/future-agi/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square" alt="Apache 2.0"></a>
   <a href="./go.mod"><img src="https://img.shields.io/badge/built%20with-Go%201.26.10-00ADD8?style=flat-square&logo=go" alt="Go 1.26.10"></a>
-  <a href="./go.mod"><img src="https://img.shields.io/badge/requires-Go%201.25%2B-00ADD8?style=flat-square&logo=go" alt="Go 1.25"></a>
+  <a href="./go.mod"><img src="https://img.shields.io/badge/requires-Go%201.26%2B-00ADD8?style=flat-square&logo=go" alt="Go 1.26"></a>
   <a href="https://docs.futureagi.com/docs/prism"><img src="https://img.shields.io/badge/docs-docs.futureagi.com-fafafa?style=flat-square" alt="Docs"></a>
   <a href="https://discord.com/invite/n2tCUKBkAw"><img src="https://img.shields.io/badge/community-Discord-5865F2?style=flat-square" alt="Discord"></a>
 </p>
@@ -108,7 +108,7 @@ curl http://localhost:8080/v1/chat/completions \
   }'
 ```
 
-<details><summary><b>Run from source (Go 1.25.0 or newer)</b></summary>
+<details><summary><b>Run from source (Go 1.26.10 or newer)</b></summary>
 
 ```bash
 git clone https://github.com/future-agi/future-agi.git
@@ -118,7 +118,7 @@ cp config.example.yaml config.yaml
 go run ./cmd/agentcc --config config.yaml
 ```
 
-`go.mod` needs Go 1.25+ (its `go 1.25.0` line) and names go1.26.10 as its toolchain, the Go this release is built and tested with. With the default `GOTOOLCHAIN=auto`, an older Go downloads go1.26.10 from the module proxy and builds with it; a newer Go builds with itself.
+`go.mod` needs Go 1.26+ (its `go 1.26.10` line), matching the pinned go1.26.10 toolchain this release is built and tested with. With the default `GOTOOLCHAIN=auto`, an older Go downloads go1.26.10 from the module proxy and builds with it; a newer Go builds with itself.
 
 The `--config` flag explicitly loads the file you just copied. Alternatively,
 set `AGENTCC_CONFIG_FILE` to its path. The example binds to `0.0.0.0:8080`
@@ -1158,8 +1158,8 @@ Check for an existing `.env` value before rollout: `cat2` enables the families,
 and an explicitly empty value forces them off.
 
 The opt-in preserves exact source decimal prices and per-generation settlement:
-Lyria Pro is **$0.08/generation**, Lyria Clip **$0.04/generation**, before the
-existing 5% markup. Image-priced Gemini rates remain those of the exact listing;
+Lyria Pro is **$0.08/generation**, Lyria Clip **$0.04/generation**, billed at
+0% pass-through (zero markup). Image-priced Gemini rates remain those of the exact listing;
 dynamic routers retain the frozen-universe reservation and response-bound price
 contract. Missing or invalid usage remains conservatively reserved/settled and
 subject to the existing quarantine/reconciliation rules, never guessed as free.

@@ -205,7 +205,7 @@ func TestOME1515_ModelsVerifiedExplicitFalseAndUserDiscoveredSeparation(t *testi
 
 	admin := Caller{WorkspaceID: "ws-m1515", UserID: "u-admin", IsAdmin: true}
 	view, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider:         "anthropic",
+		Provider:         "xai",
 		Label:            "Explicit models account",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,
@@ -243,7 +243,7 @@ func TestOME1515_ModelsVerifiedExplicitFalseAndUserDiscoveredSeparation(t *testi
 	defer up.Close()
 	mgr.mu.Lock()
 	mgr.refreshClient = up.Client()
-	mgr.providerBaseOverrides = map[string]string{"anthropic": up.URL}
+	mgr.providerBaseOverrides = map[string]string{"xai": up.URL}
 	mgr.mu.Unlock()
 
 	if _, err := mgr.RefreshModels(context.Background(), admin); err != nil {

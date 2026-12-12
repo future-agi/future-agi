@@ -469,6 +469,11 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 			return callErr
 		}
 		recordServedBy(rc, ap)
+		if statusCode >= 400 && rc.Inspection != nil && rc.Inspection.Required(models.InspectionOutput) {
+			if rejection := models.NativeRelayStatusError(statusCode); rejection != nil {
+				return rejection
+			}
+		}
 		if statusCode < 400 {
 			applyAnthropicUsage(rc, respBody)
 			rc.GuardrailResponse = assistantText(anthropicResponseText(respBody))

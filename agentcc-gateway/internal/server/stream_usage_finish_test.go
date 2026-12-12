@@ -66,7 +66,7 @@ func TestChatStreamUsage_EveryChoiceFinishesAndTheLastCarriesTheUsage(t *testing
 				}
 			}
 			if text[0] != "Hello" || text[1] != "Bonjour monde" {
-				t.Errorf("text %q, want each choice's text whole; body %s", text, body)
+				t.Errorf("text %v, want each choice's text whole; body %s", text, body)
 			}
 			want := "0:Hello 1:Bonjour 0:stop 1: monde 1:length"
 			if !asked {

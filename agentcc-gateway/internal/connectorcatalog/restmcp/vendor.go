@@ -258,6 +258,11 @@ func isPublicDemoOrSandboxHost(host string) bool {
 	if h == "moodledemo.net" || strings.HasSuffix(h, ".moodledemo.net") {
 		return true
 	}
+	switch h {
+	case "ci.jenkins.io", "meta.discourse.org", "dev.coder.com",
+		"registry.goharbor.io", "try.access.worldpay.com", "codeberg.org":
+		return true
+	}
 	for _, label := range strings.Split(h, ".") {
 		if label == "demo" || label == "sandbox" || label == "example" {
 			return true

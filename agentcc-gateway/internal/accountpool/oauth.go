@@ -62,16 +62,6 @@ type OAuthProviderSpec struct {
 // BuiltinOAuthProviders returns the documented official OAuth2 provider registry.
 func BuiltinOAuthProviders() map[string]OAuthProviderSpec {
 	return map[string]OAuthProviderSpec{
-		"anthropic-oauth": {
-			ID:             "anthropic-oauth",
-			DisplayName:    "Anthropic Claude OAuth2",
-			TargetProvider: "anthropic",
-			AuthURL:        "https://console.anthropic.com/oauth/authorize",
-			TokenURL:       "https://console.anthropic.com/v1/oauth/token",
-			DefaultScopes:  []string{"org:create_api_key", "user:profile", "user:inference"},
-			SupportsPKCE:   true,
-			SupportsDevice: false,
-		},
 		"openai-codex": {
 			ID:                 "openai-codex",
 			DisplayName:        "OpenAI Codex (ChatGPT Plus / Pro)",
@@ -189,11 +179,9 @@ func BuiltinOAuthProviders() map[string]OAuthProviderSpec {
 	}
 }
 
-// NormalizeOAuthProviderID maps short provider IDs (e.g. "anthropic", "openai") to their OAuth spec ID.
+// NormalizeOAuthProviderID maps short provider IDs (e.g. "openai", "google") to their OAuth spec ID.
 func NormalizeOAuthProviderID(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "anthropic":
-		return "anthropic-oauth"
 	case "openai", "codex", "chatgpt", "openai-codex", "openai-oidc":
 		return "openai-codex"
 	case "google", "gemini":
@@ -469,7 +457,13 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 	if !caller.Valid() {
 		return nil, ErrUnauthenticated
 	}
+	if IsDisallowedOAuthProvider(req.Provider) {
+		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+	}
 	provKey := NormalizeOAuthProviderID(req.Provider)
+	if IsDisallowedOAuthProvider(provKey) {
+		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+	}
 	m.mu.Lock()
 	spec, ok := m.providers[provKey]
 	m.mu.Unlock()

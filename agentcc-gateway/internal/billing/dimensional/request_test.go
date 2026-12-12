@@ -13,8 +13,8 @@ func TestDimensionalRequestBoundUsesContextNotTokenHeuristic(t *testing.T) {
 	out := 10
 	req := &models.ChatCompletionRequest{Model: id.Model, MaxTokens: &out, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
 	p, err := AdmitFlatInputChat(card, req, 1000)
-	// 1000*2 + 10*10 + measured 0 images = 2100 micros, then 5% once.
-	if err != nil || p.HoldMicros() != 2205 {
+	// 1000*2 + 10*10 + measured 0 images = 2100 micros (0% pass-through).
+	if err != nil || p.HoldMicros() != 2100 {
 		t.Fatalf("plan=%+v error=%v", p, err)
 	}
 	if _, err := AdmitFlatInputChat(card, req, 0); err == nil {

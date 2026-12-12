@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"math/big"
 	"net/http"
@@ -209,12 +210,19 @@ func (t *ManagedToolPriceTable) RefreshFromURL(ctx context.Context, client *http
 	return nil
 }
 
-// StartAutoRefresh periodically refreshes the price table until ctx is cancelled.
+// StartAutoRefresh runs an immediate refresh and then periodically refreshes
+// the price table until ctx is cancelled, logging refresh failures.
 func (t *ManagedToolPriceTable) StartAutoRefresh(ctx context.Context, client *http.Client, endpointURL, internalSecret string, interval time.Duration) {
 	if t == nil || endpointURL == "" || interval <= 0 {
 		return
 	}
 	go func() {
+		if err := t.RefreshFromURL(ctx, client, endpointURL, internalSecret); err != nil && ctx.Err() == nil {
+			slog.Warn("mcp: initial managed tool price refresh failed; retaining active price table",
+				"url", endpointURL,
+				"error", err,
+			)
+		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -222,14 +230,35 @@ func (t *ManagedToolPriceTable) StartAutoRefresh(ctx context.Context, client *ht
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				_ = t.RefreshFromURL(ctx, client, endpointURL, internalSecret)
+				if err := t.RefreshFromURL(ctx, client, endpointURL, internalSecret); err != nil && ctx.Err() == nil {
+					slog.Warn("mcp: periodic managed tool price refresh failed; retaining active price table",
+						"url", endpointURL,
+						"error", err,
+					)
+				}
 			}
 		}
 	}()
 }
 
+// DefaultManagedToolPriceTableWithMarkup returns the built-in fallback managed
+// tool price table using markupBps (clamped to >= 0). Pass 0 for strict
+// upstream pass-through.
+func DefaultManagedToolPriceTableWithMarkup(markupBps int) *ManagedToolPriceTable {
+	if markupBps < 0 {
+		markupBps = 0
+	}
+	return NewManagedToolPriceTable(defaultManagedToolPriceCardsWithMarkup(markupBps)...)
+}
+
 func defaultManagedToolPriceCards() []ManagedToolPriceCard {
-	const defaultMarkup = 2000
+	return defaultManagedToolPriceCardsWithMarkup(0)
+}
+
+func defaultManagedToolPriceCardsWithMarkup(defaultMarkup int) []ManagedToolPriceCard {
+	if defaultMarkup < 0 {
+		defaultMarkup = 0
+	}
 	mk := func(appID, unit string, upstreamUSD float64) ManagedToolPriceCard {
 		c := ManagedToolPriceCard{
 			AppID:              appID,

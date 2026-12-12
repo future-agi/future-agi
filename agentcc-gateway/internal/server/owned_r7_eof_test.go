@@ -27,7 +27,7 @@ func TestOwnedR7AcceptedStreamEOFIsNotARejection(t *testing.T) {
 						cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{primary: {bridge}}}
 					case "then-managed":
 						cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{primary: {final}}}
-						extra = 11
+						extra = 10
 					}
 					g.tenants.Set("org-m", cfg)
 					answer := upstreamStream(func(w http.ResponseWriter, r *http.Request, model string) {

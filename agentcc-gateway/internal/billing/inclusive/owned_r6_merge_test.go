@@ -39,14 +39,14 @@ func TestOwnedR6MergedCostKeepsLexemeWithItsValue(t *testing.T) {
 			}
 			// A later valid cumulative total supersedes both.
 			resolved := models.MergeUsage(merged, ownedR6Usage(t, `{"cost":0.00002}`))
-			if got := Price(resolved, 84000); got.BilledMicros != 21 || got.Estimated || resolved.CostDecimal != "0.00002" {
+			if got := Price(resolved, 84000); got.BilledMicros != 20 || got.Estimated || resolved.CostDecimal != "0.00002" {
 				t.Fatalf("later valid total not settled: %+v lexeme=%q", got, resolved.CostDecimal)
 			}
 		})
 	}
 	// An omitted later cost retains cumulative evidence without contesting it.
 	kept := models.MergeUsage(ownedR6Usage(t, `{"cost":0.0000095}`), ownedR6Usage(t, `{}`))
-	if got := Price(kept, 84000); got.BilledMicros != 11 || kept.CostDecimal != "0.0000095" {
+	if got := Price(kept, 84000); got.BilledMicros != 10 || kept.CostDecimal != "0.0000095" {
 		t.Fatalf("omitted cost lost the total: %+v", got)
 	}
 	// Without an earlier valid total, an invalid lexeme stays invalid.

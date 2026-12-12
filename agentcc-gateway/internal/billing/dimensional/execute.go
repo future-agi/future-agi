@@ -63,7 +63,7 @@ func (p *Plan) Execute(ctx context.Context, ledger billing.Ledger, managed bool,
 		return charge, errors.Join(dispatchErr, priceErr)
 	}
 	rec.UpstreamMicros, rec.BilledMicros = charge.UpstreamMicros, charge.BilledMicros
-	rec.MarkupBps, rec.MarkupMicros = 500, charge.BilledMicros-charge.UpstreamMicros
+	rec.MarkupBps, rec.MarkupMicros = 0, charge.BilledMicros-charge.UpstreamMicros
 	rec.UsageEstimated, rec.Dimensional = charge.Estimated, &charge.Receipt
 	rec.CostSource = "price_card"
 	if charge.Receipt.State == "provider_total" {

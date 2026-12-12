@@ -44,9 +44,8 @@ func TestOwnedR5ExactDecimalMixedHTTP(t *testing.T) {
 					status := sendBillabilityBody(t, g, surface, fmt.Sprintf(`{"model":%q,"max_tokens":64,"stream":%t,"messages":[{"role":"user","content":"hi"}]}`, primary, stream))
 					acct, _ := store.Account(context.Background(), "org-m")
 					rows, _ := client.Redis().XRange(context.Background(), prefix+"mc:{org-m}:outbox", "-", "+").Result()
-					// 9.4999999 upstream micros rounds half-up to 9, then 9 billed;
-					// 9.5 upstream micros rounds to 10, then 11 billed. Total 20.
-					if status != 200 || g.managed.calls() != 2 || acct.SpentMicros != 20 || acct.HeldMicros != 0 || len(rows) != 1 {
+					// 9.4999999 upstream micros rounds half-up to 9, 9.5 rounds to 10 (0% pass-through). Total 19.
+					if status != 200 || g.managed.calls() != 2 || acct.SpentMicros != 19 || acct.HeldMicros != 0 || len(rows) != 1 {
 						t.Fatalf("exact decimal lost across mixed family: status=%d calls=%d acct=%+v rows=%v", status, g.managed.calls(), acct, rows)
 					}
 				})
@@ -126,7 +125,7 @@ func TestOwnedR5CrashBetweenReservationAndBeginEachHop(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						if acct.SpentMicros != int64(crashAt-1)*53 || acct.HeldMicros != 0 || len(rows) != 1 || g.managed.calls() != crashAt-1 {
+						if acct.SpentMicros != int64(crashAt-1)*50 || acct.HeldMicros != 0 || len(rows) != 1 || g.managed.calls() != crashAt-1 {
 							t.Fatalf("pre-Begin recovery double charged or lost liability: calls=%d acct=%+v rows=%v", g.managed.calls(), acct, rows)
 						}
 					})

@@ -2373,9 +2373,10 @@ func loadFromEnv(cfg *Config) {
 	}
 	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN"); ok {
 		cfg.Admin.tokenSet = true
-		if v != "" {
-			cfg.Admin.Token = v
-		}
+		cfg.Admin.Token = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN_PREVIOUS"); ok {
+		cfg.Admin.PreviousToken = v
 	}
 	if v, ok := os.LookupEnv("AGENTCC_TRIGGER_ADMIN_TOKEN_SHA256"); ok {
 		cfg.Admin.TriggerAdminTokenSHA256 = v

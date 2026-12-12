@@ -52,7 +52,11 @@ func hostRule(cp manifest.CredentialPart) *credtemplate.HostRule {
 	if cp.Kind != "host_selector" {
 		return nil
 	}
-	return &credtemplate.HostRule{Hosts: cp.Hosts, Ports: cp.Ports}
+	return &credtemplate.HostRule{
+		Hosts:      cp.Hosts,
+		Ports:      cp.Ports,
+		SelfHosted: cp.HostMatch == "self_hosted",
+	}
 }
 
 // VerifyTool is the tool the REST provider declares for checking a key

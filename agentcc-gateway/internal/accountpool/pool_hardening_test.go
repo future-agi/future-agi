@@ -49,12 +49,12 @@ func TestW22_OAuthOnlyEnforcement(t *testing.T) {
 
 	// 2. OAuth2 account succeeds.
 	created, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider:         "anthropic",
-		Label:            "Claude Subscription",
+		Provider:         "xai",
+		Label:            "xAI Subscription",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,
 		OAuthAccessToken: "oa-valid-token-123456",
-		Models:           []string{"claude-sonnet-5-5"},
+		Models:           []string{"grok-4"},
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount oauth2: %v", err)
@@ -122,12 +122,12 @@ func TestW22_FileStoreV2DurabilityAcrossRestart(t *testing.T) {
 	}
 	oauth1 := NewOAuthManager(tokenSrv.Client())
 	oauth1.RegisterProvider(OAuthProviderSpec{
-		ID:             "anthropic-oauth",
-		DisplayName:    "Anthropic Claude OAuth2",
-		TargetProvider: "anthropic",
+		ID:             "google-oauth",
+		DisplayName:    "Google OAuth2",
+		TargetProvider: "google",
 		AuthURL:        tokenSrv.URL + "/authorize",
 		TokenURL:       tokenSrv.URL + "/token",
-		DefaultScopes:  []string{"user:inference"},
+		DefaultScopes:  []string{"openid"},
 		SupportsPKCE:   true,
 	})
 	mgr1, err := NewManager(vault, store1, oauth1, nil)
@@ -147,7 +147,7 @@ func TestW22_FileStoreV2DurabilityAcrossRestart(t *testing.T) {
 	}
 	clientSecret := "super-secret-oauth-client-secret-7777"
 	if _, err := mgr1.SaveOAuthClientConfig(admin, OAuthClientConfigRequest{
-		Provider:     "anthropic",
+		Provider:     "google",
 		ClientID:     "cid-persisted-123",
 		ClientSecret: clientSecret,
 		RedirectURI:  "http://localhost:3000/callback",
@@ -155,8 +155,8 @@ func TestW22_FileStoreV2DurabilityAcrossRestart(t *testing.T) {
 		t.Fatalf("SaveOAuthClientConfig: %v", err)
 	}
 	startResp, err := mgr1.StartOAuthAuthorization(admin, OAuthStartRequest{
-		Provider: "anthropic",
-		Label:    "Restart-Survived Claude",
+		Provider: "google",
+		Label:    "Restart-Survived Google",
 		Scope:    ScopeWorkspacePool,
 	})
 	if err != nil {
@@ -179,12 +179,12 @@ func TestW22_FileStoreV2DurabilityAcrossRestart(t *testing.T) {
 	}
 	oauth2 := NewOAuthManager(tokenSrv.Client())
 	oauth2.RegisterProvider(OAuthProviderSpec{
-		ID:             "anthropic-oauth",
-		DisplayName:    "Anthropic Claude OAuth2",
-		TargetProvider: "anthropic",
+		ID:             "google-oauth",
+		DisplayName:    "Google OAuth2",
+		TargetProvider: "google",
 		AuthURL:        tokenSrv.URL + "/authorize",
 		TokenURL:       tokenSrv.URL + "/token",
-		DefaultScopes:  []string{"user:inference"},
+		DefaultScopes:  []string{"openid"},
 		SupportsPKCE:   true,
 	})
 	mgr2, err := NewManager(vault, store2, oauth2, nil)
@@ -672,19 +672,19 @@ func TestW22_RealModelRefreshHonestReportingAndTicker(t *testing.T) {
 	defer mgr.Stop()
 	mgr.refreshClient = anthSrv.Client()
 	mgr.providerBaseOverrides = map[string]string{
-		"anthropic": anthSrv.URL,
-		"google":    failingGoogleSrv.URL,
+		"xai":    anthSrv.URL,
+		"google": failingGoogleSrv.URL,
 	}
 
 	admin := Caller{WorkspaceID: "ws-refresh", UserID: "alice", IsAdmin: true}
 
-	// 1. Create Anthropic (default unverified models), Google (will 401), and OpenAI Codex (static fallback).
+	// 1. Create xAI (default unverified models), Google (will 401), and OpenAI Codex (static fallback).
 	anthAcct, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider:         "anthropic",
-		Label:            "Claude OAuth",
+		Provider:         "xai",
+		Label:            "xAI OAuth",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,
-		OAuthAccessToken: "oa-anth-valid-1234",
+		OAuthAccessToken: "oa-xai-valid-1234",
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount anthropic: %v", err)

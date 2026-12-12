@@ -43,9 +43,10 @@ type basicSpec struct {
 // carries the connection's vendor host (https://<host>[:port]), the vendor
 // domains it must be on, and the ports it may name.
 type hostSpec struct {
-	name    string
-	domains []string
-	ports   []int
+	name       string
+	domains    []string
+	ports      []int
+	selfHosted bool
 }
 
 // reservedHeaders carry the MCP transport or the HTTP framing, on the
@@ -130,7 +131,12 @@ func compileCredential(app string, domains []string, auth manifest.Auth) (*crede
 						return nil, fmt.Errorf("credential part %s: host %s is not under the app's vendor.domains %v", p.Name, h, domains)
 					}
 				}
-				spec.host = &hostSpec{name: p.Name, domains: p.Hosts, ports: p.Ports}
+				spec.host = &hostSpec{
+					name:       p.Name,
+					domains:    p.Hosts,
+					ports:      p.Ports,
+					selfHosted: p.HostMatch == "self_hosted",
+				}
 				continue
 			case p.In != "header" && p.In != "query":
 				return nil, fmt.Errorf("credential part %s is in %s: the runtime places parts in a header or a query parameter only", p.Name, p.In)
@@ -260,7 +266,7 @@ func (s *credentialSpec) extract(r *http.Request) (*credential, *challenge) {
 				message: fmt.Sprintf("missing connection setting: send the %s vendor host in the %s header", s.app, s.host.name),
 			}
 		}
-		h, reason := selectHost(v, s.host.domains, s.host.ports)
+		h, reason := selectHostWithMode(v, s.host.domains, s.host.ports, s.host.selfHosted)
 		if reason != "" {
 			// The setting is the connection's own text: the rule is named,
 			// the value is not.

@@ -32,11 +32,13 @@ type Declared struct {
 }
 
 // HostRule is what a host selector's value is held to: its host is one of
-// Hosts, the vendor's lower-case A-label domains (exact or a subdomain), and
+// Hosts, the vendor's lower-case A-label domains (exact or a subdomain), or
+// any customer-owned public HTTPS DNS hostname when SelfHosted is true; and
 // it names a port only when Ports lists it.
 type HostRule struct {
-	Hosts []string
-	Ports []int
+	Hosts      []string
+	Ports      []int
+	SelfHosted bool
 }
 
 // SchemeBasic is the Declared.Scheme of HTTP Basic auth with a fixed password.
@@ -204,7 +206,7 @@ func resolve(pushed []Part, pushedNames []fieldNames, declared []Declared, ref R
 				return nil, nil, refuse("part_values", "the value of %s is not 1 to %d printable ASCII characters without a space", d.Name, MaxCustomerValueChars)
 			}
 			if d.Host != nil {
-				if reason := CheckHostSelector(v, d.Host.Hosts, d.Host.Ports); reason != "" {
+				if reason := CheckHostSelectorRule(v, *d.Host); reason != "" {
 					return nil, nil, refuse("part_values", "the value of %s %s", d.Name, reason)
 				}
 			}

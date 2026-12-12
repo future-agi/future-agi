@@ -52,13 +52,13 @@ func inclusiveBudgetGateway(t *testing.T) (*managedTestGateway, *r601Owner, *inc
 	h := g.srv.handlers
 	ab := agentbudget.New(agentbudget.Deps{
 		Store:    store,
-		Settings: agentbudget.Settings{MarkupPercent: 5, HoldTTL: time.Minute, ReserveDefaultOutputTokens: 4096},
+		Settings: agentbudget.Settings{MarkupPercent: 0, HoldTTL: time.Minute, ReserveDefaultOutputTokens: 4096},
 		Prices:   h.Deps().Prices, MaxOutput: catalogueSpendEstimator(g).MaxOutput, OrgConfig: g.tenants.Get,
 	})
 	h.SetRunBudget(ab)
 	g.credits.SetMaxOutput(catalogueSpendEstimator(g).MaxOutput)
 	cost := costplugin.New(true, h.ModelDB, g.tenants, nil)
-	cost.SetManagedMarkup(5)
+	cost.SetManagedMarkup(0)
 	cost.SetPricer(costplugin.NewPricer(h.ModelDB, func() models.PriceLookup { return h.Deps().Prices }))
 	probe := &inclusiveBudgetProbe{store: store}
 	*g.srv.engine = *pipeline.NewEngine(cost, g.credits, ab, probe)
@@ -121,8 +121,8 @@ func TestAgentBudgetInclusiveHTTP(t *testing.T) {
 							t.Errorf("in-flight remaining=%v, want zero", probe.remaining)
 						}
 						// Streaming commits headers before settlement; a buffered
-						// response reports the budget after the 11-micro charge.
-						remaining := r7USD(want - 11)
+						// response reports the budget after the 10-micro charge (0% pass-through).
+						remaining := r7USD(want - 10)
 						if stream {
 							remaining = "0.000000"
 						}
@@ -130,8 +130,8 @@ func TestAgentBudgetInclusiveHTTP(t *testing.T) {
 							t.Errorf("exact-bound headers=%v want remaining=%s", w.Header(), remaining)
 						}
 						state, err := probe.store.Peek(context.Background(), "org-m", run)
-						if err != nil || state.HeldMicros != 0 || state.SpentMicros != 11 {
-							t.Errorf("settled run=%+v err=%v; want spent=11 held=0", state, err)
+						if err != nil || state.HeldMicros != 0 || state.SpentMicros != 10 {
+							t.Errorf("settled run=%+v err=%v; want spent=10 held=0", state, err)
 						}
 					})
 

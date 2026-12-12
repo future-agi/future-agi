@@ -73,7 +73,7 @@ func TestOwnedReconciliationCrashAndReplay(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if refunds.amounts["org-owned/req"] != 89 || len(refunds.amounts) != 1 {
+	if refunds.amounts["org-owned/req"] != 90 || len(refunds.amounts) != 1 {
 		t.Fatalf("refunds %+v", refunds.amounts)
 	}
 	if rdb.SCard(bg, s.ownedKeys("org-owned", "")[8]).Val() != 0 {

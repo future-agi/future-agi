@@ -23,7 +23,7 @@ func TestR602SharedFallbackFinancialIdentity(t *testing.T) {
 		t.Fatalf("status=%d rows=%d", w.Code, len(rows))
 	}
 	rec := l.OwnedSettlement("org-m", rows[0]["request_id"])
-	if rec == nil || rec.BilledMicros != 11 || rec.UpstreamKeyID != "" || rows[0]["upstream_key_id"] != "" {
+	if rec == nil || rec.BilledMicros != 10 || rec.UpstreamKeyID != "" || rows[0]["upstream_key_id"] != "" {
 		t.Fatal("shared fallback inherited an unused per-org key_hash")
 	}
 	if len(rec.InclusiveBindings) != 1 {

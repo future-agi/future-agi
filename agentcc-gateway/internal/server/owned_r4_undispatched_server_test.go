@@ -46,7 +46,7 @@ func TestOwnedR4UndispatchedInclusiveFallbackReleasesImmediately(t *testing.T) {
 				if !injected || g.managed.calls() != 1 {
 					t.Fatalf("did not hit pre-dispatch refusal: injected=%t status=%d calls=%d", injected, status, g.managed.calls())
 				}
-				if acct.SpentMicros != 53 || acct.HeldMicros != 0 || len(rows) != 1 {
+				if acct.SpentMicros != 50 || acct.HeldMicros != 0 || len(rows) != 1 {
 					t.Errorf("undispatched fallback blocked ordinary settlement: status=%d acct=%+v outbox=%v", status, acct, rows)
 				}
 				keys, _ := client.Redis().Keys(context.Background(), prefix+"mc:{org-m}:owned:*").Result()

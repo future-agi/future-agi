@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -197,12 +197,24 @@ func (s *Server) SetEnvelopeNonceStore(store auth.NonceStore) {
 // batch's owner is this node's cluster id.
 func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Processor {
 	opts := []batch.Option{batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled)}
-	if redisClient != nil && s.clusterMgr != nil {
+	if redisClient != nil {
 		prefix := s.cfg.Redis.Prefix
 		if prefix == "" {
 			prefix = "agentcc:"
 		}
-		opts = append(opts, batch.WithSharedStore(redisstate.NewBatchStore(redisClient, prefix+"batch:"), s.clusterMgr.NodeID()))
+		nodeID := ""
+		if s.clusterMgr != nil {
+			nodeID = s.clusterMgr.NodeID()
+		}
+		if nodeID == "" {
+			if h, err := os.Hostname(); err == nil && h != "" {
+				nodeID = h
+			} else {
+				nodeID = "gateway-node"
+			}
+		}
+		opts = append(opts, batch.WithSharedStore(redisstate.NewBatchStore(redisClient, prefix+"batch:"), nodeID))
+		warnIfRedisEvicts(redisClient, "batch")
 	}
 	return batch.NewProcessor(batch.RunAsChatRequest(func() http.Handler { return s.httpServer.Handler }), opts...)
 }
@@ -737,6 +749,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Admin key management endpoints.
 	if keyStore != nil {
 		s.keyHandlers = NewKeyHandlers(keyStore, cfg.Admin.Token)
+		s.keyHandlers.SetAdminAuth(s.matchAdminBearer)
 		router.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		router.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
 		router.Handle("POST", "/-/keys/sync", s.keyHandlers.ImportKeys)
@@ -749,6 +762,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Per-org config admin endpoints (multi-tenant).
 	{
 		orgHandlers := NewOrgConfigHandlers(tenantStore, cfg.Admin.Token, orgProviderCache)
+		orgHandlers.SetAdminAuth(s.matchAdminBearer)
 		s.orgHandlers = orgHandlers
 		orgHandlers.SetCapLedgerStatus(s.admissionCapLedgerStatus)
 		if onOrgConfigChange != nil {
@@ -780,6 +794,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	{
 		s.rotation = newRotationManager(cfg, registry)
 		rotHandlers := NewRotationHandlers(s.rotation, cfg.Admin.Token)
+		rotHandlers.SetAdminAuth(s.matchAdminBearer)
 		router.Handle("POST", "/-/admin/providers/{id}/rotate", rotHandlers.StartRotation)
 		router.Handle("GET", "/-/admin/providers/{id}/rotation", rotHandlers.GetRotationStatus)
 		router.Handle("POST", "/-/admin/providers/{id}/rotate/promote", rotHandlers.PromoteRotation)
@@ -796,6 +811,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Cluster admin endpoint.
 	if s.clusterMgr != nil {
 		clusterHandlers := NewClusterHandlers(s.clusterMgr, cfg.Admin.Token)
+		clusterHandlers.SetAdminAuth(s.matchAdminBearer)
 		router.Handle("GET", "/-/cluster/nodes", clusterHandlers.ListNodes)
 	}
 
@@ -1284,7 +1300,23 @@ func (s *Server) OnConfigReload(fn func(*config.Config)) {
 	s.reloadHooks = append(s.reloadHooks, fn)
 }
 
+var errStaleReload = errors.New("config changed during reload")
+
+func (s *Server) applyReload(base, next *config.Config) error {
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+	if s.cfg != base {
+		return errStaleReload
+	}
+	if err := s.handlers.ReloadRouting(next, s.registry); err != nil {
+		return err
+	}
+	s.cfg = next
+	return nil
+}
+
 func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
+	base := s.currentConfig()
 	if !s.checkAdminAuth(w, r) {
 		return
 	}
@@ -1315,7 +1347,7 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Catalogue activation is a startup policy, not a routing hot reload.
 	// Refuse before changing anything so /-/config cannot claim it was applied.
-	if s.cfg.Managed.CAT2Enabled() != newCfg.Managed.CAT2Enabled() {
+	if base.Managed.CAT2Enabled() != newCfg.Managed.CAT2Enabled() {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"status": "restart_required",
@@ -1326,14 +1358,22 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 	// The sync, auth and shared-state machinery is constructed once. Hosted
 	// reload must not pretend to replace it; only changes that are hot-applied
 	// by ReloadRouting are permitted.
-	if (s.hosted || newCfg.IsHosted()) && !hostedReloadCompatible(s.cfg, newCfg) {
+	if (s.hosted || newCfg.IsHosted()) && !hostedReloadCompatible(base, newCfg) {
 		w.WriteHeader(http.StatusBadRequest)
 		w.Write([]byte(`{"status":"validation_failed","errors":["hosted infrastructure changes require restart"]}`))
 		return
 	}
 
-	// Reload routing components.
-	if err := s.handlers.ReloadRouting(newCfg, s.registry); err != nil {
+	// Reload routing components and publish newCfg atomically under adminMu.
+	if err := s.applyReload(base, newCfg); err != nil {
+		if errors.Is(err, errStaleReload) {
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"status": "reload_conflict",
+				"errors": []string{err.Error()},
+			})
+			return
+		}
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"status": "reload_failed",
@@ -1341,9 +1381,6 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-
-	// Update stored config.
-	s.cfg = newCfg
 	for _, hook := range s.reloadHooks {
 		hook(newCfg)
 	}
@@ -1946,19 +1983,19 @@ func ConvertModelOverrides(cfgOverrides map[string]config.ModelOverrideConfig) m
 	return out
 }
 
-// checkAdminAuth validates the admin token using constant-time comparison.
+// checkAdminAuth validates the admin token (current or previous during rotation)
+// using constant-time comparison against the active config snapshot.
 // Returns true if authorized, false if rejected (and writes 401 response).
 func (s *Server) checkAdminAuth(w http.ResponseWriter, r *http.Request) bool {
-	if s.cfg.Admin.Token == "" {
+	configured, ok := s.matchAdminBearer(r.Header.Get("Authorization"))
+	if !configured {
 		// No token configured — deny all admin requests for safety.
 		slog.Warn("admin request denied: AGENTCC_ADMIN_TOKEN not configured")
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"admin token not configured"}`))
 		return false
 	}
-	token := r.Header.Get("Authorization")
-	expected := "Bearer " + s.cfg.Admin.Token
-	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+	if !ok {
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"unauthorized"}`))
 		return false

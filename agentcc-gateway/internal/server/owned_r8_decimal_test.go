@@ -40,7 +40,7 @@ func TestOwnedR8BoundaryDecimalHTTP(t *testing.T) {
 							model = catalogue
 						case "token-chain":
 							cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{token: {catalogue}}}
-							want, calls = tc.billed+11, 2
+							want, calls = tc.billed+10, 2
 						}
 						g.tenants.Set("org-m", cfg)
 						answer := upstreamStream(func(w http.ResponseWriter, r *http.Request, m string) {

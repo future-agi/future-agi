@@ -64,7 +64,7 @@
     "reason": "Account pool OAuth token refresh HTTP dispatch"
   },
   "internal/accountpool/router.go|*Manager.fetchLiveProviderModels|AuthorizationSet": {
-    "count": 2,
+    "count": 1,
     "reason": "Account pool live model discovery uses provider API key"
   },
   "internal/accountpool/router.go|*Manager.fetchLiveProviderModels|Do": {

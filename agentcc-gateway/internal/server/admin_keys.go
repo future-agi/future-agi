@@ -37,6 +37,7 @@ type keyRevocationCredentialPublisher interface {
 type KeyHandlers struct {
 	keyStore            *auth.KeyStore
 	adminToken          string
+	adminAuth           adminBearerCheck
 	revocationPublisher KeyRevocationPublisher // nil = single-instance mode
 }
 
@@ -48,12 +49,32 @@ func NewKeyHandlers(keyStore *auth.KeyStore, adminToken string) *KeyHandlers {
 	}
 }
 
+// SetAdminAuth configures a live admin bearer check (supporting token rotation and config reloads).
+func (h *KeyHandlers) SetAdminAuth(check adminBearerCheck) {
+	h.adminAuth = check
+}
+
 // SetRevocationPublisher attaches a pub/sub broadcaster for multi-replica revocation.
 func (h *KeyHandlers) SetRevocationPublisher(pub KeyRevocationPublisher) {
 	h.revocationPublisher = pub
 }
 
 func (h *KeyHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if h.adminAuth != nil {
+		configured, ok := h.adminAuth(r.Header.Get("Authorization"))
+		if !configured {
+			slog.Warn("admin request denied: no admin token configured")
+			http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
+			return false
+		}
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error":"unauthorized - admin token required"}`))
+			return false
+		}
+		return true
+	}
 	if h.adminToken == "" {
 		slog.Warn("admin request denied: no admin token configured")
 		http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)

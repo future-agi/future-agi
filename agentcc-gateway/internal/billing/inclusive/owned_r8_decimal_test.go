@@ -27,9 +27,9 @@ func TestOwnedR8ExactDecimalBoundary(t *testing.T) {
 		{"exp-beyond-int64", "1e-999999999999999999999", 0, 0},
 		{"fraction-shifted", "0.00000949999999999999999e-999990", 0, 0},
 		{"long-mantissa-down", "0.0000094" + strings.Repeat("9", 1000000), 9, 9},
-		{"long-mantissa-up", "0.0000095" + strings.Repeat("0", 1000000) + "1", 10, 11},
-		{"long-zero-tail", "0.0000095" + strings.Repeat("0", 1000000), 10, 11},
-		{"fraction-shifted-up", "0." + strings.Repeat("0", 1000003) + "95e999998", 10, 11},
+		{"long-mantissa-up", "0.0000095" + strings.Repeat("0", 1000000) + "1", 10, 10},
+		{"long-zero-tail", "0.0000095" + strings.Repeat("0", 1000000), 10, 10},
+		{"fraction-shifted-up", "0." + strings.Repeat("0", 1000003) + "95e999998", 10, 10},
 		{"padded-exponent", "1e-" + strings.Repeat("0", 1000000) + "6", 1, 1},
 		{"trailing-zero-integer", "1" + strings.Repeat("0", 1000000) + "e-1000006", 1, 1},
 	} {
@@ -54,7 +54,7 @@ func TestOwnedR8ExactDecimalBoundary(t *testing.T) {
 	// Truly out of the money range, or not a nonnegative number: refused.
 	for _, raw := range []string{
 		"1e+999999999999999999999", "1e1000001", "1e19", "1" + strings.Repeat("0", 1000000),
-		"1152921504606.846976", "-1e-1000001", "-0.0000095", strings.Repeat("1", 1024*1024+1),
+		"1152921504606.846977", "-1e-1000001", "-0.0000095", strings.Repeat("1", 1024*1024+1),
 	} {
 		if _, _, err := Charge(raw); err == nil {
 			t.Errorf("accepted out-of-range cost of %d bytes", len(raw))

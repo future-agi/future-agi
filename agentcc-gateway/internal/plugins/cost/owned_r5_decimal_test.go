@@ -11,6 +11,7 @@ import (
 
 func TestOwnedR5FinalizeExactDecimalBoundaries(t *testing.T) {
 	p := billingPlugin(nil)
+	p.SetManagedMarkup(0)
 	for _, serving := range []bool{false, true} {
 		t.Run(fmt.Sprintf("serving=%t", serving), func(t *testing.T) {
 			for n := 0; n < 10000; n++ {

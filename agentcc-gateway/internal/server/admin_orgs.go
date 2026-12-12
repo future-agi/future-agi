@@ -204,6 +204,7 @@ type OrgConfigHandlers struct {
 	// ("ready", "absent", or "unavailable") on PUT /-/orgs/{org_id}/config
 	// so the control plane refreshes its cached status on config pushes.
 	capLedgerStatus func(context.Context) string
+	adminAuth       adminBearerCheck
 }
 
 // NewOrgConfigHandlers creates org config admin handlers.
@@ -213,6 +214,11 @@ func NewOrgConfigHandlers(store *tenant.Store, adminToken string, orgProviderCac
 		adminToken:       adminToken,
 		orgProviderCache: orgProviderCache,
 	}
+}
+
+// SetAdminAuth configures a live admin bearer check (supporting token rotation and config reloads).
+func (h *OrgConfigHandlers) SetAdminAuth(check adminBearerCheck) {
+	h.adminAuth = check
 }
 
 // SetConnectorCatalog gives the handlers the connector catalog, so a config
@@ -275,6 +281,21 @@ func (h *OrgConfigHandlers) SetCapLedgerStatus(fn func(context.Context) string) 
 }
 
 func (h *OrgConfigHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if h.adminAuth != nil {
+		configured, ok := h.adminAuth(r.Header.Get("Authorization"))
+		if !configured {
+			slog.Warn("admin request denied: no admin token configured")
+			http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
+			return false
+		}
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error":"unauthorized - admin token required"}`))
+			return false
+		}
+		return true
+	}
 	if h.adminToken == "" {
 		slog.Warn("admin request denied: no admin token configured")
 		http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)

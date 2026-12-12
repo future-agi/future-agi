@@ -61,7 +61,7 @@ func TestRefundReplayAfterDone(t *testing.T) {
 	if e := restarted.ReconcileOrg(bg, "org-owned", generationMock{}, refunds); e != nil {
 		t.Fatal(e)
 	}
-	if refunds.amounts["org-owned/req"] != 89 || len(refunds.amounts) != 1 {
+	if refunds.amounts["org-owned/req"] != 90 || len(refunds.amounts) != 1 {
 		t.Fatalf("refund replay %+v", refunds.amounts)
 	}
 }

@@ -68,7 +68,7 @@ func TestR602RotatedCredentialPendingAndReconcile(t *testing.T) {
 			if e := restarted.ReconcileOrg(bg, "org-owned", adapter, refunds); e != nil {
 				t.Fatal(e)
 			}
-			if calls.Load() != 1 || refunds.amounts["org-owned/req"] != 89 {
+			if calls.Load() != 1 || refunds.amounts["org-owned/req"] != 90 {
 				t.Fatalf("calls=%d refunds=%v", calls.Load(), refunds.amounts)
 			}
 			if rdb.SCard(bg, s.ownedKeys("org-owned", "")[8]).Val() != 0 || rdb.HExists(bg, s.ownedKeys("org-owned", "")[8]+":errors", "req").Val() {

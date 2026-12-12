@@ -93,10 +93,10 @@ func (m generationMock) Generation(_ context.Context, id string) (Generation, er
 	return Generation{ID: id, Model: "served", CostUSD: m.cost}, nil
 }
 func pendingRecord() billing.Settlement {
-	return billing.Settlement{Kind: billing.KindSpend, OrgID: "org", RequestID: "original-request", BilledMicros: 84000,
+	return billing.Settlement{Kind: billing.KindSpend, OrgID: "org", RequestID: "original-request", BilledMicros: 80000,
 		APIKeyID: "key-hash", AgentID: "agent", AgentRunID: "run", CatalogSnapshotID: "snapshot-not-price-catalog", TsMs: 1,
 		Dimensional: &billing.DimensionalReceipt{Contract: "openrouter-inclusive-r601-image-1", State: "estimated_pending_reconciliation",
-			InclusiveAttempts: []models.InclusiveAttempt{{AttemptID: "original-request.1", Model: "requested", ServedModel: "served", GenerationID: "generation", HoldMicros: 84000, BilledMicros: 84000, Estimated: true}}}}
+			InclusiveAttempts: []models.InclusiveAttempt{{AttemptID: "original-request.1", Model: "requested", ServedModel: "served", GenerationID: "generation", HoldMicros: 80000, BilledMicros: 80000, Estimated: true}}}}
 }
 func TestR601ReconcileRefundReplayAndProjection(t *testing.T) {
 	ctx := context.Background()
@@ -120,13 +120,13 @@ func TestR601ReconcileRefundReplayAndProjection(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			c, err := Reconcile(ctx, rec, generationMock{cost: "100"}, m, m)
-			if err != nil || c.RefundMicros != 42000 {
+			if err != nil || c.RefundMicros != 40000 {
 				t.Errorf("replay=%+v %v", c, err)
 			}
 		}()
 	}
 	wg.Wait()
-	if m.refundCalls != 1 || m.refund != 42000 || !m.finished {
+	if m.refundCalls != 1 || m.refund != 40000 || !m.finished {
 		t.Fatalf("refund=%d calls=%d finished=%v", m.refund, m.refundCalls, m.finished)
 	}
 }
@@ -150,7 +150,7 @@ func TestR601ReconciliationMissingInvalidOverHold(t *testing.T) {
 	}
 	m := &reconciliationMock{}
 	c, err := Reconcile(context.Background(), pendingRecord(), generationMock{cost: "0.10"}, m, m)
-	if err != nil || c.ShortfallMicros != 21000 || len(c.Anomalies) != 1 || c.Anomalies[0] != "requested" || m.refundCalls != 0 {
+	if err != nil || c.ShortfallMicros != 20000 || len(c.Anomalies) != 1 || c.Anomalies[0] != "requested" || m.refundCalls != 0 {
 		t.Fatalf("upward correction=%+v %v", c, err)
 	}
 }

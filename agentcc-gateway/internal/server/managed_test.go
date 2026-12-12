@@ -166,6 +166,7 @@ type managedTestGateway struct {
 	srv      *Server
 	ledger   *creditsplugin.OrgLedger
 	credits  *creditsplugin.Plugin
+	cost     *costplugin.Plugin
 	tenants  *tenant.Store
 	managed  *recordingUpstream
 	operator *recordingUpstream
@@ -284,7 +285,7 @@ func newManagedTestGatewayWith(t *testing.T, orgCfg *tenant.OrgConfig, opts mana
 	credits.SetOrgMaxTokens(h.OrgDefaultMaxTokensEstimate)
 	h.SetBilling(credits)
 	srv.ready.Store(true)
-	g := &managedTestGateway{srv: srv, ledger: ledger, credits: credits, tenants: tenants, managed: managed, operator: operator}
+	g := &managedTestGateway{srv: srv, ledger: ledger, credits: credits, cost: cost, tenants: tenants, managed: managed, operator: operator}
 	// Release the gateway when the test ends. The cleanup holds only a
 	// pointer that is cleared once it has run, so a finished subtest, which
 	// the testing package keeps until its parent ends, holds nothing of g.

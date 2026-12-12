@@ -20,7 +20,7 @@ func TestR601TerminalInvalidCostCannotBorrowEarlierTotal(t *testing.T) {
 		got := Price(models.MergeUsage(&previous, &next), 84000)
 		want := int64(84000)
 		if body == `{}` {
-			want = 11
+			want = 10
 		}
 		if got.BilledMicros != want {
 			t.Errorf("%s charge=%+v want=%d", body, got, want)

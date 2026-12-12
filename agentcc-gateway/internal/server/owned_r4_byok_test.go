@@ -44,7 +44,7 @@ func TestOwnedR4BYOKBridgeRemainsFree(t *testing.T) {
 						t.Fatalf("BYOK charge quarantined a listing: %t %v", q, err)
 					}
 					rows, _ := client.Redis().XRange(context.Background(), prefix+"mc:{org-m}:outbox", "-", "+").Result()
-					if status != 200 || g.managed.calls() != 2 || g.operator.calls() != 1 || acct.SpentMicros != 64 || acct.HeldMicros != 0 || len(rows) != 1 {
+					if status != 200 || g.managed.calls() != 2 || g.operator.calls() != 1 || acct.SpentMicros != 60 || acct.HeldMicros != 0 || len(rows) != 1 {
 						t.Fatalf("BYOK bridge lost or charged: status=%d managed=%d byok=%d acct=%+v rows=%v", status, g.managed.calls(), g.operator.calls(), acct, rows)
 					}
 				})

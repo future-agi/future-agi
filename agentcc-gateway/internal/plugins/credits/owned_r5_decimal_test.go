@@ -12,7 +12,7 @@ import (
 func TestOwnedR5JournalExactDecimalBoundaries(t *testing.T) {
 	p := New(true, nil)
 	s := DefaultSettings()
-	s.MarkupPercent = 5
+	s.MarkupPercent = 0
 	p.SetSettings(s)
 	for n := 0; n < 10000; n++ {
 		raw := fmt.Sprintf("0.%013d", int64(n)*10000000+4999999)

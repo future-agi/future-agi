@@ -43,6 +43,10 @@ type selectedHost struct {
 // actually connected to (a name that resolves to a private address is
 // refused there).
 func selectHost(value string, domains []string, ports []int) (selectedHost, string) {
+	return selectHostWithMode(value, domains, ports, false)
+}
+
+func selectHostWithMode(value string, domains []string, ports []int, selfHosted bool) (selectedHost, string) {
 	rest, ok := strings.CutPrefix(value, "https://")
 	if !ok {
 		return selectedHost{}, "is not an https URL (https://, in lower case)"
@@ -76,7 +80,14 @@ func selectHost(value string, domains []string, ports []int) (selectedHost, stri
 	if hostIsIP(host) {
 		return selectedHost{}, "is an IP address, not a vendor host"
 	}
-	if !slices.ContainsFunc(domains, func(d string) bool { return host == d || strings.HasSuffix(host, "."+d) }) {
+	if selfHosted {
+		if !strings.Contains(host, ".") {
+			return selectedHost{}, "must name a fully qualified domain name for a self-hosted instance"
+		}
+		if isBlockedDemoOrPlaceholderHost(host) {
+			return selectedHost{}, "targets a public demo, sandbox, or placeholder host and cannot receive credentials"
+		}
+	} else if !slices.ContainsFunc(domains, func(d string) bool { return host == d || strings.HasSuffix(host, "."+d) }) {
 		return selectedHost{}, "is not on the vendor's domains"
 	}
 	if hasPort {

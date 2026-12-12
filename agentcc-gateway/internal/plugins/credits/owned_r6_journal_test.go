@@ -72,8 +72,8 @@ func TestOwnedR6JournalCleanRejectionIsKnownZero(t *testing.T) {
 	// prices from tokens only when both counts are reported, so it settles at
 	// the full hold, 41580 billed and 41580*100/105 = 39600 upstream.
 	// Partial usage on an owned attempt is charged the full hold; to change with the owner's amount decision.
-	if j, rec := ownedR6Journal(p, withTokens, 41580); j.Summary == nil || j.Summary.BilledMicros != 41580 || j.Summary.UpstreamMicros != 39600 ||
-		rec.BilledMicros != 41580 || rec.UpstreamMicros != 39600 {
+	if j, rec := ownedR6Journal(p, withTokens, 41580); j.Summary == nil || j.Summary.BilledMicros != 41580 || j.Summary.UpstreamMicros != 41580 ||
+		rec.BilledMicros != 41580 || rec.UpstreamMicros != 41580 {
 		t.Fatalf("prompt-only usage did not settle at the full hold: journal=%+v recovery=%d/%d", j.Summary, rec.BilledMicros, rec.UpstreamMicros)
 	}
 	// With both counts reported the token price is used, not the hold: 5

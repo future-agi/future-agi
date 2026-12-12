@@ -162,7 +162,10 @@ func micros(usd *big.Rat, ceil bool) (int64, error) {
 	return rounded(new(big.Rat).Mul(usd, big.NewRat(1_000_000, 1)), ceil)
 }
 func fee(up int64, ceil bool) (int64, error) {
-	return rounded(new(big.Rat).Mul(new(big.Rat).SetInt64(up), big.NewRat(105, 100)), ceil)
+	if up < 0 {
+		return 0, fmt.Errorf("dimensional amount exceeds supported money range")
+	}
+	return up, nil
 }
 func rounded(r *big.Rat, ceil bool) (int64, error) {
 	q, rem := new(big.Int), new(big.Int)

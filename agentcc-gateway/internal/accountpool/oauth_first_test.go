@@ -25,15 +25,15 @@ func TestOAuthFirstAPIFallbackRouting(t *testing.T) {
 	exp := time.Now().Add(2 * time.Hour)
 
 	oauthAcct, err := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider:          "anthropic",
-		Label:             "Anthropic OAuth #1",
+		Provider:          "google",
+		Label:             "Google OAuth #1",
 		AuthType:          AuthTypeOAuth,
 		Scope:             ScopeWorkspacePool,
 		OAuthAccessToken:  "oa_tok_secret_12345",
 		OAuthRefreshToken: "oa_ref_secret_67890",
 		TokenExpiresAt:    &exp,
-		OAuthScopes:       []string{"user:inference"},
-		Models:            []string{"claude-sonnet-4-5"},
+		OAuthScopes:       []string{"openid"},
+		Models:            []string{"gemini-2.5-pro"},
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount oauth: %v", err)
@@ -44,26 +44,26 @@ func TestOAuthFirstAPIFallbackRouting(t *testing.T) {
 
 	// Connected Accounts is OAuth-only: attempting to create an api_key account MUST fail with ErrOAuthOnly.
 	if _, err := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "anthropic",
-		Label:    "Anthropic API Overflow",
+		Provider: "google",
+		Label:    "Google API Overflow",
 		AuthType: AuthTypeAPIKey,
 		Scope:    ScopeWorkspacePool,
-		APIKey:   "sk-ant-api-overflow-99999",
-		Models:   []string{"claude-sonnet-4-5"},
+		APIKey:   "AIza-api-overflow-99999",
+		Models:   []string{"gemini-2.5-pro"},
 	}); err == nil || !strings.Contains(err.Error(), ErrOAuthOnly.Error()) {
 		t.Fatalf("expected ErrOAuthOnly when creating api_key pooled account, got %v", err)
 	}
 
 	secondaryOAuth, err := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider:          "anthropic",
-		Label:             "Anthropic OAuth #2",
+		Provider:          "google",
+		Label:             "Google OAuth #2",
 		AuthType:          AuthTypeOAuth2,
 		Scope:             ScopeWorkspacePool,
 		OAuthAccessToken:  "oa_tok_secret_22222",
 		OAuthRefreshToken: "oa_ref_secret_33333",
 		TokenExpiresAt:    &exp,
-		OAuthScopes:       []string{"user:inference"},
-		Models:            []string{"claude-sonnet-4-5"},
+		OAuthScopes:       []string{"openid"},
+		Models:            []string{"gemini-2.5-pro"},
 	})
 	if err != nil {
 		t.Fatalf("CreateAccount secondary oauth: %v", err)
@@ -71,8 +71,8 @@ func TestOAuthFirstAPIFallbackRouting(t *testing.T) {
 
 	// 1. Healthy primary OAuth account is chosen under oauth_first_api_fallback.
 	sel, err := mgr.Select(context.Background(), caller, SelectRequest{
-		Provider: "anthropic",
-		Model:    "claude-sonnet-4-5",
+		Provider: "google",
+		Model:    "gemini-2.5-pro",
 		Strategy: StrategyOAuthFirstAPIFallback,
 	})
 	if err != nil {
@@ -89,8 +89,8 @@ func TestOAuthFirstAPIFallbackRouting(t *testing.T) {
 	mgr.Quota().ObserveResponse(oauthAcct.ID, http.StatusOK, hdr)
 
 	sel2, err := mgr.Select(context.Background(), caller, SelectRequest{
-		Provider: "anthropic",
-		Model:    "claude-sonnet-4-5",
+		Provider: "google",
+		Model:    "gemini-2.5-pro",
 		Strategy: StrategyOAuthFirstAPIFallback,
 	})
 	if err != nil {
@@ -105,8 +105,8 @@ func TestOAuthFirstAPIFallbackRouting(t *testing.T) {
 	mgr.Quota().SetCooldown(oauthAcct.ID, 30*time.Second, "rate_limited")
 	mgr.Quota().SetCooldown(secondaryOAuth.ID, 30*time.Second, "rate_limited")
 	if _, err := mgr.Select(context.Background(), caller, SelectRequest{
-		Provider: "anthropic",
-		Model:    "claude-sonnet-4-5",
+		Provider: "google",
+		Model:    "gemini-2.5-pro",
 		Strategy: StrategyOAuthFirstAPIFallback,
 	}); err != ErrNoEligibleAccount {
 		t.Fatalf("expected ErrNoEligibleAccount when all OAuth accounts cooling, got %v", err)
@@ -133,12 +133,12 @@ func TestOAuthClientConfigAndManualRefreshHTTP(t *testing.T) {
 	store, _ := NewFileStore("")
 	oauthMgr := NewOAuthManager(tokenSrv.Client())
 	oauthMgr.RegisterProvider(OAuthProviderSpec{
-		ID:             "anthropic-oauth",
-		DisplayName:    "Anthropic OAuth2",
-		TargetProvider: "anthropic",
+		ID:             "google-oauth",
+		DisplayName:    "Google OAuth2",
+		TargetProvider: "google",
 		AuthURL:        tokenSrv.URL + "/authorize",
 		TokenURL:       tokenSrv.URL + "/token",
-		DefaultScopes:  []string{"user:inference"},
+		DefaultScopes:  []string{"openid"},
 		SupportsPKCE:   true,
 	})
 	mgr, _ := NewManager(vault, store, oauthMgr, nil)
@@ -153,13 +153,13 @@ func TestOAuthClientConfigAndManualRefreshHTTP(t *testing.T) {
 
 	// 1. Unauthenticated client-config POST/GET must fail closed with 401 (GAP-05).
 	recUnauth := httptest.NewRecorder()
-	handler.SaveOAuthClientConfig(recUnauth, httptest.NewRequest(http.MethodPost, "/v1/account-pools/oauth/client-config", strings.NewReader(`{"provider":"anthropic","client_id":"cid-1"}`)))
+	handler.SaveOAuthClientConfig(recUnauth, httptest.NewRequest(http.MethodPost, "/v1/account-pools/oauth/client-config", strings.NewReader(`{"provider":"google","client_id":"cid-1"}`)))
 	if recUnauth.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 on unauth SaveOAuthClientConfig, got %d", recUnauth.Code)
 	}
 
 	// 2. Save workspace OAuth client config with client_secret; verify secret is NEVER leaked in response or GET.
-	saveReq := httptest.NewRequest(http.MethodPost, "/v1/account-pools/oauth/client-config", strings.NewReader(`{"provider":"anthropic","client_id":"cid-anthropic-123","client_secret":"super-secret-value-xyz"}`))
+	saveReq := httptest.NewRequest(http.MethodPost, "/v1/account-pools/oauth/client-config", strings.NewReader(`{"provider":"google","client_id":"cid-google-123","client_secret":"super-secret-value-xyz"}`))
 	saveReq.Header.Set("Authorization", "Bearer valid-key")
 	recSave := httptest.NewRecorder()
 	handler.SaveOAuthClientConfig(recSave, saveReq)
@@ -180,26 +180,26 @@ func TestOAuthClientConfigAndManualRefreshHTTP(t *testing.T) {
 	if strings.Contains(recList.Body.String(), "super-secret-value-xyz") {
 		t.Fatalf("client_secret leaked in GET response!")
 	}
-	if !strings.Contains(recList.Body.String(), "cid-anthropic-123") {
+	if !strings.Contains(recList.Body.String(), "cid-google-123") {
 		t.Fatalf("expected client_id in GET response, got: %s", recList.Body.String())
 	}
 
 	// 3. StartOAuth should automatically inherit workspace client_id!
-	startReq := httptest.NewRequest(http.MethodPost, "/v1/account-pools/oauth/start", strings.NewReader(`{"provider":"anthropic","redirect_uri":"http://127.0.0.1:4300/agentcc/account-pools/oauth/callback"}`))
+	startReq := httptest.NewRequest(http.MethodPost, "/v1/account-pools/oauth/start", strings.NewReader(`{"provider":"google","redirect_uri":"http://127.0.0.1:4300/agentcc/account-pools/oauth/callback"}`))
 	startReq.Header.Set("Authorization", "Bearer valid-key")
 	recStart := httptest.NewRecorder()
 	handler.StartOAuth(recStart, startReq)
 	if recStart.Code != http.StatusOK {
 		t.Fatalf("StartOAuth failed: %d %s", recStart.Code, recStart.Body.String())
 	}
-	if !strings.Contains(recStart.Body.String(), "cid-anthropic-123") {
+	if !strings.Contains(recStart.Body.String(), "cid-google-123") {
 		t.Fatalf("expected StartOAuth URL to include workspace client_id, got: %s", recStart.Body.String())
 	}
 
 	// 4. Create OAuth account with token_url pointing to mock server and invoke POST /{id}/oauth/refresh.
 	acct, err := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider:          "anthropic",
-		Label:             "Anthropic CLI OAuth",
+		Provider:          "google",
+		Label:             "Google CLI OAuth",
 		AuthType:          AuthTypeOAuth,
 		Scope:             ScopeWorkspacePool,
 		OAuthAccessToken:  "oa_old_tok_1111",

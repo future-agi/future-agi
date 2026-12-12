@@ -444,10 +444,10 @@ func (s *Server) probeConstants(req ProbeRequest) (http.Header, error) {
 				return nil, fmt.Errorf("part_values: the value of %s is not 1 to 253 printable ASCII characters without a space", d.Name)
 			}
 			if d.Host != nil {
-				if len(d.Host.Hosts) == 0 {
+				if !d.Host.SelfHosted && len(d.Host.Hosts) == 0 {
 					return nil, fmt.Errorf("%s declares the host selector %s with no vendor domain", where, d.Name)
 				}
-				if reason := credtemplate.CheckHostSelector(v, d.Host.Hosts, d.Host.Ports); reason != "" {
+				if reason := credtemplate.CheckHostSelectorRule(v, *d.Host); reason != "" {
 					return nil, fmt.Errorf("part_values: the value of %s %s", d.Name, reason)
 				}
 			}

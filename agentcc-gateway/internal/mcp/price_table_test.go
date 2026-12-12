@@ -66,8 +66,8 @@ func TestManagedToolPriceTableDefaultsAndRefresh(t *testing.T) {
 		t.Fatalf("expected exa default card")
 	}
 	u, b, m := card.ComputeCosts(1)
-	if u != 5000 || b != 6000 || m != 1000 {
-		t.Fatalf("exa costs = (%d,%d,%d), want (5000,6000,1000)", u, b, m)
+	if u != 5000 || b != 5000 || m != 0 {
+		t.Fatalf("exa costs = (%d,%d,%d), want (5000,5000,0)", u, b, m)
 	}
 
 	// Verify live refresh from Django internal feed endpoint with X-Agentcc-MCP-Internal auth.
@@ -158,7 +158,7 @@ func TestPriceMetaExposesPricingOnToolsList(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected _meta.pricing on managed tool, got _meta=%+v", out.Tools[0].Meta)
 	}
-	if pricing["app_id"] != "exa" || pricing["billed_micros_per_unit"] != float64(6000) || pricing["cost_source"] != "price_table" {
+	if pricing["app_id"] != "exa" || pricing["billed_micros_per_unit"] != float64(5000) || pricing["cost_source"] != "price_card" || pricing["markup_bps"] != float64(0) {
 		t.Fatalf("unexpected _meta.pricing: %+v", pricing)
 	}
 	if _, ok := out.Tools[0].Meta[gatewayPricingMetaKey]; !ok {
@@ -170,13 +170,13 @@ func TestReserveAndSettleCreditsFlow(t *testing.T) {
 	s := NewServer(ServerConfig{MaxAgentDepth: 5, ToolCallTimeout: 5 * time.Second, SessionTTL: time.Minute, Separator: "_"})
 	t.Cleanup(s.Close)
 
-	holder := &stubCreditHolder{balanceMicros: 10000}
+	holder := &stubCreditHolder{balanceMicros: 8000}
 	deps := *s.Deps()
 	deps.ToolPrices = DefaultManagedToolPriceTable()
 	deps.Credits = holder
 	s.SetDeps(deps)
 
-	// 1. Managed call with sufficient balance succeeds, holds 6000 micros, settles 6000, stamps record.
+	// 1. Managed call with sufficient balance succeeds, holds 5000 micros (0% pass-through), settles 5000, stamps record.
 	cc := &CallContext{
 		ToolCallID: "tc_managed_1",
 		Upstream:   UpstreamRef{ServerID: "exa", Managed: true},
@@ -188,23 +188,23 @@ func TestReserveAndSettleCreditsFlow(t *testing.T) {
 	if d := reserveCredits(s, cc); d != nil {
 		t.Fatalf("unexpected reserve denial: %+v", d)
 	}
-	if cc.Billing.BilledMicros != 6000 || cc.Billing.UpstreamMicros != 5000 || cc.Billing.CostSource != "price_table" {
+	if cc.Billing.BilledMicros != 5000 || cc.Billing.UpstreamMicros != 5000 || cc.Billing.MarkupMicros != 0 || cc.Billing.MarkupBps != 0 || cc.Billing.CostSource != "price_card" {
 		t.Fatalf("unexpected billing after reserve: %+v", cc.Billing)
 	}
 	if d := settleCredits(s, cc); d != nil {
 		t.Fatalf("unexpected settle denial: %+v", d)
 	}
 	cc.runFinalizers()
-	if !cc.Billing.Settled || holder.holds[0].settled == nil || *holder.holds[0].settled != 6000 {
-		t.Fatalf("expected settled=6000, got hold=%+v billing=%+v", holder.holds[0], cc.Billing)
+	if !cc.Billing.Settled || holder.holds[0].settled == nil || *holder.holds[0].settled != 5000 {
+		t.Fatalf("expected settled=5000, got hold=%+v billing=%+v", holder.holds[0], cc.Billing)
 	}
 	rec := s.buildRecord(cc, time.Now(), time.Now())
-	if rec.UpstreamCostMicros != 5000 || rec.BilledCostMicros != 6000 || rec.CostSource != "price_table" {
+	if rec.UpstreamCostMicros != 5000 || rec.BilledCostMicros != 5000 || rec.CostSource != "price_card" {
 		t.Fatalf("unexpected ToolCallRecord billing: upstream=%d billed=%d source=%q",
 			rec.UpstreamCostMicros, rec.BilledCostMicros, rec.CostSource)
 	}
 
-	// 2. Remaining balance is 4000 < 6000: next managed call is refused fail-closed!
+	// 2. Remaining balance is 3000 < 5000: next managed call is refused fail-closed!
 	ccInsufficient := &CallContext{
 		ToolCallID: "tc_managed_2",
 		Upstream:   UpstreamRef{ServerID: "exa", Managed: true},
@@ -251,5 +251,98 @@ func TestReserveAndSettleCreditsFlow(t *testing.T) {
 	}
 	if ccBYO.Billing.BilledMicros != 0 {
 		t.Fatalf("BYO call billed micros = %d, want 0", ccBYO.Billing.BilledMicros)
+	}
+}
+
+func TestStartAutoRefreshFetchesImmediately(t *testing.T) {
+	fetched := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case fetched <- struct{}{}:
+		default:
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"schema": "tool-price-card-v1",
+			"cards": []map[string]any{
+				{
+					"app_id":          "exa",
+					"unit":            "search",
+					"usd_per_unit":    0.007,
+					"markup_bps":      0,
+					"free_on_failure": true,
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	tbl := DefaultManagedToolPriceTable()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tbl.StartAutoRefresh(ctx, srv.Client(), srv.URL, "secret", time.Hour)
+
+	select {
+	case <-fetched:
+	case <-time.After(3 * time.Second):
+		t.Fatal("StartAutoRefresh did not fetch immediately at startup")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if card, ok := tbl.Lookup("exa", "search"); ok && card.BilledMicrosPerUnit == 7000 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	card, _ := tbl.Lookup("exa", "search")
+	t.Fatalf("expected immediate refresh to update exa billed_micros_per_unit=7000, got %+v", card)
+}
+
+func TestPriceMetaUsesCatalogRefForAliasedServer(t *testing.T) {
+	up := startMockUpstream(t)
+	s := NewServer(ServerConfig{MaxAgentDepth: 5, ToolCallTimeout: 5 * time.Second, SessionTTL: time.Minute, Separator: "_"})
+	t.Cleanup(s.Close)
+
+	deps := *s.Deps()
+	deps.ToolPrices = DefaultManagedToolPriceTable()
+	s.SetDeps(deps)
+
+	client := NewClient(ClientConfig{
+		ServerID:      "acme_search_alias",
+		CatalogRef:    "exa/managed@1.0.0",
+		URL:           up.URL,
+		TransportType: "http",
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := client.Connect(ctx); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	s.RegisterClient(client)
+	session := initializeSession(t, s)
+
+	w := postMCP(t, s, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsList},
+		map[string]string{"MCP-Session-Id": session})
+	resp := decodeResponse(t, w)
+	if resp.Error != nil {
+		t.Fatalf("tools/list error: %v", resp.Error)
+	}
+	var out struct {
+		Tools []struct {
+			Name string                 `json:"name"`
+			Meta map[string]interface{} `json:"_meta"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(resp.Result, &out); err != nil {
+		t.Fatalf("unmarshal tools/list: %v", err)
+	}
+	if len(out.Tools) == 0 {
+		t.Fatalf("expected at least 1 tool")
+	}
+	pricing, ok := out.Tools[0].Meta["pricing"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected _meta.pricing on aliased server via CatalogRef, got _meta=%+v", out.Tools[0].Meta)
+	}
+	if pricing["app_id"] != "exa" || pricing["billed_micros_per_unit"] != float64(5000) || pricing["markup_bps"] != float64(0) || pricing["cost_source"] != "price_card" {
+		t.Fatalf("unexpected aliased _meta.pricing: %+v", pricing)
 	}
 }

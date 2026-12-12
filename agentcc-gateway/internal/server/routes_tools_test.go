@@ -128,4 +128,48 @@ func TestGatewayToolsRoutesListSearchExecute(t *testing.T) {
 	if liveBody.OK || liveBody.Code != "execution_not_supported" {
 		t.Fatalf("dry_run=false got %+v, want OK=false Code=execution_not_supported", liveBody)
 	}
+
+	// 5. Truthfulness: unverified connectors must never be reported as verified,
+	// and unserved vendor_mcp-only connectors (slack, github, stripe) expose 0 REST tools.
+	verifyReq := httptest.NewRequest(http.MethodGet, "/v1/tools?limit=1&connectors_limit=5000", nil)
+	verifyRec := httptest.NewRecorder()
+	s.handleListTools(verifyRec, verifyReq)
+	if verifyRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/tools full connector check status = %d, want 200", verifyRec.Code)
+	}
+	var verifyBody struct {
+		VerifiedConnectorCount int `json:"verified_connector_count"`
+		Connectors             []struct {
+			ID       string `json:"id"`
+			Verified bool   `json:"verified"`
+		} `json:"connectors"`
+	}
+	if err := json.Unmarshal(verifyRec.Body.Bytes(), &verifyBody); err != nil {
+		t.Fatalf("decode full /v1/tools: %v", err)
+	}
+	if verifyBody.VerifiedConnectorCount != 0 {
+		t.Fatalf("verified_connector_count = %d, want 0", verifyBody.VerifiedConnectorCount)
+	}
+	for _, c := range verifyBody.Connectors {
+		if c.Verified {
+			t.Fatalf("connector %q reported verified=true despite listed-only catalog tier", c.ID)
+		}
+	}
+	for _, slug := range []string{"slack", "github", "stripe"} {
+		req := httptest.NewRequest(http.MethodGet, "/v1/tools?connector="+slug+"&limit=10", nil)
+		rec := httptest.NewRecorder()
+		s.handleListTools(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /v1/tools?connector=%s status = %d", slug, rec.Code)
+		}
+		var b struct {
+			TotalMatched int `json:"total_matched"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil {
+			t.Fatalf("decode /v1/tools?connector=%s: %v", slug, err)
+		}
+		if b.TotalMatched != 0 {
+			t.Fatalf("GET /v1/tools?connector=%s total_matched = %d, want 0", slug, b.TotalMatched)
+		}
+	}
 }

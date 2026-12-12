@@ -112,11 +112,11 @@ type IndexedTool struct {
 	Tool          ToolSpec `json:"tool"`
 	EstimatedTok  int      `json:"estimated_tokens"`
 
-	slugNorm     string
-	slugSpaced   string
-	nameNorm     string
-	toolSpaced   string
-	docLen       int
+	slugNorm   string
+	slugSpaced string
+	nameNorm   string
+	toolSpaced string
+	docLen     int
 }
 
 type posting struct {
@@ -378,6 +378,11 @@ func isDemoOrPlaceholderHost(rawURL string) bool {
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if host == "moodledemo.net" || strings.HasSuffix(host, ".moodledemo.net") {
+		return true
+	}
+	switch host {
+	case "ci.jenkins.io", "meta.discourse.org", "dev.coder.com",
+		"registry.goharbor.io", "try.access.worldpay.com", "codeberg.org":
 		return true
 	}
 	for _, label := range strings.Split(host, ".") {

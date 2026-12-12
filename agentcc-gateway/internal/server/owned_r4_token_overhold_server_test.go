@@ -33,7 +33,7 @@ func TestOwnedR4OwnedTokenOverholdQuarantinesListing(t *testing.T) {
 				status := sendBillabilityBody(t, g, surface, body)
 				acct, _ := store.Account(context.Background(), "org-m")
 				blocked, err := store.InclusiveQuarantined(context.Background(), "independent-org", final)
-				if status != 200 || acct.SpentMicros != 105000053 || acct.HeldMicros != 0 {
+				if status != 200 || acct.SpentMicros != 100000050 || acct.HeldMicros != 0 {
 					t.Fatalf("bad settlement status=%d acct=%+v", status, acct)
 				}
 				if err != nil || !blocked {

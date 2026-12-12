@@ -84,7 +84,7 @@ func TestOwnedR5TerminalSealFailureRetainsKnownCharge(t *testing.T) {
 						t.Fatal(err)
 					}
 					for _, a := range o.Attempts {
-						if a.Model == final && (a.Summary == nil || a.Summary.BilledMicros != 105000000) {
+						if a.Model == final && (a.Summary == nil || a.Summary.BilledMicros != 100000000) {
 							t.Errorf("terminal known $100 provider charge lost before failed seal: %+v", a)
 						}
 					}
@@ -125,7 +125,7 @@ func TestOwnedR5TerminalSealFailureRetainsKnownCharge(t *testing.T) {
 					acct, _ := store.Account(context.Background(), "org-m")
 					rows, _ := client.Redis().XRange(context.Background(), prefix+"mc:{org-m}:outbox", "-", "+").Result()
 					blocked, e := store.InclusiveQuarantined(context.Background(), "different-org", final)
-					if acct.SpentMicros != 105000053 || acct.HeldMicros != 0 || len(rows) != 1 || !blocked || e != nil {
+					if acct.SpentMicros != 100000050 || acct.HeldMicros != 0 || len(rows) != 1 || !blocked || e != nil {
 						t.Fatalf("terminal fault waived actual cost or fence: acct=%+v outbox=%v blocked=%t err=%v", acct, rows, blocked, e)
 					}
 				})

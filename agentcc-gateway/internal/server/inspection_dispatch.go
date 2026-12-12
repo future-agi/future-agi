@@ -210,7 +210,7 @@ func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeySto
 			rc.Metadata["inspection_operation"] = state.Contract().Operation
 			rc.Metadata["authorization"] = authorization
 			rc.Metadata["client_ip"] = trustedClientIP(r, ipcfg.TrustedProxies)
-			orgID := key.Metadata["org_id"]
+			orgID := keys.Identity(key).OrgID
 			rc.Metadata["org_id"], rc.Metadata[tenant.MetadataKeyOrgID], rc.Metadata["auth_key_id"] = orgID, orgID, key.ID
 			if orgID != "" {
 				state.BindPrincipal(orgID, key.ID)

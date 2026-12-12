@@ -34,7 +34,11 @@ func initMCPBilling(d *wiringDeps, deps *mcp.Deps) error {
 		return nil
 	}
 
-	deps.ToolPrices = mcp.DefaultManagedToolPriceTable()
+	markupBps := 0
+	if d.cfg != nil {
+		markupBps = d.cfg.Managed.ToolMarkupBps()
+	}
+	deps.ToolPrices = mcp.DefaultManagedToolPriceTableWithMarkup(markupBps)
 
 	if d.cfg != nil && len(d.cfg.MCP.ManagedServers) > 0 {
 		deps.ManagedServers = newConfigManagedServers(d.cfg.MCP.ManagedServers)
@@ -363,7 +367,8 @@ func (h *mcpOrgCreditHold) SettleErr(billedMicros int64) error {
 			HoldMicros:     h.holdMicros,
 			Provider:       h.serverID,
 			Model:          h.toolName,
-			CostSource:     "price_table",
+			CostSource:     "price_card",
+			ChargeState:    "priced",
 			Product:        "tool",
 			Dimension:      mcpExecutionMeterDimension(h.managed),
 			Quantity:       fmt.Sprintf("%d", qty),
@@ -408,11 +413,7 @@ func (h *mcpOrgCreditHold) Void() {
 			HoldMicros:     h.holdMicros,
 			Provider:       h.serverID,
 			Model:          h.toolName,
-			CostSource:     "price_table",
-			Product:        "tool",
-			Dimension:      mcpExecutionMeterDimension(h.managed),
-			Quantity:       "1",
-			Unit:           "call",
+			CostSource:     "price_card",
 			TsMs:           time.Now().UnixMilli(),
 		}
 		if _, err := h.ledger.Void(ctx, h.orgID, h.holdID, rec); err != nil {

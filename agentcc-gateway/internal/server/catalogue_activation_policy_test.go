@@ -13,8 +13,8 @@ func TestCAT2OperatorLyriaExactSettlement(t *testing.T) {
 		id, cost string
 		micros   int64
 	}{
-		{"google/lyria-3-pro-preview", "0.08", 84000},
-		{"google/lyria-3-clip-preview", "0.04", 42000},
+		{"google/lyria-3-pro-preview", "0.08", 80000},
+		{"google/lyria-3-clip-preview", "0.04", 40000},
 	} {
 		for _, surface := range managedSurfaces {
 			for _, stream := range []bool{false, true} {

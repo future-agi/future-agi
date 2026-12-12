@@ -24,7 +24,7 @@ func ownedR4Gateway(t *testing.T) (*managedTestGateway, *redisstate.ManagedCredi
 	store := redisstate.NewManagedCreditStore(client, prefix)
 	g.ledger = creditsplugin.NewOrgLedger(store)
 	g.credits.SetOrgLedger(g.ledger, true)
-	g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 5, RequireCredits: true})
+	g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 0, RequireCredits: true})
 	if _, err := store.Grant(context.Background(), "org-m", billing.GrantPush{GrantedTotalMicros: 2000000000, Version: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestOwnedR4OverholdFenceBeforeNextHop(t *testing.T) {
 						if retry && calls.Load() > 1 {
 							t.Errorf("quarantined model retried after reporting $100 against its smaller admitted hold")
 						}
-						if acct.SpentMicros < 105000000 {
+						if acct.SpentMicros < 100000000 {
 							t.Errorf("known charge lost: %+v", acct)
 						}
 					})
@@ -137,7 +137,7 @@ func TestOwnedR4ThreeHopCrashAtEachDispatch(t *testing.T) {
 										_, err = store.RecoverInclusive(context.Background(), "org-m", o.Record.RequestID)
 									}
 									acct, _ := store.Account(context.Background(), "org-m")
-									want := int64(n-1)*53 + hold
+									want := int64(n-1)*50 + hold
 									if err == nil && (acct.SpentMicros != want || acct.HeldMicros != 0) {
 										err = fmt.Errorf("step %d recovery acct=%+v want spent=%d", n, acct, want)
 									}

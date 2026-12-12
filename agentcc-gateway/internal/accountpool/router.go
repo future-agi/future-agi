@@ -470,6 +470,9 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if provider == "" {
 		return nil, fmt.Errorf("%w: provider is required", ErrInvalidInput)
 	}
+	if IsDisallowedOAuthProvider(provider) || IsDisallowedOAuthProvider(req.OAuthProvider) {
+		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+	}
 	if len(provider) > maxProviderLength {
 		return nil, fmt.Errorf("%w: provider exceeds maximum length (%d)", ErrInvalidInput, maxProviderLength)
 	}
@@ -524,6 +527,9 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	refreshToken := strings.TrimSpace(req.OAuthRefreshToken)
 	if refreshToken == "" {
 		refreshToken = strings.TrimSpace(req.RefreshToken)
+	}
+	if IsDisallowedAnthropicOAuthToken(accessToken) || IsDisallowedAnthropicOAuthToken(refreshToken) {
+		return nil, fmt.Errorf("%w: Anthropic subscription OAuth tokens are not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
 	}
 	oauthProv := strings.TrimSpace(req.OAuthProvider)
 	tokenURL := ""
@@ -634,6 +640,11 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 	if pending == nil {
 		return nil, ErrInvalidInput
 	}
+	if IsDisallowedOAuthProvider(pending.Provider) || IsDisallowedOAuthProvider(pending.TargetProv) ||
+		IsDisallowedAnthropicOAuthToken(mat.AccessToken) || IsDisallowedAnthropicOAuthToken(mat.RefreshToken) ||
+		IsDisallowedAnthropicOAuthToken(mat.APIKey) {
+		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+	}
 	modelsList := sanitizeModels(pending.Models)
 	explicitModels := len(modelsList) > 0
 	if !explicitModels {
@@ -705,6 +716,9 @@ func (m *Manager) ListAccounts(caller Caller) ([]AccountView, error) {
 	views := make([]AccountView, 0, len(raw))
 	for _, a := range raw {
 		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
+			continue
+		}
+		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
 		views = append(views, *m.toViewForCaller(caller, a))
@@ -1510,6 +1524,9 @@ func (m *Manager) HealthSummary(caller Caller) (*PoolHealthSummary, error) {
 		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
 			continue
 		}
+		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
+			continue
+		}
 		summary.TotalAccounts++
 		if a.Scope == ScopePersonal {
 			summary.PersonalCount++
@@ -1955,13 +1972,7 @@ func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, se
 		return nil, false, errors.New("failed to construct /models request")
 	}
 	req.Header.Set("Accept", "application/json")
-	if prov == "anthropic" {
-		req.Header.Set("Authorization", "Bearer "+secret)
-		req.Header.Set("anthropic-version", "2023-06-01")
-		req.Header.Set("anthropic-beta", "oauth-2025-04-20")
-	} else {
-		req.Header.Set("Authorization", "Bearer "+secret)
-	}
+	req.Header.Set("Authorization", "Bearer "+secret)
 	resp, err := m.refreshClient.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
@@ -2027,6 +2038,9 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 	out := make([]scoredCandidate, 0, len(raw))
 	for _, a := range raw {
 		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
+			continue
+		}
+		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
 		if a.Paused {

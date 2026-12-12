@@ -29,11 +29,11 @@ func fixture(t *testing.T) (*Plan, Evidence) {
 
 func TestDimensionalExactMicros(t *testing.T) {
 	p, e := fixture(t)
-	if p.HoldMicros() != 21551 {
-		t.Fatalf("hold=%d want 21551", p.HoldMicros())
+	if p.HoldMicros() != 20524 {
+		t.Fatalf("hold=%d want 20524", p.HoldMicros())
 	}
 	c, err := p.Price(e)
-	if err != nil || c.UpstreamMicros != 17723 || c.BilledMicros != 18609 || c.Estimated {
+	if err != nil || c.UpstreamMicros != 17723 || c.BilledMicros != 17723 || c.Estimated {
 		t.Fatalf("charge=%+v error=%v", c, err)
 	}
 	if len(c.Receipt.Lines) != 7 || c.Receipt.Snapshot != "snapshot-1" {
@@ -50,7 +50,7 @@ func TestDimensionalMissingUsesBoundNeverZero(t *testing.T) {
 	p, e := fixture(t)
 	delete(e.Quantities, InputImage)
 	c, err := p.Price(e)
-	if err != nil || !c.Estimated || c.UpstreamMicros != 17724 || c.BilledMicros != 18611 {
+	if err != nil || !c.Estimated || c.UpstreamMicros != 17724 || c.BilledMicros != 17724 {
 		t.Fatalf("charge=%+v error=%v", c, err)
 	}
 	c, err = p.Price(Evidence{})
@@ -68,7 +68,7 @@ func TestDimensionalInclusiveAndExplicitZero(t *testing.T) {
 	for _, tc := range []struct {
 		total string
 		want  int64
-	}{{"0", 0}, {"0.017723", 18609}} {
+	}{{"0", 0}, {"0.017723", 17723}} {
 		t.Run(tc.total, func(t *testing.T) {
 			p, e := fixture(t)
 			e.Quantities = nil
@@ -127,7 +127,7 @@ func TestDimensionalOutputUnitsExactMicros(t *testing.T) {
 		rate                    string
 		count, upstream, billed int64
 	}{
-		{Song, "0.08", 2, 160000, 168000}, {Clip, "0.04", 3, 120000, 126000}, {OutputImage, "0.039", 2, 78000, 81900},
+		{Song, "0.08", 2, 160000, 160000}, {Clip, "0.04", 3, 120000, 120000}, {OutputImage, "0.039", 2, 78000, 78000},
 	} {
 		t.Run(string(tc.unit), func(t *testing.T) {
 			id := Identity{"synthetic/media", "mock", "snapshot"}
@@ -166,7 +166,7 @@ func TestDimensionalHoldSettleExactlyOnce(t *testing.T) {
 			c, err := p.Execute(ctx, ledger, true, billing.Settlement{OrgID: "org", RequestID: "req"}, time.Minute, dispatch)
 			if err == nil {
 				successes.Add(1)
-				if c.BilledMicros != 18609 {
+				if c.BilledMicros != 17723 {
 					t.Errorf("charge=%+v", c)
 				}
 			}
@@ -175,7 +175,7 @@ func TestDimensionalHoldSettleExactlyOnce(t *testing.T) {
 	wg.Wait()
 	acct, _ := ledger.Account(ctx, "org")
 	pending, _ := ledger.OutboxPending(ctx, "org")
-	if calls.Load() != 1 || successes.Load() != 1 || acct.HeldMicros != 0 || acct.SpentMicros != 18609 || pending != 1 {
+	if calls.Load() != 1 || successes.Load() != 1 || acct.HeldMicros != 0 || acct.SpentMicros != 17723 || pending != 1 {
 		t.Fatalf("calls=%d success=%d account=%+v pending=%d", calls.Load(), successes.Load(), acct, pending)
 	}
 }
@@ -204,7 +204,7 @@ func TestDimensionalPartialFailureSettlesEstimate(t *testing.T) {
 	failure := errors.New("synthetic interrupted generation")
 	c, err := p.Execute(ctx, ledger, true, billing.Settlement{OrgID: "org", RequestID: "partial"}, time.Minute, func(context.Context) (Evidence, error) { return Evidence{}, failure })
 	acct, _ := ledger.Account(ctx, "org")
-	if !errors.Is(err, failure) || !c.Estimated || c.BilledMicros != 21551 || acct.SpentMicros != 21551 || acct.HeldMicros != 0 {
+	if !errors.Is(err, failure) || !c.Estimated || c.BilledMicros != 20524 || acct.SpentMicros != 20524 || acct.HeldMicros != 0 {
 		t.Fatalf("%+v %v %+v", c, err, acct)
 	}
 }

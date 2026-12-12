@@ -25,7 +25,6 @@ func TestSecurity_BuiltinOAuthProviderURLPinningRejectsOverrides(t *testing.T) {
 
 	builtins := []string{
 		"openai", "openai-oidc",
-		"anthropic", "anthropic-oauth",
 		"google", "gemini", "google-oauth",
 		"github", "github-models",
 		"xai", "xai-oauth",

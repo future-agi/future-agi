@@ -512,6 +512,11 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 	if secret == "" {
 		return nil, "", false, nil
 	}
+	if accountpool.IsDisallowedOAuthProvider(sel.Account.Provider) ||
+		accountpool.IsDisallowedOAuthProvider(sel.Account.OAuthProvider) ||
+		accountpool.IsDisallowedAnthropicOAuthToken(secret) {
+		return nil, "", false, nil
+	}
 
 	var p providers.Provider
 	if accountpool.IsCodexOAuthAccount(sel.Account, sel.Credentials) {

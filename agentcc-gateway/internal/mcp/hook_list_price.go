@@ -71,6 +71,24 @@ func priceMeta(s *Server, cc *CallContext) *Denial {
 			continue
 		}
 		card, found := table.Lookup(target.serverID, target.upstreamTool)
+		if !found && target.serverID != "" {
+			var catalogRef string
+			if cc.OrgConfig != nil {
+				if cfg, exists := cc.OrgConfig.MCPServer(target.serverID); exists {
+					catalogRef = cfg.CatalogRef
+				}
+			}
+			if catalogRef == "" {
+				s.clientsMu.RLock()
+				if client, exists := s.clients[target.serverID]; exists && client != nil {
+					catalogRef = client.cfg.CatalogRef
+				}
+				s.clientsMu.RUnlock()
+			}
+			if appID, _, hasApp := strings.Cut(catalogRef, "/"); hasApp && appID != "" {
+				card, found = table.Lookup(appID, target.upstreamTool)
+			}
+		}
 		if !found {
 			continue
 		}
@@ -84,7 +102,7 @@ func priceMeta(s *Server, cc *CallContext) *Denial {
 			MarkupBps:             card.MarkupBps,
 			FreeOnFailure:         card.FreeOnFailure,
 			BillingModel:          "managed_mcp_credits",
-			CostSource:            "price_table",
+			CostSource:            "price_card",
 		})
 		if err != nil {
 			continue

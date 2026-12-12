@@ -98,11 +98,11 @@ func TestCAT2ModalitiesImageSettlement(t *testing.T) {
 			images     int
 			spent      int64
 		}{
-			{"one", "0.000021", 1, 22},
-			{"two", "0.000042", 2, 44},
-			{"image-only-large", "0.000021", 1, 22},
-			{"image-only-png-over-1MiB", "0.000021", 1, 22},
-			{"missing-total", "", 1, 276060},
+			{"one", "0.000021", 1, 21},
+			{"two", "0.000042", 2, 42},
+			{"image-only-large", "0.000021", 1, 21},
+			{"image-only-png-over-1MiB", "0.000021", 1, 21},
+			{"missing-total", "", 1, 262914},
 		} {
 			t.Run(fmt.Sprintf("%s/stream=%t", tc.name, stream), func(t *testing.T) {
 				g, owner, dialed := cat2ModalitiesGateway(t)
@@ -136,9 +136,9 @@ func TestCAT2ModalitiesImageSettlement(t *testing.T) {
 				answer := upstreamStream(func(w http.ResponseWriter, _ *http.Request, model string) {
 					account, err := owner.Account(context.Background(), "org-m")
 					// Independent bound from the bundled listing: 131072*2 +
-					// 64*12 + 1*2 = 262914 upstream micros, then 5% half-up.
-					if err != nil || account.HeldMicros != 276060 || account.SpentMicros != 0 {
-						t.Errorf("at dispatch: account=%+v err=%v; want hold=276060", account, err)
+					// 64*12 + 1*2 = 262914 upstream micros (0% pass-through).
+					if err != nil || account.HeldMicros != 262914 || account.SpentMicros != 0 {
+						t.Errorf("at dispatch: account=%+v err=%v; want hold=262914", account, err)
 					}
 					message, _ := json.Marshal(map[string]any{"role": "assistant", "content": text, "images": images})
 					usage := `{"prompt_tokens":1,"completion_tokens":1}`
@@ -181,7 +181,7 @@ func TestCAT2ModalitiesImageSettlement(t *testing.T) {
 					t.Fatalf("settlement ledger=%+v want spent=%d", after, tc.spent)
 				}
 				rec := after.entries[0]
-				if rec["hold_micros"] != "276060" || rec["billed_micros"] != strconv.FormatInt(tc.spent, 10) || rec["kind"] != "spend" || rec["v"] != "1" {
+				if rec["hold_micros"] != "262914" || rec["billed_micros"] != strconv.FormatInt(tc.spent, 10) || rec["kind"] != "spend" || rec["v"] != "1" {
 					t.Fatalf("settlement record=%v", rec)
 				}
 				evidence := owner.OwnedSettlement("org-m", rec["request_id"])
@@ -195,7 +195,7 @@ func TestCAT2ModalitiesImageSettlement(t *testing.T) {
 					t.Fatalf("bad inclusive evidence: %+v err=%v", dimensions, err)
 				}
 				a := dimensions.Attempts[0]
-				if a.HoldMicros != 276060 || a.BilledMicros != tc.spent || a.Estimated != (tc.cost == "") || a.ProviderTotal != tc.cost || a.GenerationID != "gen-modalities" || a.ServedModel != "google/gemini-3-pro-image" {
+				if a.HoldMicros != 262914 || a.BilledMicros != tc.spent || a.Estimated != (tc.cost == "") || a.ProviderTotal != tc.cost || a.GenerationID != "gen-modalities" || a.ServedModel != "google/gemini-3-pro-image" {
 					t.Fatalf("inclusive evidence=%+v", a)
 				}
 			})

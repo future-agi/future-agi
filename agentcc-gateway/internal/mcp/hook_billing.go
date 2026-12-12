@@ -100,7 +100,7 @@ func reserveCredits(s *Server, cc *CallContext) *Denial {
 	cc.Billing.BilledMicros = billedMicros
 	cc.Billing.MarkupMicros = markupMicros
 	cc.Billing.MarkupBps = card.MarkupBps
-	cc.Billing.CostSource = "price_table"
+	cc.Billing.CostSource = "price_card"
 
 	if billedMicros <= 0 {
 		return nil

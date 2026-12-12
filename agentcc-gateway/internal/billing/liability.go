@@ -25,5 +25,5 @@ func ResolveLiability(dispatched, providerRejected, billingEvidence bool, report
 	if reported != nil {
 		return *reported
 	}
-	return Liability{UpstreamMicros: hold * 100 / 105, BilledMicros: hold, Estimated: true}
+	return Liability{UpstreamMicros: hold, BilledMicros: hold, Estimated: true}
 }

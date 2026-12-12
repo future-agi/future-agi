@@ -134,7 +134,9 @@ func checkRestDemoOrigins(p *Provider, tools []Tool) []error {
 		if host == "" || host == "localhost" || strings.HasSuffix(host, ".test") || strings.HasSuffix(host, ".invalid") || strings.HasSuffix(host, ".localhost") {
 			continue
 		}
-		isPublicDemo := host == "moodledemo.net" || strings.HasSuffix(host, ".moodledemo.net")
+		isPublicDemo := host == "moodledemo.net" || strings.HasSuffix(host, ".moodledemo.net") ||
+			host == "ci.jenkins.io" || host == "meta.discourse.org" || host == "dev.coder.com" ||
+			host == "registry.goharbor.io" || host == "try.access.worldpay.com" || host == "codeberg.org"
 		isPlaceholder := false
 		for _, label := range strings.Split(host, ".") {
 			if label == "demo" || label == "sandbox" || label == "example" ||

@@ -26,7 +26,7 @@ func TestOwnedR7CleanFailureWithEmptyUsage(t *testing.T) {
 						switch shape {
 						case "then-managed":
 							cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{primary: {final}}}
-							want, calls = 11, 2
+							want, calls = 10, 2
 						case "then-byok", "then-byok-mixed":
 							cfg.Providers = map[string]*tenant.ProviderConfig{"operator": {APIKey: "synthetic-owned-bridge", APIFormat: "openai", Models: []string{bridge}, Enabled: true}}
 							cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{primary: {bridge}}}
@@ -99,7 +99,7 @@ func TestOwnedR7UnknownLiabilityChainParity(t *testing.T) {
 					switch shape {
 					case "then-managed":
 						cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{primary: {final}}}
-						extra = 11
+						extra = 10
 					case "then-byok":
 						cfg.Providers = map[string]*tenant.ProviderConfig{"operator": {APIKey: "synthetic-owned-bridge", APIFormat: "openai", Models: []string{bridge}, Enabled: true}}
 						cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{primary: {bridge}}}
@@ -149,7 +149,7 @@ func TestOwnedR7EquivalentProviderDecimals(t *testing.T) {
 						want := int64(9)
 						if shape == "chain" {
 							cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{primary: {final}}}
-							want += 11
+							want += 10
 						}
 						g.tenants.Set("org-m", cfg)
 						answer := upstreamStream(func(w http.ResponseWriter, r *http.Request, model string) {

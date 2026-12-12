@@ -31,7 +31,7 @@ func TestBYOKCAT2InclusiveBridge(t *testing.T) {
 				store := redisstate.NewManagedCreditStore(client, prefix)
 				g.ledger = creditsplugin.NewOrgLedger(store)
 				g.credits.SetOrgLedger(g.ledger, true)
-				g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 5, RequireCredits: true})
+				g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 0, RequireCredits: true})
 				if _, err := store.Grant(context.Background(), "org-m", billing.GrantPush{GrantedTotalMicros: 2000000000, Version: 1}); err != nil {
 					t.Fatal(err)
 				}
@@ -61,7 +61,7 @@ func TestBYOKCAT2InclusiveBridge(t *testing.T) {
 					t.Fatal(err)
 				}
 				rows, err := client.Redis().XRange(context.Background(), prefix+"mc:{org-m}:outbox", "-", "+").Result()
-				if err != nil || status != 200 || g.managed.calls() != 2 || g.operator.calls() != 1 || acct.SpentMicros != 64 || acct.HeldMicros != 0 || len(rows) != 1 {
+				if err != nil || status != 200 || g.managed.calls() != 2 || g.operator.calls() != 1 || acct.SpentMicros != 60 || acct.HeldMicros != 0 || len(rows) != 1 {
 					t.Fatalf("BYOK bridge lost or charged: status=%d managed=%d byok=%d acct=%+v rows=%v err=%v", status, g.managed.calls(), g.operator.calls(), acct, rows, err)
 				}
 				var attempts []billing.AttemptSummary

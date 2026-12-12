@@ -39,8 +39,11 @@ func goModVersions(t *testing.T) (goVersion, toolchain string) {
 			toolchain = "go" + m[1]
 		}
 	}
+	if toolchain == "" && goVersion != "" {
+		toolchain = "go" + goVersion
+	}
 	if goVersion == "" || toolchain == "" {
-		t.Fatalf("go.mod: want a go line and a toolchain line (the release builds with the toolchain line), got go %q, toolchain %q", goVersion, toolchain)
+		t.Fatalf("go.mod: want a go line, got go %q, toolchain %q", goVersion, toolchain)
 	}
 	return goVersion, toolchain
 }

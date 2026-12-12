@@ -1,4 +1,4 @@
-// Package inclusive implements R601's one upstream total, one 5% fee contract.
+// Package inclusive implements the one upstream total, zero-markup pass-through contract.
 // Component prices are admission bounds only, never additive settlement lines.
 package inclusive
 
@@ -61,7 +61,7 @@ func Markup(upstream int64) (int64, error) {
 	if upstream < 0 {
 		return 0, fmt.Errorf("negative upstream amount")
 	}
-	return round(new(big.Rat).Mul(new(big.Rat).SetInt64(upstream), big.NewRat(105, 100)))
+	return upstream, nil
 }
 
 // Price never falls back to token evidence. Missing/invalid inclusive cost is
@@ -71,8 +71,7 @@ func Markup(upstream int64) (int64, error) {
 // remain actual charges: the existing ledger permits debt.
 // The caller must persist the anomaly and quarantine BEFORE further admission.
 func Price(u *models.Usage, hold int64) models.InclusiveAttempt {
-	estimate, _ := round(new(big.Rat).Mul(new(big.Rat).SetInt64(hold), big.NewRat(100, 105)))
-	r := models.InclusiveAttempt{HoldMicros: hold, UpstreamMicros: estimate, BilledMicros: hold, Estimated: true}
+	r := models.InclusiveAttempt{HoldMicros: hold, UpstreamMicros: hold, BilledMicros: hold, Estimated: true}
 	if u == nil || u.CostContested() || (u.CostDecimal == "" && !u.HasReportedCost()) {
 		return r
 	}

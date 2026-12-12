@@ -387,10 +387,14 @@ func main() {
 	plugins = append(plugins, ratelimitplugin.New(cfg.RateLimiting, keyStore, rateLimiter))
 
 	// Create model metadata database (shared between plugins and server).
-	mdb := server.BuildModelDB(server.ConvertModelOverrides(cfg.ModelDatabase.Overrides), catalogStore)
-	slog.Info("model database initialized", "models", mdb.Count())
 	var sharedModelDB atomic.Pointer[modeldb.ModelDB]
-	sharedModelDB.Store(mdb)
+	catalogue := modeldb.NewCatalogue(&sharedModelDB, server.ConvertModelOverrides(cfg.ModelDatabase.Overrides))
+	if catalogStore != nil {
+		if mdb := server.BuildModelDB(server.ConvertModelOverrides(cfg.ModelDatabase.Overrides), catalogStore); mdb != nil {
+			sharedModelDB.Store(mdb)
+		}
+	}
+	slog.Info("model database initialized", "source", modeldb.SourceBundled, "models", sharedModelDB.Load().Count())
 	modelDBGetter := func() *modeldb.ModelDB { return sharedModelDB.Load() }
 
 	// Create model validation plugin (priority 150: after auth, before cache).
@@ -548,6 +552,7 @@ func main() {
 	lifetime, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient)
+	srv.SetCatalogue(catalogue)
 	srv.SetEarlyHTTPListener(earlyHTTP)
 	if spendSeed != nil {
 		// The spend seed's hold on the blocking budgets, in /readyz,
@@ -614,6 +619,13 @@ func main() {
 	// over, once, so consumers see what the wiring set, never a default.
 	srv.Handlers().SetInjectedDeps(wiring.injected())
 	logUpstreamFees(cfg)
+
+	// Fetch a newer pricing catalogue in the background; boot never waits on it.
+	if syncer := modeldb.NewSyncer(catalogue, cfg.ModelDatabase.CatalogueURL, cfg.ModelDatabase.CatalogueSyncInterval); syncer != nil {
+		go syncer.Run(syncCtxBg)
+	} else {
+		slog.Info("model catalogue sync off; pricing from the bundled catalogue")
+	}
 
 	// Pub/sub accelerates local invalidation; durable identity checks enforce
 	// revocation even after a missed message or transparent reconnect.

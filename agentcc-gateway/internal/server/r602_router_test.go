@@ -26,12 +26,12 @@ func TestR602RouterRedisHTTP(t *testing.T) {
 					want               int64
 					anomaly            bool
 				}{
-					{"actual", "0.0000095", "openai/o1-pro", 11, false},
+					{"actual", "0.0000095", "openai/o1-pro", 10, false},
 					{"zero", "0", "openai/o1-pro", 0, false},
 					{"missing", "missing", "openai/o1-pro", -1, false},
 					{"invalid", "-1", "openai/o1-pro", -1, false},
 					{"outside", "0.0000095", "synthetic/outside-snapshot", -1, true},
-					{"overhold", "1000", "openai/o1-pro", 1050000000, true},
+					{"overhold", "1000", "openai/o1-pro", 1000000000, true},
 				} {
 					t.Run(fmt.Sprintf("%s/%s/%t/%s", id, surface, stream, tc.name), func(t *testing.T) {
 						prefix := fmt.Sprintf("test-r602-%d:", time.Now().UnixNano())
@@ -40,7 +40,7 @@ func TestR602RouterRedisHTTP(t *testing.T) {
 						store := redisstate.NewManagedCreditStore(client, prefix)
 						g.ledger = creditsplugin.NewOrgLedger(store)
 						g.credits.SetOrgLedger(g.ledger, true)
-						g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 5, RequireCredits: true})
+						g.srv.EnableManaged(ManagedSettings{Catalog: g.srv.handlers.catalog, Ledger: g.ledger, MarkupPercent: 0, RequireCredits: true})
 						if _, err := store.Grant(context.Background(), "org-m", billing.GrantPush{GrantedTotalMicros: 2000000000, Version: 1}); err != nil {
 							t.Fatal(err)
 						}
@@ -109,9 +109,9 @@ func TestR602LyriaGenerationListing(t *testing.T) {
 		want := ""
 		switch m.ID {
 		case "google/lyria-3-clip-preview":
-			want = "0.042000"
+			want = "0.040000"
 		case "google/lyria-3-pro-preview":
-			want = "0.084000"
+			want = "0.080000"
 		}
 		if want == "" {
 			continue

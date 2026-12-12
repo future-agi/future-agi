@@ -113,7 +113,7 @@ func (o OwnedRequest) RecoveryRecord(org, request string, now time.Time) Settlem
 		}
 	}
 	rec.Kind, rec.OrgID, rec.RequestID, rec.GenerationID = KindSpend, org, request, request
-	rec.TsMs, rec.MarkupBps, rec.UsageEstimated = now.UnixMilli(), 500, true
+	rec.TsMs, rec.MarkupBps, rec.UsageEstimated = now.UnixMilli(), 0, true
 	rec.CostSource = "catalog_max"
 	rec.BilledMicros, rec.HoldMicros, rec.UpstreamMicros = 0, 0, 0
 	prior := rec.Attempts
@@ -135,7 +135,7 @@ func (o OwnedRequest) RecoveryRecord(org, request string, now time.Time) Settlem
 	}
 	rec.HoldMicros += o.LegacyMicros
 	if missing := max(int64(0), o.LegacyMicros-legacyBilled); legacyUnknown && missing > 0 {
-		up := missing * 100 / 105
+		up := missing
 		rec.BilledMicros += missing
 		rec.UpstreamMicros += up
 		rec.Attempts = append(rec.Attempts, AttemptSummary{AttemptID: request + ".legacy", Model: rec.Model, Provider: rec.Provider, CredentialType: "managed", Outcome: "error", BilledMicros: missing, UpstreamMicros: up})
@@ -148,7 +148,7 @@ func (o OwnedRequest) RecoveryRecord(org, request string, now time.Time) Settlem
 		if !a.Dispatched {
 			continue
 		}
-		summary := AttemptSummary{AttemptID: id, Model: a.Model, Provider: rec.Provider, CredentialType: "managed", Kind: "primary", Outcome: "error", UpstreamMicros: a.Micros * 100 / 105, BilledMicros: a.Micros}
+		summary := AttemptSummary{AttemptID: id, Model: a.Model, Provider: rec.Provider, CredentialType: "managed", Kind: "primary", Outcome: "error", UpstreamMicros: a.Micros, BilledMicros: a.Micros}
 		if metadata, ok := recorded[id]; ok {
 			// A zero monetary summary is not proof of zero liability, but its
 			// provider, hop kind and outcome remain original attempt evidence.

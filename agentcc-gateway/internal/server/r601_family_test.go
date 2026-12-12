@@ -30,6 +30,10 @@ func r601Gateway(t *testing.T) (*managedTestGateway, *r601Owner, map[string]*cat
 		}
 	}
 	g := newManagedTestGateway(t, managedOptIn())
+	g.cost.SetManagedMarkup(0)
+	creditSettings := creditsplugin.DefaultSettings()
+	creditSettings.MarkupPercent = 0
+	g.credits.SetSettings(creditSettings)
 	install(t, g)
 	l := newR601Owner()
 	g.ledger = creditsplugin.NewOrgLedger(l)
@@ -82,7 +86,7 @@ func TestR601ImageFamilyHTTP(t *testing.T) {
 			name, cost string
 			want       int64
 		}{
-			{"actual", "0.0000095", 11}, {"zero", "0", 0}, {"missing", "missing", -1}, {"invalid", "-0.001", -1}, {"over_hold", "100", 105000000},
+			{"actual", "0.0000095", 10}, {"zero", "0", 0}, {"missing", "missing", -1}, {"invalid", "-0.001", -1}, {"over_hold", "100", 100000000},
 		} {
 			for _, stream := range []bool{false, true} {
 				for _, surface := range managedSurfaces {

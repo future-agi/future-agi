@@ -47,7 +47,7 @@ func TestOwnedR6LaterInvalidCostLexemeKeepsEarlierTotal(t *testing.T) {
 					want, calls := int64(0), 1
 					if shape == "chain" {
 						cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{primary: {final}}}
-						want, calls = 11, 2
+						want, calls = 10, 2
 					}
 					g.tenants.Set("org-m", cfg)
 					managed := upstreamStream(func(w http.ResponseWriter, r *http.Request, model string) {
@@ -85,7 +85,7 @@ func TestOwnedR6ReportedCostOutsideExactGrammar(t *testing.T) {
 		name, lexeme string
 		billed       int64
 	}{
-		{"negative-zero", "-0", 0}, {"tiny-exponent", "1e-100", 0}, {"padded-exponent", "5e-0005", 53}, {"long", long, 53},
+		{"negative-zero", "-0", 0}, {"tiny-exponent", "1e-100", 0}, {"padded-exponent", "5e-0005", 50}, {"long", long, 50},
 	} {
 		for _, shape := range []string{"single", "chain"} {
 			for _, surface := range managedSurfaces {
@@ -97,7 +97,7 @@ func TestOwnedR6ReportedCostOutsideExactGrammar(t *testing.T) {
 						want, calls := tc.billed, 1
 						if shape == "chain" {
 							cfg.Routing = &tenant.RoutingConfig{FallbackEnabled: true, Retry: &tenant.RetryConfig{Enabled: false}, ModelFallbacks: map[string][]string{primary: {final}}}
-							want, calls = tc.billed+11, 2
+							want, calls = tc.billed+10, 2
 						}
 						g.tenants.Set("org-m", cfg)
 						managed := upstreamStream(func(w http.ResponseWriter, r *http.Request, model string) {

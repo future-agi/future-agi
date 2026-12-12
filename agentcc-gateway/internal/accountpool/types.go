@@ -436,21 +436,32 @@ func NormalizeStrategy(s Strategy) (Strategy, error) {
 	}
 }
 
-// OfficialProviderCatalog returns the 16 supported provider entries with
+// IsDisallowedOAuthProvider reports whether provider is barred from Connected
+// Accounts OAuth pooling. Anthropic is supported exclusively via API keys
+// configured in Gateway Providers, never via Claude subscription OAuth.
+func IsDisallowedOAuthProvider(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "anthropic", "anthropic-oauth", "claude", "claude-oauth":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsDisallowedAnthropicOAuthToken reports whether a token has the Anthropic
+// subscription OAuth prefix (sk-ant-oat...) that must never be stored or routed.
+func IsDisallowedAnthropicOAuthToken(secret string) bool {
+	s := strings.ToLower(strings.TrimSpace(secret))
+	return strings.HasPrefix(s, "sk-ant-oat")
+}
+
+// OfficialProviderCatalog returns the supported OAuth provider entries with
 // suggested default model IDs sourced from the maintained gateway model DB.
 // Connected Accounts itself is OAuth-only; live /models discovery replaces
-// unverified defaults when an account syncs.
+// unverified defaults when an account syncs. Anthropic is intentionally omitted
+// because it is reached only via API keys in Gateway Providers.
 func OfficialProviderCatalog() []ProviderCatalogEntry {
 	return []ProviderCatalogEntry{
-		{
-			ID:            "anthropic",
-			Name:          "Anthropic",
-			AuthModes:     []string{"oauth2"},
-			OAuthProvider: "anthropic-oauth",
-			DefaultBase:   "https://api.anthropic.com/v1",
-			Models:        []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-sonnet-4-5"},
-			Category:      "frontier",
-		},
 		{
 			ID:            "openai",
 			Name:          "OpenAI / Codex",

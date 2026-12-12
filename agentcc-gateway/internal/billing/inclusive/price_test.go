@@ -13,7 +13,7 @@ func TestR601TwoStageRounding(t *testing.T) {
 		raw        string
 		up, billed int64
 	}{
-		{"0", 0, 0}, {"0.000009499999999999999", 9, 9}, {"0.0000095", 10, 11}, {"9.5e-6", 10, 11}, {"0.0000005", 1, 1}, {"0.08", 80000, 84000},
+		{"0", 0, 0}, {"0.000009499999999999999", 9, 9}, {"0.0000095", 10, 10}, {"9.5e-6", 10, 10}, {"0.0000005", 1, 1}, {"0.08", 80000, 80000},
 	} {
 		u, b, e := Charge(tc.raw)
 		if e != nil || u != tc.up || b != tc.billed {
@@ -47,7 +47,7 @@ func TestR601ExactListingBounds(t *testing.T) {
 			if err != nil || hold <= 0 {
 				t.Fatalf("hold=%d err=%v", hold, err)
 			}
-			if q.Generation == "0.08" && hold != 168000 || q.Generation == "0.04" && hold != 84000 {
+			if q.Generation == "0.08" && hold != 160000 || q.Generation == "0.04" && hold != 80000 {
 				t.Fatalf("Lyria bound=%d", hold)
 			}
 			for _, raw := range []string{"0.0000095", "0", "-1", "missing", "100"} {
@@ -58,14 +58,14 @@ func TestR601ExactListingBounds(t *testing.T) {
 					}
 				}
 				got := Price(&usage, hold)
-				want := int64(11)
+				want := int64(10)
 				switch raw {
 				case "0":
 					want = 0
 				case "-1", "missing":
 					want = hold
 				case "100":
-					want = 105000000
+					want = 100000000
 				}
 				if got.BilledMicros != want {
 					t.Fatalf("%s: %+v want=%d", raw, got, want)
@@ -97,7 +97,7 @@ func TestR601UnsupportedBounds(t *testing.T) {
 	out := 1
 	r := &models.ChatCompletionRequest{Model: "image", MaxTokens: &out}
 	hold, err := Bound(r, q)
-	if err != nil || hold != 11 {
+	if err != nil || hold != 10 {
 		t.Fatalf("half-micro hold=%d err=%v", hold, err)
 	}
 	r.MaxTokens = nil

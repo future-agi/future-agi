@@ -32,7 +32,7 @@ func TestOwnedR5TokenCardAndNativeTotalsUseExactRounding(t *testing.T) {
 					// 41580 billed and 41580*100/105 = 39600 upstream.
 					// Partial usage on an owned attempt is charged the full hold; to change with the owner's amount decision.
 					a.Pricing = models.NewAttemptPricing(&models.BillingState{AttemptHoldMicros: hold})
-					up, billed, estimated = hold*100/105, hold, true
+					up, billed, estimated = hold, hold, true
 				case "card-both-counts":
 					// Both counts reported: the token card prices it, with exact
 					// rounding, and the hold is not charged.
