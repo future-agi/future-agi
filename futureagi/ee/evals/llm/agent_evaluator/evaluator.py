@@ -2878,9 +2878,9 @@ class AgentEvaluator:
         """The requested connector tools the member running the eval may use.
 
         Tools load only for a live, active member (``self.user_id``) in the
-        eval's workspace, through the same workspace, role and read-only checks
-        Falcon uses: a member who cannot write to the workspace gets only tools
-        annotated read-only. Without such a member or workspace none load, so
+        eval's workspace, through Falcon's workspace checks plus a role check
+        (``caller_may_run_tool``): a member who cannot write to the workspace
+        gets only tools annotated read-only. Without such a member or workspace none load, so
         connector tools never run as anyone but that member.
         """
         from accounts.models import User

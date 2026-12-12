@@ -54,10 +54,8 @@ OTHER_WORKSPACE_TOOL = {
     "inputSchema": {"type": "object", "properties": {}},
     "annotations": {"readOnlyHint": True},
 }
+# Every refusal reads the same, so it names no tool and no connector.
 UNAVAILABLE = {"error": "Connector is not available in this workspace."}
-OTHER_TOOL_NOT_FOUND = {
-    "error": f"No connector found with tool '{OTHER_WORKSPACE_TOOL['name']}'"
-}
 
 
 def _org_user(organization, label, role, level):
@@ -355,7 +353,7 @@ def test_other_workspace_tool_is_refused_for_the_config_caller(scope, outbound):
 
     result = _call(orchestrator, OTHER_WORKSPACE_TOOL["name"])
 
-    assert result == OTHER_TOOL_NOT_FOUND
+    assert result == UNAVAILABLE
     _assert_not_sent(orchestrator, outbound)
 
 
@@ -370,7 +368,7 @@ def test_config_caller_is_used_over_the_request_caller(scope, outbound):
     with workspace_context(scope.ws_b, scope.org, scope.b_member):
         result = _call(orchestrator, OTHER_WORKSPACE_TOOL["name"])
 
-    assert result == OTHER_TOOL_NOT_FOUND
+    assert result == UNAVAILABLE
     _assert_not_sent(orchestrator, outbound)
 
 
@@ -383,7 +381,7 @@ def test_other_workspace_tool_is_refused_for_the_request_caller(scope, outbound)
     with workspace_context(scope.ws_a, scope.org, scope.member):
         result = _call(orchestrator, OTHER_WORKSPACE_TOOL["name"])
 
-    assert result == OTHER_TOOL_NOT_FOUND
+    assert result == UNAVAILABLE
     _assert_not_sent(orchestrator, outbound)
 
 
@@ -424,10 +422,7 @@ def test_member_of_another_organization_is_listed_no_tools(scope, outsider, clai
     ("claim", "refusal"),
     [
         ("own-organization", UNAVAILABLE),
-        (
-            "this-organization",
-            {"error": f"No connector found with tool '{READ_TOOL['name']}'"},
-        ),
+        ("this-organization", UNAVAILABLE),
     ],
 )
 def test_member_of_another_organization_cannot_call_a_tool(
