@@ -6089,6 +6089,28 @@ class HostedHarnessGateway:
         attempt.job = job
         return proceed
 
+    def _delete_stopped_sandbox(
+        self, attempt: HostedHarnessAttempt, sandbox: Any
+    ) -> bool:
+        """Delete ``sandbox`` and confirm it is gone; False when cleanup must retry."""
+        ref = str(sandbox.id)
+        try:
+            if self.client.delete(sandbox, timeout=120, wait=True):
+                return True
+            # Some providers return no acknowledgement even when deletion worked.
+            self.client.get(ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS)
+            return False
+        except SandboxNotFoundError:
+            return True
+        except Exception:  # noqa: BLE001 - logged and handed to retry/reap cleanup
+            logger.exception(
+                "hosted stopped launch could not delete sandbox "
+                "attempt=%s provider_ref=%s",
+                attempt.id,
+                ref,
+            )
+            return False
+
     def _end_stopped_launch(
         self, attempt: HostedHarnessAttempt, sandbox: Any
     ) -> HostedHarnessAttempt:
@@ -6096,20 +6118,24 @@ class HostedHarnessGateway:
         sandbox and starting its guest: nothing more starts in the sandbox, and it is
         deleted here. The attempt is handed back for the workflow's stop to finish.
 
-        If this delete fails, a Stop whose cleanup has not run yet finds the recorded
-        sandbox and deletes it. A Stop whose cleanup already settled the job before the
-        sandbox was recorded (as the direct fallback cancel can) does not run again, and
-        nothing else deletes it: the sandbox then lasts until its launch TTL ends.
+        If the first delete fails or does not confirm removal, it is retried once here
+        and, if still not confirmed gone, handed to durable detached-sandbox cleanup so
+        even a launch raced by a direct fallback cancel cannot leave a sandbox behind.
         """
-        try:
-            self.client.delete(sandbox, timeout=120, wait=True)
-        except Exception:  # noqa: BLE001 - logged with the sandbox to find
-            logger.exception(
-                "hosted stopped launch could not delete sandbox "
-                "attempt=%s provider_ref=%s",
-                attempt.id,
-                sandbox.id,
-            )
+        deleted = self._delete_stopped_sandbox(attempt, sandbox)
+        if not deleted:
+            deleted = self._delete_stopped_sandbox(attempt, sandbox)
+        if not deleted:
+            ref = str(sandbox.id)
+            try:
+                stop_detached_sandbox(attempt.id, ref)
+            except Exception:  # noqa: BLE001 - logged with the sandbox to find
+                logger.exception(
+                    "hosted stopped launch could not schedule sandbox cleanup "
+                    "attempt=%s provider_ref=%s",
+                    attempt.id,
+                    ref,
+                )
         attempt.job.refresh_from_db()
         return attempt
 
