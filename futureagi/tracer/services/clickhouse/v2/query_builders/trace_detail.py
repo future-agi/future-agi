@@ -200,7 +200,7 @@ def _withhold_trace_recordings(
     unserved_rows: bool = False,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any] | None, bool]:
     """Serve the trace without recordings where its run keeps none.
 
     Ingestion marks only the span of the pulled call, so where any span of
@@ -242,12 +242,14 @@ def _withhold_trace_recordings(
     is known and the links resolve: a withheld trace is served with no URL
     at all, as a withheld call is on the simulate reads.
 
-    Changes the entries in place and returns the trace header as served:
-    the Postgres trace row, when there is one, is served without them, and
-    with no URL at all, as the shared trace link serves its header. A trace
-    of a run that keeps its recordings is returned as it is. A lookup that
-    fails or runs out of time raises ``RecordingLookupUnavailable``, and an
-    evidence read or a candidate probe that fails or runs out of time raises
+    Changes the entries in place and returns the trace header as served, and
+    whether the trace is withheld, so what is attached to the trace later
+    (its Error Feed annotation) is served as the trace is. The Postgres trace
+    row, when there is one, is served without them, and with no URL at all,
+    as the shared trace link serves its header. A trace of a run that keeps
+    its recordings is returned as it is, not withheld. A lookup that fails or
+    runs out of time raises ``RecordingLookupUnavailable``, and an evidence
+    read or a candidate probe that fails or runs out of time raises
     ``TraceDetailReadUnavailable``: the trace is not served either way.
     """
     from simulate.utils.recording_visibility import (
@@ -318,7 +320,7 @@ def _withhold_trace_recordings(
         )
     )
     if named_run_kept and not recording_gate.withholds_any and not strict_mode:
-        return trace_data
+        return trace_data, False
     parts = [
         {key: value for key, value in entry.items() if key not in _ENTRY_TREE_KEYS}
         for entry in entries
@@ -337,11 +339,11 @@ def _withhold_trace_recordings(
     if trace_data is None:
         # A trace with no Postgres row is built from the root span, which is
         # already served without them.
-        return None
+        return None, True
     trace_data = dict(trace_data)
     withhold_span_payload(trace_data, urls=trace_urls | recording_urls_in(trace_data))
     withhold_every_url(trace_data)
-    return trace_data
+    return trace_data, True
 
 
 class TraceDetailHandlerV2(V2RewriteMixin, TraceDetailHandler):
@@ -853,7 +855,7 @@ def retrieve_trace_detail_ch(
     # Run once every part of each span entry is attached (its eval scores,
     # annotations and eval rollup), so none of them serves a recording the
     # span itself is served without.
-    trace_data = _withhold_trace_recordings(
+    trace_data, trace_withheld = _withhold_trace_recordings(
         request,
         span_map,
         trace_data,
@@ -938,12 +940,16 @@ def retrieve_trace_detail_ch(
             entitlement_org = getattr(request, "organization", None)
             entitlement_org_id = getattr(entitlement_org, "id", None)
             if is_error_feed_entitled(organization_id=entitlement_org_id):
+                # The annotation quotes the investigation of this trace (its
+                # statement and explanations), so it is served as the trace
+                # is: in strict mode where the trace is withheld.
                 issues, active_cluster_id = annotate_trace_detail_with_error_feed(
                     project_id=str(project_id),
                     trace_id=str(trace_id),
                     observation_spans=observation_spans_response,
                     cluster_id=cluster_id or None,
                     restrict_to_cluster=restrict_to_cluster,
+                    strict_mode=trace_withheld,
                 )
                 if issues:
                     result["issues"] = issues

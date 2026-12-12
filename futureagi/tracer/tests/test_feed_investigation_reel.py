@@ -149,8 +149,11 @@ def test_recorded_span_read_is_project_scoped_and_rejects_other_trace():
         def list_by_ids(self, ids, **kwargs):
             assert ids == ["span-1"]
             assert kwargs["project_id"] == "project-1"
-            assert kwargs["include_heavy"] is False
-            assert "attrs_string" in kwargs["columns"]
+            # What the recording gate reads of the span besides what the reel
+            # serves: its attributes_extra and metadata.
+            assert kwargs["include_heavy"] is True
+            for column in ("attrs_string", "attributes_extra", "metadata"):
+                assert column in kwargs["columns"]
             return [
                 {"id": "span-1", "trace_id": "trace-1", "attrs_string": {}},
                 {"id": "span-1", "trace_id": "other-trace", "attrs_string": {}},
