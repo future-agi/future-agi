@@ -764,6 +764,152 @@ def test_hosted_attempt_replay_and_logs(lock, user, workspace):
     assert run_logs.json()["results"][0]["errors"] == 1
 
 
+def test_hosted_attempt_logs_fall_back_to_hosted_harness_events(
+    lock, user, workspace, monkeypatch
+):
+    from simulate.models import HostedHarnessAttempt, HostedHarnessEvent
+    from simulate.services import sandbox_logs
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    environment = lock.environment
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{environment.id}"
+    splits = locked_version_splits(lock.id).splits
+    train_keys = [k for k, v in splits.items() if v == TaskSplit.TRAIN]
+    assert len(train_keys) >= 2
+    run, execs = _create_hosted_run(lock, scenario_keys=train_keys[:2])
+    for ex in execs:
+        _attach_receipt(ex, passed=True, sub_goals=[{"name": "g1", "held": True}])
+    ex, ex2 = execs[0], execs[1]
+    attempt = HostedHarnessAttempt.no_workspace_objects.get(job=run, attempt_number=1)
+    HostedHarnessEvent.no_workspace_objects.create(
+        event_id=f"ev-{uuid.uuid4().hex[:12]}",
+        attempt=attempt,
+        sequence=1,
+        stage="executing",
+        event_type="log",
+        payload={
+            "message": "Agent turn started",
+            "level": "info",
+            "trial_key": ex.execution_key,
+        },
+        digest="sha256:" + "1" * 64,
+        emitted_at=timezone.now(),
+    )
+    HostedHarnessEvent.no_workspace_objects.create(
+        event_id=f"ev-{uuid.uuid4().hex[:12]}",
+        attempt=attempt,
+        sequence=2,
+        stage="executing",
+        event_type="log",
+        payload={
+            "message": "Tool call failed",
+            "level": "error",
+            "trial_key": ex.execution_key,
+        },
+        digest="sha256:" + "2" * 64,
+        emitted_at=timezone.now(),
+    )
+    HostedHarnessEvent.no_workspace_objects.create(
+        event_id=f"ev-{uuid.uuid4().hex[:12]}",
+        attempt=attempt,
+        sequence=3,
+        stage="executing",
+        event_type="log",
+        payload={
+            "message": "Second trial ok",
+            "level": "info",
+            "trial_key": ex2.execution_key,
+        },
+        digest="sha256:" + "3" * 64,
+        emitted_at=timezone.now(),
+    )
+
+    detail = client.get(f"{base}/attempts/e_{ex.call_execution_id}/")
+    assert detail.status_code == 200
+    assert detail.json()["has_log"] is True
+
+    orig_build = sandbox_logs.build_trial_sandbox_logs
+
+    def _forbid_build(*args, **kwargs):
+        raise AssertionError("build_trial_sandbox_logs must not be called here")
+
+    with monkeypatch.context() as m:
+        m.setattr(sandbox_logs, "build_trial_sandbox_logs", _forbid_build)
+        run_logs = client.get(f"{base}/runs/hr_{run.id}/logs/")
+        assert run_logs.status_code == 200
+        assert run_logs.json()["count"] == 2
+        by_ref = {r["attempt_ref"]: r for r in run_logs.json()["results"]}
+        assert by_ref[f"e_{ex.call_execution_id}"]["errors"] == 1
+        assert by_ref[f"e_{ex2.call_execution_id}"]["errors"] == 0
+
+    assert sandbox_logs.build_trial_sandbox_logs is orig_build
+    log_res = client.get(f"{base}/attempts/e_{ex.call_execution_id}/log/")
+    assert log_res.status_code == 200
+    lines = log_res.json()["lines"]
+    assert any(
+        ln["level"] == "info" and "Agent turn started" in ln["text"] for ln in lines
+    )
+    assert any(
+        ln["level"] == "error" and "Tool call failed" in ln["text"] for ln in lines
+    )
+
+
+def test_hosted_attempt_log_fallback_is_scoped_to_the_trial(
+    lock, user, workspace, monkeypatch
+):
+    from simulate.models import HostedHarnessAttempt, HostedHarnessEvent
+    from simulate.services import sandbox_logs
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    environment = lock.environment
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{environment.id}"
+    splits = locked_version_splits(lock.id).splits
+    train_keys = [k for k, v in splits.items() if v == TaskSplit.TRAIN]
+    assert len(train_keys) >= 2
+    run, execs = _create_hosted_run(lock, scenario_keys=train_keys[:2])
+    for ex in execs:
+        _attach_receipt(ex, passed=True, sub_goals=[{"name": "g1", "held": True}])
+    with_events, without_events = execs[0], execs[1]
+
+    attempt = HostedHarnessAttempt.no_workspace_objects.get(job=run, attempt_number=1)
+    HostedHarnessEvent.no_workspace_objects.create(
+        event_id=f"ev-{uuid.uuid4().hex[:12]}",
+        attempt=attempt,
+        sequence=1,
+        stage="executing",
+        event_type="log",
+        payload={
+            "message": "Tool call failed",
+            "level": "error",
+            "execution_key": with_events.execution_key,
+        },
+        digest="sha256:" + "4" * 64,
+        emitted_at=timezone.now(),
+    )
+    attempt.diagnostics_object_key = "diagnostics/pathb-scoped.json"
+    attempt.save(update_fields=["diagnostics_object_key"])
+    monkeypatch.setattr(sandbox_logs, "_load_cached_diagnostics", lambda *a, **k: None)
+
+    detail = client.get(f"{base}/attempts/e_{without_events.call_execution_id}/")
+    assert detail.status_code == 200
+    assert detail.json()["has_log"] is False
+    log_res = client.get(f"{base}/attempts/e_{without_events.call_execution_id}/log/")
+    assert log_res.status_code == 404
+
+    detail = client.get(f"{base}/attempts/e_{with_events.call_execution_id}/")
+    assert detail.json()["has_log"] is True
+    run_logs = client.get(f"{base}/runs/hr_{run.id}/logs/")
+    assert run_logs.status_code == 200
+    refs = {r["attempt_ref"]: r["errors"] for r in run_logs.json()["results"]}
+    assert refs == {f"e_{with_events.call_execution_id}": 1}
+
+
 def test_labelled_run_filters_and_checkpoint_narrowing(lock, user, workspace):
     from simulate.services.harness_versioning.locked_versions import (
         locked_version_splits,
@@ -1821,3 +1967,342 @@ def test_rl_ui_sessions_do_not_n_plus_one_on_grading(lock, user, workspace):
             and 'WHERE "simulate_rlsession"."id" =' in q["sql"]
         ]
         assert lazy_grading == []
+
+
+def test_outside_replay_reads_moves_stored_as_json_text():
+    from simulate.services.rl_ui import _outside_replay
+
+    session = SimpleNamespace(
+        first_message="Where is my order?",
+        speech_tool="say",
+        moves=[
+            {
+                "tool": "lookup_order",
+                "arguments": json.dumps({"order_id": "A1"}),
+                "ok": True,
+                "output": json.dumps({"status": "shipped"}),
+            },
+            {
+                "tool": "say",
+                "arguments": json.dumps({"message": "It has shipped."}),
+                "ok": True,
+                "output": json.dumps(
+                    {"result": None, "customer": "Thanks!", "conversation_ended": False}
+                ),
+            },
+            {
+                "tool": "say",
+                "arguments": "not json",
+                "ok": True,
+                "output": "plain reply",
+            },
+            {
+                "tool": "say",
+                "arguments": "{}",
+                "ok": True,
+                "output": json.dumps({"note": "x"}),
+            },
+        ],
+    )
+    replay = _outside_replay(session)
+    assert replay[0] == {"role": "customer", "text": "Where is my order?"}
+    assert replay[1]["role"] == "tool"
+    assert replay[1]["arguments"] == {"order_id": "A1"}
+    assert replay[1]["output"] == {"status": "shipped"}
+    assert replay[2] == {"role": "agent", "text": "It has shipped."}
+    assert replay[3] == {"role": "customer", "text": "Thanks!"}
+    assert replay[4] == {"role": "customer", "text": "plain reply"}
+    assert replay[5] == {"role": "customer", "text": json.dumps({"note": "x"})}
+    assert len(replay) == 6
+
+
+def _pathb_event(
+    attempt,
+    sequence: int,
+    payload: dict,
+    *,
+    event_type: str = "log",
+    stage: str = "executing",
+):
+    from simulate.models import HostedHarnessEvent
+
+    return HostedHarnessEvent.no_workspace_objects.create(
+        event_id=f"ev-{uuid.uuid4().hex[:12]}",
+        attempt=attempt,
+        sequence=sequence,
+        stage=stage,
+        event_type=event_type,
+        payload=payload,
+        digest="sha256:" + uuid.uuid4().hex + uuid.uuid4().hex,
+        emitted_at=timezone.now(),
+    )
+
+
+def _two_trial_pathb_run(lock):
+    from simulate.models import HostedHarnessAttempt
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    splits = locked_version_splits(lock.id).splits
+    train_keys = [k for k, v in splits.items() if v == TaskSplit.TRAIN]
+    assert len(train_keys) >= 2
+    run, execs = _create_hosted_run(lock, scenario_keys=train_keys[:2])
+    for ex in execs:
+        _attach_receipt(ex, passed=True, sub_goals=[{"name": "g1", "held": True}])
+    attempt = HostedHarnessAttempt.no_workspace_objects.get(job=run, attempt_number=1)
+    return run, execs, attempt
+
+
+def test_pathb_attempt_log_reports_truncated_when_the_reader_cuts_lines(
+    lock, user, workspace, monkeypatch
+):
+    import functools
+
+    from simulate.services import sandbox_logs
+
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{lock.environment.id}"
+    _run, execs, attempt = _two_trial_pathb_run(lock)
+    ex = execs[0]
+    for seq in range(1, 4):
+        _pathb_event(
+            attempt,
+            seq,
+            {"message": f"line {seq}", "level": "info", "trial_key": ex.execution_key},
+        )
+    monkeypatch.setattr(
+        sandbox_logs,
+        "SandboxLogFilters",
+        functools.partial(sandbox_logs.SandboxLogFilters, limit=2),
+    )
+
+    res = client.get(f"{base}/attempts/e_{ex.call_execution_id}/log/")
+
+    assert res.status_code == 200
+    assert len(res.json()["lines"]) == 2
+    assert res.json()["truncated"] is True
+
+
+def test_pathb_call_error_alone_gives_has_log_and_one_error_line(lock, user, workspace):
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{lock.environment.id}"
+    _run, execs, _attempt = _two_trial_pathb_run(lock)
+    ex = execs[0]
+    CallExecution.objects.filter(id=ex.call_execution_id).update(
+        error_message="Agent process exited before the first turn"
+    )
+
+    detail = client.get(f"{base}/attempts/e_{ex.call_execution_id}/")
+    log_res = client.get(f"{base}/attempts/e_{ex.call_execution_id}/log/")
+
+    assert detail.json()["has_log"] is True
+    assert log_res.status_code == 200
+    lines = log_res.json()["lines"]
+    assert [ln["level"] for ln in lines] == ["error"]
+    assert "exited before the first turn" in lines[0]["text"]
+
+
+def test_pathb_expired_trial_with_a_call_error_has_no_log_link(lock, user, workspace):
+    from simulate.models import HostedHarnessAttempt
+    from simulate.services import sandbox_logs
+
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{lock.environment.id}"
+    _run, execs, attempt = _two_trial_pathb_run(lock)
+    ex = execs[0]
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        diagnostics_captured_at=timezone.now()
+        - timedelta(days=sandbox_logs.DEFAULT_KEPT_DAYS + 1)
+    )
+    CallExecution.objects.filter(id=ex.call_execution_id).update(
+        status=CallExecution.CallStatus.COMPLETED,
+        error_message="Agent process exited before the first turn",
+    )
+
+    detail = client.get(f"{base}/attempts/e_{ex.call_execution_id}/")
+    log_res = client.get(f"{base}/attempts/e_{ex.call_execution_id}/log/")
+
+    assert detail.json()["has_log"] is False
+    assert log_res.status_code == 404
+    assert log_res.json()["error"] == "log_not_kept"
+
+
+def test_pathb_run_list_counts_match_the_trial_log_reader(lock, user, workspace):
+    from simulate.services import sandbox_logs
+
+    run, execs, attempt = _two_trial_pathb_run(lock)
+    first, second = execs
+    events = [
+        (
+            {
+                "message": "turn ok",
+                "level": "info",
+                "execution_key": first.execution_key,
+            },
+            "log",
+        ),
+        (
+            {"message": "", "level": "error", "execution_key": first.execution_key},
+            "log",
+        ),
+        (
+            {
+                "message": "only severity",
+                "severity": "error",
+                "execution_key": first.execution_key,
+            },
+            "log",
+        ),
+        (
+            {"message": f"world for {first.execution_key} restarted", "level": "error"},
+            "log",
+        ),
+        ({"world": "w0", "execution_key": first.execution_key}, "world_unhealthy"),
+        (
+            {
+                "message": "second ok",
+                "level": "info",
+                "execution_key": second.execution_key,
+            },
+            "log",
+        ),
+    ]
+    for seq, (payload, event_type) in enumerate(events, start=1):
+        _pathb_event(attempt, seq, payload, event_type=event_type)
+    CallExecution.objects.filter(id=second.call_execution_id).update(
+        error_message="Second trial crashed"
+    )
+    reloaded = list(
+        HostedHarnessExecution.no_workspace_objects.filter(
+            id__in=[e.id for e in execs]
+        ).select_related("source_scenario", "call_execution")
+    )
+
+    counts = sandbox_logs.count_trial_event_lines(reloaded)
+
+    for ex in reloaded:
+        trial = sandbox_logs.build_trial_sandbox_logs(ex.call_execution)
+        entries = [e for step in trial["steps"] for e in step["entries"]]
+        assert counts[ex.call_execution_id].lines == len(entries)
+        assert counts[ex.call_execution_id].errors == sum(
+            1 for e in entries if e["level"] == "error"
+        )
+    assert counts[first.call_execution_id] == sandbox_logs.TrialEventCounts(
+        lines=4, errors=2
+    )
+    assert counts[second.call_execution_id] == sandbox_logs.TrialEventCounts(
+        lines=2, errors=1
+    )
+
+
+def test_pathb_run_list_leaves_out_expired_trials(lock, user, workspace):
+    from simulate.models import HostedHarnessAttempt
+    from simulate.services import sandbox_logs
+
+    _run, execs, attempt = _two_trial_pathb_run(lock)
+    ex = execs[0]
+    _pathb_event(
+        attempt,
+        1,
+        {"message": "old line", "level": "error", "execution_key": ex.execution_key},
+    )
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        diagnostics_captured_at=timezone.now()
+        - timedelta(days=sandbox_logs.DEFAULT_KEPT_DAYS + 1)
+    )
+    CallExecution.objects.filter(id=ex.call_execution_id).update(
+        status=CallExecution.CallStatus.COMPLETED
+    )
+    reloaded = HostedHarnessExecution.no_workspace_objects.select_related(
+        "source_scenario", "call_execution"
+    ).get(id=ex.id)
+
+    assert sandbox_logs.count_trial_event_lines([reloaded]) == {}
+    assert (
+        sandbox_logs.build_trial_sandbox_logs(reloaded.call_execution)["available"]
+        is False
+    )
+
+
+def test_held_out_start_refuses_a_failed_hosted_run_like_a_cancelled_one(
+    lock, user, workspace
+):
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{lock.environment.id}"
+    run, _execs, _attempt = _two_trial_pathb_run(lock)
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=HostedHarnessJob.State.FAILED
+    )
+
+    resp = client.post(
+        f"{base}/held-out/",
+        data=json.dumps(
+            {
+                "checkpoint": "ckpt-1",
+                "trains": "agent",
+                "trials": 1,
+                "run_ref": f"hr_{run.id}",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": "sk-test",
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["error"] == "run_cancelled"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ('{"a": 1}', {"a": 1}),
+        ("[1, 2]", [1, 2]),
+        ("null", "null"),
+        ("true", "true"),
+        ("1e3", "1e3"),
+        ("plain text", "plain text"),
+        ({"already": "parsed"}, {"already": "parsed"}),
+    ],
+)
+def test_json_value_reads_back_objects_and_lists_only(raw, expected):
+    from simulate.services.rl_ui import _json_value
+
+    assert _json_value(raw) == expected
+
+
+def test_outside_replay_skips_an_empty_customer_line_and_keeps_plain_null():
+    from simulate.services.rl_ui import _outside_replay
+
+    session = SimpleNamespace(
+        first_message="",
+        speech_tool="say",
+        moves=[
+            {
+                "tool": "say",
+                "arguments": json.dumps({"message": "Goodbye."}),
+                "ok": True,
+                "output": json.dumps(
+                    {"result": None, "customer": None, "conversation_ended": True}
+                ),
+            },
+            {
+                "tool": "say",
+                "arguments": json.dumps({"message": "Anything else?"}),
+                "ok": True,
+                "output": json.dumps({"result": None, "customer": ""}),
+            },
+            {"tool": "say", "arguments": "{}", "ok": True, "output": "null"},
+        ],
+    )
+
+    replay = _outside_replay(session)
+
+    assert replay == [
+        {"role": "agent", "text": "Goodbye."},
+        {"role": "agent", "text": "Anything else?"},
+        {"role": "customer", "text": "null"},
+    ]

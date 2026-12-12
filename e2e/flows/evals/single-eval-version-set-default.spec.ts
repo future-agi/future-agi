@@ -2,11 +2,12 @@ import type { Page } from '@playwright/test';
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { E2E } from '../../lib/env';
 
 // The eval runs inside the backend/worker container, so its judge model must reach the gateway over
 // the compose network. Address, key and model match flows/evals/working-copy-no-edit-test.spec.ts.
 const GATEWAY_INTERNAL_URL = 'http://agentcc-gateway:8080/v1';
-const GATEWAY_INTERNAL_KEY = 'local-dev-only-shared-secret-replace-me';
+const GATEWAY_INTERNAL_KEY = E2E.gatewayInternalKey;
 const JUDGE_MODEL = 'gpt-4o-mini';
 
 // Routes pinned from frontend/src/utils/axios.js and futureagi/model_hub/urls.py. Wire bodies:

@@ -78,7 +78,7 @@ func TestRepoServerJSONPublishesNoRestProviderWithoutMetadata(t *testing.T) {
 	want := map[string]emit.ServerJSONLeftOut{}
 	for _, app := range cat.Apps {
 		for _, provider := range app.Providers {
-			if provider.Kind != manifest.KindREST {
+			if provider.Kind != manifest.KindREST || provider.Auth.Kind == manifest.AuthManagedVendor {
 				continue
 			}
 			ref := app.ID + "/" + provider.ID + "@" + provider.Version

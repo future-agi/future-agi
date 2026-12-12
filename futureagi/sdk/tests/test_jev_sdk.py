@@ -350,9 +350,12 @@ def test_a_standalone_run_is_logged_by_the_model_it_is_configured_with(
 
 # The eval path closes DB connections, so these need real transactions.
 @pytest.mark.django_db(transaction=True)
-def test_a_standalone_code_run_is_billed_by_the_model_it_is_configured_with(
+def test_a_standalone_code_run_is_billed_as_a_code_check(
     user, workspace, jev_template
 ):
+    """A deterministic code evaluator bills as ``code_evaluator`` whatever model
+    the template is configured with; its legacy API log keeps the model's
+    call type."""
     template = _code_template(jev_template)
     error, events, log = _standalone(
         user,
@@ -364,7 +367,8 @@ def test_a_standalone_code_run_is_billed_by_the_model_it_is_configured_with(
     )
     assert error is None
     [event] = events
-    assert event.event_type == log.api_call_type.name == "turing_large_evaluator"
+    assert event.event_type == "code_evaluator"
+    assert log.api_call_type.name == "turing_large_evaluator"
 
 
 # The eval path closes DB connections, so these need real transactions.
