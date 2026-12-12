@@ -30495,6 +30495,50 @@ export interface HarnessBuildCheckpointApi {
   reason: string;
 }
 
+export type HarnessPublicFailureApiAttribution =
+  (typeof HarnessPublicFailureApiAttribution)[keyof typeof HarnessPublicFailureApiAttribution];
+
+export const HarnessPublicFailureApiAttribution = {
+  outside_scope: "outside_scope",
+  user_actionable: "user_actionable",
+  platform_internal: "platform_internal",
+} as const;
+
+export interface HarnessPublicFailureFieldsApi {
+  /** @minLength 1 */
+  name?: string;
+  /** @minLength 1 */
+  path?: string;
+  line?: number;
+  options?: string[];
+}
+
+export type HarnessPublicFailureApiActionsItem =
+  (typeof HarnessPublicFailureApiActionsItem)[keyof typeof HarnessPublicFailureApiActionsItem];
+
+export const HarnessPublicFailureApiActionsItem = {
+  retry: "retry",
+  answer: "answer",
+  edit_source: "edit_source",
+  contact_support: "contact_support",
+} as const;
+
+export interface HarnessPublicFailureApi {
+  attribution: HarnessPublicFailureApiAttribution;
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  title: string;
+  /** @minLength 1 */
+  message: string;
+  fields?: HarnessPublicFailureFieldsApi;
+  actions: HarnessPublicFailureApiActionsItem[];
+  /** @minLength 1 */
+  incident_ref: string;
+  charge_waived: boolean;
+  retryable: boolean;
+}
+
 /**
  * Where trying or resuming a stopped build starts; null when it cannot be resumed.
  */
@@ -30541,6 +30585,7 @@ export interface HarnessJobStatusApi {
   failure_summary?: HarnessBuildFailureSummaryApi;
   input_request?: HarnessBuildInputRequestApi;
   checkpoint?: HarnessBuildCheckpointApi;
+  public_failure?: HarnessPublicFailureApi;
   /** Where trying or resuming a stopped build starts; null when it cannot be resumed. */
   retry_from?: HarnessJobStatusApiRetryFrom;
 }
@@ -40618,6 +40663,31 @@ export const HarnessSourceApiVisibility = {
   private: "private",
 } as const;
 
+export type HarnessBuildOptionsApiPythonVersion =
+  (typeof HarnessBuildOptionsApiPythonVersion)[keyof typeof HarnessBuildOptionsApiPythonVersion];
+
+export const HarnessBuildOptionsApiPythonVersion = {
+  "312": "3.12",
+  "313": "3.13",
+  "311": "3.11",
+  "314": "3.14",
+} as const;
+
+export type HarnessBuildOptionsApiNodeLockfile =
+  (typeof HarnessBuildOptionsApiNodeLockfile)[keyof typeof HarnessBuildOptionsApiNodeLockfile];
+
+export const HarnessBuildOptionsApiNodeLockfile = {
+  use_committed: "use_committed",
+  ignore_and_resolve: "ignore_and_resolve",
+} as const;
+
+export interface HarnessBuildOptionsApi {
+  python_version?: HarnessBuildOptionsApiPythonVersion;
+  node_lockfile?: HarnessBuildOptionsApiNodeLockfile;
+  /** @maxItems 8 */
+  python_extras?: string[];
+}
+
 export type HarnessSourceApiEnvironmentValues = { [key: string]: string };
 
 export interface HarnessSourceApi {
@@ -40655,6 +40725,7 @@ export interface HarnessSourceApi {
   website?: WebsiteSourceApi;
   visibility?: HarnessSourceApiVisibility;
   environment_values?: HarnessSourceApiEnvironmentValues;
+  build_options?: HarnessBuildOptionsApi;
 }
 
 export type HarnessRuntimeApiIsolation =
@@ -40892,7 +40963,26 @@ export const HarnessPreflightCheckApiStatus = {
   passed: "passed",
   failed: "failed",
   skipped: "skipped",
+  pass: "pass",
+  warn: "warn",
+  block: "block",
 } as const;
+
+export type HarnessPreflightCheckApiAttribution =
+  (typeof HarnessPreflightCheckApiAttribution)[keyof typeof HarnessPreflightCheckApiAttribution];
+
+export const HarnessPreflightCheckApiAttribution = {
+  outside_scope: "outside_scope",
+  user_actionable: "user_actionable",
+  platform_internal: "platform_internal",
+} as const;
+
+export interface HarnessPreflightEvidenceApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minimum 1 */
+  line: number;
+}
 
 export interface HarnessPreflightCheckApi {
   /** @minLength 1 */
@@ -40904,6 +40994,9 @@ export interface HarnessPreflightCheckApi {
   missing: string[];
   /** @minLength 1 */
   fix: string;
+  reason_code?: string;
+  attribution?: HarnessPreflightCheckApiAttribution;
+  evidence?: HarnessPreflightEvidenceApi[];
 }
 
 export type HarnessPreflightCredentialsApiRequirementsItem = {
@@ -40926,6 +41019,13 @@ export interface HarnessPreflightCredentialsApi {
   probe: HarnessPreflightCredentialsApiProbeItem[];
 }
 
+export interface HarnessPreflightSourceApi {
+  languages?: string[];
+  candidates?: string[];
+  entrypoint_candidates?: string[];
+  python_extras?: string[];
+}
+
 export interface HarnessPreflightResponseApi {
   ready_to_submit: boolean;
   state: HarnessPreflightResponseApiState;
@@ -40939,6 +41039,9 @@ export interface HarnessPreflightResponseApi {
   credential_files: string[];
   /** @minLength 1 */
   agent_definition_id?: string;
+  /** @minimum 0 */
+  elapsed_ms?: number;
+  source?: HarnessPreflightSourceApi;
 }
 
 export interface HarnessSecretFileUploadResponseApi {
@@ -64208,6 +64311,25 @@ export interface WorkspaceConfigStateResponseApi {
   workspace: WorkspaceRefApi;
   items: ManagedSettingItemApi[];
   document: WorkspaceSettingsDocumentApi;
+}
+
+export interface BuildSecretAnswerApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  value: string;
+}
+
+export type BuildSecretAnswerResponseApiStatus =
+  (typeof BuildSecretAnswerResponseApiStatus)[keyof typeof BuildSecretAnswerResponseApiStatus];
+
+export const BuildSecretAnswerResponseApiStatus = {
+  accepted: "accepted",
+} as const;
+
+export interface BuildSecretAnswerResponseApi {
+  status: BuildSecretAnswerResponseApiStatus;
 }
 
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {

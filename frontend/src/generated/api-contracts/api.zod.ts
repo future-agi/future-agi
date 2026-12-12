@@ -96595,6 +96595,32 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
         reason: zod.string(),
       })
       .optional(),
+    public_failure: zod
+      .object({
+        attribution: zod.enum([
+          "outside_scope",
+          "user_actionable",
+          "platform_internal",
+        ]),
+        code: zod.string().min(1),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        fields: zod
+          .object({
+            name: zod.string().min(1).optional(),
+            path: zod.string().min(1).optional(),
+            line: zod.number().optional(),
+            options: zod.array(zod.string().min(1)).optional(),
+          })
+          .optional(),
+        actions: zod.array(
+          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+        ),
+        incident_ref: zod.string().min(1),
+        charge_waived: zod.boolean(),
+        retryable: zod.boolean(),
+      })
+      .optional(),
     retry_from: zod
       .enum(["start", "world", "scenarios", "validation", "checks"])
       .optional()
@@ -96948,6 +96974,12 @@ export const simulateApiHarnessJobsCreateBodySourceWebsiteTargetIsTestTenantDefa
 export const simulateApiHarnessJobsCreateBodySourceVisibilityDefault = `public`;
 export const simulateApiHarnessJobsCreateBodySourceEnvironmentValuesMaxOne = 65536;
 
+export const simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemMax = 40;
+
+export const simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemRegExp =
+  new RegExp("^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$");
+export const simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasMax = 8;
+
 export const simulateApiHarnessJobsCreateBodyAgentConfigDefault = {};
 export const simulateApiHarnessJobsCreateBodyAgentSecretRefsKeyMax = 255;
 
@@ -97202,6 +97234,30 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
             .min(1)
             .max(simulateApiHarnessJobsCreateBodySourceEnvironmentValuesMaxOne),
         )
+        .optional(),
+      build_options: zod
+        .object({
+          python_version: zod.enum(["3.12", "3.13", "3.11", "3.14"]).optional(),
+          node_lockfile: zod
+            .enum(["use_committed", "ignore_and_resolve"])
+            .optional(),
+          python_extras: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemMax,
+                )
+                .regex(
+                  simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemRegExp,
+                ),
+            )
+            .max(
+              simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasMax,
+            )
+            .optional(),
+        })
         .optional(),
     })
     .optional(),
@@ -97528,6 +97584,12 @@ export const simulateApiHarnessJobsPreflightBodySourceWebsiteTargetIsTestTenantD
 export const simulateApiHarnessJobsPreflightBodySourceVisibilityDefault = `public`;
 export const simulateApiHarnessJobsPreflightBodySourceEnvironmentValuesMaxOne = 65536;
 
+export const simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemMax = 40;
+
+export const simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemRegExp =
+  new RegExp("^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$");
+export const simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasMax = 8;
+
 export const simulateApiHarnessJobsPreflightBodyAgentConfigDefault = {};
 export const simulateApiHarnessJobsPreflightBodyAgentSecretRefsKeyMax = 255;
 
@@ -97788,6 +97850,30 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
               simulateApiHarnessJobsPreflightBodySourceEnvironmentValuesMaxOne,
             ),
         )
+        .optional(),
+      build_options: zod
+        .object({
+          python_version: zod.enum(["3.12", "3.13", "3.11", "3.14"]).optional(),
+          node_lockfile: zod
+            .enum(["use_committed", "ignore_and_resolve"])
+            .optional(),
+          python_extras: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemMax,
+                )
+                .regex(
+                  simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemRegExp,
+                ),
+            )
+            .max(
+              simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasMax,
+            )
+            .optional(),
+        })
         .optional(),
     })
     .optional(),
@@ -98050,6 +98136,8 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
     ),
 });
 
+export const simulateApiHarnessJobsPreflightResponseElapsedMsMin = 0;
+
 export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   ready_to_submit: zod.boolean(),
   state: zod.enum(["connected", "failed"]),
@@ -98057,10 +98145,29 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
     zod.object({
       id: zod.string().min(1),
       label: zod.string().min(1),
-      status: zod.enum(["passed", "failed", "skipped"]),
+      status: zod.enum([
+        "passed",
+        "failed",
+        "skipped",
+        "pass",
+        "warn",
+        "block",
+      ]),
       detail: zod.string(),
       missing: zod.array(zod.string().min(1)),
       fix: zod.string().min(1),
+      reason_code: zod.string().optional(),
+      attribution: zod
+        .enum(["outside_scope", "user_actionable", "platform_internal"])
+        .optional(),
+      evidence: zod
+        .array(
+          zod.object({
+            path: zod.string().min(1),
+            line: zod.number().min(1),
+          }),
+        )
+        .optional(),
     }),
   ),
   credentials: zod.object({
@@ -98077,6 +98184,18 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   rejected: zod.array(zod.string().min(1)),
   credential_files: zod.array(zod.string().min(1)),
   agent_definition_id: zod.string().min(1).optional(),
+  elapsed_ms: zod
+    .number()
+    .min(simulateApiHarnessJobsPreflightResponseElapsedMsMin)
+    .optional(),
+  source: zod
+    .object({
+      languages: zod.array(zod.string().min(1)).optional(),
+      candidates: zod.array(zod.string().min(1)).optional(),
+      entrypoint_candidates: zod.array(zod.string().min(1)).optional(),
+      python_extras: zod.array(zod.string().min(1)).optional(),
+    })
+    .optional(),
 });
 
 /**
@@ -98424,6 +98543,32 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
           .number()
           .min(simulateApiHarnessJobsReadResponseStatusCheckpointRoundsMin),
         reason: zod.string(),
+      })
+      .optional(),
+    public_failure: zod
+      .object({
+        attribution: zod.enum([
+          "outside_scope",
+          "user_actionable",
+          "platform_internal",
+        ]),
+        code: zod.string().min(1),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        fields: zod
+          .object({
+            name: zod.string().min(1).optional(),
+            path: zod.string().min(1).optional(),
+            line: zod.number().optional(),
+            options: zod.array(zod.string().min(1)).optional(),
+          })
+          .optional(),
+        actions: zod.array(
+          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+        ),
+        incident_ref: zod.string().min(1),
+        charge_waived: zod.boolean(),
+        retryable: zod.boolean(),
       })
       .optional(),
     retry_from: zod
@@ -98995,6 +99140,32 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
           .number()
           .min(simulateApiHarnessJobsCancelResponseStatusCheckpointRoundsMin),
         reason: zod.string(),
+      })
+      .optional(),
+    public_failure: zod
+      .object({
+        attribution: zod.enum([
+          "outside_scope",
+          "user_actionable",
+          "platform_internal",
+        ]),
+        code: zod.string().min(1),
+        title: zod.string().min(1),
+        message: zod.string().min(1),
+        fields: zod
+          .object({
+            name: zod.string().min(1).optional(),
+            path: zod.string().min(1).optional(),
+            line: zod.number().optional(),
+            options: zod.array(zod.string().min(1)).optional(),
+          })
+          .optional(),
+        actions: zod.array(
+          zod.enum(["retry", "answer", "edit_source", "contact_support"]),
+        ),
+        incident_ref: zod.string().min(1),
+        charge_waived: zod.boolean(),
+        retryable: zod.boolean(),
       })
       .optional(),
     retry_from: zod
@@ -162398,3 +162569,29 @@ export const WorkspaceConfigStateListResponse = zod.object({
       .optional(),
   }),
 });
+
+/**
+ * The value is write-only, never stored in message rows or job payloads, and
+triggers a park-and-relaunch with a freshly minted secret_ref.
+ * @summary Submit a secret value for an open secret build question (PLAT-3 §6.6).
+ */
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretParams =
+  zod.object({
+    id: zod.string(),
+    question_id: zod.string(),
+  });
+
+export const simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax = 4096;
+
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBody =
+  zod.object({
+    value: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax),
+  });
+
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse =
+  zod.object({
+    status: zod.enum(["accepted"]),
+  });

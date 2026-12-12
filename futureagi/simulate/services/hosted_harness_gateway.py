@@ -24,6 +24,7 @@ import tokenize
 import uuid
 import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -78,6 +79,7 @@ from simulate.services.code_archives import (
     store_commit_archive,
     stored_commit_archive,
 )
+from simulate.services.harness_alk_features import alk_features
 from simulate.services.harness_credential_probes import (
     AGENTCC_BASE_ALIASES,
     AGENTCC_DEFAULT_HOST,
@@ -261,9 +263,10 @@ _SCENARIO_DIRECTORY_COUNT_COMMAND = (
 _ADJUSTMENTS_PATH = "/run/futureagi/adjustments.jsonl"
 _ADJUSTMENT_STATUS_PATH = "/run/futureagi/adjustment-status.jsonl"
 _SIMULATOR_SECRETS_PATH = "/run/futureagi/simulator-secrets.json"
-# Written by the guest after exit 78: {"cause": <a FAILURE_CAUSES value or null>}.
+# Written by the guest after exit 78: v1 {"cause": ...} or v2 C1 failure record (max 8 KiB).
 _FAILURE_CAUSE_PATH = "/run/futureagi/failure-cause.json"
-_FAILURE_CAUSE_MAX_BYTES = 512
+_FAILURE_CAUSE_MAX_BYTES = 8192
+_FAILURE_CAUSE_READ_BYTES = _FAILURE_CAUSE_MAX_BYTES + 1
 # The raw contract a version was read into, handed to a build so it starts at the
 # world stage instead of reading the agent again.
 _SEED_CONTRACT_PATH = "/work/seed/contract.json"
@@ -432,6 +435,9 @@ _ATTEMPT_ENDING_FIELDS = (
     "terminal_stage",
     "terminal_reason",
     "terminal_failure",
+    "failure_attribution",
+    "failure_signature",
+    "incident_ref",
     "state",
 )
 # The seal is one step of the cancel activity (4-minute start_to_close_timeout, up to
@@ -2247,29 +2253,79 @@ def _in_agent_reach(member_name: str, subfolder: str | None) -> bool:
     return parent in {"/".join(parts[:depth]) for depth in range(len(parts))}
 
 
-def _source_texts(archive: bytes, subfolder: str | None) -> Iterator[tuple[str, str]]:
+def _relative_source_path(member_name: str) -> str:
+    """Normalize a tar member name to a repo-relative POSIX path without leading
+    ``/``, ``./``, or the acquirer's ``source/`` prefix. Returns ``""`` for
+    unsafe traversal paths containing ``..``."""
+    raw = member_name.replace("\\", "/").lstrip("/")
+    while raw.startswith("./"):
+        raw = raw[2:]
+    if raw == "source":
+        return ""
+    if raw.startswith("source/"):
+        raw = raw[len("source/") :]
+    parts = [part for part in raw.split("/") if part and part != "."]
+    if not parts or any(part == ".." for part in parts):
+        return ""
+    return "/".join(parts)
+
+
+def _source_texts(
+    archive: bytes,
+    subfolder: str | None,
+    *,
+    relative: bool = False,
+    extra_suffixes: tuple[str, ...] = (),
+    extra_names: AbstractSet[str] = frozenset(),
+    member_observer: Callable[[str, int], None] | None = None,
+    max_elapsed_seconds: float | None = None,
+    truncated_out: list[bool] | None = None,
+) -> Iterator[tuple[str, str]]:
+    suffixes = (
+        (*_SOURCE_SCAN_SUFFIXES, *extra_suffixes)
+        if extra_suffixes
+        else _SOURCE_SCAN_SUFFIXES
+    )
+    names = _SOURCE_SCAN_NAMES | extra_names if extra_names else _SOURCE_SCAN_NAMES
+    deadline = (
+        time.monotonic() + max_elapsed_seconds
+        if max_elapsed_seconds is not None
+        else None
+    )
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         scanned = 0
         for member in tar:
-            if not member.isfile() or member.size > _SOURCE_SCAN_MAX_FILE_BYTES:
-                continue
-            if not _in_agent_reach(member.name, subfolder):
+            if deadline is not None and time.monotonic() >= deadline:
+                if truncated_out is not None:
+                    truncated_out.append(True)
+                return
+            if not member.isfile():
                 continue
             path = "/" + member.name.lower()
             if any(skip in path for skip in _SOURCE_SCAN_SKIP_DIRS):
                 continue
-            name = path.rsplit("/", 1)[-1]
-            if name not in _SOURCE_SCAN_NAMES and not name.endswith(
-                _SOURCE_SCAN_SUFFIXES
-            ):
+            rel_path = _relative_source_path(member.name)
+            if not rel_path:
                 continue
+            if member_observer is not None:
+                member_observer(rel_path, member.size)
+            if member.size > _SOURCE_SCAN_MAX_FILE_BYTES:
+                continue
+            if not _in_agent_reach(member.name, subfolder):
+                continue
+            name = path.rsplit("/", 1)[-1]
+            if name not in names and not name.endswith(suffixes):
+                continue
+            if scanned >= _SOURCE_SCAN_MAX_FILES:
+                if truncated_out is not None:
+                    truncated_out.append(True)
+                return
             handle = tar.extractfile(member)
             if handle is None:
                 continue
             scanned += 1
-            yield name, handle.read().decode("utf-8", "ignore")
-            if scanned >= _SOURCE_SCAN_MAX_FILES:
-                return
+            label = rel_path if relative else name
+            yield label, handle.read().decode("utf-8", "ignore")
 
 
 def detect_source_credentials(
@@ -2339,7 +2395,7 @@ def _python_code_only(text: str) -> str:
     lines = io.StringIO(text).readlines()
     try:
         tokens = list(tokenize.generate_tokens(iter(lines).__next__))
-    except (tokenize.TokenError, SyntaxError):
+    except (tokenize.TokenError, SyntaxError, UnicodeDecodeError):
         return text
     offsets = [0]
     for line in lines:
@@ -2397,7 +2453,9 @@ def _script_code_only(text: str) -> str:
             continue
         if text.startswith("/*", index):
             close = text.find("*/", index + 2)
-            kept.append(" ")
+            block = text[index:] if close == -1 else text[index : close + 2]
+            newlines = block.count("\n")
+            kept.append(" " + ("\n" * newlines) if newlines else " ")
             index = len(text) if close == -1 else close + 2
             continue
         if char in "'\"`":
@@ -2470,6 +2528,7 @@ class FailureCause(StrEnum):
     CHAT_TARGET_REFUSED = "chat_target_refused"
     CHAT_TARGET_FAILED = "chat_target_failed"
     CHAT_INGRESS_UNSUPPORTED = "chat_ingress_unsupported"
+    VOICE_TRANSPORT_UNSUPPORTED = "voice_transport_unsupported"
 
 
 # Why a candidate failed real-runtime validation, as the harness names it. The only failure
@@ -2484,6 +2543,110 @@ def closed_failure_cause(value: object) -> str:
         value
         if isinstance(value, str) and value in FAILURE_CAUSES
         else UNKNOWN_FAILURE_CAUSE
+    )
+
+
+def _coerce_guest_record(value: object):
+    from simulate.services.harness_failure_attribution import GuestFailureRecord
+
+    if isinstance(value, GuestFailureRecord):
+        return value
+    if isinstance(value, str) and value.strip():
+        return GuestFailureRecord(cause=value.strip())
+    return None
+
+
+def _apply_failure_attribution(
+    attempt: HostedHarnessAttempt,
+    *,
+    exit_code: int | None,
+    platform_cause: str | None = None,
+    guest: object = None,
+    preflight_reason: str | None = None,
+):
+    from simulate.services.harness_failure_attribution import (
+        Attribution,
+        attribute,
+        attribution_enabled,
+        new_incident_ref,
+        strip_untrusted_public_keys,
+    )
+
+    if not attribution_enabled() or not isinstance(attempt.terminal_failure, dict):
+        return None, []
+
+    verdict = attribute(
+        exit_code=exit_code,
+        platform_cause=platform_cause,
+        guest=_coerce_guest_record(guest),
+        preflight_reason=preflight_reason,
+    )
+    attempt.failure_attribution = verdict.attribution
+    attempt.failure_signature = verdict.signature
+    if verdict.attribution == Attribution.PLATFORM_INTERNAL:
+        attempt.incident_ref = attempt.incident_ref or new_incident_ref()
+    else:
+        attempt.incident_ref = None
+    base_failure = strip_untrusted_public_keys(attempt.terminal_failure)
+    attempt.terminal_failure = {
+        **base_failure,
+        "evidence_source": verdict.evidence_source,
+        "public_code": verdict.code,
+        **({"public_fields": verdict.fields} if verdict.fields else {}),
+        **({"public_language": verdict.language} if verdict.language else {}),
+    }
+    return verdict, ["failure_attribution", "failure_signature", "incident_ref"]
+
+
+def _emit_attribution_side_effects(
+    attempt: HostedHarnessAttempt,
+    verdict: Any,
+    *,
+    exit_code: int | None,
+) -> None:
+    if verdict is None:
+        return
+    from simulate.services.harness_failure_attribution import (
+        Attribution,
+        sanitize_public_text,
+    )
+    from simulate.services.harness_usage import replay_harness_usage
+    from tfc.logging.sentry import capture_message
+
+    structlog.get_logger(__name__).info(
+        "harness_build_attributed",
+        job_id=str(attempt.job_id),
+        attempt_id=str(attempt.id),
+        attribution=str(verdict.attribution),
+        code=verdict.code,
+        evidence_source=verdict.evidence_source,
+        signature=verdict.signature,
+        incident_ref=attempt.incident_ref,
+        exit_code=exit_code,
+    )
+    if verdict.attribution == Attribution.PLATFORM_INTERNAL:
+        raw_message = str(
+            (attempt.terminal_failure or {}).get("message") or verdict.code
+        )
+        sanitized = sanitize_public_text(raw_message, attempt_id=attempt.id)
+        capture_message(
+            sanitized or verdict.code,
+            level="error",
+            fingerprint=["harness-platform-internal", verdict.signature],
+            tags={
+                "attribution": str(verdict.attribution),
+                "code": verdict.code,
+                "exit_code": str(exit_code) if exit_code is not None else "none",
+            },
+            extra={
+                "job_id": str(attempt.job_id),
+                "attempt_id": str(attempt.id),
+                "incident_ref": attempt.incident_ref,
+            },
+        )
+    transaction.on_commit(
+        lambda attempt_obj=attempt: replay_harness_usage(attempt_obj),
+        robust=True,
     )
 
 
@@ -2881,17 +3044,33 @@ class PlatformSecretResolver:
         agent_version_id: Any = None,
     ) -> dict[str, str]:
         from simulate.services.harness_agent_versions import (
+            _version_values,
             environment_credential_values,
             pinned_credential_values,
+        )
+        from simulate.services.harness_build_questions import (
+            verified_pending_agent_version,
         )
         from simulate.services.harness_credentials import is_names_only_ref
 
         # A job pinned to an agent version with its own credential set reads it; a
         # legacy or unpinned one reads the stored secrets its refs name.
+        # If a secret build question minted a non-activated child version for relaunch,
+        # resolve from that verified child version (same org + same agent_definition +
+        # recorded in build_inputs) so both launch and log redaction see it.
         # Locals holding values are named for the error tracker's scrubber.
-        pinned_secrets = pinned_credential_values(
-            job, agent_version_id=agent_version_id
+        pending_version = (
+            verified_pending_agent_version(job) if agent_version_id is None else None
         )
+        pinned_secrets = (
+            _version_values(job.organization_id, pending_version.id)
+            if pending_version is not None
+            else None
+        )
+        if pinned_secrets is None:
+            pinned_secrets = pinned_credential_values(
+                job, agent_version_id=agent_version_id
+            )
         secret_refs = (job.payload.get("agent") or {}).get("secret_refs") or {}
         environment_secrets = None
         if pinned_secrets is None and any(
@@ -5245,6 +5424,13 @@ class HostedHarnessGateway:
                 **(payload.get("metadata") or {}),
                 "seeded_contract": True,
             }
+        from simulate.services import harness_build_questions
+
+        if harness_build_questions.enabled(job):
+            payload["metadata"] = {
+                **(payload.get("metadata") or {}),
+                "input_requests": harness_build_questions.capability(job),
+            }
         if authoring_archive is None:
             _read_connected_profile(job)
         seed_profile = _seed_profile_for(job) if seed_contract is not None else None
@@ -5496,6 +5682,11 @@ class HostedHarnessGateway:
         )
         try:
             dispatch_payload = scope_dispatch_to_rerun(prepared_dispatch)
+            if harness_build_questions.enabled(job):
+                dispatch_payload["metadata"] = {
+                    **(dispatch_payload.get("metadata") or {}),
+                    "input_requests": harness_build_questions.capability(job),
+                }
             if export_plan.secrets:
                 dispatch_payload = attach_observability_export_secret_refs(
                     dispatch_payload, [alias for alias, _value in export_plan.secrets]
@@ -5581,6 +5772,11 @@ class HostedHarnessGateway:
             dispatch_payload["metadata"] = with_design_attempt(
                 dispatch_payload["metadata"], attempt.id
             )
+        if features := alk_features(job):
+            dispatch_payload["metadata"] = {
+                **dispatch_payload["metadata"],
+                "alk_features": features,
+            }
         self._delete_superseded_sandboxes(job.id, attempt.attempt_number)
         dispatch_runtime = dict(dispatch_payload["runtime"])
         dispatch_runtime["parallelism"] = capability.admitted_parallelism
@@ -6067,6 +6263,25 @@ class HostedHarnessGateway:
                 ):
                     steps.append(solvability)
             else:
+                # Read server-owned resume markers from the server payload (they are
+                # stripped from ``dispatch_payload`` via ``_SERVER_ONLY_METADATA``).
+                server_meta = payload.get("metadata") or {}
+                resuming_build_checks = (
+                    build_checkpoint_archive is None
+                    and authoring_archive is not None
+                    and not simulation_only
+                    and not provided_bundle
+                    and release is None
+                    and adaptation is None
+                    and design is None
+                    and customization is None
+                    and benchmark_job is None
+                    and job.environment_id is None
+                    and (
+                        server_meta.get("resume_point") == "checks"
+                        or bool(server_meta.get(_AUTHORING_UNCERTIFIED_KEY))
+                    )
+                )
                 if (
                     build_checkpoint_archive is not None
                     and build_resume_stage == "validation"
@@ -6100,6 +6315,34 @@ class HostedHarnessGateway:
                             harness=True,
                         )
                     ]
+                elif resuming_build_checks:
+                    # A parked build archived /work/authoring (with contract.json,
+                    # scenarios, and usually .futureagi-build-finished.json) BEFORE
+                    # runtime validation & certification completed. Do NOT gate on
+                    # missing contract.json — run hosted_authoring_entrypoint whenever
+                    # runtime-validation.json is absent so runtime validation,
+                    # certification, and any 2nd build question (exit 76) execute with
+                    # the newly supplied build_inputs / pending child secret version.
+                    steps = [
+                        SandboxCommandStep(
+                            "if [ ! -f /work/authoring/runtime-validation.json ]; then "
+                            "rm -f /work/authoring/failure.json && "
+                            "if [ -f /work/authoring/.futureagi-build-finished.json ] || "
+                            "{ [ -f /work/authoring/contract.json ] && [ -f /work/authoring/scenarios.json ]; }; then "
+                            "if [ ! -f /work/authoring/.futureagi-build-finished.json ]; then "
+                            "printf '{}' > /work/authoring/.futureagi-build-finished.json; fi && "
+                            "python -m fi.alk.harness.hosted_authoring_entrypoint "
+                            f"{reviewed_builds.controller_args(job)} --source /work/source --output /work/authoring "
+                            "--await-harness " + provider_profile_args + "; else "
+                            "rm -rf /work/authoring && mkdir -p /work/authoring && "
+                            "python -m fi.alk.harness.hosted_authoring_entrypoint "
+                            f"{reviewed_builds.controller_args(job)} --source /work/source --output /work/authoring "
+                            f"--adjustments {_ADJUSTMENTS_PATH} "
+                            + provider_profile_args
+                            + "; fi; fi",
+                            harness=True,
+                        )
+                    ]
                 else:
                     steps = [
                         SandboxCommandStep(
@@ -6126,7 +6369,12 @@ class HostedHarnessGateway:
                     steps.append(SandboxCommandStep(extend_command))
                 steps.extend(bundle_steps)
                 if (
-                    (certify or bool(extend_command) or authoring_archive is None)
+                    (
+                        certify
+                        or bool(extend_command)
+                        or authoring_archive is None
+                        or resuming_build_checks
+                    )
                     and not reads_only
                     and not proves_only
                     and (solvability := _solvability_step(job, dispatch_payload))
@@ -6321,14 +6569,22 @@ class HostedHarnessGateway:
                     "details": details,
                 }
             attempt.state = HostedHarnessAttempt.State.FAILED
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=None,
+                platform_cause=str((attempt.terminal_failure or {}).get("code") or "")
+                or None,
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
                     "terminal_failure",
                     "state",
                     "updated_at",
+                    *attr_fields,
                 ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=None)
             # A provider 4xx is an account/request policy decision, not transient
             # infrastructure. Retrying the identical launch only delays the useful diagnosis.
             # Timeouts, transport errors, rate limits, and provider 5xx responses remain eligible
@@ -7213,6 +7469,8 @@ class HostedHarnessGateway:
         # every optional artifact read below. Reconciliation applies a short grace period and
         # then replaces the unhealthy sandbox using the normal infrastructure retry budget.
         authoring_changed = self._sync_authoring_progress(attempt, sandbox)
+        if command.exit_code is None:
+            self._sync_build_questions(attempt, sandbox)
         final = command.exit_code is not None
         diagnostics_throttled = bool(
             not final
@@ -7256,14 +7514,124 @@ class HostedHarnessGateway:
             )
         return observation
 
+    def _sync_build_questions(
+        self, attempt: HostedHarnessAttempt, sandbox: Any
+    ) -> None:
+        """Poll ``/run/futureagi/input-request.json`` while the guest is running (PLAT-3 §6.3)."""
+        from simulate.services import harness_build_questions
+
+        job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
+        if not harness_build_questions.enabled(job):
+            return
+
+        status, raw = harness_build_questions.read_input_request_status(sandbox)
+        if status == "error":
+            # Never clear blocking_input or mutate state on a transient sandbox read failure.
+            return
+
+        metadata = (job.payload or {}).get("metadata") or {}
+        build_questions = metadata.get("build_questions") or {}
+        build_inputs = metadata.get("build_inputs") or {}
+
+        if status == "absent" or raw is None:
+            conv = HostedHarnessConversation.no_workspace_objects.filter(
+                job=job
+            ).first()
+            blocking = (conv.blocking_input or {}) if conv else {}
+            if blocking.get("source") == "build":
+                open_qid = blocking.get("question_id")
+                entry = (
+                    build_inputs.get(open_qid) if isinstance(open_qid, str) else None
+                )
+                # Secret answers use park_now and transition through exit 76; keep the
+                # question open until _reconcile_exit_76 completes the relaunch.
+                if (
+                    isinstance(entry, Mapping)
+                    and not entry.get("secret_ref_alias")
+                    and not blocking.get("secret")
+                ):
+                    prev_state = (build_questions.get(open_qid) or {}).get(
+                        "previous_conversation_state"
+                    ) or HostedHarnessConversation.State.RESPONDING
+                    if prev_state == HostedHarnessConversation.State.WAITING_FOR_USER:
+                        prev_state = HostedHarnessConversation.State.RESPONDING
+                    conv.blocking_input = None
+                    conv.state = prev_state
+                    conv.save(update_fields=["blocking_input", "state", "updated_at"])
+            return
+
+        existing_qid: str | None = None
+        if len(raw) <= harness_build_questions.MAX_REQUEST_BYTES:
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+                if isinstance(parsed, dict) and isinstance(
+                    parsed.get("question_id"), str
+                ):
+                    existing_qid = parsed["question_id"]
+            except (UnicodeDecodeError, ValueError):
+                existing_qid = None
+
+        if existing_qid is not None and existing_qid in build_questions:
+            if existing_qid in build_inputs:
+                harness_build_questions.deliver_answer(job, sandbox)
+            else:
+                harness_build_questions.renew_warm_question_ttl(
+                    attempt, sandbox, sandbox_provider=self.client
+                )
+            return
+
+        # Deduplicate rejected payloads so a forged request never triggers repeated
+        # source fetches or Sentry alerts on every 15-second poll.
+        raw_digest = hashlib.sha256(raw).hexdigest()[:16]
+        rejected_digests = list(metadata.get("rejected_input_requests") or [])
+        if raw_digest in rejected_digests:
+            return
+
+        try:
+            source_archive, _commit = HostedSourceAcquirer().acquire(job)
+        except (AttributeError, NameError, TypeError):
+            raise
+        except Exception:  # noqa: BLE001 - cannot verify without platform's own source
+            logger.warning(
+                "build_question_source_acquire_failed job=%s",
+                job.id,
+                exc_info=True,
+            )
+            return
+
+        admitted = harness_build_questions.admit_input_request(job, raw, source_archive)
+        if admitted is not None:
+            harness_build_questions.open_warm_question(
+                job, attempt, admitted, sandbox, sandbox_provider=self.client
+            )
+        else:
+            with transaction.atomic():
+                locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                    id=job.id
+                )
+                locked_meta = dict((locked.payload or {}).get("metadata") or {})
+                seen_rejected = list(locked_meta.get("rejected_input_requests") or [])
+                if raw_digest not in seen_rejected:
+                    seen_rejected = [*seen_rejected[-31:], raw_digest]
+                    locked_meta["rejected_input_requests"] = seen_rejected
+                    locked.payload = {
+                        **(locked.payload or {}),
+                        "metadata": locked_meta,
+                    }
+                    locked.save(update_fields=["payload", "updated_at"])
+
     @staticmethod
     def _guest_failure_cause(attempt: HostedHarnessAttempt, sandbox) -> object:
-        """The cause the guest recorded after exit 78, unchecked; ``None`` when it recorded
-        none, an older image wrote no file, or the read fails. The guest wrote it, so the read
-        is bounded, and a failed read never changes the attempt's outcome."""
+        """The failure record the guest wrote after exit 78 (C1 v1/v2); ``None`` when
+        absent, over 8 KiB, malformed, or unreadable. The read is capped at 8 193 bytes
+        so anything over 8 192 bytes counts as no record."""
+        from simulate.services.harness_failure_attribution import (
+            parse_guest_failure_record,
+        )
+
         try:
             read = sandbox.process.exec(
-                f"head -c {_FAILURE_CAUSE_MAX_BYTES} {_FAILURE_CAUSE_PATH} 2>/dev/null",
+                f"head -c {_FAILURE_CAUSE_READ_BYTES} {_FAILURE_CAUSE_PATH} 2>/dev/null",
                 timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
             )
         except Exception:  # noqa: BLE001 - the cause is optional; the exit code decides
@@ -7273,13 +7641,15 @@ class HostedHarnessGateway:
             return None
         if read.exit_code:
             return None
-        try:
-            body = json.loads(str(read.result or ""))
-        except ValueError:
+        raw = read.result or ""
+        raw_bytes = (
+            raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8")
+        )
+        record = parse_guest_failure_record(bytes(raw_bytes))
+        if record is None and raw_bytes:
             # The guest wrote this file; what it holds is the guest's, not a platform fault.
             logger.warning("unreadable guest failure cause attempt=%s", attempt.id)
-            return None
-        return body.get("cause") if isinstance(body, dict) else None
+        return record
 
     @staticmethod
     def _sync_offline_control(attempt: HostedHarnessAttempt, sandbox) -> bool:
@@ -7381,6 +7751,11 @@ class HostedHarnessGateway:
         the attempt-local inbox consumed by ALK at stage boundaries. Keeping the
         whole inbox in metadata also makes retries and the UI deterministic.
         """
+        from simulate.services.harness_build_questions import (
+            enforce_build_free_text_gate,
+        )
+
+        enforce_build_free_text_gate(job, is_adjust=True)
 
         terminal_states = {
             HostedHarnessJob.State.COMPLETED,
@@ -7786,6 +8161,15 @@ class HostedHarnessGateway:
             and isinstance(certificate, dict)
             and str(certificate.get("status", "")).lower() in {"certified", "passed"}
         )
+        resumed_build_freeze = bool(
+            frozen_key
+            and job.environment_id is None
+            and not metadata.get("provided_bundle")
+            and (
+                metadata.get("resume_point") == "checks"
+                or bool(metadata.get(_AUTHORING_UNCERTIFIED_KEY))
+            )
+        )
         if (
             authoring_complete
             and (
@@ -7793,6 +8177,7 @@ class HostedHarnessGateway:
                 or metadata.get("scenario_extend")
                 or provided_bundle_complete
                 or late_evidence
+                or resumed_build_freeze
             )
             and _freeze_failures(metadata, attempt_number) < FREEZE_FAILURE_LIMIT
         ):
@@ -7814,6 +8199,12 @@ class HostedHarnessGateway:
                 )
                 if evidence:
                     _note_frozen_evidence(job, evidence)
+                if (
+                    resumed_build_freeze
+                    or metadata.get("resume_point") == "checks"
+                    or metadata.get(_AUTHORING_UNCERTIFIED_KEY)
+                ):
+                    _clear_resume_point(job)
                 job.refresh_from_db()
                 store_build_contract(job, archive=body)
                 changed = True
@@ -8628,14 +9019,21 @@ class HostedHarnessGateway:
                 and (over_guest_ending or not current.terminal_event_received)
             ):
                 fail_lost_attempt(current, loss)
+                verdict, attr_fields = _apply_failure_attribution(
+                    current,
+                    exit_code=None,
+                    platform_cause=str(loss.get("code") or "") or None,
+                )
                 current.save(
                     update_fields=[
                         "terminal_stage",
                         "terminal_failure",
                         "state",
                         "updated_at",
+                        *attr_fields,
                     ]
                 )
+                _emit_attribution_side_effects(current, verdict, exit_code=None)
         for name in _ATTEMPT_ENDING_FIELDS:
             setattr(attempt, name, getattr(current, name))
         return kept
@@ -8990,10 +9388,39 @@ class HostedHarnessGateway:
                 else "failed"
             )
             attempt.terminal_failure = job.failure
+            verdict = None
+            attr_fields: list[str] = []
+            if attempt.terminal_stage == "failed" and isinstance(
+                attempt.terminal_failure, dict
+            ):
+                from simulate.services.harness_failure_attribution import (
+                    GuestFailureRecord,
+                )
+
+                verdict, attr_fields = _apply_failure_attribution(
+                    attempt,
+                    exit_code=0,
+                    platform_cause=None,
+                    guest=GuestFailureRecord(
+                        cause=str(attempt.terminal_failure.get("code") or "unknown")
+                    ),
+                )
             attempt.save(
-                update_fields=["terminal_stage", "terminal_failure", "updated_at"]
+                update_fields=[
+                    "terminal_stage",
+                    "terminal_failure",
+                    "updated_at",
+                    *attr_fields,
+                ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=0)
             return self._delete_and_record(attempt)
+        from simulate.services.harness_build_questions import EXIT_AWAITING_INPUT
+
+        # Exit 76 routes exclusively to PLAT-3 typed input_requests; exit 79 remains
+        # exclusively owned by #8481 harness_build_checkpoint (_try_park_build_for_input).
+        if exit_code == EXIT_AWAITING_INPUT:
+            return self._reconcile_exit_76(attempt, observation)
         if certify_only(job):
             self._store_agent_reading(attempt)
 
@@ -9063,18 +9490,37 @@ class HostedHarnessGateway:
                     exit_code,
                 )
         if refusal is not None:
+            from simulate.services.harness_failure_attribution import GuestFailureRecord
+
             held_failure = platform_set_failure(attempt)
             attempt.terminal_stage = "failed"
             attempt.terminal_failure = held_failure or refusal
             attempt.state = HostedHarnessAttempt.State.FAILED
+            # D3: refusal comes from a guest-writable file, so platform_cause comes ONLY
+            # from held_failure (platform-set); the refusal itself is always guest evidence.
+            refusal_guest = _coerce_guest_record(
+                observation.get("failure_cause")
+            ) or GuestFailureRecord(cause=str(refusal.get("code") or "unknown"))
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=exit_code,
+                platform_cause=(
+                    str(held_failure.get("code") or "") or None
+                    if held_failure is not None
+                    else None
+                ),
+                guest=refusal_guest,
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
                     "terminal_failure",
                     "state",
                     "updated_at",
+                    *attr_fields,
                 ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=exit_code)
             retry_pending = (
                 held_failure is None
                 and refusal["retryable"]
@@ -9113,14 +9559,21 @@ class HostedHarnessGateway:
                     },
                 },
             )
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=4,
+                platform_cause="evidence_undeliverable",
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
                     "terminal_failure",
                     "state",
                     "updated_at",
+                    *attr_fields,
                 ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=4)
             retry_pending = self._should_retry(attempt, "infrastructure")
         elif exit_code not in {0, 4} and not attempt.terminal_event_received:
             guest_logs = observation.get("logs", "")
@@ -9175,20 +9628,46 @@ class HostedHarnessGateway:
                     **({"harness_failure": record} if record else {}),
                 },
             }
+            guest_record = _coerce_guest_record(observation.get("failure_cause"))
             if exit_code == 78 and held_failure is None:
                 # The cause belongs to the guest's own failure; one the platform set stays as set.
-                attempt.terminal_failure["cause"] = closed_failure_cause(
-                    observation.get("failure_cause")
+                raw_cause_val = (
+                    guest_record.cause
+                    if guest_record is not None
+                    else observation.get("failure_cause")
                 )
+                attempt.terminal_failure["cause"] = closed_failure_cause(raw_cause_val)
             attempt.state = HostedHarnessAttempt.State.FAILED
+            # D3: on exit 78 the tested agent runs as the same OS user and could remove or
+            # bloat failure-cause.json; treat an absent/invalid exit-78 file as guest evidence
+            # so a user agent cannot self-waive its build charge.
+            effective_guest = guest_record
+            if exit_code == 78 and held_failure is None and effective_guest is None:
+                from simulate.services.harness_failure_attribution import (
+                    GuestFailureRecord,
+                )
+
+                effective_guest = GuestFailureRecord(cause="unknown")
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=exit_code,
+                platform_cause=(
+                    str(held_failure.get("code") or "") or None
+                    if held_failure is not None
+                    else None
+                ),
+                guest=effective_guest,
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
                     "terminal_failure",
                     "state",
                     "updated_at",
+                    *attr_fields,
                 ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=exit_code)
             # A failure the platform set is final: the same build would fail again.
             retry_pending = (
                 held_failure is None
@@ -9235,14 +9714,21 @@ class HostedHarnessGateway:
                     },
                 },
             )
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=0,
+                platform_cause="terminal_delivery_incomplete",
+            )
             attempt.save(
                 update_fields=[
                     "terminal_stage",
                     "terminal_failure",
                     "state",
                     "updated_at",
+                    *attr_fields,
                 ]
             )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=0)
         if (
             job.environment_id is None
             and attempt.terminal_stage == "failed"
@@ -9567,7 +10053,30 @@ class HostedHarnessGateway:
         parked = job.state == HostedHarnessJob.State.PARKED
         attempt.terminal_stage = "completed" if parked else job.state
         attempt.terminal_failure = None if parked else job.failure
-        attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
+        verdict = None
+        attr_fields: list[str] = []
+        if attempt.terminal_stage == "failed" and isinstance(
+            attempt.terminal_failure, dict
+        ):
+            from simulate.services.harness_failure_attribution import GuestFailureRecord
+
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=None,
+                platform_cause=None,
+                guest=GuestFailureRecord(
+                    cause=str(attempt.terminal_failure.get("code") or "unknown")
+                ),
+            )
+        attempt.save(
+            update_fields=[
+                "terminal_stage",
+                "terminal_failure",
+                "updated_at",
+                *attr_fields,
+            ]
+        )
+        _emit_attribution_side_effects(attempt, verdict, exit_code=None)
         return self._delete_and_record(attempt)
 
     def _finish_design(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
@@ -9614,7 +10123,30 @@ class HostedHarnessGateway:
             "completed" if job.state == HostedHarnessJob.State.COMPLETED else "failed"
         )
         attempt.terminal_failure = job.failure
-        attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
+        verdict = None
+        attr_fields: list[str] = []
+        if attempt.terminal_stage == "failed" and isinstance(
+            attempt.terminal_failure, dict
+        ):
+            from simulate.services.harness_failure_attribution import GuestFailureRecord
+
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=None,
+                platform_cause=None,
+                guest=GuestFailureRecord(
+                    cause=str(attempt.terminal_failure.get("code") or "unknown")
+                ),
+            )
+        attempt.save(
+            update_fields=[
+                "terminal_stage",
+                "terminal_failure",
+                "updated_at",
+                *attr_fields,
+            ]
+        )
+        _emit_attribution_side_effects(attempt, verdict, exit_code=None)
         return self._delete_and_record(attempt)
 
     def _certify_failed_actions(
@@ -9778,6 +10310,9 @@ class HostedHarnessGateway:
             self._keep_scenario_proofs(attempt)
             attempt.terminal_stage = "completed"
             attempt.terminal_failure = None
+            attempt.save(
+                update_fields=["terminal_stage", "terminal_failure", "updated_at"]
+            )
         else:
             attempt.terminal_stage = "failed"
             attempt.terminal_failure = {
@@ -9786,7 +10321,20 @@ class HostedHarnessGateway:
                 "code": "certify_incomplete",
                 "message": "the pairing was certified but its bundle was not kept",
             }
-        attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=0,
+                platform_cause="certify_incomplete",
+            )
+            attempt.save(
+                update_fields=[
+                    "terminal_stage",
+                    "terminal_failure",
+                    "updated_at",
+                    *attr_fields,
+                ]
+            )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=0)
         return self._delete_and_record(attempt)
 
     def _cleanup_conversation_runtime(self, job: HostedHarnessJob) -> None:
@@ -9866,6 +10414,143 @@ class HostedHarnessGateway:
                     attempt.id,
                     attempt.provider_ref,
                 )
+
+    def _reconcile_exit_76(
+        self, attempt: HostedHarnessAttempt, observation: dict[str, Any]
+    ) -> HostedHarnessJob:
+        """Handle exit 76 (awaiting input, checkpoint at /work/authoring) per PLAT-3 §6.3."""
+        from simulate.services import harness_build_questions
+        from simulate.services.harness_build_retry import resume_parked_build
+
+        job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
+        if job.cancel_requested_at is not None or job.deleted:
+            attempt.terminal_stage = "canceled"
+            attempt.terminal_failure = None
+            attempt.state = HostedHarnessAttempt.State.CANCELED
+            attempt.save(
+                update_fields=[
+                    "terminal_stage",
+                    "terminal_failure",
+                    "state",
+                    "updated_at",
+                ]
+            )
+            return self._delete_and_record(attempt, retry_pending=False)
+        open_qid = (
+            harness_build_questions.open_build_question_id(job)
+            if harness_build_questions.enabled(job)
+            else None
+        )
+        if open_qid is None:
+            # Guard: exit 76 without capability or an admitted open question is ALWAYS a
+            # platform_internal failure (HX-* ref + Sentry) with evidence_source="guest"
+            # (never grants free billing relief on guest-controlled exit 76) and NEVER parked.
+            attempt.terminal_stage = "failed"
+            attempt.terminal_failure = {
+                "domain": "infrastructure",
+                "stage": "running",
+                "code": "unexpected_exit_76",
+                "message": "guest exited 76 without an admitted build question",
+                "evidence_source": "guest",
+                "details": {
+                    "guest_log_tail": observation.get("logs", ""),
+                    "process_logs": observation.get("process_logs", ""),
+                },
+            }
+            attempt.state = HostedHarnessAttempt.State.FAILED
+            verdict, attr_fields = _apply_failure_attribution(
+                attempt,
+                exit_code=76,
+                platform_cause="unexpected_exit_76",
+            )
+            attempt.save(
+                update_fields=[
+                    "terminal_stage",
+                    "terminal_failure",
+                    "state",
+                    "updated_at",
+                    *attr_fields,
+                ]
+            )
+            _emit_attribution_side_effects(attempt, verdict, exit_code=76)
+            return self._delete_and_record(attempt, retry_pending=False)
+
+        sandbox = self.client.get(
+            str(attempt.provider_ref),
+            request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+        )
+        packed = sandbox.process.exec(
+            "umask 077 && tar --exclude=./cost.json --exclude=__pycache__ -czf /tmp/parked-build.tar.gz -C /work/authoring .",
+            timeout=180,
+        )
+        if packed.exit_code:
+            raise HostedHarnessError(
+                "parked_build_archive_unavailable",
+                "The paused build workspace could not be staged.",
+                status_code=503,
+                retryable=True,
+            )
+        body = sandbox.fs.download_file("/tmp/parked-build.tar.gz", 300)
+        store_authoring_archive(job, body, advance_lifecycle=False)
+        _mark_authoring_uncertified(job)
+        job = harness_build_questions.park_build_for_input(job, attempt, sandbox)
+
+        if job.state != HostedHarnessJob.State.PARKED:
+            # A Stop landed while packing/downloading; settle canceled rather than
+            # marking the attempt completed (which would fail on missing snapshot).
+            attempt.terminal_stage = "canceled"
+            attempt.terminal_failure = None
+            attempt.state = HostedHarnessAttempt.State.CANCELED
+            attempt.save(
+                update_fields=[
+                    "terminal_stage",
+                    "terminal_failure",
+                    "state",
+                    "updated_at",
+                ]
+            )
+            return self._delete_and_record(attempt, retry_pending=False)
+
+        # park_build_for_input already recorded attempt.terminal_stage="completed"
+        # atomically under the job lock; never overwrite a Stop that landed right after.
+        job = self._delete_and_record(attempt)
+
+        job.refresh_from_db()
+        if (
+            job.state == HostedHarnessJob.State.PARKED
+            and harness_build_questions.has_pending_answer_for_question(job, open_qid)
+        ):
+            try:
+                return resume_parked_build(job)
+            except Exception:  # noqa: BLE001 - never strand a parked build with a stale answer
+                logger.warning(
+                    "hosted_exit76_auto_resume_failed job=%s question_id=%s",
+                    job.id,
+                    open_qid,
+                    exc_info=True,
+                )
+                with transaction.atomic():
+                    locked = (
+                        HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                            id=job.id
+                        )
+                    )
+                    if locked.state == HostedHarnessJob.State.PARKED:
+                        locked_meta = dict((locked.payload or {}).get("metadata") or {})
+                        locked_inputs = dict(locked_meta.get("build_inputs") or {})
+                        removed = locked_inputs.pop(open_qid, None)
+                        locked_meta["build_inputs"] = locked_inputs
+                        if isinstance(removed, Mapping) and removed.get(
+                            "secret_ref_alias"
+                        ):
+                            locked_meta.pop("pending_agent_version_id", None)
+                        locked.payload = {
+                            **(locked.payload or {}),
+                            "metadata": locked_meta,
+                        }
+                        locked.save(update_fields=["payload", "updated_at"])
+                        job.payload = locked.payload
+        return job
 
     def _delete_and_record(
         self,
@@ -10359,6 +11044,18 @@ _SERVER_ONLY_METADATA = (
     "assigned_source_cases",
     # Names the stored key; the launch sends the sandbox its own view (``_with_policy_endpoint``).
     "policy_endpoint",
+    # Server-owned typed build question tracking; ALK receives ``build_inputs``
+    # (sanitized of server-internal IDs), ``build_overrides``, and a freshly-injected
+    # ``input_requests`` capability when enabled.
+    "build_questions",
+    "build_parked",
+    "pending_agent_version_id",
+    "rejected_input_requests",
+    "input_requests",
+    "authoring_uncertified",
+    "resume_point",
+    # Platform-controlled per-org ALK feature flags; stripped from guest documents and set only by the server.
+    "alk_features",
 )
 
 
@@ -10512,6 +11209,14 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
             for key, value in merged_metadata.items()
             if key not in _SERVER_ONLY_METADATA
         }
+        raw_build_inputs = document["metadata"].get("build_inputs")
+        if isinstance(raw_build_inputs, Mapping):
+            document["metadata"]["build_inputs"] = {
+                qid: {k: v for k, v in entry.items() if k != "agent_version_id"}
+                if isinstance(entry, Mapping)
+                else entry
+                for qid, entry in raw_build_inputs.items()
+            }
         from simulate.services.harness_designs import is_design
 
         if is_design(document["metadata"]) or (
@@ -10735,7 +11440,15 @@ def refusal_failure(observation: Mapping[str, Any]) -> dict[str, Any] | None:
     details = value.get("details", {})
     if not isinstance(retryable, bool) or not isinstance(details, dict):
         return None
-    return {**serializer.validated_data, "retryable": retryable, "details": details}
+    from simulate.services.harness_failure_attribution import (
+        strip_untrusted_public_keys,
+    )
+
+    return {
+        **strip_untrusted_public_keys(serializer.validated_data),
+        "retryable": retryable,
+        "details": details,
+    }
 
 
 def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> bool:
@@ -12105,6 +12818,12 @@ def freeze_authoring_archive(
 FREEZE_FAILURE_LIMIT = 5
 # The validation evidence the frozen authoring snapshot was taken with.
 _FROZEN_EVIDENCE_KEY = "authoring_frozen_evidence"
+# Server-only marker set when a parked build archives /work/authoring before runtime
+# validation & certification complete; cleared once freeze_authoring_archive stores a
+# certified snapshot. Ensures both resume_parked_build AND retry_failed_build (after
+# park expiry or user Stop) run hosted_authoring_entrypoint instead of skipping on
+# contract.json.
+_AUTHORING_UNCERTIFIED_KEY = "authoring_uncertified"
 
 
 def _late_evidence_digest(invariants: Any, certification: Any) -> str:
@@ -12136,6 +12855,43 @@ def _note_frozen_evidence(job: HostedHarnessJob, evidence: str) -> None:
         payload["metadata"] = metadata
         locked.payload = payload
         locked.save(update_fields=["payload", "updated_at"])
+
+
+def _mark_authoring_uncertified(job: HostedHarnessJob) -> None:
+    """Mark the stored authoring archive as pre-certification (e.g. exit-76 park)."""
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        payload = dict(locked.payload or {})
+        metadata = dict(payload.get("metadata") or {})
+        metadata[_AUTHORING_UNCERTIFIED_KEY] = True
+        payload["metadata"] = metadata
+        locked.payload = payload
+        locked.save(update_fields=["payload", "updated_at"])
+        job.payload = locked.payload
+
+
+def _clear_resume_point(job: HostedHarnessJob) -> None:
+    """Clear ``metadata.resume_point`` and ``authoring_uncertified`` once a resumed
+    or retried build freezes its certified snapshot."""
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        payload = dict(locked.payload or {})
+        metadata = dict(payload.get("metadata") or {})
+        changed = False
+        for key in ("resume_point", _AUTHORING_UNCERTIFIED_KEY):
+            if key in metadata:
+                metadata.pop(key, None)
+                changed = True
+        if not changed:
+            return
+        payload["metadata"] = metadata
+        locked.payload = payload
+        locked.save(update_fields=["payload", "updated_at"])
+        job.payload = locked.payload
 
 
 def _freeze_failures(metadata: dict[str, Any], attempt_number: int) -> int:
