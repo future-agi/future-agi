@@ -4,6 +4,7 @@ import {
   RUNNING_POLL_MS,
   askPollInterval,
   asksPollInterval,
+  launchBodyOf,
   stillLanding,
 } from "../runAsks";
 
@@ -58,5 +59,36 @@ describe("asksPollInterval", () => {
       }),
     ).toBe(false);
     expect(asksPollInterval(undefined)).toBe(false);
+  });
+});
+
+describe("launchBodyOf", () => {
+  const body = { selection: { kind: "runs" }, questions: [] };
+  const check = {
+    requested: 4,
+    answers: 3,
+    credits_estimate: 0.5,
+    priced_by_use: [],
+    launchKey: "key-1",
+  };
+
+  it("holds a typed ask to the check's trials and price", () => {
+    expect(launchBodyOf(body, check)).toEqual({
+      ...body,
+      accepted: { requested: 4, credits_estimate: 0.5 },
+      launch_key: "key-1",
+    });
+  });
+
+  // A question priced by use has no price before it runs, so the launch is
+  // held to the number of answers the check showed.
+  it("holds an ask priced by use to the check's number of answers", () => {
+    expect(
+      launchBodyOf(body, {
+        ...check,
+        credits_estimate: null,
+        priced_by_use: ["Task success v2"],
+      }).accepted,
+    ).toEqual({ requested: 4, credits_estimate: null, answers: 3 });
   });
 });
