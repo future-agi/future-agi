@@ -1,6 +1,5 @@
 import base64
 import json
-import os
 import re
 import time
 import traceback
@@ -70,7 +69,6 @@ from model_hub.utils.custom_model_credentials import (
 )
 
 logger = structlog.get_logger(__name__)
-from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 
 # (available_models always available)
 from agentic_eval.core_evals.run_prompt.litellm_models import (  # noqa: E402
@@ -84,7 +82,6 @@ from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
 from model_hub.models.api_key import ApiKey, mask_key  # noqa: E402
-from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.models.choices import (
     CellStatus,
     LiteLlmModelProvider,
@@ -127,6 +124,7 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
 )
@@ -139,26 +137,26 @@ from model_hub.views.utils.utils import (
     sanitize_uuid_for_jinja,
     sanitize_uuids_in_template,
 )
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q, workspace_q  # noqa: E402
 from tfc.utils.error_codes import (
     get_error_for_api_status,
     get_error_message,
     get_specific_error_message,
 )
-from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import no_workspace_q, workspace_q  # noqa: E402
 from tfc.utils.functions import get_prompt_stats
-from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tfc.utils.parse_errors import parse_serialized_errors
+from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.storage import (
     MediaToolUnavailable,
     convert_image_from_url_to_base64,
     detect_audio_format,
 )
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -269,10 +267,6 @@ class _DisallowedProviderKeyFields(Exception):
 
 
 # Re-export for backward compatibility - prefer importing from column_utils directly
-from model_hub.utils.column_utils import OUTPUT_FORMAT_TO_DATA_TYPE as DATA_TYPE_MAP
-from model_hub.utils.column_utils import (
-    get_column_data_type,
-)
 
 
 class ApiKeyViewSet(viewsets.ModelViewSet):
@@ -496,6 +490,12 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
         serializer = self.get_serializer(data=payload)
         if serializer.is_valid():
@@ -508,6 +508,21 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
 
                 try:
                     validate_provider_api_key(
+                        validated_data["provider"], validated_data["key"]
+                    )
+                except ProviderKeyValidationError as error:
+                    return self._gm.bad_request(str(error))
+
+            from model_hub.utils.provider_key_probe import (
+                KEY_VERIFICATION_NOT_VERIFIED,
+                ProviderKeyValidationError,
+                validate_provider_api_key,
+            )
+
+            verification_status = KEY_VERIFICATION_NOT_VERIFIED
+            if not validated_data.get("config_json") and validated_data.get("key"):
+                try:
+                    verification_status = validate_provider_api_key(
                         validated_data["provider"], validated_data["key"]
                     )
                 except ProviderKeyValidationError as error:
@@ -548,6 +563,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     "id": str(api_key.id),
                     "provider": api_key.provider,
                     "masked_actual_key": api_key.masked_actual_key,
+                    "verification_status": verification_status,
                 }
             )
         return self._gm.bad_request(parse_serialized_errors(serializer))
@@ -587,17 +603,27 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(instance, data=payload, partial=partial)
         serializer.is_valid(raise_exception=True)
         validated_data = serializer.validated_data
+        from model_hub.utils.provider_key_probe import (
+            KEY_VERIFICATION_NOT_VERIFIED,
+            validate_provider_api_key,
+        )
+
         provider = validated_data.get("provider") or instance.provider
+        verification_status = KEY_VERIFICATION_NOT_VERIFIED
         if (
-            not self._provider_uses_json_config(provider)
-            and "key" in validated_data
+            replaces_saved_key(request.data)
+            and not self._provider_uses_json_config(provider)
+            and not validated_data.get("config_json")
             and validated_data.get("key")
         ):
-            from model_hub.utils.provider_key_probe import validate_provider_api_key
-
-            validate_provider_api_key(provider, validated_data["key"])
+            verification_status = validate_provider_api_key(
+                provider,
+                validated_data["key"],
+            )
         self.perform_update(serializer)
-        return Response(serializer.data)
+        response_data = dict(serializer.data)
+        response_data["verification_status"] = verification_status
+        return Response(response_data)
 
     @swagger_auto_schema(
         responses={200: ApiKeySuccessResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
@@ -626,6 +652,12 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
     @validated_request(
         request_serializer=ApiKeyRequestSerializer,
@@ -643,6 +675,12 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
     def destroy(self, request, *args, **kwargs):
         """
