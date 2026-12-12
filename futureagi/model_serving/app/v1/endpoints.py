@@ -77,6 +77,31 @@ async def get_model_status(model_name: str):
         raise HTTPException(status_code=500, detail="Failed to get model status") from e
 
 
+def _load_model(model_name: str, model_params: dict[str, Any]) -> Any:
+    """Resolve and load a model instance off the asyncio event loop."""
+    model = ModelLoader.get_model(model_name, **model_params)
+    if model is None:
+        raise RuntimeError(f"Model {model_name} could not be loaded")
+    return model
+
+
+def _run_model_pipeline(model: ModelServing, input_data: Any) -> Any:
+    """Run synchronous download/preprocess, inference, and postprocess off-loop."""
+    logger.debug("Preprocessing input data")
+    preprocessed_data = model.preprocess(input_data)
+
+    logger.debug("Performing model inference")
+    model_output = model.forward(preprocessed_data)
+
+    logger.debug("Postprocessing model output")
+    final_output = model.postprocess(model_output)
+
+    # Ensure final_output is JSON serializable.
+    if hasattr(final_output, "tolist"):
+        final_output = final_output.tolist()
+    return final_output
+
+
 @router.post("/infer/{model_name}")
 async def infer(model_name: str, data: InferModelRequest) -> dict[str, Any]:
     """
@@ -107,9 +132,9 @@ async def infer(model_name: str, data: InferModelRequest) -> dict[str, Any]:
         try:
             # ✅ IMPROVED: Pass model_params to the model loader
             model_params = data.model_params or {}
-            model: ModelServing = ModelLoader.get_model(model_name, **model_params)
-            if model is None:
-                raise RuntimeError(f"Model {model_name} could not be loaded")
+            model: ModelServing = await asyncio.to_thread(
+                _load_model, model_name, model_params
+            )
         except RequestParamsError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
         except ValueError as e:
@@ -155,21 +180,10 @@ async def infer(model_name: str, data: InferModelRequest) -> dict[str, Any]:
         if not input_data:
             raise HTTPException(status_code=400, detail="No input data provided")
 
-        # ✅ IMPROVED: Process data through the proper pipeline
-        logger.debug("Preprocessing input data")
-        preprocessed_data = model.preprocess(input_data)
-
-        logger.debug("Performing model inference")
-        model_output = model.forward(preprocessed_data)
-
-        logger.debug("Postprocessing model output")
-        final_output = model.postprocess(model_output)
+        # ✅ IMPROVED: Process data through the proper pipeline off the event loop
+        final_output = await asyncio.to_thread(_run_model_pipeline, model, input_data)
 
         logger.info("Model inference completed successfully")
-
-        # ✅ FIXED: Ensure final_output is JSON serializable
-        if hasattr(final_output, "tolist"):
-            final_output = final_output.tolist()
 
         return {
             "embeddings": final_output,
