@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -1180,5 +1181,144 @@ func TestPlugin_NoSpendCallIsNotRefused(t *testing.T) {
 	rc.Flags.NoSpend = true
 	if result := p.ProcessRequest(context.Background(), rc); result.Error != nil {
 		t.Fatalf("a call that cannot spend was refused: %v", result.Error.Message)
+	}
+}
+
+func TestPerOrg_RestartSeedsEachCounterFromOwnPeriod(t *testing.T) {
+	const orgID = "org-1"
+	for _, order := range []string{"config-first", "summary-first", "default-then-config-then-shorter"} {
+		t.Run(order, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := tenant.NewStore()
+				p := New(nil, testPricing(), true, store)
+				ledger := newKeySeedRecorder()
+				p.SetRedisBudget(ledger)
+				restore := p.NewStartupRestore()
+
+				var requested []string
+				restore.SetPeriodLoader(func(period string) {
+					requested = append(requested, period)
+				}, "monthly")
+				store.SetOnChange(func(id string) {
+					p.InvalidateOrg(id)
+					restore.ConfigChanged(id)
+				})
+
+				budgets := &tenant.BudgetsConfig{
+					Enabled:       true,
+					DefaultPeriod: "monthly",
+					OrgLimit:      50,
+					OrgPeriod:     "daily",
+					HardLimit:     true,
+					Keys: map[string]*tenant.BudgetLevelConfig{
+						"daily-key":  {Limit: 10, Period: "daily"},
+						"weekly-key": {Limit: 20, Period: "weekly"},
+					},
+					Users: map[string]*tenant.BudgetLevelConfig{
+						"alice": {Limit: 10, Period: "daily"},
+						"bob":   {Limit: 30, Period: "monthly"},
+					},
+				}
+				now := time.Now().UTC()
+				makeSummary := func(period string, spend tenant.OrgSpendSummary) *tenant.SpendSummary {
+					return &tenant.SpendSummary{
+						Period:      period,
+						PeriodStart: budgetpkg.PeriodStart(period, now).Format(time.RFC3339),
+						Orgs:        map[string]tenant.OrgSpendSummary{orgID: spend},
+					}
+				}
+				monthly := makeSummary("monthly", tenant.OrgSpendSummary{
+					TotalSpend: 200,
+					PerModel:   map[string]float64{"gpt-4o": 180},
+					PerKey:     map[string]float64{"daily-key": 150, "weekly-key": 150},
+					PerUser:    map[string]float64{"alice": 90, "bob": 25},
+				})
+				weekly := makeSummary("weekly", tenant.OrgSpendSummary{
+					TotalSpend: 80,
+					PerKey:     map[string]float64{"weekly-key": 12},
+				})
+				daily := makeSummary("daily", tenant.OrgSpendSummary{
+					TotalSpend: 14,
+					PerModel:   map[string]float64{"gpt-4o": 8},
+					PerKey:     map[string]float64{"daily-key": 7},
+					PerUser:    map[string]float64{"alice": 6},
+				})
+				loadConfig := func() {
+					store.MergeBulk(map[string]*tenant.OrgConfig{orgID: {Budgets: budgets}}, map[string]struct{}{orgID: {}})
+				}
+
+				switch order {
+				case "config-first":
+					loadConfig()
+					if !slices.Equal(requested, []string{"daily", "weekly"}) {
+						t.Fatalf("requested periods = %v, want [daily weekly]", requested)
+					}
+					restore.RestorePeriod("monthly", monthly)
+					restore.RestorePeriod("daily", daily)
+					restore.RestorePeriod("weekly", weekly)
+				case "summary-first":
+					restore.RestorePeriod("monthly", monthly)
+					restore.RestorePeriod("daily", daily)
+					restore.RestorePeriod("weekly", weekly)
+					if len(ledger.seeds) != 0 {
+						t.Fatal("seeded before loading org config")
+					}
+					loadConfig()
+					if len(requested) != 0 {
+						t.Fatalf("requested periods = %v, want none when summaries already arrived", requested)
+					}
+				case "default-then-config-then-shorter":
+					restore.RestorePeriod("monthly", monthly)
+					loadConfig()
+					if !slices.Equal(requested, []string{"daily", "weekly"}) {
+						t.Fatalf("requested periods = %v, want [daily weekly]", requested)
+					}
+					restore.RestorePeriod("daily", daily)
+					restore.RestorePeriod("weekly", weekly)
+				}
+
+				wantSeeds := map[[4]string]float64{
+					{orgID, "org", "", "daily"}:            14,
+					{orgID, "key", "daily-key", "daily"}:   7,
+					{orgID, "key", "weekly-key", "weekly"}: 12,
+					{orgID, "user", "alice", "daily"}:      6,
+					{orgID, "user", "bob", "monthly"}:      25,
+				}
+				if !maps.Equal(ledger.seeds, wantSeeds) {
+					t.Errorf("Redis seeds = %v, want %v", ledger.seeds, wantSeeds)
+				}
+
+				clear(ledger.seeds)
+				restore.ConfigChanged(orgID)
+				if len(ledger.seeds) != 0 {
+					t.Errorf("a later config notification replayed seeds: %v", ledger.seeds)
+				}
+
+				p.SetRedisBudget(nil) // Check independently seeded in-memory counters.
+				for _, tc := range []struct {
+					name string
+					meta map[string]string
+					want string
+				}{
+					{"daily org", map[string]string{tenant.MetadataKeyOrgID: orgID}, "36.00"},
+					{"daily key", map[string]string{tenant.MetadataKeyOrgID: orgID, "auth_key_name": "daily-key"}, "3.00"},
+					{"weekly key", map[string]string{tenant.MetadataKeyOrgID: orgID, "auth_key_name": "weekly-key"}, "8.00"},
+					{"daily user", map[string]string{tenant.MetadataKeyOrgID: orgID, "auth_key_owner": "alice"}, "4.00"},
+					{"monthly user", map[string]string{tenant.MetadataKeyOrgID: orgID, "auth_key_owner": "bob"}, "5.00"},
+				} {
+					rc := makeRC("gpt-4o", "openai", tc.meta)
+					if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
+						t.Fatalf("%s: got %v, want continue", tc.name, result)
+					}
+					if got := rc.Metadata["org_budget_remaining"]; got != tc.want {
+						t.Errorf("%s remaining = %q, want %q", tc.name, got, tc.want)
+					}
+				}
+				_, orgModels := p.getCounterSpend(p.getOrgHierarchy(orgID).getOrCreateCounter("org", ""), "daily", now)
+				if got := orgModels["gpt-4o"]; got != 8 {
+					t.Errorf("daily org per-model spend = %v, want 8", got)
+				}
+			})
+		})
 	}
 }

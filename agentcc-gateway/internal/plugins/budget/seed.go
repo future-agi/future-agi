@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"log/slog"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,79 +16,280 @@ type spendSeeder interface {
 	SeedSpendFloorAt(org, level, key, period string, at time.Time, totalSpend float64, modelSpend map[string]float64) bool
 }
 
-// StartupRestore joins a single spend fetch with each org's first config load.
-// Config changes after the restore must not replay the startup balance.
+type periodRestore struct {
+	arrived bool                 // true once RestorePeriod has been called for this period
+	ready   map[string]bool      // completed first config callbacks waiting for this period; nil once arrived
+	pending *tenant.SpendSummary // remaining orgs from this period's summary; nil before arrival or once drained/expired
+}
+
+// StartupRestore joins per-period startup spend fetches with each org's first
+// config load. Config changes after an org's first load must not replay a
+// startup balance.
 type StartupRestore struct {
-	plugin  *Plugin
-	mu      sync.Mutex
-	ready   map[string]bool // completed config callbacks; nil once the summary arrives
-	pending *tenant.SpendSummary
+	plugin       *Plugin
+	mu           sync.Mutex
+	periods      map[string]*periodRestore // keyed by canonical period
+	seen         map[string]bool           // orgs whose first config callback has been observed
+	requested    map[string]bool           // canonical periods already fetched or scheduled
+	onNeedPeriod func(period string)       // optional async trigger invoked once per newly needed period
+	closed       bool                      // set by Restore(nil) to release waiting orgs
 }
 
 func (p *Plugin) NewStartupRestore() *StartupRestore {
-	return &StartupRestore{plugin: p, ready: make(map[string]bool)}
+	return &StartupRestore{
+		plugin:    p,
+		periods:   make(map[string]*periodRestore),
+		seen:      make(map[string]bool),
+		requested: make(map[string]bool),
+	}
 }
 
-// Restore is called once, with nil if the fetch failed. The caller can still
-// read its summary to seed counters that don't depend on tenant config.
-func (r *StartupRestore) Restore(summary *tenant.SpendSummary) {
+// SetPeriodLoader registers a callback invoked once (outside the lock) for each
+// distinct canonical period configured on a tenant org that is not in
+// preRequested and has not already been restored.
+func (r *StartupRestore) SetPeriodLoader(load func(period string), preRequested ...string) {
+	var toFetch []string
 	r.mu.Lock()
-	ready := r.ready
-	r.ready = nil
-	if summary != nil && len(summary.Orgs) != 0 && r.plugin.tenantStore != nil {
+	r.onNeedPeriod = load
+	for _, p := range preRequested {
+		r.requested[budgetpkg.CanonicalPeriod(p)] = true
+	}
+	if load != nil && !r.closed {
+		for period, slot := range r.periods {
+			if !slot.arrived && len(slot.ready) > 0 && !r.requested[period] {
+				r.requested[period] = true
+				toFetch = append(toFetch, period)
+			}
+		}
+		slices.Sort(toFetch)
+	}
+	r.mu.Unlock()
+	for _, period := range toFetch {
+		load(period)
+	}
+}
+
+// Restore delivers a startup spend summary for summary.Period, or releases all
+// waiting orgs when summary is nil.
+func (r *StartupRestore) Restore(summary *tenant.SpendSummary) {
+	if summary == nil {
+		r.mu.Lock()
+		r.closed = true
+		for _, slot := range r.periods {
+			slot.arrived = true
+			slot.ready = nil
+		}
+		r.mu.Unlock()
+		return
+	}
+	switch summary.Period {
+	case "daily", "weekly", "monthly", "total":
+		r.RestorePeriod(summary.Period, summary)
+	}
+}
+
+// RestorePeriod delivers the startup spend summary for one canonical period
+// (or nil if the fetch for that period failed). Duplicate calls for the same
+// period are ignored.
+func (r *StartupRestore) RestorePeriod(period string, summary *tenant.SpendSummary) {
+	period = budgetpkg.CanonicalPeriod(period)
+	r.mu.Lock()
+	r.requested[period] = true
+	slot := r.periods[period]
+	if slot != nil && slot.arrived {
+		r.mu.Unlock()
+		return
+	}
+	if slot == nil {
+		slot = &periodRestore{}
+		r.periods[period] = slot
+	}
+	slot.arrived = true
+	ready := slot.ready
+	slot.ready = nil
+	if summary != nil && summary.Period == period && len(summary.Orgs) != 0 && r.plugin.tenantStore != nil {
 		pending := *summary
 		pending.Orgs = maps.Clone(summary.Orgs)
-		r.pending = &pending
+		slot.pending = &pending
 	}
 	r.mu.Unlock()
 	for orgID := range ready {
-		r.ConfigChanged(orgID)
+		if seed := r.claimPeriod(period, orgID); seed != nil {
+			seed()
+		}
 	}
 }
 
 // ConfigChanged is called after invalidating the old local counters. The two
-// arrival paths claim a pending org under the same lock, then seed outside it.
+// arrival paths claim pending period snapshots under the same lock, then seed
+// and trigger any newly needed period fetches outside it.
 func (r *StartupRestore) ConfigChanged(orgID string) {
-	if seed := r.claim(orgID); seed != nil {
+	seed, toFetch := r.onConfigChanged(orgID)
+	if seed != nil {
 		seed()
+	}
+	if len(toFetch) != 0 {
+		r.mu.Lock()
+		load := r.onNeedPeriod
+		r.mu.Unlock()
+		if load != nil {
+			for _, period := range toFetch {
+				load(period)
+			}
+		}
 	}
 }
 
 func (r *StartupRestore) claim(orgID string) func() {
+	seed, _ := r.onConfigChanged(orgID)
+	return seed
+}
+
+func (r *StartupRestore) onConfigChanged(orgID string) (func(), []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ready != nil {
-		if r.plugin.tenantStore.Get(orgID) != nil {
-			r.ready[orgID] = true
-		} else {
-			delete(r.ready, orgID)
+	if r.plugin.tenantStore == nil {
+		return nil, nil
+	}
+	orgCfg := r.plugin.tenantStore.Get(orgID)
+	if orgCfg == nil {
+		for _, slot := range r.periods {
+			delete(slot.ready, orgID)
+			if slot.pending != nil {
+				delete(slot.pending.Orgs, orgID)
+				if len(slot.pending.Orgs) == 0 {
+					slot.pending = nil
+				}
+			}
 		}
+		return nil, nil
+	}
+	if r.seen[orgID] {
+		return nil, nil
+	}
+	r.seen[orgID] = true
+
+	budgets := orgCfg.Budgets
+	needed := configuredPeriods(budgets)
+	now := time.Now().UTC()
+
+	var seeds []func()
+	var toFetch []string
+	neededSet := make(map[string]bool, len(needed))
+	for _, period := range needed {
+		neededSet[period] = true
+		slot := r.periods[period]
+		if slot == nil || !slot.arrived {
+			if !r.closed {
+				if slot == nil {
+					slot = &periodRestore{ready: make(map[string]bool)}
+					r.periods[period] = slot
+				}
+				slot.ready[orgID] = true
+				if r.onNeedPeriod != nil && !r.requested[period] {
+					r.requested[period] = true
+					toFetch = append(toFetch, period)
+				}
+			}
+			continue
+		}
+		if seed := r.claimFromSlotLocked(slot, orgID, budgets, now); seed != nil {
+			seeds = append(seeds, seed)
+		}
+	}
+
+	// Discard this org's entries from any arrived snapshots it does not need so
+	// unconsumed map entries do not linger in memory.
+	for period, slot := range r.periods {
+		if neededSet[period] || slot.pending == nil {
+			continue
+		}
+		delete(slot.pending.Orgs, orgID)
+		if len(slot.pending.Orgs) == 0 {
+			slot.pending = nil
+		}
+	}
+
+	if len(seeds) == 0 {
+		return nil, toFetch
+	}
+	if len(seeds) == 1 {
+		return seeds[0], toFetch
+	}
+	return func() {
+		for _, seed := range seeds {
+			seed()
+		}
+	}, toFetch
+}
+
+func (r *StartupRestore) claimPeriod(period, orgID string) func() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	slot := r.periods[period]
+	if slot == nil || !slot.arrived || slot.pending == nil || r.plugin.tenantStore == nil {
 		return nil
 	}
-	snapshot := r.pending
+	orgCfg := r.plugin.tenantStore.Get(orgID)
+	if orgCfg == nil {
+		return nil
+	}
+	return r.claimFromSlotLocked(slot, orgID, orgCfg.Budgets, time.Now().UTC())
+}
+
+func (r *StartupRestore) claimFromSlotLocked(slot *periodRestore, orgID string, budgets *tenant.BudgetsConfig, now time.Time) func() {
+	snapshot := slot.pending
 	if snapshot == nil {
 		return nil
 	}
-	now := time.Now().UTC()
 	if !snapshot.CurrentAt(now) {
-		r.pending = nil // none of the remaining orgs can use this snapshot
+		slot.pending = nil // none of the remaining orgs can use this snapshot
 		return nil
 	}
 	spend, ok := snapshot.Orgs[orgID]
-	orgCfg := r.plugin.tenantStore.Get(orgID)
-	if !ok || orgCfg == nil {
+	if !ok {
 		return nil
 	}
 	delete(snapshot.Orgs, orgID)
 	if len(snapshot.Orgs) == 0 {
-		r.pending = nil
+		slot.pending = nil
 	}
-	budgets := orgCfg.Budgets
-	return func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend) }
+	period := snapshot.Period
+	return func() { r.plugin.seedOrgSpend(orgID, budgets, period, now, spend) }
 }
 
 func restorePeriod(budgets *tenant.BudgetsConfig, period string) string {
-	return cmp.Or(period, budgets.DefaultPeriod, "monthly")
+	return budgetpkg.CanonicalPeriod(cmp.Or(period, budgets.DefaultPeriod, "monthly"))
+}
+
+// configuredPeriods returns the sorted distinct canonical periods configured
+// across an org's enabled org, key, and user budget scopes.
+func configuredPeriods(budgets *tenant.BudgetsConfig) []string {
+	if budgets == nil || !budgets.Enabled {
+		return nil
+	}
+	var periods []string
+	add := func(raw string) {
+		p := restorePeriod(budgets, raw)
+		if !slices.Contains(periods, p) {
+			periods = append(periods, p)
+		}
+	}
+	if budgets.OrgLimit > 0 {
+		add(budgets.OrgPeriod)
+	}
+	for _, lc := range budgets.Keys {
+		if lc != nil {
+			add(lc.Period)
+		}
+	}
+	for _, lc := range budgets.Users {
+		if lc != nil {
+			add(lc.Period)
+		}
+	}
+	slices.Sort(periods)
+	return periods
 }
 
 // sameRestoreBudgets compares the scopes, limits and windows used to seed the
@@ -150,7 +352,7 @@ func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summa
 		}
 	}
 
-	slog.Info("org spend seeded", "org_id", orgID, "total", summary.TotalSpend)
+	slog.Info("org spend seeded", "org_id", orgID, "period", summaryPeriod, "total", summary.TotalSpend)
 }
 
 func seedCounter(bc *orgBudgetCounter, period string, now time.Time, totalSpend float64, modelSpend map[string]float64) {
