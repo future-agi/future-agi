@@ -26,6 +26,19 @@ _MAX_SANDBOX_KEY_TTL_SECONDS = 86400
 _DEFAULT_SANDBOX_KEY_MAX_SPEND_USD = 25.0
 _CACHE_KEY_PREFIX = "simulate:sandbox_ephemeral_key:"
 
+try:
+    from redis.exceptions import RedisError as _RedisError
+except ImportError:  # pragma: no cover
+    _RedisError = OSError  # type: ignore[misc,assignment]
+
+_CACHE_ERRORS: tuple[type[Exception], ...] = (
+    OSError,
+    ValueError,
+    TypeError,
+    RuntimeError,
+    _RedisError,
+)
+
 _ACTIVE_KEYS_LOCK = threading.Lock()
 _ACTIVE_KEY_IDS: dict[str, str] = {}
 
@@ -108,7 +121,7 @@ def _remember_key_id(run_id: str, key_id: str, ttl_seconds: int) -> None:
             key_id,
             timeout=ttl_seconds + 3600,
         )
-    except Exception:
+    except _CACHE_ERRORS:
         logger.debug("sandbox_ephemeral_key_cache_store_failed", run_id=run_id)
 
 
@@ -121,12 +134,13 @@ def _pop_key_id(run_id: str) -> str | None:
             cached = cache.get(cache_key)
             if isinstance(cached, str) and cached.strip():
                 key_id = cached.strip()
-        except Exception:
+        except _CACHE_ERRORS:
+            logger.debug("sandbox_ephemeral_key_cache_read_failed", run_id=run_id)
             key_id = None
     try:
         cache.delete(cache_key)
-    except Exception:
-        pass
+    except _CACHE_ERRORS:
+        logger.debug("sandbox_ephemeral_key_cache_delete_failed", run_id=run_id)
     return key_id
 
 
@@ -236,10 +250,12 @@ def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> b
     client = _build_gateway_admin_client()
     if client is None:
         return False
+    from agentcc.services.gateway_client import GatewayClientError
+
     try:
         client.revoke_key(resolved_id)
         return True
-    except Exception as exc:
+    except (GatewayClientError, OSError, ValueError, TypeError, RuntimeError) as exc:
         if getattr(exc, "status_code", None) == 404:
             return True
         logger.warning(

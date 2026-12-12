@@ -30,7 +30,13 @@ import atexit
 import concurrent.futures
 
 from django.core.cache import cache
-from django.db import close_old_connections, connection, models, transaction
+from django.db import (
+    DatabaseError,
+    close_old_connections,
+    connection,
+    models,
+    transaction,
+)
 from django.db.models import (
     Case,
     IntegerField,
@@ -248,7 +254,7 @@ def _mark_prompt_run_failed(execution: PromptVersion, message: str) -> None:
     execution.updated_at = now
     try:
         execution.save(update_fields=["metadata", "is_draft", "updated_at"])
-    except Exception:
+    except (DatabaseError, ValueError, TypeError):
         logger.warning(
             "prompt_run_persist_failure_state_error",
             execution_id=str(getattr(execution, "id", "")),
@@ -304,7 +310,7 @@ def _reap_stale_prompt_run_if_needed(
         execution.updated_at = timezone.now()
         try:
             execution.save(update_fields=["metadata", "updated_at"])
-        except Exception:
+        except (DatabaseError, ValueError, TypeError):
             logger.warning(
                 "prompt_run_reap_save_failed",
                 execution_id=str(getattr(execution, "id", "")),
