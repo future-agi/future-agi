@@ -32,7 +32,7 @@ vi.mock("src/config-global", () => ({
   CURRENT_ENVIRONMENT: "local",
 }));
 
-describe("useFalconSocket error routing", () => {
+describe("useFalconSocket event routing", () => {
   let useFalconStore;
   let useFalconSocket;
 
@@ -48,6 +48,167 @@ describe("useFalconSocket error routing", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  // The socket hands widget updates to the Imagine tab that asked (see the
+  // callback tests below); the tab merges each one with mergeWidgetUpdate.
+  it("renames a bound half-width chart without changing its other fields", async () => {
+    const { mergeWidgetUpdate } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      config: { categories: ["duration"] },
+      dataBinding: { seriesFromSpans: { valuePath: "latency_ms" } },
+      position: { row: 1, col: 6, colSpan: 6, rowSpan: 1 },
+    };
+
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        title: "P95 latency",
+      }),
+    ).toEqual({ ...chart, title: "P95 latency" });
+  });
+
+  it("moves a half-width chart without changing its row or spans", async () => {
+    const { mergeWidgetUpdate } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: { row: 1, col: 0, colSpan: 6, rowSpan: 2 },
+    };
+
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        position: { col: 6 },
+      }),
+    ).toEqual({
+      ...chart,
+      position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 },
+    });
+  });
+
+  it("moves a chart with no stored position inside the grid with default spans", async () => {
+    const { mergeWidgetUpdate } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: null,
+    };
+
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        position: { col: 6 },
+      }),
+    ).toEqual({
+      ...chart,
+      position: { row: 0, col: 6, colSpan: 6, rowSpan: 1 },
+    });
+  });
+
+  it("keeps the position when an update omits it and clears it when sent as null", async () => {
+    const { mergeWidgetUpdate } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 },
+    };
+
+    const renamed = mergeWidgetUpdate(chart, {
+      id: chart.id,
+      type: chart.type,
+      title: "P95 latency",
+    });
+    expect(renamed).toEqual({ ...chart, title: "P95 latency" });
+
+    expect(
+      mergeWidgetUpdate(renamed, {
+        id: chart.id,
+        type: chart.type,
+        position: null,
+      }),
+    ).toEqual({ ...chart, title: "P95 latency", position: null });
+  });
+
+  it("resizes a half-width chart without changing its row or column", async () => {
+    const { mergeWidgetUpdate } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: { row: 1, col: 0, colSpan: 6, rowSpan: 2 },
+    };
+
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        position: { colSpan: 12 },
+      }),
+    ).toEqual({
+      ...chart,
+      position: { row: 1, col: 0, colSpan: 12, rowSpan: 2 },
+    });
+  });
+
+  it("places a chart at every key of a full new position", async () => {
+    const { mergeWidgetUpdate } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: { row: 1, col: 0, colSpan: 6, rowSpan: 2 },
+    };
+    const placed = { row: 3, col: 4, colSpan: 8, rowSpan: 1 };
+
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        position: placed,
+      }),
+    ).toEqual({ ...chart, position: placed });
+  });
+
+  it("keeps a chart with no stored position unplaced when it is renamed", async () => {
+    const { mergeWidgetUpdate } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-all",
+      type: "table",
+      title: "All spans",
+      position: null,
+    };
+
+    expect(
+      mergeWidgetUpdate(chart, {
+        id: chart.id,
+        type: chart.type,
+        title: "Every span",
+      }),
+    ).toEqual({ ...chart, title: "Every span" });
   });
 
   it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", () => {
@@ -79,6 +240,46 @@ describe("useFalconSocket error routing", () => {
     const state = useFalconStore.getState();
     expect(state.isStreaming).toBe(false);
     expect(state.messages[0].error).toBe("Usage limit exceeded");
+  });
+
+  it("keeps the partial text and flags a reply that could not be completed", () => {
+    const error =
+      "The response could not be completed. Any text shown is partial. Please retry.";
+    useFalconStore.setState({
+      currentConversationId: "current",
+      messages: [{ id: "placeholder", role: "assistant", content: "" }],
+      isStreaming: true,
+      streamingMessageId: "placeholder",
+    });
+    renderHook(() => useFalconSocket());
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "text_delta",
+        data: {
+          conversation_id: "current",
+          message_id: "server-message",
+          delta: "I found",
+        },
+      }),
+    });
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "error",
+        data: { conversation_id: "current", error },
+      }),
+    });
+
+    const state = useFalconStore.getState();
+    expect(state.isStreaming).toBe(false);
+    expect(state.streamingMessageId).toBeNull();
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0]).toMatchObject({
+      id: "server-message",
+      content: "I found",
+      blocks: [{ type: "text", content: "I found" }],
+      error,
+    });
   });
 
   it.each([undefined, "server-message"])(
