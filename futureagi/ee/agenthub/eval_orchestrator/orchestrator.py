@@ -87,6 +87,7 @@ class EvalConfig:
     # workspace instead of the organization the source belongs to.
     organization_id: str | None = None
     workspace: Any = None  # accounts.models.Workspace
+    user: Any = None  # accounts.models.User
 
 
 class InputResolver:
@@ -1096,6 +1097,29 @@ class EvalOrchestrator:
         )
         return {"fewshots": fewshots, "count": count}
 
+    def _check_mcp_attempt(
+        self,
+        connector_id: Any,
+        organization_id: Any,
+        tool_name: str,
+        expected_target: tuple[str, str],
+    ) -> None:
+        """Recheck connector settings and caller access before an outbound
+        MCP request; raises ``AttemptRefused`` when unavailable."""
+        from ee.falcon_ai.mcp_proxy import AttemptRefused
+        from ee.falcon_ai.mcp_tools import check_connector_tool_attempt
+
+        error = check_connector_tool_attempt(
+            connector_id=connector_id,
+            tool_name=tool_name,
+            caller=self.eval_config.user,
+            workspace=self.eval_config.workspace,
+            organization_id=organization_id,
+            expected_target=expected_target,
+        )
+        if error:
+            raise AttemptRefused(error)
+
     def _tool_call_mcp(self, tool_name: str, params: dict) -> dict:
         """Invoke an external MCP tool via Falcon AI connectors."""
         # Verify tool is in the available resources
@@ -1107,37 +1131,74 @@ class EvalOrchestrator:
                 "error": f"MCP tool '{tool_name}' is not available. Available: {sorted(known_names)}"
             }
 
+        unavailable = {
+            "tool_name": tool_name,
+            "result": {
+                "content": f"Tool '{tool_name}' is no longer available",
+                "is_error": True,
+            },
+        }
+
         try:
-            from ee.falcon_ai.models import MCPConnector
             from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+            from ee.falcon_ai.mcp_tools import (
+                _caller_has_connector_access,
+                _enabled_tool_schemas,
+            )
+            from ee.falcon_ai.models import MCPConnector
 
             org_id = self._resolve_organization_id()
-            # Find the connector that has this tool
+            caller = self.eval_config.user
+            if not org_id or getattr(caller, "pk", None) is None:
+                return unavailable
+
+            workspace = self.eval_config.workspace
+            # Find an accessible connector that currently exposes this tool
             connectors = MCPConnector.objects.filter(
                 organization_id=org_id,
                 is_active=True,
                 is_verified=True,
-            )
-            connector = None
-            for c in connectors:
-                discovered = c.discovered_tools or []
-                enabled = c.enabled_tool_names or []
-                for tool_schema in discovered:
-                    name = tool_schema.get("name", "")
-                    if name == tool_name:
-                        if not enabled or name in enabled:
-                            connector = c
-                            break
-                if connector:
+            ).select_related("organization")
+            if workspace is not None:
+                from model_hub.utils.workspace_scope import workspace_filter
+
+                connectors = connectors.filter(
+                    workspace_filter(workspace, field_name="workspace")
+                )
+
+            connector: MCPConnector | None = None
+            for candidate in connectors:
+                has_tool = any(
+                    schema.get("name") == tool_name
+                    for schema in _enabled_tool_schemas(candidate)
+                )
+                if not has_tool:
+                    continue
+                if _caller_has_connector_access(candidate, caller, workspace):
+                    connector = candidate
                     break
 
-            if not connector:
-                return {"error": f"No connector found with tool '{tool_name}'"}
+            if connector is None:
+                return unavailable
+
+            connector_id = connector.id
+            connector_org_id = connector.organization_id
+            expected_target = (connector.server_url, connector.transport)
+
+            def before_send() -> None:
+                self._check_mcp_attempt(
+                    connector_id,
+                    connector_org_id,
+                    tool_name,
+                    expected_target,
+                )
 
             proxy = MCPConnectorProxy()
-            result = proxy.execute_tool_sync(connector, tool_name, params)
+            result = proxy.execute_tool_sync(
+                connector, tool_name, params, before_send=before_send
+            )
 
-            if "mcp" not in self._resources_used:
+            if not result.get("is_error") and "mcp" not in self._resources_used:
                 self._resources_used.append("mcp")
             return {"tool_name": tool_name, "result": result}
         except Exception as e:
