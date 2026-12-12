@@ -225,9 +225,10 @@ class ALKSimulateIngestionViewSet(ViewSet):
 
     def _run_test_or_404(self, run_test_id, request):
         try:
+            # Only runs in the caller's active workspace are reachable.
             run_test = RunTest.objects.select_related(
                 "agent_definition", "agent_version", "simulator_agent"
-            ).get(id=run_test_id, deleted=False)
+            ).get(run_test_workspace_filter(request), id=run_test_id, deleted=False)
         except RunTest.DoesNotExist as exc:
             raise Http404 from exc
         organization = self._resolve_organization(request)
