@@ -49,7 +49,11 @@ ALL_SCHEDULES = [
     *OUTBOX_CDC_SCHEDULES,
     *SAML_SCHEDULES,
     *SQL_WORKBENCH_SCHEDULES,
-    *(HUB_SCHEDULES if importlib.util.find_spec("omega_rollout") is not None else []),
+    *(
+        HUB_SCHEDULES
+        if importlib.util.find_spec("omega_rollout.hub_gate") is not None
+        else []
+    ),
 ]
 
 

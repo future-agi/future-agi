@@ -202,7 +202,7 @@ def test_a_paused_hub_drains_a_running_check_and_starts_no_new_one(world):
     """Kill switch: while the Hub is paused no claim and no heartbeat (the running
     check ends within the lease it holds), but a check that finishes reports once; restoring needs
     no restart and the queue moves again."""
-    pytest.importorskip("omega_rollout")
+    pytest.importorskip("omega_rollout.hub_gate")
     from omega_rollout.models import ProductRollout
 
     _, files = queued(world)

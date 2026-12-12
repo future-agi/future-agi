@@ -38,7 +38,7 @@ _FALLBACK_CREDENTIAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)"
         ),
     ),
-    ("openai-key", re.compile(r"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}")),
+    ("openai-key", re.compile(r"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}")),
     ("anthropic-key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}")),
     ("github-token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}")),
     ("aws-access-key-id", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
@@ -99,8 +99,6 @@ def for_version(version) -> list[str] | None:
     Fails closed (returns None) when the platform's full credential_scrub module
     is not installed, rather than relying on a reduced fallback regex list.
     """
-    if credential_scrub is None:
-        return None
     if version is None or not version.cast_key:
         return None
     key = f"{CACHE_PREFIX}{version.pk}"

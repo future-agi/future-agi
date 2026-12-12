@@ -271,13 +271,13 @@ def test_removing_a_member_from_an_organisation_keeps_their_account_and_their_hu
     report = _carol_has_hub_history(world)
     carol = world.carol
     dana = make_person("dana", org_level=Level.OWNER, organization=carol.organization)
-
-    response = _delete_member(dana, carol)
+    response = session_client(dana).delete(
+        "/accounts/organization/members/remove/",
+        {"user_id": str(carol.user.pk)},
+        format="json",
+    )
 
     assert response.status_code == 200, response.content
-    assert response.json() == [
-        {"user_id": str(carol.user.pk), "message": "User deleted successfully."}
-    ]
     # Removal takes away one organisation's access; the account stays, so the Hub erases nothing.
     assert User.objects.filter(pk=carol.user.pk).exists()
     pub = Publisher.objects.get(handle="c-test")

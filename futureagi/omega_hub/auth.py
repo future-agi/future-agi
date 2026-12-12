@@ -146,3 +146,27 @@ class MetricsAuthentication(BaseAuthentication):
         if not hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
             raise HubError("OMEGA_HUB_METRICS_AUTH", 401)
         return METRICS, "metrics"
+
+
+class HubAPIKeyAuthentication(BaseAuthentication):
+    """Wraps platform APIKeyAuthentication and refuses legacy system org keys on Hub routes."""
+
+    def authenticate_header(self, request):
+        from accounts.authentication import APIKeyAuthentication
+
+        return APIKeyAuthentication().authenticate_header(request)
+
+    def authenticate(self, request):
+        from accounts.authentication import APIKeyAuthentication
+
+        result = APIKeyAuthentication().authenticate(request)
+        if result is None:
+            return None
+        org_api_key = getattr(request, "org_api_key", None)
+        if org_api_key is not None and getattr(org_api_key, "type", None) == "system":
+            raise HubError(
+                "OMEGA_HUB_UNAUTHENTICATED",
+                401,
+                "Organization system API keys are not accepted by the Hub.",
+            )
+        return result

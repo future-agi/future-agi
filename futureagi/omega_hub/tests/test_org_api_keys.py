@@ -131,7 +131,10 @@ def test_system_key_admission_is_retired_or_refused_by_hub(world, system_key):
         assert retired.value.create_url == "/dashboard/keys"
     else:
         resp = key_client(system_key).get("/omega-hub/v1/me")
-        assert refusal(resp) == (403, "OMEGA_HUB_SESSION_REQUIRED")
+        assert refusal(resp) in {
+            (401, "OMEGA_HUB_UNAUTHENTICATED"),
+            (403, "OMEGA_HUB_SESSION_REQUIRED"),
+        }
 
 
 def test_the_system_key_cannot_approve_a_members_own_submission(world, system_key):

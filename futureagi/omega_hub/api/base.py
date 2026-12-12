@@ -10,9 +10,12 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.authentication import APIKeyAuthentication
 from omega_hub.api.request_schema import HubAutoSchema
-from omega_hub.auth import CheckerAuthentication, HubTokenAuthentication
+from omega_hub.auth import (
+    CheckerAuthentication,
+    HubAPIKeyAuthentication,
+    HubTokenAuthentication,
+)
 from omega_hub.body_limit import refuse_oversized
 from omega_hub.errors import HubError, hub_exception_handler
 from omega_hub.permissions import (
@@ -48,7 +51,7 @@ MAX_PAGE_SIZE = 60
 
 class HubView(APIView):
     versioning_class = None
-    authentication_classes = [HubTokenAuthentication, APIKeyAuthentication]
+    authentication_classes = [HubTokenAuthentication, HubAPIKeyAuthentication]
     permission_classes = [TokenScope, HubAuthenticated]
     throttle_classes = [HubUserReadThrottle]
     token_allowed = False

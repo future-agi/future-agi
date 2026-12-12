@@ -11,14 +11,14 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("omega_rollout")
+pytest.importorskip("omega_rollout.enforce")
 
-from omega_rollout import enforce
-from omega_rollout import products as p
 from omega_rollout.tests.test_refusal_logging import Recorder
 
 from omega_hub.models import CheckJob, Submission
 from omega_hub.tests.helpers import entry_files, submit, token_client
+from omega_rollout import enforce
+from omega_rollout import products as p
 
 pytestmark = pytest.mark.django_db
 TOKENS = "/omega-hub/v1/me/tokens"
