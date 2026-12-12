@@ -2467,6 +2467,20 @@ _OPTIONAL_API_KEY_READS = (
     re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
+_KEY_READ_SKIP_DIRS = frozenset(
+    {
+        "examples",
+        "example",
+        "docs",
+        "doc",
+        "cookbook",
+        "cookbooks",
+        "samples",
+        "sample",
+        "notebooks",
+        "tutorials",
+    }
+)
 _STATEMENT_STARTS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
 _STATEMENT_ENDS = frozenset({tokenize.NEWLINE, tokenize.ENDMARKER})
 _LAYOUT_TOKENS = frozenset({tokenize.NL, tokenize.COMMENT, tokenize.ENCODING})
@@ -3092,6 +3106,15 @@ def _python_extra_api_key_reads_in(text: str) -> tuple[set[str], set[str]]:
     return hard, optional
 
 
+def _is_agent_key_source(path: str, subfolder: str | None) -> bool:
+    folder = (subfolder or "").strip("/")
+    if folder:
+        if not path.startswith(f"{folder}/"):
+            return not path.endswith((".py", *_SCRIPT_SUFFIXES))
+        path = path[len(folder) + 1 :]
+    return not any(part.lower() in _KEY_READ_SKIP_DIRS for part in path.split("/")[:-1])
+
+
 def detect_source_api_key_reads(
     archive: bytes, *, subfolder: str | None = None
 ) -> tuple[list[str], list[str], list[str]]:
@@ -3105,9 +3128,12 @@ def detect_source_api_key_reads(
     implied_optional: set[str] = set()
     vertex_mode = False
     try:
-        for name, text in _source_texts(
-            archive, subfolder, skip_name=_is_test_file_name
+        for path, text in _source_texts(
+            archive, subfolder, relative=True, skip_name=_is_test_file_name
         ):
+            if not _is_agent_key_source(path, subfolder):
+                continue
+            name = path.rsplit("/", 1)[-1].lower()
             code = _code_only(name, text)
             if _VERTEX_FLAG_RE.search(code):
                 vertex_mode = True
