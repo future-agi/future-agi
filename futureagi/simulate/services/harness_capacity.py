@@ -12,6 +12,10 @@ import structlog
 logger = structlog.get_logger(__name__)
 
 
+class InsufficientSandboxResourcesError(ValueError):
+    """The requested runtime is too small to host even one world."""
+
+
 def resolve_fixed_runtime_resources(
     runtime: Mapping[str, Any],
     fixed_resources: tuple[int, int, int] | None = None,
@@ -173,7 +177,7 @@ def select_capacity(
         # The guest refuses more worlds than CPUs, so admission must not offer them.
         width = min(target, cpu, _resource_slots(cpu, memory))
         if width < 1:
-            raise ValueError("insufficient sandbox resources")
+            raise InsufficientSandboxResourcesError("insufficient sandbox resources")
         disk = int(runtime.get("disk_gb", 10))
         return SandboxCapacity("fixed", cpu, memory, disk, width)
 

@@ -6,11 +6,13 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.invite_tokens import invite_token_generator
-from accounts.models import User
+from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import RefuseOrgApiKeyChanges, refuse_org_api_key_change
@@ -68,6 +70,87 @@ logger = structlog.get_logger(__name__)
 # link, and a mail error can quote either.
 INVITE_FAILED_MESSAGE = "Could not send the invitation."
 ADD_FAILED_MESSAGE = "Could not add this user."
+
+
+def _check_workspace_plan_limit(organization) -> dict | None:
+    """Return a 402 error payload if creating another workspace would exceed the
+    organization's plan or active contract workspace limit, or None if allowed."""
+    try:
+        from ee.usage.deployment import DeploymentMode
+
+        if DeploymentMode.is_oss():
+            return None
+    except ImportError:
+        return None
+
+    org_id = str(organization.id)
+    current_count = Workspace.objects.filter(
+        organization=organization, is_active=True
+    ).count()
+
+    # 1. Prefer Pricing V2 cloud entitlement check (honors active custom contracts
+    #    and V2 plan ladder: Developer=1, Team=3, Business=10, Enterprise=unlimited).
+    try:
+        from ee.cloud.billing import entitlements_v2 as ev2
+
+        result = ev2.check_v2_limit(
+            organization,
+            "workspaces",
+            current_or_requested=current_count,
+            increment=1,
+        )
+        if isinstance(result, dict) and not result.get("allowed", True):
+            limit_val = result.get("limit")
+            upgrade_plan = result.get("upgrade_plan") or "team"
+            return {
+                "status": False,
+                "error_code": result.get("error_code") or "PLAN_LIMIT_EXCEEDED",
+                "message": (
+                    result.get("reason")
+                    or f"Workspace limit reached ({current_count}/{limit_val}). "
+                    f"Upgrade your plan to create more workspaces."
+                ),
+                "resource": "workspaces",
+                "current": current_count,
+                "limit": limit_val,
+                "upgrade_plan": upgrade_plan,
+                "upgrade_url": result.get("upgrade_url")
+                or "/dashboard/settings/pricing",
+            }
+        if isinstance(result, dict) and result.get("allowed", False):
+            return None
+    except Exception:
+        logger.debug(
+            "workspace_v2_limit_check_unavailable", org_id=org_id, exc_info=True
+        )
+
+    # 2. Fallback to Entitlements.get_limit("workspaces") when ee.cloud is absent.
+    try:
+        from ee.usage.services.entitlements import Entitlements
+
+        limit_val = Entitlements.get_limit(org_id, "workspaces")
+        if isinstance(limit_val, int) and limit_val >= 0 and current_count >= limit_val:
+            return {
+                "status": False,
+                "error_code": "PLAN_LIMIT_EXCEEDED",
+                "message": (
+                    f"Workspace limit reached ({current_count}/{limit_val}). "
+                    "Upgrade your plan to create more workspaces."
+                ),
+                "resource": "workspaces",
+                "current": current_count,
+                "limit": limit_val,
+                "upgrade_plan": "team",
+                "upgrade_url": "/dashboard/settings/pricing",
+            }
+    except Exception:
+        logger.debug(
+            "workspace_entitlement_limit_check_unavailable",
+            org_id=org_id,
+            exc_info=True,
+        )
+
+    return None
 
 
 class WorkspaceManagementView(APIView):
@@ -219,6 +302,11 @@ class WorkspaceManagementView(APIView):
         ).exists():
             return self._gm.bad_request("Workspace with this name already exists")
 
+        # Enforce plan / custom contract workspace limit on Cloud billing orgs.
+        limit_denial = _check_workspace_plan_limit(organization)
+        if limit_denial is not None:
+            return Response(limit_denial, status=status.HTTP_402_PAYMENT_REQUIRED)
+
         # Validate emails and role
         emails = request.validated_data.get("emails", [])
         role = request.validated_data.get("role", "")
@@ -276,14 +364,30 @@ class WorkspaceManagementView(APIView):
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
-            # Create new workspace
-            workspace = Workspace.objects.create(
-                name=workspace_name,
-                display_name=request.validated_data.get("display_name", workspace_name),
-                description=request.validated_data.get("description", ""),
-                organization=organization,
-                created_by=user,
-            )
+            # Create new workspace under a per-org row lock so concurrent
+            # requests cannot race past the active workspace plan limit.
+            with transaction.atomic():
+                Organization.objects.select_for_update().get(pk=organization.pk)
+                if Workspace.objects.filter(
+                    name=workspace_name, organization=organization
+                ).exists():
+                    return self._gm.bad_request(
+                        "Workspace with this name already exists"
+                    )
+                limit_denial = _check_workspace_plan_limit(organization)
+                if limit_denial is not None:
+                    return Response(
+                        limit_denial, status=status.HTTP_402_PAYMENT_REQUIRED
+                    )
+                workspace = Workspace.objects.create(
+                    name=workspace_name,
+                    display_name=request.validated_data.get(
+                        "display_name", workspace_name
+                    ),
+                    description=request.validated_data.get("description", ""),
+                    organization=organization,
+                    created_by=user,
+                )
 
             # Add creator as workspace admin
             create_workspace_membership(
@@ -1030,11 +1134,28 @@ class WorkspaceMembershipView(APIView):
 
                 if existing_membership:
                     # Update role if different; the level is written with it
+                    old_role = existing_membership.role
+                    old_level = existing_membership.level
                     role_changed = existing_membership.role != stored_role
                     if role_changed or existing_membership.level != stored_level:
                         existing_membership.role = stored_role
                         existing_membership.level = stored_level
                         existing_membership.save()
+                        from accounts.models.audit_log import AuditAction, AuditScope
+                        from tfc.utils.audit import log_audit
+
+                        log_audit(
+                            organization=workspace.organization,
+                            action=AuditAction.WS_MEMBER_ROLE_UPDATED,
+                            scope=AuditScope.WORKSPACE,
+                            target_id=target_user.id,
+                            changes={
+                                "workspace_id": str(workspace.id),
+                                "role": {"old": old_role, "new": stored_role},
+                                "level": {"old": old_level, "new": stored_level},
+                            },
+                            actor=user,
+                        )
                     added_users.append(
                         {
                             "email": target_user.email,
@@ -1053,6 +1174,21 @@ class WorkspaceMembershipView(APIView):
                         role=stored_role,
                         level=stored_level,
                         invited_by=user,
+                    )
+                    from accounts.models.audit_log import AuditAction, AuditScope
+                    from tfc.utils.audit import log_audit
+
+                    log_audit(
+                        organization=workspace.organization,
+                        action=AuditAction.WS_MEMBER_ADDED,
+                        scope=AuditScope.WORKSPACE,
+                        target_id=target_user.id,
+                        changes={
+                            "workspace_id": str(workspace.id),
+                            "role": stored_role,
+                            "level": stored_level,
+                        },
+                        actor=user,
                     )
                     added_users.append(
                         {
