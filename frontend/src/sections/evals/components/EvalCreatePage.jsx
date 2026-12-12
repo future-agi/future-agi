@@ -313,7 +313,9 @@ function EvalCreateForm() {
   // {{var}} tokens stay red even after the user binds them in the test
   // panel.
   const [playgroundMapping, setPlaygroundMapping] = useState({});
-  const handlePlaygroundReadyChange = useCallback((_ready, mapping) => {
+  const [playgroundReady, setPlaygroundReady] = useState(true);
+  const handlePlaygroundReadyChange = useCallback((ready, mapping) => {
+    setPlaygroundReady(ready !== false);
     if (mapping && typeof mapping === "object") {
       setPlaygroundMapping(mapping);
     }
@@ -756,6 +758,12 @@ function EvalCreateForm() {
     // needed since the composite hasn't been (and won't be) saved as a
     // single-eval draft. Single evals still need their draft up to date
     // so the playground sees the latest instructions/code/config.
+    if (!playgroundReady) {
+      enqueueSnackbar("Fix invalid test input before running a test.", {
+        variant: "error",
+      });
+      return;
+    }
     if (fagiLocked && evalType !== "code" && !model && !isComposite) {
       enqueueSnackbar("Please select a model.", { variant: "error" });
       setOpenModelMenuSignal((n) => n + 1);
@@ -794,6 +802,7 @@ function EvalCreateForm() {
     mode,
     isComposite,
     draftId,
+    playgroundReady,
     fagiLocked,
     evalType,
     model,
@@ -1535,6 +1544,7 @@ function EvalCreateForm() {
                   const testDisabled =
                     isTesting ||
                     !hasTestInput ||
+                    !playgroundReady ||
                     (mode !== "composite" && !!jevBlockedReason);
 
                   let testDisabledReason = "";
@@ -1542,6 +1552,9 @@ function EvalCreateForm() {
                     testDisabledReason = jevBlockedReason;
                   } else if (isTesting) {
                     testDisabledReason = "Test is already running.";
+                  } else if (!playgroundReady) {
+                    testDisabledReason =
+                      "Fix invalid JSON or select required test input before running a test.";
                   } else if (mode === "composite" && !hasCompositeChildren) {
                     testDisabledReason =
                       "Add at least one child evaluation to run a test.";
