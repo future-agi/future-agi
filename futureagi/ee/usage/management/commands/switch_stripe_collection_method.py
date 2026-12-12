@@ -30,8 +30,7 @@ class Command(BaseCommand):
             from ee.cloud.billing.stripe_service import StripeService
         except ModuleNotFoundError as exc:
             if not exc.name or not (
-                exc.name in ("ee.cloud", "stripe")
-                or exc.name.startswith("ee.cloud.")
+                exc.name in ("ee.cloud", "stripe") or exc.name.startswith("ee.cloud.")
             ):
                 raise
             raise CommandError(

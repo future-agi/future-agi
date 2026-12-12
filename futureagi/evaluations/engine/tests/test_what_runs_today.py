@@ -32,8 +32,8 @@ class _Stop(Exception):
 def outside_lookups():
     with (
         patch(
-            "evaluations.engine.instance._get_credentials",
-            return_value=("sk-test-not-real", "openai"),
+            "evaluations.engine.instance._get_credentials_and_model",
+            side_effect=lambda model, *_: ("sk-test-not-real", "openai", model),
         ),
         patch(
             "evaluations.engine.params._get_few_shot_examples",

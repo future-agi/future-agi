@@ -454,8 +454,8 @@
     },
     {
       "pattern": "futureagi/tfc/settings/test.py",
-      "reason": "Test settings initialize disposable PostgreSQL databases and the disposable ClickHouse test database (one per xdist worker), not product ClickHouse bootstrap.",
-      "sha256": "cc7de3f474f0c59de7397901ab681ac5ab09c02696cb862a20264d8209cb679f"
+      "reason": "Test settings initialize disposable PostgreSQL databases and the disposable ClickHouse test database (one per xdist worker), not product ClickHouse bootstrap. Re-pinned after the opt-in HARNESS_* boolean flags, which read environment variables only and add no statement.",
+      "sha256": "8211b58d7bc07e466ef073d565e22b96b17515847f3f1d97e96a479991c36ad2"
     },
     {
       "pattern": "futureagi/model_hub/utils/SQL_queries.py",

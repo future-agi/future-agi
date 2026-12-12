@@ -338,14 +338,9 @@ def _call_litellm(
     **kwargs,
 ) -> str | None:
     try:
-        try:
-            from model_hub.utils.model_endpoints import guarded_completion
-        except ImportError:
-            import litellm
+        import litellm
 
-            guarded_completion = litellm.completion
-
-        response = guarded_completion(
+        response = litellm.completion(
             model=model,
             messages=messages,
             temperature=temperature,
@@ -356,16 +351,6 @@ def _call_litellm(
         )
         return response.choices[0].message.content
     except Exception as exc:
-        try:
-            from model_hub.utils.model_endpoints import (
-                ModelConfigurationRefused,
-                is_endpoint_error,
-            )
-
-            if is_endpoint_error(exc) or isinstance(exc, ModelConfigurationRefused):
-                raise
-        except ImportError:
-            pass
         logger.exception("litellm_fallback_failed", model=model, error=str(exc))
         return None
 
@@ -468,14 +453,9 @@ async def acall_llm(
             logger.warning("async_gateway_call_failed", model=model, error=str(exc))
 
     try:
-        try:
-            from model_hub.utils.model_endpoints import guarded_acompletion
-        except ImportError:
-            import litellm
+        import litellm
 
-            guarded_acompletion = litellm.acompletion
-
-        response = await guarded_acompletion(
+        response = await litellm.acompletion(
             model=model,
             messages=messages,
             temperature=temperature,
@@ -486,16 +466,6 @@ async def acall_llm(
         )
         return response.choices[0].message.content
     except Exception as exc:
-        try:
-            from model_hub.utils.model_endpoints import (
-                ModelConfigurationRefused,
-                is_endpoint_error,
-            )
-
-            if is_endpoint_error(exc) or isinstance(exc, ModelConfigurationRefused):
-                raise
-        except ImportError:
-            pass
         logger.exception("litellm_async_fallback_failed", model=model, error=str(exc))
         return None
 

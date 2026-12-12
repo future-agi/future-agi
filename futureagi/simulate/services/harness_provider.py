@@ -3533,7 +3533,9 @@ class HostedHarnessProvider:
                 return Response(
                     serialize_job(composition), status=status.HTTP_202_ACCEPTED
                 )
-            from simulate.services.ready_agent_reading import ensure_ready_agent_contract
+            from simulate.services.ready_agent_reading import (
+                ensure_ready_agent_contract,
+            )
 
             ensure_ready_agent_contract(agent_version)
             resolved_secrets = resolve_adaptation_agent(
