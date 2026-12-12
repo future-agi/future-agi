@@ -112,7 +112,7 @@ def test_trace_detail_tolerates_legacy_detail_read_without_unserved_attr():
         ),
         patch(
             "tracer.services.clickhouse.v2.query_builders.trace_detail._withhold_trace_recordings",
-            side_effect=lambda _req, _span_map, trace_data, **kw: trace_data,
+            side_effect=lambda _req, _span_map, trace_data, **kw: (trace_data, False),
         ),
         patch(
             "tracer.models.project.Project.no_workspace_objects.filter",
