@@ -1019,7 +1019,8 @@ def finish_validation(job_id: Any) -> str | None:
         if not _move_pending(known):
             return None
         _finish_move(job_id)
-        return known["validation_outcome"]
+        outcome = known["validation_outcome"]
+        return str(outcome) if outcome is not None else None
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
         metadata = dict((job.payload or {}).get("metadata") or {})

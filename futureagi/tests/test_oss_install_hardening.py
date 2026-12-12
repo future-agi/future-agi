@@ -2544,7 +2544,9 @@ def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
     # .env keeps it: a later run without the flag stays opted out.
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
     assert code == 0, stderr
-    assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in _read(state / "env_at_up").splitlines()
+    assert (
+        "FUTURE_AGI_TELEMETRY_DISABLED=true" in _read(state / "env_at_up").splitlines()
+    )
     assert "Off by default (nothing is sent)." in stdout
 
 
