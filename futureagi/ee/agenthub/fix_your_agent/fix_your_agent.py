@@ -18,6 +18,8 @@ from tfc.utils.evaluation_denials import (
     raise_if_evaluation_denied,
 )
 
+from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
+
 from .direct_evaluator import ExecutionModelCallFailed
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
@@ -187,10 +189,8 @@ class SimulationEvaluator(Evaluator):
             resolved = EvalTemplate.objects.get(id=template_id_str)
             self._eval_template_cache[template_id_str] = resolved
             return resolved
-        except Exception as e:
-            logger.debug(
-                f"[RUN_EVAL] Could not resolve EvalTemplate id={template_id_str} from DB: {e}"
-            )
+        except Exception as e:  # noqa: BLE001 - best-effort DB cache
+            logger.debug("Could not resolve eval template", **error_log_fields(e))
             self._eval_template_cache[template_id_str] = None
             return None
 
@@ -482,7 +482,7 @@ class SimulationEvaluator(Evaluator):
 
             except EvaluationDenied:
                 raise
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - per-scenario provider boundary
                 refused = input_too_large_refusal(e)
                 if refused:
                     results.append(
@@ -491,10 +491,9 @@ class SimulationEvaluator(Evaluator):
                         )
                     )
                     continue
-                logger.error(f"Evaluation failed for input {i + 1}: {e}", exc_info=True)
-                results.append(
-                    EvaluationResult(score=0.0, reason=f"Evaluation failed: {str(e)}")
-                )
+                logger.error("Scenario evaluation failed", **error_log_fields(e))
+                reason = neutral_provider_error_reason(e, default="evaluation failed")
+                results.append(EvaluationResult(score=0.0, reason=reason))
 
         return results
 
@@ -649,8 +648,11 @@ class SimulationEvaluator(Evaluator):
                 refused = input_too_large_refusal(e)
                 if refused:
                     return idx, None, f"Not measured: {refused}", refused
-                logger.error(f"[BATCH] Eval {idx + 1} failed: {e}")
-                return idx, 0.5, f"Eval failed: {str(e)}", None
+                logger.error(
+                    "Batch evaluation failed", index=idx, **error_log_fields(e)
+                )
+                reason = neutral_provider_error_reason(e, default="evaluation failed")
+                return idx, 0.5, reason, None
 
         with ThreadPoolExecutor(max_workers=self.max_parallel_evals) as executor:
             futures = {
@@ -859,7 +861,7 @@ class SimulationEvaluator(Evaluator):
 
                     # run_eval_func sometimes returns an error string
                     if isinstance(eval_result, str):
-                        return 0.0, eval_result
+                        return 0.0, "evaluation failed"
 
                     return 0.0, "Unknown eval result format"
                 except EvaluationDenied:
@@ -869,7 +871,8 @@ class SimulationEvaluator(Evaluator):
                     if input_too_large_refusal(e):
                         raise
                     logger.warning(
-                        f"[RUN_EVAL] EvalRunner path failed, falling back to direct eval: {e}"
+                        "EvalRunner failed, falling back to direct evaluation",
+                        **error_log_fields(e),
                     )
 
             # try creating a manual instance of evaluation if invalid workspace org object
@@ -921,7 +924,7 @@ class SimulationEvaluator(Evaluator):
                 eval_instance = eval_class(**config)
             except TypeError as te:
                 logger.debug(
-                    f"[RUN_EVAL] TypeError creating instance with config: {te}"
+                    "Eval config initialization failed", **error_log_fields(te)
                 )
                 # Fallback for classes that don't take **config
                 eval_instance = eval_class()
@@ -944,8 +947,8 @@ class SimulationEvaluator(Evaluator):
         except Exception as e:
             if input_too_large_refusal(e):
                 raise
-            logger.error(f"Evaluation with config failed: {e}", exc_info=True)
-            return 0.0, f"Evaluation error: {str(e)}"
+            logger.error("Evaluation with config failed", **error_log_fields(e))
+            return 0.0, neutral_provider_error_reason(e, default="evaluation failed")
 
     def _evaluate_against_issues_batch(
         self, agent_prompt: str, transcript: str
@@ -1023,7 +1026,7 @@ Return ONLY a number between 0.0 and 1.0."""
                 score = float(score_str) if score_str else 0.5
                 return max(0.0, min(1.0, score))
             except Exception as e:
-                logger.warning(f"Issue evaluation failed: {e}")
+                logger.warning("Issue evaluation failed", **error_log_fields(e))
                 return 0.5
 
         # Build weighted issues (high priority = more weight)
@@ -1046,7 +1049,7 @@ Return ONLY a number between 0.0 and 1.0."""
                     scores.append(score)
                     weights.append(weight)
                 except Exception as e:
-                    logger.error(f"Issue eval failed: {e}")
+                    logger.error("Issue evaluation failed", **error_log_fields(e))
                     scores.append(0.5)
                     weights.append(1.0)
 
@@ -1442,10 +1445,13 @@ class FixYourAgent:
                 logger.warning("baseline_model_calls_failed", code=failed.code)
                 raise
             except Exception as e:
-                logger.error(f"Baseline evaluation failed: {e}", exc_info=True)
+                reason = neutral_provider_error_reason(
+                    e, default="baseline evaluation failed"
+                )
+                logger.error("Baseline evaluation failed", **error_log_fields(e))
                 # Step 2: Failed
                 update_agent_optimiser_run_step(
-                    agent_optimiser_run_steps, 2, status="failed", error=str(e)
+                    agent_optimiser_run_steps, 2, status="failed", error=reason
                 )
                 # Create a dummy baseline if it fails
                 baseline_history = IterationHistory(
@@ -1538,17 +1544,20 @@ class FixYourAgent:
             )
             logger.warning("optimization_evaluation_denied", code=denial.code)
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - top-level run boundary
+            reason = neutral_provider_error_reason(exc, default="optimization failed")
             logger.error(
-                f"Optimization failed for {optimizer_type}: {exc}", exc_info=True
+                "Optimization failed",
+                optimizer_type=optimizer_type,
+                **error_log_fields(exc),
             )
             # Step 3: Failed
             update_agent_optimiser_run_step(
-                agent_optimiser_run_steps, 3, status="failed", error=str(exc)
+                agent_optimiser_run_steps, 3, status="failed", error=reason
             )
             raise RuntimeError(
-                f"[FixYourAgent] Optimization failed for {optimizer_type}: {exc}"
-            )
+                f"[FixYourAgent] Optimization failed for {optimizer_type}: {reason}"
+            ) from None
 
         # logger.info(f"Best score: {result.final_score:.4f}")
         # logger.info(
@@ -1723,7 +1732,9 @@ class FixYourAgent:
                     )
                     eval_configs.append(config)
                 except Exception as e:
-                    logger.warning(f"Failed to reconstruct eval config: {e}")
+                    logger.warning(
+                        "Failed to reconstruct eval config", **error_log_fields(e)
+                    )
 
         for call in call_executions:
             # Extract customer system prompt and build full transcript
