@@ -173,20 +173,15 @@ def sending(organization, workspace, monkeypatch, receiver):
         registry.get_workflows_for_queue,
         registry.get_activities_for_queue,
     )
-    exact = embedded.EXACT_AGGREGATION_QUEUE
     monkeypatch.setattr(
         registry,
         "get_workflows_for_queue",
-        lambda q: [*for_queue_w(q), CanaryWorkflow] if q == exact else for_queue_w(q),
+        lambda q: [*for_queue_w(q), CanaryWorkflow],
     )
     monkeypatch.setattr(
         registry,
         "get_activities_for_queue",
-        lambda q: (
-            [*for_queue_a(q), canary_async, canary_sync]
-            if q == exact
-            else for_queue_a(q)
-        ),
+        lambda q: [*for_queue_a(q), canary_async, canary_sync],
     )
     return ep
 

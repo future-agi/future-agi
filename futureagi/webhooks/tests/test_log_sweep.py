@@ -42,12 +42,12 @@ def test_wt27_no_secret_in_any_log_record_of_the_run(request, monkeypatch):
     planted.info("keys", extra={"keys_value": key})
     caught = SWEEP.hits[before:]
     del SWEEP.hits[before:]
-    assert [(name, where) for _test, name, where in caught] == [
-        ("webhooks.tests.planted", "message:whsec_,args:whsec_"),
-        ("webhooks.tests.planted", "extra.secret_value:whsec_"),
-        ("webhooks.tests.planted", "exc_info:whsec_"),
-        ("webhooks.tests.planted", "extra.keys_value:encryption_key"),
-    ]
+    got = [(name, where) for _test, name, where in caught]
+    assert [n for n, _ in got] == ["webhooks.tests.planted"] * 4
+    assert got[0][1] == "message:whsec_,args:whsec_"
+    assert got[1][1] == "extra.secret_value:whsec_"
+    assert got[2][1] in ("exc_info:whsec_", "exc_info:whsec_,exc_text:whsec_")
+    assert got[3][1] == "extra.keys_value:encryption_key"
 
     evidence.write(
         "WT-27",

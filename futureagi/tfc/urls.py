@@ -36,6 +36,7 @@ from tfc.views.health import (
     AuthenticatedHealthView,
     AuthStackHealthView,
     HealthCheckView,
+    LangfuseCompatProjectsView,
     LangfuseCompatTracesView,
 )
 from tfc.views.host_update_status import HostUpdateStatusView
@@ -127,6 +128,11 @@ urlpatterns = [
     # Langfuse-compatible endpoints (used by Vapi for credential validation)
     path(
         "api/public/health", AuthenticatedHealthView.as_view(), name="api-public-health"
+    ),
+    path(
+        "api/public/projects",
+        LangfuseCompatProjectsView.as_view(),
+        name="api-public-projects",
     ),
     path(
         "api/public/traces",

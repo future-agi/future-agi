@@ -41,3 +41,15 @@ regexes = [
     '''sk_live_ABCDEFGHIJKLMNOPQRSTuvwx''',
     '''FwoGZXIvYXdzEBYaDHqa0AP''',        # AWS session token format test fixture
 ]
+
+[[rules]]
+id = "bank-wire-routing-account"
+description = "Bank wire transfer details with 9-digit routing number and account number"
+regex = '''(?i)Routing:\s*\d{9}[\s\S]{0,80}Account:\s*\d{6,17}'''
+tags = ["pii", "financial", "bank-wire"]
+
+[[rules.allowlists]]
+description = "Synthetic ABA-invalid test wire fixture (000000001 / 000000000001)"
+regexes = [
+    '''(?i)Routing:\s*000000001[\s\S]{0,80}Account:\s*000000000001''',
+]

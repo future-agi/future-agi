@@ -5,9 +5,8 @@ description = "Core backend for FutureAGI platform"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    # 5.1.14 fixes CVE-2025-64459 (SQL injection via QuerySet keyword
-    # arguments); 5.1.15 is the last patch of the 5.1 series.
-    "django==5.1.15",
+    # 5.2 LTS (supported until April 2028); replaces EOL 5.1.15.
+    "django==5.2.20",
     "djangorestframework",
     "djangorestframework-simplejwt",
     # >=2.7.1 fixes granian#798: after a server-side websocket.close, the next

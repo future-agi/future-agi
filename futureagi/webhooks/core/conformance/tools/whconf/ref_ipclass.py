@@ -20,6 +20,7 @@ NEVER_NETS = [
         "fe80::/10",
         "ff00::/8",
         "fd00:ec2::254/128",
+        "fd20:ce::254/128",
         # The local-use NAT64 prefix (RFC 8215). Its network-specific prefix length is the operator's choice (RFC 6052
         # section 2.2 allows /48 to /96 inside it), so the embedded IPv4 address cannot be read reliably: a /96 layout
         # can hold 127.0.0.1 where a /48 reading sees 0.0.0.127. No CIDR may admit it.

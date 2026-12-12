@@ -2,10 +2,12 @@ import base64
 import json
 import os
 import re
+import time
 import traceback
 import uuid
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import update_wrapper
 from typing import Any
@@ -81,7 +83,7 @@ from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
-from model_hub.models.api_key import ApiKey
+from model_hub.models.api_key import ApiKey, mask_key  # noqa: E402
 from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.models.choices import (
     CellStatus,
@@ -398,11 +400,87 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         payload["key"] = None
         return payload
 
+    @staticmethod
+    def _mask_gateway_provider_credential(cred):
+        """Return a masked representation of a gateway BYOK credential without
+        exposing plaintext secrets."""
+        try:
+            from cryptography.fernet import InvalidToken
+
+            from integrations.services.credentials import CredentialManager
+
+            decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+            if isinstance(decrypted, dict):
+                api_key = decrypted.get("api_key") or decrypted.get("key")
+                if isinstance(api_key, str) and api_key.strip():
+                    return mask_key(api_key.strip())
+                if decrypted:
+                    return mask_key(decrypted)
+        except (ImportError, InvalidToken, ValueError, TypeError, RuntimeError) as exc:
+            logger.warning(
+                "gateway_provider_credential_mask_fallback",
+                credential_id=str(getattr(cred, "id", "")),
+                error_type=type(exc).__name__,
+            )
+        return "****"
+
+    def _gateway_byok_entries(self, existing_providers):
+        """Return active BYOK gateway provider entries for the caller's scope
+        not already represented in legacy ``model_hub.ApiKey``."""
+        scope = self._key_scope()
+        if scope is None:
+            return []
+        try:
+            from agentcc.models.provider_credential import AgentccProviderCredential
+        except ImportError:
+            return []
+
+        creds = AgentccProviderCredential.no_workspace_objects.filter(
+            organization=scope["organization"],
+            deleted=False,
+            is_active=True,
+        )
+        workspace = scope["workspace"]
+        if workspace is not None:
+            creds = creds.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
+
+        seen = {str(p).strip().lower() for p in existing_providers if p}
+        entries = []
+        for cred in creds.order_by("-created_at"):
+            provider_name = (cred.provider_name or "").strip()
+            provider_key = provider_name.lower()
+            if not provider_key or provider_key in seen:
+                continue
+            seen.add(provider_key)
+            entries.append(
+                {
+                    "id": str(cred.id),
+                    "provider": provider_name,
+                    "organization": (
+                        str(cred.organization_id) if cred.organization_id else None
+                    ),
+                    "masked_actual_key": self._mask_gateway_provider_credential(cred),
+                    "auth_failed_at": None,
+                    "auth_error_class": None,
+                }
+            )
+        return entries
+
     @swagger_auto_schema(
         responses={200: ApiKeyListResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
     def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
+        queryset = self.filter_queryset(self.get_queryset())
+        legacy_items = list(self.get_serializer(queryset, many=True).data)
+        gateway_items = self._gateway_byok_entries(
+            item.get("provider") for item in legacy_items
+        )
+        combined = legacy_items + gateway_items
+
+        page = self.paginate_queryset(combined)
+        if page is not None:
+            return self.get_paginated_response(page)
+        return Response(combined)
 
     @validated_request(
         request_serializer=ApiKeyRequestSerializer,
@@ -422,6 +500,18 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(data=payload)
         if serializer.is_valid():
             validated_data = serializer.validated_data
+            if not validated_data.get("config_json") and validated_data.get("key"):
+                from model_hub.utils.provider_key_probe import (
+                    ProviderKeyValidationError,
+                    validate_provider_api_key,
+                )
+
+                try:
+                    validate_provider_api_key(
+                        validated_data["provider"], validated_data["key"]
+                    )
+                except ProviderKeyValidationError as error:
+                    return self._gm.bad_request(str(error))
 
             # First try to get the existing key saved at exactly this scope. A
             # workspace save never touches the organization-level key (NULL
@@ -496,6 +586,16 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         payload = self._normalize_provider_key_payload(request.data, instance=instance)
         serializer = self.get_serializer(instance, data=payload, partial=partial)
         serializer.is_valid(raise_exception=True)
+        validated_data = serializer.validated_data
+        provider = validated_data.get("provider") or instance.provider
+        if (
+            not self._provider_uses_json_config(provider)
+            and "key" in validated_data
+            and validated_data.get("key")
+        ):
+            from model_hub.utils.provider_key_probe import validate_provider_api_key
+
+            validate_provider_api_key(provider, validated_data["key"])
         self.perform_update(serializer)
         return Response(serializer.data)
 
@@ -516,10 +616,14 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         responses={200: ApiKeyResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def update(self, request, *args, **kwargs):
+        from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
         try:
             return self._update_provider_key(request, partial=False)
         except _DisallowedProviderKeyFields as refused:
             return self._gm.bad_request(refused.message)
+        except ProviderKeyValidationError as error:
+            return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -529,10 +633,14 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         responses={200: ApiKeyResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def partial_update(self, request, *args, **kwargs):
+        from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
         try:
             return self._update_provider_key(request, partial=True)
         except _DisallowedProviderKeyFields as refused:
             return self._gm.bad_request(refused.message)
+        except ProviderKeyValidationError as error:
+            return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
 
@@ -600,6 +708,9 @@ TEMPLATE_FORMAT_JINJA2 = "jinja2"
 DEFAULT_TEMPLATE_FORMAT = TEMPLATE_FORMAT_JINJA2
 
 _MAX_JINJA_RENDER_CHARS = 1_000_000
+_MAX_JINJA_RANGE = 10_000
+_MAX_JINJA_LOOP_ITERATIONS = 50_000
+_MAX_JINJA_RENDER_SECONDS = 2.0
 
 # Values whose size grows with "+" and "*" in a template.
 _SIZED_VALUE_TYPES = (str, list, tuple)
@@ -611,9 +722,56 @@ _PRINTF_CONVERSION = re.compile(
 _FORMAT_SPEC_NUMBER = re.compile(r"\d+")
 
 
+@dataclass
+class _JinjaRenderBudget:
+    deadline: float
+    max_iterations: int
+    iterations: int = 0
+
+    def step(self) -> None:
+        self.iterations += 1
+        if self.iterations > self.max_iterations:
+            raise PromptRenderLimitError(
+                f"Prompt exceeds {_MAX_JINJA_LOOP_ITERATIONS} loop iterations."
+            )
+        if time.monotonic() > self.deadline:
+            raise PromptRenderLimitError(
+                f"Prompt rendering exceeded {_MAX_JINJA_RENDER_SECONDS:g}s time budget."
+            )
+
+
+_active_render_budget: ContextVar[_JinjaRenderBudget | None] = ContextVar(
+    "_active_render_budget", default=None
+)
+
+
 class PromptRenderLimitError(ValueError):
-    def __init__(self) -> None:
-        super().__init__(f"Prompt exceeds {_MAX_JINJA_RENDER_CHARS} characters.")
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(
+            message or f"Prompt exceeds {_MAX_JINJA_RENDER_CHARS} characters."
+        )
+
+
+def _check_render_budget() -> None:
+    budget = _active_render_budget.get()
+    if budget is not None:
+        budget.step()
+
+
+def _bounded_range(*args: Any) -> Iterable[int]:
+    rng = range(*args)
+    if len(rng) > _MAX_JINJA_RANGE:
+        raise PromptRenderLimitError(
+            f"Prompt range exceeds maximum length of {_MAX_JINJA_RANGE}."
+        )
+    _check_render_budget()
+
+    def _iter_bounded() -> Iterable[int]:
+        for value in rng:
+            _check_render_budget()
+            yield value
+
+    return _iter_bounded()
 
 
 def _check_render_size(size: int) -> None:
@@ -818,7 +976,12 @@ def _bounded_join(
 
 
 class _BoundedCodeGenerator(CodeGenerator):
-    """Checks the size of "~" joins and of each printed value before it is built."""
+    """Checks the size of "~" joins, printed values, and per-render loop budgets."""
+
+    def blockvisit(self, nodes_list: Iterable[nodes.Node], frame: Frame) -> None:
+        if frame.loop_frame:
+            self.writeline("environment.check_render_budget()")
+        super().blockvisit(nodes_list, frame)
 
     def _output_child_pre(
         self,
@@ -866,9 +1029,13 @@ class _PromptSandbox(SandboxedEnvironment):
         self.filters["wordwrap"] = _bounded_wordwrap
         self.filters["truncate"] = _bounded_truncate
         self.filters["join"] = _bounded_join
+        self.globals["range"] = _bounded_range
         # Compiled templates join every captured body (set blocks, filter
         # blocks, macro and caller bodies) with environment.concat.
         self.concat = self._bounded_concat  # type: ignore[method-assign]
+
+    def check_render_budget(self) -> None:
+        _check_render_budget()
 
     def _bounded_concat(self, parts: Iterable[str]) -> str:
         collected: list[str] = []
@@ -1029,14 +1196,24 @@ def render_template(
             return rendered
         remaining = _MAX_JINJA_RENDER_CHARS
         chunks = []
-        for chunk in _jinja2_env.from_string(processed).generate(
-            **render_variables(safe_ctx, bindings, _jinja2_env)
-        ):
-            if len(chunk) > remaining:
-                raise PromptRenderLimitError()
-            if chunk:
-                remaining -= len(chunk)
-                chunks.append(chunk)
+        budget_token = _active_render_budget.set(
+            _JinjaRenderBudget(
+                deadline=time.monotonic() + _MAX_JINJA_RENDER_SECONDS,
+                max_iterations=_MAX_JINJA_LOOP_ITERATIONS,
+            )
+        )
+        try:
+            for chunk in _jinja2_env.from_string(processed).generate(
+                **render_variables(safe_ctx, bindings, _jinja2_env)
+            ):
+                _check_render_budget()
+                if len(chunk) > remaining:
+                    raise PromptRenderLimitError()
+                if chunk:
+                    remaining -= len(chunk)
+                    chunks.append(chunk)
+        finally:
+            _active_render_budget.reset(budget_token)
         return "".join(chunks)
 
     else:
@@ -2227,9 +2404,9 @@ class RunPrompts:
                     run_prompt_id=str(self.run_prompt_id),
                     row_id=row_id,
                 )
-                prompt_tokens = (None,)
-                completion_tokens = (None,)
-                response_time = (None,)
+                prompt_tokens = None
+                completion_tokens = None
+                response_time = None
                 if value_info:
                     prompt_tokens = (
                         value_info.get("metadata", {})
@@ -3013,7 +3190,12 @@ class DatasetRunPromptStatsView(APIView):
 
                 if len(run_prompters) == 0:
                     return self._gm.success_response(
-                        {"avg_tokens": 0, "avg_cost": 0, "avg_time": 0, "prompts": []}
+                        {
+                            "avg_tokens": 0,
+                            "avg_cost": 0,
+                            "avg_time": None,
+                            "prompts": [],
+                        }
                     )
             else:
                 run_prompters = RunPrompter.objects.filter(
@@ -3024,10 +3206,14 @@ class DatasetRunPromptStatsView(APIView):
 
             return self._gm.success_response(response)
 
+        except (ValidationError, ValueError) as e:
+            error_message = get_specific_error_message(e)
+            logger.warning("invalid_run_prompt_stats_request", error=error_message)
+            return self._gm.bad_request(error_message)
         except Exception as e:
             error_message = get_specific_error_message(e)
             logger.exception(f"Error in fetching run prompt data: {error_message}")
-            return self._gm.bad_request(error_message)
+            return self._gm.internal_server_error_response(error_message)
 
 
 class LiteLLMModelListView(APIView):

@@ -38,6 +38,19 @@ def handled(fn):
 
     @functools.wraps(fn)
     def wrapper(self, request, *args, **kwargs):
+        org_api_key = getattr(request, "org_api_key", None)
+        if org_api_key is not None and getattr(org_api_key, "type", None) == "system":
+            from tfc.utils.api_errors import build_error_envelope
+
+            return Response(
+                build_error_envelope(
+                    "Organization system API keys are retired. Create a personal API key instead.",
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    code="api_key_retired",
+                    extra={"create_url": "/dashboard/keys"},
+                ),
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
         try:
             return fn(self, request, caller_of(request), *args, **kwargs)
         except WebhookApiError as err:

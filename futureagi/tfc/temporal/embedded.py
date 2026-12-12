@@ -158,7 +158,7 @@ def _worker_plans() -> list[_QueuePlan]:
         plans.append(
             _QueuePlan(
                 "sql_workbench",
-                [],
+                get_workflows_for_queue("sql_workbench"),
                 get_activities_for_queue("sql_workbench"),
                 max_activities=2,
                 max_workflow_tasks=2,

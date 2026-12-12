@@ -40,7 +40,15 @@ def test_dispatchers_start_only_where_the_queue_is_polled(monkeypatch):
     assert calls == ["c2"]
 
 
+class _FakeWorkflowService:
+    async def describe_namespace(self, _req, **_kwargs):
+        return object()
+
+
 class _FakeClient:
+    namespace = "default"
+    workflow_service = _FakeWorkflowService()
+
     def get_workflow_handle(self, _wid):  # the reload-dispatcher signal path
         raise RuntimeError("not running")
 
@@ -51,13 +59,12 @@ class _FakeWorker:
     def __init__(self, **kwargs):
         _FakeWorker.made.append(kwargs["task_queue"])
 
-    async def __aenter__(self):
+    async def run(self):
         # As the pod's SIGTERM would: the command's own handler sets its shutdown event.
         os.kill(os.getpid(), signal.SIGTERM)
-        return self
 
-    async def __aexit__(self, *_exc):
-        return False
+    async def shutdown(self):
+        return None
 
 
 @pytest.fixture
@@ -80,6 +87,7 @@ def fake_temporal(monkeypatch):
         started.append(client)
 
     _FakeWorker.made = []
+    monkeypatch.setattr("django.db.close_old_connections", lambda: None)
     monkeypatch.setattr(temporalio.client.Client, "connect", staticmethod(connect))
     monkeypatch.setattr(temporalio.worker, "Worker", _FakeWorker)
     monkeypatch.setattr(

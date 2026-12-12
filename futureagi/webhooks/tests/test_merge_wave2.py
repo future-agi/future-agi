@@ -53,6 +53,16 @@ from webhooks.tests.api_support import pub as api_pub
 from webhooks.tests.factories import T0, label_event_data, make_endpoint, use_test_keys
 from webhooks.tests.test_store import Clock, dispatcher, pub
 
+
+def _session_for(user, workspace=None):
+    from rest_framework.test import APIClient
+
+    c = APIClient()
+    c.force_authenticate(user=user)
+    if workspace is not None:
+        c.credentials(HTTP_X_WORKSPACE_ID=str(workspace.id))
+    return c
+
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
@@ -100,7 +110,7 @@ def test_wt18b_end_to_end_the_health_pass_sweeps_offboards_and_emails_in_one_pas
     assert r.status_code == 201, r.content
     ep_id = r.json()["result"]["endpoint"]["id"]
     kept = make_endpoint(organization, workspace, name="owners-hook", owner=user)
-    r = client_for(user, organization, workspace).post(
+    r = _session_for(user, workspace).post(
         "/accounts/user/deactivate/", {"user_id": str(member.id)}, format="json"
     )
     assert r.status_code == 200, r.content

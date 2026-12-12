@@ -121,6 +121,8 @@ export const paths = {
           `${ROOTS.DASHBOARD}/simulate/environments/design/${draftId}`,
         workspaceTab: (envId, tab) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}?tab=${tab}`,
+        adaptation: (jobId) =>
+          `${ROOTS.DASHBOARD}/simulate/environments/${jobId}?view=adaptation`,
         execution: (envId, testId, executionId) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}/runs/${testId}/${executionId}`,
         improvement: (envId, fixId) =>
@@ -162,6 +164,7 @@ export const paths = {
       overview: `${ROOTS.DASHBOARD}/gateway`,
       keys: `${ROOTS.DASHBOARD}/gateway/keys`,
       providers: `${ROOTS.DASHBOARD}/gateway/providers`,
+      accounts: `${ROOTS.DASHBOARD}/gateway/accounts`,
       guardrails: {
         root: `${ROOTS.DASHBOARD}/gateway/guardrails`,
         overview: `${ROOTS.DASHBOARD}/gateway/guardrails`,
@@ -186,5 +189,36 @@ export const paths = {
     },
     agents: `${ROOTS.DASHBOARD}/agents`,
     falconAI: `${ROOTS.DASHBOARD}/falcon-ai`,
+    // Agent workspace & infrastructure routes (registered when VITE_OMEGA_CONSOLE=1).
+    studio: `${ROOTS.DASHBOARD}/studio`,
+    deployments: {
+      root: `${ROOTS.DASHBOARD}/deployments`,
+      new: `${ROOTS.DASHBOARD}/deployments/new`,
+      detail: (id, tab) =>
+        `${ROOTS.DASHBOARD}/deployments/${encodeURIComponent(id)}${
+          tab ? `/${encodeURIComponent(tab)}` : ""
+        }`,
+      agents: {
+        root: `${ROOTS.DASHBOARD}/deployments/agents`,
+        detail: (source, id) =>
+          `${ROOTS.DASHBOARD}/deployments/agents/${encodeURIComponent(
+            source,
+          )}/${encodeURIComponent(id)}`,
+      },
+    },
+    sandboxes: {
+      root: `${ROOTS.DASHBOARD}/sandboxes`,
+      detail: (id, tab) =>
+        `${ROOTS.DASHBOARD}/sandboxes/${encodeURIComponent(id)}${
+          tab ? `/${encodeURIComponent(tab)}` : ""
+        }`,
+    },
+    console: {
+      root: `${ROOTS.DASHBOARD}/console`,
+    },
+    omegaLanding: `${ROOTS.DASHBOARD}/home`,
+    hub: {
+      root: `${ROOTS.DASHBOARD}/hub`,
+    },
   },
 };

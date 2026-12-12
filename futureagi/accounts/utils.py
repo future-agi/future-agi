@@ -13,7 +13,6 @@ import structlog
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.core.validators import validate_email
 from django.db import close_old_connections, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
@@ -53,6 +52,7 @@ from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_helper
+from tfc.utils.email_fields import InternationalizedEmailValidator
 from tfc.utils.parse_errors import parse_serialized_errors
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
@@ -472,7 +472,7 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     AUTH_PASSWORD_VALIDATORS reject, before anything is created."""
     if not email or not full_name or not password:
         raise ValidationError("Email, name, and password are all required.")
-    validate_email(email)
+    InternationalizedEmailValidator()(email)
     # Before the password: ./bin/install counts "already exists" as success.
     if User.objects.filter(email__iexact=email).exists():
         raise ValidationError(f"A user with the email {email} already exists.")

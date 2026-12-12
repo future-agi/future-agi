@@ -35,7 +35,10 @@ const OrgConfigEditor = ({
   initialConfig,
   isSaving,
   defaultTab = 0,
+  gatewayCacheEnabled,
 }) => {
+  const resolvedGatewayCacheEnabled =
+    gatewayCacheEnabled ?? initialConfig?.gateway?.cache_enabled;
   const [tab, setTab] = useState(defaultTab);
   const wasOpenRef = useRef(false);
   const [draft, setDraft] = useState({
@@ -173,6 +176,7 @@ const OrgConfigEditor = ({
           {tab === 3 && (
             <CacheConfigTab
               cache={draft.cache}
+              gatewayCacheEnabled={resolvedGatewayCacheEnabled}
               onChange={(cache) => setDraft((d) => ({ ...d, cache }))}
             />
           )}

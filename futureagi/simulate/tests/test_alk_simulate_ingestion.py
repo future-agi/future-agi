@@ -2030,6 +2030,7 @@ class TestRecordingUpload:
         from django.core.files.uploadedfile import SimpleUploadedFile
         from django.core.handlers.asgi import ASGIHandler
         from django.test import AsyncRequestFactory
+        from opentelemetry.trace import INVALID_SPAN_CONTEXT
 
         from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit
         from tfc.telemetry.middleware import OTelContextMiddleware
@@ -2073,6 +2074,10 @@ class TestRecordingUpload:
         ):
             span = current_span.return_value
             span.is_recording.return_value = True
+            # The tracing SDK, when active in the worker, reads the current
+            # span's context as the parent of every new span (the database
+            # query spans included), so the stand-in reports no parent.
+            span.get_span_context.return_value = INVALID_SPAN_CONTEXT
             get_client.return_value.put_object.side_effect = put_object
             app = RecordingBodyLimit(ASGIHandler())
             asyncio.run(app(request.scope, events.get, send))

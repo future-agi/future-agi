@@ -29,6 +29,29 @@ from webhooks.models import Endpoint, Policy
 from webhooks.tests.api_support import EP, client_for, person, workspace_in
 from webhooks.tests.factories import make_endpoint, use_test_keys
 
+
+def _session_for(user, workspace=None):
+    from django.utils import timezone
+    from rest_framework.test import APIClient
+
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import AuthToken, AuthTokenType
+
+    token = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        last_used_at=timezone.now(),
+        is_active=True,
+    )
+    bearer = generate_encrypted_message({"user_id": str(user.id), "id": str(token.id)})
+    c = APIClient()
+    creds = {"HTTP_AUTHORIZATION": f"Bearer {bearer}"}
+    if workspace is not None:
+        creds["HTTP_X_WORKSPACE_ID"] = str(workspace.id)
+    c.credentials(**creds)
+    return c
+
+
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
@@ -78,7 +101,7 @@ def test_wt18b_member_remove_route_turns_off_and_an_admin_becomes_owner(
     member = _member(organization, workspace, "asha")
     ep_id = _create(client_for(member, organization, workspace), "asha-hook")
     kept = _create(client_for(user, organization, workspace), "owners-hook")
-    r = client_for(user, organization, workspace).delete(
+    r = _session_for(user, workspace).delete(
         "/accounts/organization/members/remove/",
         {"user_id": str(member.id)},
         format="json",
@@ -108,7 +131,7 @@ def test_wt18b_role_route_revoking_the_workspace_turns_off(
     ws_b = workspace_in(organization, "B", user)
     lead = _member(organization, workspace, "lead", Level.WORKSPACE_ADMIN)
     ep_id = _create(client_for(lead, organization, workspace), "lead-hook")
-    r = client_for(user, organization, workspace).post(
+    r = _session_for(user, workspace).post(
         "/accounts/organization/members/role/",
         {
             "user_id": str(lead.id),
@@ -128,7 +151,7 @@ def test_wt18b_role_route_lowering_the_workspace_level_turns_off(
 ):
     lead = _member(organization, workspace, "lead2", Level.WORKSPACE_ADMIN)
     ep_id = _create(client_for(lead, organization, workspace), "lead2-hook")
-    r = client_for(user, organization, workspace).post(
+    r = _session_for(user, workspace).post(
         "/accounts/organization/members/role/",
         {
             "user_id": str(lead.id),
@@ -145,7 +168,7 @@ def test_wt18b_deactivate_route_turns_off_at_once(organization, workspace, user,
     Policy.objects.create(organization=organization, members_can_manage=True)
     member = _member(organization, workspace, "leaver")
     ep_id = _create(client_for(member, organization, workspace), "leaver-hook")
-    r = client_for(user, organization, workspace).post(
+    r = _session_for(user, workspace).post(
         "/accounts/user/deactivate/", {"user_id": str(member.id)}, format="json"
     )
     assert r.status_code == 200, r.content
@@ -170,7 +193,7 @@ def test_wt18b_deactivate_route_for_someone_in_another_org_is_caught_by_the_swee
         is_active=True,
     )
     ep_id = _create(client_for(member, organization, workspace), "twoorgs-hook")
-    r = client_for(user, organization, workspace).post(
+    r = _session_for(user, workspace).post(
         "/accounts/user/deactivate/", {"user_id": str(member.id)}, format="json"
     )
     assert r.status_code == 200, r.content
@@ -191,9 +214,7 @@ def test_wt18b_manage_team_remove_from_org_deletes_the_user_and_turns_off(
     off_already = make_endpoint(
         organization, workspace, name="off", owner=member, status="disabled_auto"
     )
-    r = client_for(user, organization, workspace).delete(
-        f"/accounts/team/users/{member.id}/"
-    )
+    r = _session_for(user, workspace).delete(f"/accounts/team/users/{member.id}/")
     assert r.status_code == 200, r.content
     assert not User.objects.filter(id=member.id).exists()
     ep = Endpoint.objects.get(id=ep_id)
