@@ -167,6 +167,10 @@ def _policy(account):
     )
 
 
+def _allow_saml_sso(monkeypatch):
+    monkeypatch.setattr("saml2_auth.views._saml_sso_entitled", lambda: True)
+
+
 def _idps(account):
     rows = SAMLMetadataModel.all_objects.filter(organization=account.organization)
     return set(rows.values_list("id", "name", "is_enabled", "deleted", "meta"))
@@ -585,8 +589,10 @@ def test_a_support_session_still_reads_the_users_account(account):
 
 @pytest.mark.parametrize("case", list(CASES.values()), ids=list(CASES))
 def test_only_the_users_own_sign_in_gets_past_the_check(
-    case, account, signed_in_client, auth_client, user, workspace
+    case, account, signed_in_client, auth_client, user, workspace, monkeypatch
 ):
+    if case.path.startswith(IDP_URL):
+        _allow_saml_sso(monkeypatch)
     if case.needs:
         pytest.importorskip(case.needs)
     if case.setup:
@@ -642,9 +648,12 @@ def test_the_read_routes_answer_a_request_with_no_sign_in(account, auth_client):
         assert case.snapshot(account) == before
 
 
-def test_a_member_reads_identity_providers_with_an_api_key(account, user, workspace):
+def test_a_member_reads_identity_providers_with_an_api_key(
+    account, user, workspace, monkeypatch
+):
     """Reading the identity providers stays outside the sign-in check, unlike
     the upload, update and delete above."""
+    _allow_saml_sso(monkeypatch)
     response = _key_client(user, workspace).get(IDP_URL)
 
     assert response.status_code == status.HTTP_200_OK, response.content
