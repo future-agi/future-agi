@@ -4,7 +4,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import transaction
@@ -1414,6 +1414,83 @@ def _composite_failure_reason(error: BaseException) -> str:
     return _failure_reason(error, "composite_evaluation_failed")
 
 
+class CrossOrganizationSpanTraceError(ValueError):
+    """Raised when a span links to a trace outside its own organization."""
+
+
+def _log_span_trace_outside_organization(observation_span: Any) -> None:
+    logger.warning(
+        "eval_span_trace_outside_organization",
+        span_id=str(getattr(observation_span, "id", "")),
+        project_id=str(getattr(observation_span, "project_id", "")),
+    )
+
+
+def _span_trace_belongs_to_span_org(observation_span: Any) -> bool:
+    """Return True when ``observation_span``'s trace belongs to the span's org.
+
+    Mirrors ``tracer.utils.inline_evals.span_in_scope``: a trace may live in
+    another project of the same organization (a trace can move between projects
+    while its spans stay), while a link to a trace in another organization is
+    rejected before reading trace context or writing an ``EvalLogger`` row.
+    """
+    if not isinstance(observation_span, ObservationSpan):
+        return True
+
+    span_project_id: Any = observation_span.project_id
+    trace_id: Any = observation_span.trace_id
+    if not span_project_id or not trace_id:
+        return False
+
+    try:
+        trace = observation_span.trace
+    except Trace.DoesNotExist:
+        return False
+    if trace.deleted:
+        return False
+
+    trace_project_id: Any = trace.project_id
+    if not trace_project_id:
+        return False
+    if trace_project_id == span_project_id:
+        return True
+
+    from tracer.models.project import Project
+
+    cached_project = observation_span._state.fields_cache.get("project")
+    span_org_id: Any
+    if isinstance(cached_project, Project) and cached_project.id == span_project_id:
+        if cached_project.deleted:
+            return False
+        span_org_id = cached_project.organization_id
+    else:
+        span_org_id = (
+            Project.with_simulation.using("default")
+            .filter(id=span_project_id, deleted=False)
+            .values_list("organization_id", flat=True)
+            .first()
+        )
+    if not span_org_id:
+        return False
+
+    trace_org_id = (
+        Project.with_simulation.using("default")
+        .filter(id=trace_project_id, deleted=False)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    return bool(trace_org_id and trace_org_id == span_org_id)
+
+
+def _require_span_trace_in_organization(observation_span: Any) -> None:
+    """Raise when a span links to a trace outside its own organization."""
+    if not _span_trace_belongs_to_span_org(observation_span):
+        _log_span_trace_outside_organization(observation_span)
+        raise CrossOrganizationSpanTraceError(
+            "Span trace belongs to another organization"
+        )
+
+
 def _execute_composite_on_span(
     observation_span_id,
     custom_eval_config_id,
@@ -1465,6 +1542,8 @@ def _execute_composite_on_span(
         raise
     except (ObservationSpan.DoesNotExist, CustomEvalConfig.DoesNotExist) as e:
         raise ValueError(f"Span composite eval load failed: {e}") from e
+
+    _require_span_trace_in_organization(observation_span)
 
     parent = custom_eval_config.eval_template
     org = observation_span.project.organization
@@ -1864,6 +1943,8 @@ def _execute_evaluation(
         raise ValueError("Custom eval config not found")  # noqa: B904
     except Exception:
         raise Exception("Error in _execute_evaluation")  # noqa: B904
+
+    _require_span_trace_in_organization(observation_span)
 
     eval_model = custom_eval_config.eval_template
 
@@ -2289,6 +2370,9 @@ def _create_error_eval_logger(
     and exclude these rows from failure-rate metrics. Genuine failures keep the
     ``error=True`` / ``output_str="ERROR"`` shape.
     """
+    if not _span_trace_belongs_to_span_org(observation_span):
+        _log_span_trace_outside_organization(observation_span)
+        return
     skipped_reason = getattr(error, "skipped_reason", None)
     # Never the run's own text, which can quote a judge's reply.
     message = error if isinstance(error, str) else _run_failure_text(error)
@@ -2358,6 +2442,10 @@ def evaluate_observation_span(
             f"ObservationSpan with id {observation_span_id} does not exist."
         ) from None
 
+    if not _span_trace_belongs_to_span_org(observation_span):
+        _log_span_trace_outside_organization(observation_span)
+        return False
+
     # mark all previous eval_logger as deleted
     soft_delete_eval_results(
         EvalLogger.objects.filter(
@@ -2420,6 +2508,13 @@ def _write_eval_logger(
     the write lands on the entry it is running, and a swallowed failure would
     leave that entry looking like a completed run with no result.
     """
+    if not _span_trace_belongs_to_span_org(observation_span):
+        _log_span_trace_outside_organization(observation_span)
+        if strict:
+            raise CrossOrganizationSpanTraceError(
+                "Span trace belongs to another organization"
+            )
+        return
     logger_kwargs.pop("value", None)
     logger_kwargs.pop("log_id", None)
     logger_kwargs.setdefault("trace", observation_span.trace)
@@ -2536,6 +2631,10 @@ def evaluate_observation_span_observe(
         raise ValueError(
             f"ObservationSpan with id {observation_span_id} does not exist."
         ) from None
+
+    if not _span_trace_belongs_to_span_org(observation_span):
+        _log_span_trace_outside_organization(observation_span)
+        return False
 
     # Primary: feedback re-evaluation retires the old result just before
     # calling this; the replica may still show it live.
@@ -2656,6 +2755,11 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
         )
         if not observation_span or not eval_tags:
             return
+        if not _span_trace_belongs_to_span_org(observation_span):
+            _log_span_trace_outside_organization(observation_span)
+            observation_span.eval_status = StatusType.FAILED.value
+            observation_span.save()
+            return
 
         if isinstance(eval_tags, str):
             try:
@@ -2682,6 +2786,8 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
                     reason = _failure_reason(
                         e, "eval_observation_span_runner_eval_failed"
                     )
+                    if not _span_trace_belongs_to_span_org(observation_span):
+                        continue
                     custom_eval_config = CustomEvalConfig.objects.get(
                         id=custom_eval_config_id
                     )
