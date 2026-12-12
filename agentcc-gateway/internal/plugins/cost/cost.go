@@ -544,8 +544,8 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model, priceHint string
 }
 
 // tryOrgPricing checks per-org custom pricing for the model.
-// A free cache rate on otherwise billable usage is a recorded price, unlike
-// a request without usage or an org tariff with no billable rate at all.
+// A configured org rate (including explicit zero) is recorded whenever the
+// response carries usage, unlike a request without usage.
 func (p *Plugin) tryOrgPricing(db *modeldb.ModelDB, rc *models.RequestContext, model string, ct *tenant.CostTrackingConfig) (cost float64, found, record bool) {
 	var pricing *tenant.CustomPricing
 	if rc.EndpointType == "decision" {
@@ -563,13 +563,18 @@ func (p *Plugin) tryOrgPricing(db *modeldb.ModelDB, rc *models.RequestContext, m
 	if pricing == nil {
 		return 0, false, false // No org pricing for this model, fall through to global.
 	}
+	if math.IsNaN(pricing.InputPerMTok) || math.IsInf(pricing.InputPerMTok, 0) || pricing.InputPerMTok < 0 ||
+		math.IsNaN(pricing.OutputPerMTok) || math.IsInf(pricing.OutputPerMTok, 0) || pricing.OutputPerMTok < 0 {
+		return 0, true, false
+	}
 
 	var promptTokens, completionTokens int
 	switch rc.EndpointType {
 	case "embedding":
-		if rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage != nil {
-			promptTokens = rc.EmbeddingResponse.Usage.PromptTokens
+		if rc.EmbeddingResponse == nil || rc.EmbeddingResponse.Usage == nil {
+			return 0, true, false
 		}
+		promptTokens = rc.EmbeddingResponse.Usage.PromptTokens
 	default:
 		if rc.Response == nil || rc.Response.Usage == nil {
 			return 0, true, false
@@ -581,7 +586,6 @@ func (p *Plugin) tryOrgPricing(db *modeldb.ModelDB, rc *models.RequestContext, m
 	orgRate := pricing.InputPerMTok / 1_000_000
 	input := float64(promptTokens) * orgRate
 	output := float64(completionTokens) * pricing.OutputPerMTok / 1_000_000
-	record = input+output > 0
 	if rc.EndpointType != "embedding" && !servedFromCache(rc) {
 		opts := promptCacheOptions(rc.Response.Usage)
 		if opts.ReadTokens > 0 || opts.WriteTokens > 0 {
@@ -598,7 +602,11 @@ func (p *Plugin) tryOrgPricing(db *modeldb.ModelDB, rc *models.RequestContext, m
 			}
 		}
 	}
-	return input + output, true, record
+	total := input + output
+	if math.IsNaN(total) || math.IsInf(total, 0) || total < 0 {
+		return 0, true, false
+	}
+	return total, true, true
 }
 
 // decisionOrgPriceNames is the order an org's custom decision prices are
