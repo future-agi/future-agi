@@ -30773,22 +30773,66 @@ export interface HarnessParallelismApi {
   degrade_reasons: string[];
 }
 
+export type HarnessConversationBlockingInputApiSource =
+  (typeof HarnessConversationBlockingInputApiSource)[keyof typeof HarnessConversationBlockingInputApiSource];
+
+export const HarnessConversationBlockingInputApiSource = {
+  chat: "chat",
+  build: "build",
+} as const;
+
+export type HarnessConversationBlockingInputApiType =
+  (typeof HarnessConversationBlockingInputApiType)[keyof typeof HarnessConversationBlockingInputApiType];
+
+export const HarnessConversationBlockingInputApiType = {
+  supply_missing_env_var: "supply_missing_env_var",
+  choose_entrypoint: "choose_entrypoint",
+  choose_build_override: "choose_build_override",
+} as const;
+
+export interface HarnessConversationBlockingInputEvidenceApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  path: string;
+  /** @minimum 1 */
+  line: number;
+}
+
 export type HarnessConversationBlockingInputApiOptionsItem = {
   [key: string]: unknown;
 };
 
 export interface HarnessConversationBlockingInputApi {
+  schema_version?: number;
+  source?: HarnessConversationBlockingInputApiSource;
   /** @minLength 1 */
   message_id: string;
   /**
-   * question_requested or confirmation_requested.
+   * question_requested, confirmation_requested, or build_question.
    * @minLength 1
    */
   kind: string;
+  /** @minLength 1 */
+  question_id?: string;
+  type?: HarnessConversationBlockingInputApiType;
+  /** @minLength 1 */
+  subject?: string;
+  secret?: boolean;
+  multi?: boolean;
   prompt?: string;
+  title?: string;
+  body?: string;
+  primary_label?: string;
+  helper_text?: string;
   options?: HarnessConversationBlockingInputApiOptionsItem[];
   /** True when only one of its options answers it: free text is not an answer. */
   options_only?: boolean;
+  evidence?: HarnessConversationBlockingInputEvidenceApi[];
+  warm_until?: string;
+  parked?: boolean;
+  expires_at?: string;
 }
 
 export type HarnessConversationMessageApiRole =
@@ -41212,6 +41256,25 @@ export interface HarnessJobAdjustmentApi {
   target_stage?: HarnessJobAdjustmentApiTargetStage;
   /** @minimum 1 */
   scenario_delta?: number;
+}
+
+export interface BuildSecretAnswerApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  value: string;
+}
+
+export type BuildSecretAnswerResponseApiStatus =
+  (typeof BuildSecretAnswerResponseApiStatus)[keyof typeof BuildSecretAnswerResponseApiStatus];
+
+export const BuildSecretAnswerResponseApiStatus = {
+  accepted: "accepted",
+} as const;
+
+export interface BuildSecretAnswerResponseApi {
+  status: BuildSecretAnswerResponseApiStatus;
 }
 
 export type HarnessJobActionApiReason =
@@ -64499,25 +64562,6 @@ export interface WorkspaceConfigStateResponseApi {
   workspace: WorkspaceRefApi;
   items: ManagedSettingItemApi[];
   document: WorkspaceSettingsDocumentApi;
-}
-
-export interface BuildSecretAnswerApi {
-  /**
-   * @minLength 1
-   * @maxLength 4096
-   */
-  value: string;
-}
-
-export type BuildSecretAnswerResponseApiStatus =
-  (typeof BuildSecretAnswerResponseApiStatus)[keyof typeof BuildSecretAnswerResponseApiStatus];
-
-export const BuildSecretAnswerResponseApiStatus = {
-  accepted: "accepted",
-} as const;
-
-export interface BuildSecretAnswerResponseApi {
-  status: BuildSecretAnswerResponseApiStatus;
 }
 
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {

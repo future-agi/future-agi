@@ -5528,7 +5528,7 @@ def reused_credentials_differ(
 
     differs = False
     for alias, submitted_val in submitted_map.items():
-        stored_val = (
+        stored_val: str | None = (
             resolved_secrets[alias]
             if alias in resolved_secrets
             else resolved_secrets.get(alias.upper())

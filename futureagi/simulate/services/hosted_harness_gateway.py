@@ -2641,10 +2641,11 @@ def _emit_attribution_side_effects(
                 "incident_ref": attempt.incident_ref,
             },
         )
-    transaction.on_commit(
-        lambda attempt_obj=attempt: replay_harness_usage(attempt_obj),
-        robust=True,
-    )
+
+    def _replay_usage() -> None:
+        replay_harness_usage(attempt)
+
+    transaction.on_commit(_replay_usage, robust=True)
 
 
 def guest_failure_cause(tail: str) -> str:
@@ -7535,7 +7536,7 @@ class HostedHarnessGateway:
                 job=job
             ).first()
             blocking = (conv.blocking_input or {}) if conv else {}
-            if blocking.get("source") == "build":
+            if conv is not None and blocking.get("source") == "build":
                 open_qid = blocking.get("question_id")
                 entry = (
                     build_inputs.get(open_qid) if isinstance(open_qid, str) else None

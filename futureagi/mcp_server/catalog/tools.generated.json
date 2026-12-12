@@ -10865,6 +10865,60 @@
               }
             }
           },
+          "HarnessBuildOptions": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "python_version": {
+                    "anyOf": [
+                      {
+                        "title": "Python version",
+                        "type": "string",
+                        "enum": [
+                          "3.12",
+                          "3.13",
+                          "3.11",
+                          "3.14"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "node_lockfile": {
+                    "anyOf": [
+                      {
+                        "title": "Node lockfile",
+                        "type": "string",
+                        "enum": [
+                          "use_committed",
+                          "ignore_and_resolve"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "python_extras": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+                      "maxLength": 40,
+                      "minLength": 1
+                    },
+                    "maxItems": 8
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "HarnessDesignSourceSelection": {
             "type": "object",
             "properties": {
@@ -11198,6 +11252,9 @@
                   "maxLength": 65536,
                   "minLength": 1
                 }
+              },
+              "build_options": {
+                "$ref": "#/definitions/HarnessBuildOptions"
               }
             }
           },
@@ -11679,6 +11736,60 @@
               }
             }
           },
+          "HarnessBuildOptions": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "python_version": {
+                    "anyOf": [
+                      {
+                        "title": "Python version",
+                        "type": "string",
+                        "enum": [
+                          "3.12",
+                          "3.13",
+                          "3.11",
+                          "3.14"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "node_lockfile": {
+                    "anyOf": [
+                      {
+                        "title": "Node lockfile",
+                        "type": "string",
+                        "enum": [
+                          "use_committed",
+                          "ignore_and_resolve"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "python_extras": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+                      "maxLength": 40,
+                      "minLength": 1
+                    },
+                    "maxItems": 8
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "HarnessDesignSourceSelection": {
             "type": "object",
             "properties": {
@@ -12012,6 +12123,9 @@
                   "maxLength": 65536,
                   "minLength": 1
                 }
+              },
+              "build_options": {
+                "$ref": "#/definitions/HarnessBuildOptions"
               }
             }
           },
