@@ -20,6 +20,7 @@ from tfc.temporal import temporal_activity
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import MONITOR_ALERTS
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.redaction import http_client_span_url_scope
 from tfc.utils.webhook_delivery import post_webhook
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.monitor import (
@@ -209,7 +210,8 @@ def _send_slack_notification(
         )
 
     try:
-        webhook.send(blocks=blocks)
+        with http_client_span_url_scope(redact_path=True):
+            webhook.send(blocks=blocks)
         logger.info(f"Sent {alert_type} Slack notification for monitor {monitor.id}")
     except Exception as e:
         # Broad on purpose: network errors are not SlackApiError, and an escape

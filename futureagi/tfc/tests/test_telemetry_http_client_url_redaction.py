@@ -8,12 +8,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
+import aiohttp
 import httpcore
 import httpx
 import pytest
 import requests
 import urllib3
+from asgiref.sync import async_to_sync
 from opentelemetry import trace
+from opentelemetry.instrumentation.aiohttp_client import AioHttpClientInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.requests import RequestsInstrumentor
 from opentelemetry.instrumentation.urllib3 import URLLib3Instrumentor
@@ -24,9 +27,14 @@ from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from PIL import Image
 
 from tfc.telemetry import instrumentation
-from tfc.utils.redaction import http_client_span_url_scope
+from tfc.utils.redaction import (
+    get_http_client_span_url_scope,
+    http_client_span_url_scope,
+)
 from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.storage import download_image_from_url
+from tfc.utils.webhook_delivery import post_webhook
+from tracer.utils import monitor as monitor_utils
 
 
 @pytest.fixture
@@ -35,15 +43,19 @@ def http_span_exporter(monkeypatch):
     httpx_inst = HTTPXClientInstrumentor()
     urllib3_inst = URLLib3Instrumentor()
     requests_inst = RequestsInstrumentor()
+    aiohttp_inst = AioHttpClientInstrumentor()
     was_httpx = httpx_inst.is_instrumented_by_opentelemetry
     was_urllib3 = urllib3_inst.is_instrumented_by_opentelemetry
     was_requests = requests_inst.is_instrumented_by_opentelemetry
+    was_aiohttp = aiohttp_inst.is_instrumented_by_opentelemetry
     if was_httpx:
         httpx_inst.uninstrument()
     if was_urllib3:
         urllib3_inst.uninstrument()
     if was_requests:
         requests_inst.uninstrument()
+    if was_aiohttp:
+        aiohttp_inst.uninstrument()
 
     real_provider = trace.get_tracer_provider()
     exporter = InMemorySpanExporter()
@@ -54,12 +66,14 @@ def http_span_exporter(monkeypatch):
     assert instrumentation.instrument_httpx()
     assert instrumentation.instrument_urllib3()
     assert instrumentation.instrument_requests()
+    assert instrumentation.instrument_aiohttp()
     try:
         yield exporter
     finally:
         httpx_inst.uninstrument()
         urllib3_inst.uninstrument()
         requests_inst.uninstrument()
+        aiohttp_inst.uninstrument()
         if was_httpx:
             httpx_inst.instrument(
                 tracer_provider=real_provider,
@@ -80,15 +94,21 @@ def http_span_exporter(monkeypatch):
                 request_hook=instrumentation._requests_request_hook,
                 response_hook=instrumentation._requests_response_hook,
             )
+        if was_aiohttp:
+            aiohttp_inst.instrument(
+                tracer_provider=real_provider,
+                url_filter=instrumentation._http_client_url_filter,
+                request_hook=instrumentation._aiohttp_request_hook,
+            )
 
 
 @pytest.fixture
 def loopback_public_http(monkeypatch):
     """Run safe_fetch against a local HTTP server while keeping real urllib3 spans."""
-    state = SimpleNamespace(routes={}, fail_connect=False)
+    state = SimpleNamespace(routes={}, fail_connect=False, port=0)
 
     class _Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
+        def _serve(self):
             path_only = urlsplit(self.path).path
             status, headers, body = state.routes.get(
                 path_only,
@@ -101,17 +121,31 @@ def loopback_public_http(monkeypatch):
             self.end_headers()
             self.wfile.write(body)
 
+        def do_GET(self):
+            self._serve()
+
+        def do_POST(self):
+            content_length = int(self.headers.get("Content-Length") or 0)
+            if content_length > 0:
+                self.rfile.read(content_length)
+            self._serve()
+
         def log_message(self, format, *args):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    state.port = server.server_port
     server.daemon_threads = True
     serving = threading.Thread(target=server.serve_forever, daemon=True)
     serving.start()
 
     real_getaddrinfo = socket.getaddrinfo
     real_create_connection = socket.create_connection
-    stub_hosts = {"docs.customer.example", "cdn.customer.example"}
+    stub_hosts = {
+        "docs.customer.example",
+        "cdn.customer.example",
+        "hooks.customer.example",
+    }
 
     def fake_getaddrinfo(host, port, *args, **kwargs):
         if host in stub_hosts:
@@ -489,3 +523,197 @@ def test_requests_hook_redacts_keyed_url_attributes(http_span_exporter):
     assert span.name == "GET api.partner.example/v1/items"
     assert _span_url(span) == expected_url
     _assert_none_leaked(span, ["alice", "topsecret", "sk-req-555"])
+
+
+def test_post_webhook_redacts_path_and_uses_logical_host(
+    http_span_exporter, loopback_public_http
+):
+    secret_path = "/services/T000/B000/whsecret123"
+    loopback_public_http.routes[secret_path] = (
+        200,
+        {"Content-Type": "application/json"},
+        b'{"ok": true}',
+    )
+    url = (
+        f"http://hooks.customer.example{secret_path}"
+        "?token=tok-wh-999&channel=alerts&source=monitor"
+    )
+    sensitive = [
+        "services",
+        "T000",
+        "B000",
+        "whsecret123",
+        "tok-wh-999",
+        "alerts",
+        "93.184.216.34",
+    ]
+
+    post_webhook(
+        url,
+        json={"event": "alert.triggered"},
+        headers={"Content-Type": "application/json"},
+        timeout=5,
+    )
+
+    span = _only_span(http_span_exporter)
+    assert "hooks.customer.example" in span.name
+    assert "hooks.customer.example" in _span_url(span)
+    _assert_none_leaked(span, sensitive)
+
+    http_span_exporter.clear()
+    loopback_public_http.fail_connect = True
+    with pytest.raises(urllib3.exceptions.HTTPError):
+        post_webhook(
+            url,
+            json={"event": "alert.triggered"},
+            headers={"Content-Type": "application/json"},
+            timeout=5,
+        )
+
+    failed_span = _only_span(http_span_exporter)
+    assert "hooks.customer.example" in failed_span.name
+    assert "hooks.customer.example" in _span_url(failed_span)
+    _assert_none_leaked(failed_span, sensitive)
+
+
+def test_monitor_slack_notification_runs_in_path_redaction_scope(monkeypatch):
+    seen_scopes = []
+
+    def fake_send(self, **kwargs):
+        seen_scopes.append(get_http_client_span_url_scope())
+        return SimpleNamespace(status_code=200)
+
+    monkeypatch.setattr(monitor_utils.WebhookClient, "send", fake_send)
+    monitor = SimpleNamespace(
+        id="monitor-1",
+        name="Latency Alert",
+        slack_webhook_url="https://hooks.slack.com/services/T000/B000/slacksecret999",
+        slack_notes="",
+    )
+
+    assert get_http_client_span_url_scope() is None
+    monitor_utils._send_slack_notification(monitor, "Latency alert", "latency")
+    assert len(seen_scopes) == 1
+    assert seen_scopes[0] is not None
+    assert seen_scopes[0].redact_path is True
+    assert get_http_client_span_url_scope() is None
+
+    def failing_send(self, **kwargs):
+        seen_scopes.append(get_http_client_span_url_scope())
+        raise RuntimeError("slack unreachable")
+
+    monkeypatch.setattr(monitor_utils.WebhookClient, "send", failing_send)
+    monitor_utils._send_slack_notification(monitor, "Latency alert", "latency")
+    assert len(seen_scopes) == 2
+    assert seen_scopes[1] is not None
+    assert seen_scopes[1].redact_path is True
+    assert get_http_client_span_url_scope() is None
+
+
+def test_aiohttp_keyed_url_masks_credentials_via_hook_and_url_filter(
+    http_span_exporter, loopback_public_http, monkeypatch
+):
+    loopback_public_http.routes["/v1/tools"] = (
+        200,
+        {"Content-Type": "application/json"},
+        b'{"ok": true}',
+    )
+    port = loopback_public_http.port
+    url = (
+        f"http://alice:topsecret@127.0.0.1:{port}/v1/tools"
+        "?api_key=sk-aio-777&mode=sse#access_token=fragsecret"
+    )
+
+    async def send():
+        async with aiohttp.ClientSession(trust_env=False) as session:
+            async with session.get(url) as response:
+                return response.status
+
+    assert asyncio.run(send()) == 200
+    span = _only_span(http_span_exporter)
+    assert span.name == f"GET 127.0.0.1:{port}/v1/tools"
+    assert "api_key=***" in _span_url(span)
+    assert "mode=sse" in _span_url(span)
+    _assert_none_leaked(span, ["alice", "topsecret", "sk-aio-777", "fragsecret"])
+
+    # Also prove url_filter in instrument_aiohttp sanitizes the URL even when
+    # _aiohttp_request_hook is a no-op (so reverting url_filter fails this test).
+    http_span_exporter.clear()
+    with monkeypatch.context() as mp:
+        AioHttpClientInstrumentor().uninstrument()
+        mp.setattr(instrumentation, "_aiohttp_request_hook", lambda *_: None)
+        assert instrumentation.instrument_aiohttp()
+        assert asyncio.run(send()) == 200
+    filter_only_span = _only_span(http_span_exporter)
+    assert "api_key=***" in _span_url(filter_only_span)
+    assert "mode=sse" in _span_url(filter_only_span)
+    _assert_none_leaked(
+        filter_only_span, ["alice", "topsecret", "sk-aio-777", "fragsecret"]
+    )
+
+
+@pytest.mark.requires_ee
+@pytest.mark.django_db(transaction=True)
+def test_falcon_load_file_contents_redacts_image_storage_path_and_query(
+    http_span_exporter, monkeypatch, organization, workspace, user
+):
+    from ee.falcon_ai.consumers import FalconAIConsumer
+    from ee.falcon_ai.models import FalconFile
+
+    png = _valid_png_bytes()
+
+    def fake_handle(_pool, _request):
+        return httpcore.Response(
+            200,
+            headers=[(b"content-type", b"image/png")],
+            content=png,
+        )
+
+    for proxy_var in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ):
+        monkeypatch.delenv(proxy_var, raising=False)
+    monkeypatch.setattr(httpcore.ConnectionPool, "handle_request", fake_handle)
+
+    storage_url = (
+        "https://minio.partner.example:9000/falcon-uploads/org-42/private-diagram.png"
+        "?X-Amz-Signature=sig-load-999&X-Amz-Credential=AKIALOADSECRET"
+    )
+    falcon_file = FalconFile.objects.create(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="private-diagram.png",
+        size=len(png),
+        content_type="image/png",
+        storage_key="falcon-uploads/org-42/private-diagram.png",
+        storage_url=storage_url,
+    )
+    consumer = FalconAIConsumer()
+    consumer.user = user
+
+    loaded = async_to_sync(consumer._load_file_contents)([falcon_file.id])
+
+    assert len(loaded["images"]) == 1
+    assert loaded["images"][0]["source"]["media_type"] == "image/png"
+    assert "[Attached image: private-diagram.png]" in loaded["text"]
+
+    span = _only_span(http_span_exporter)
+    expected_url = "https://minio.partner.example:9000/{segment}/{segment}/{segment}"
+    assert span.name == "GET minio.partner.example:9000/{segment}/{segment}/{segment}"
+    assert _span_url(span) == expected_url
+    _assert_none_leaked(
+        span,
+        [
+            "falcon-uploads",
+            "org-42",
+            "private-diagram.png",
+            "sig-load-999",
+            "AKIALOADSECRET",
+        ],
+    )
