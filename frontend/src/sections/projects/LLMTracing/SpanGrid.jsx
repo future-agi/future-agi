@@ -1018,9 +1018,6 @@ const SpanGrid = React.forwardRef(
         }
         // A regular click must not inherit a previous eval-cell focus.
         removeEvalFocus();
-        if (event?.column?.colId === "status") {
-          return;
-        }
         if (RENDERER_CONFIG.tagColumns.includes(event?.column?.getColId())) {
           return;
         }
