@@ -313,7 +313,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, 0, models.ErrInternal(fmt.Sprintf("creating anthropic native request: %v", err))
+		return nil, 0, models.ErrInternal("anthropic request could not be built")
 	}
 
 	p.setNativeHeaders(httpReq, headers)
@@ -323,13 +323,13 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("anthropic request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic request failed: %v", err))
+		return nil, 502, models.ErrUpstreamProvider(0, "anthropic request failed: "+common.NativeRelayFailure(err))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading anthropic response")
+		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic response")
 	}
 	if resp.StatusCode >= 400 {
 		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
@@ -347,7 +347,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages/count_tokens"), bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, 0, models.ErrInternal(fmt.Sprintf("creating anthropic count_tokens request: %v", err))
+		return nil, 0, models.ErrInternal("anthropic count_tokens request could not be built")
 	}
 
 	p.setNativeHeaders(httpReq, headers)
@@ -357,13 +357,13 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("anthropic count_tokens request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic count_tokens request failed: %v", err))
+		return nil, 502, models.ErrUpstreamProvider(0, "anthropic count_tokens request failed: "+common.NativeRelayFailure(err))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading anthropic count_tokens response")
+		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic count_tokens response")
 	}
 	if resp.StatusCode >= 400 {
 		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
@@ -382,7 +382,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(reqBody))
 	if err != nil {
 		p.releaseSemaphore()
-		return nil, 0, models.ErrInternal(fmt.Sprintf("creating streaming anthropic request: %v", err))
+		return nil, 0, models.ErrInternal("streaming anthropic request could not be built")
 	}
 
 	p.setNativeHeaders(httpReq, headers)
@@ -393,7 +393,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("streaming anthropic request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming anthropic request failed: %v", err))
+		return nil, 502, models.ErrUpstreamProvider(0, "streaming anthropic request failed: "+common.NativeRelayFailure(err))
 	}
 
 	if resp.StatusCode >= 400 {

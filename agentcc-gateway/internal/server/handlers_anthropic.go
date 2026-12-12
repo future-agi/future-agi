@@ -409,10 +409,12 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			}
 			return callErr
 		}); err != nil {
-			writeAnthropicErrorFromError(w, providerFailure(rc, err))
+			// An error quoting a credential goes out with the fixed message
+			// (see withheldProviderError), named for its provider as any other.
+			writeAnthropicErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
 			return
 		}
-		if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+		if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 			h.setAgentccHeaders(w, rc)
 			writeAnthropicErrorFromError(w, failure)
 			return
@@ -503,11 +505,13 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	// block, and respBody is never served.
 	if err = pipelineErr(rc, err); err != nil {
 		h.recordAccountPoolStatusOutcome(rc, statusCode, err)
-		writeAnthropicErrorFromError(w, providerFailure(rc, err))
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError), named for its provider as any other.
+		writeAnthropicErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
 		return
 	}
 
-	if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolStatusOutcome(rc, statusCode, failure)
 		h.setAgentccHeaders(w, rc)
 		writeAnthropicErrorFromError(w, failure)
@@ -709,7 +713,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	if err = pipelineErr(rc, err); err != nil {
 		postComplete = true
 		h.recordAccountPoolStatusOutcome(rc, statusCode, err)
-		writeAnthropicErrorFromError(w, nativeStreamProviderFailure(rc, err))
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError), named for its provider as any other.
+		writeAnthropicErrorFromError(w, nativeStreamProviderFailure(rc, withheldProviderError(rc, 0, err)))
 		return
 	}
 
@@ -751,13 +757,16 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 	}
 
-	// If upstream returned an error status, read and forward. Still finalised:
-	// the non-streaming path records a 4xx through Process, and a streamed one
-	// that skipped it would be missing from the log and the trace.
-	if statusCode >= 400 {
+	// If upstream answered with a status of 300 or above, an error status or a
+	// redirect the provider did not follow, read the body and answer it as the
+	// provider's failure with that status (nativeStreamOpenFailure); no stream
+	// is started. Still finalised: the non-streaming path records a 4xx through
+	// Process, and a streamed one that skipped it would be missing from the log
+	// and the trace.
+	if statusCode >= http.StatusMultipleChoices {
 		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
 		h.setAgentccHeaders(w, rc)
-		writeAnthropicErrorFromError(w, nativeProviderFailure(rc, statusCode, errBody))
+		writeAnthropicErrorFromError(w, nativeStreamOpenFailure(rc, statusCode, errBody))
 		finalize(false)
 		return
 	}
@@ -791,9 +800,12 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
 			// event, it would hide that event from the client's parser.
-			// The upstream's read error can name the URL it read from, so
-			// the log records it the way every request error is recorded.
-			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, readErr))
+			// The operator log records the read error the way every request
+			// error is recorded, with its credentials removed. The event the
+			// client gets names the kind of failure only: a read error's own
+			// text names the connection's addresses.
+			relayErr := relayStreamReadError(readErr, "anthropic stream")
+			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", rc.LoggedError(operatorReadError(readErr)))
 			nativeReason = capbudget.NativeProviderDisconnected
 			// A stream the request's deadline cut ends with the gateway
 			// timeout's error event, never as a stream that finished; one
@@ -801,7 +813,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			// client left: nobody is reading.
 			cut := streamCutError(streamCallCtx, rc)
 			if cut == nil {
-				cut = anthropicStreamEndError(ctx, readErr)
+				cut = anthropicStreamEndError(ctx, relayErr)
 			}
 			if cut != nil {
 				rc.AddError(cut)

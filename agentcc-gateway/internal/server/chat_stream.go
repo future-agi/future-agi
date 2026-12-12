@@ -452,6 +452,16 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					failUpstream(streamCutError(upstreamStreamCtx, rc))
 					return
 				}
+				if errors.Is(ctx.Err(), context.Canceled) {
+					// The adapter closed the stream because the client left,
+					// and this close was read before the request's end. The
+					// stream ends as the request's end ends it (the ctx.Done
+					// case below, which records the cancel), not as the
+					// upstream's end. The channel is closed, so nothing is
+					// left to drain.
+					chunks = nil
+					continue
+				}
 				// A close the request's end caused (the adapter stops on it)
 				// is a cut, not the upstream's end.
 				upstreamEnded = ctx.Err() == nil
@@ -620,10 +630,12 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			// ceiling). streamCancel() in defer will stop guardrail
 			// goroutines. Drain remaining chunks to unblock the provider
 			// goroutine.
-			go func() {
-				for range chunks {
-				}
-			}()
+			if chunks != nil {
+				go func() {
+					for range chunks {
+					}
+				}()
+			}
 			// A deadline ends the stream with its gateway_timeout error event
 			// (streamDeadlineError), recorded first, so the post-plugins see
 			// the 504; a client that left gets none, nobody is reading.
