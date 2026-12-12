@@ -1,4 +1,8 @@
-"""Batch submit maps uncertain gateway answers to the existing error envelope."""
+"""Batch submit maps uncertain gateway answers to the existing error envelope.
+
+These cover the submission path for a console that offers batch submission;
+console_batch_submission_available is patched on for them.
+"""
 
 import json
 from functools import partial
@@ -45,6 +49,10 @@ def test_batch_submit_gateway_error(
         httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(transport))
     )
     with (
+        patch(
+            "agentcc.views.gateway.console_batch_submission_available",
+            return_value=True,
+        ),
         patch.object(AgentccGatewayViewSet, "_current_org_id", return_value="org-a"),
         patch("agentcc.views.gateway.cache") as cache,
     ):
@@ -91,6 +99,10 @@ def test_batch_submit_keeps_an_accepted_batch_when_the_cache_write_fails(
         httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(transport))
     )
     with (
+        patch(
+            "agentcc.views.gateway.console_batch_submission_available",
+            return_value=True,
+        ),
         patch.object(AgentccGatewayViewSet, "_current_org_id", return_value="org-a"),
         patch("agentcc.views.gateway.cache") as cache,
     ):

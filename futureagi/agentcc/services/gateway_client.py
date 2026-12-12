@@ -1,5 +1,6 @@
 import json
 import os
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -264,20 +265,28 @@ class GatewayClient:
             extra_headers=self._batch_owner_headers(owner),
         )
 
-    def get_batch(self, batch_id, owner=None):
+    @staticmethod
+    def _batch_lookup_params(batch_id, org_id):
+        # The admin token reads and cancels a batch as the organization named
+        # by org_id; the gateway finds only a batch of exactly that
+        # organization. Without one it finds only batches of no organization.
+        params = {"batch_id": batch_id}
+        if org_id:
+            params["org_id"] = str(org_id)
+        return params
+
+    def get_batch(self, batch_id, org_id=None):
         return self._request(
             "GET",
-            f"/-/batches/{batch_id}",
-            params={"batch_id": batch_id},
-            extra_headers=self._batch_owner_headers(owner),
+            f"/-/batches/{quote(batch_id, safe='')}",
+            params=self._batch_lookup_params(batch_id, org_id),
         )
 
-    def cancel_batch(self, batch_id, owner=None):
+    def cancel_batch(self, batch_id, org_id=None):
         return self._request(
             "POST",
-            f"/-/batches/{batch_id}/cancel",
-            params={"batch_id": batch_id},
-            extra_headers=self._batch_owner_headers(owner),
+            f"/-/batches/{quote(batch_id, safe='')}/cancel",
+            params=self._batch_lookup_params(batch_id, org_id),
         )
 
     # --- MCP ---
