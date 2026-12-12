@@ -581,9 +581,7 @@ class TestOrchestratorKnowledgeBaseWorkspaceScope:
                         input_scope="trace",
                         source_id=str(own_trace.id),
                         kb_id=str(connected_kb.id),
-                        organization_id=str(
-                            sibling_workspace_context.organization_id
-                        ),
+                        organization_id=str(sibling_workspace_context.organization_id),
                         workspace=sibling_workspace,
                     ),
                     scout_brief={"available_resources": {}},
