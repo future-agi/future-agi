@@ -177,6 +177,15 @@ func TestCreateSpeechResponseBody(t *testing.T) {
 			want := map[string]any{"error": map[string]any{
 				"message": tc.message, "type": tc.typ, "param": nil, "code": tc.code,
 			}}
+			if tc.typ == models.ErrTypeUpstream {
+				// A failure the gateway made for the provider names the provider,
+				// with only the fixed message as provider_message.
+				envelope := want["error"].(map[string]any)
+				envelope["message"] = `Provider "openai" failed: ` + tc.message
+				envelope["metadata"] = map[string]any{
+					"provider": "openai", "provider_status": float64(0), "provider_message": tc.message,
+				}
+			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("response did not match the complete fixed %s/%s error envelope", tc.typ, tc.code)
 			}
