@@ -432,18 +432,40 @@ class TestIntegrationsReencryptLifecycle:
             reencrypt.run(chunk=0)
 
     def test_real_django_queryset_builds_uuid_cursor_and_skip_locked(self):
-        """Verify default COLUMNS cover every CredentialManager column and real ORM queries compile cleanly."""
+        """Verify default COLUMNS cover every BinaryField and enc:: TextField CredentialManager column."""
+        from django.apps import apps
+
         from agentcc.models.email_alert import AgentccEmailAlert
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
         from agentcc.models.provider_credential import AgentccProviderCredential
+        from simulate.models.agent_definition import ProviderCredentials
+        from simulate.models.harness_environment_credentials import (
+            HarnessCredentialFile,
+            HarnessEnvironmentCredentials,
+        )
+        from simulate.models.harness_versioning import HarnessAgentVersionRuntime
+        from simulate.models.hosted_harness import HostedHarnessSecret
+        from simulate.models.rl_session import RlSession
 
         assert reencrypt.COLUMNS == (
             (IntegrationConnection, ("encrypted_credentials",)),
             (AgentccProviderCredential, ("encrypted_credentials",)),
             (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
             (AgentccEmailAlert, ("encrypted_config",)),
+            (ProviderCredentials, ("api_key", "api_secret")),
+            (HarnessCredentialFile, ("encrypted_content",)),
+            (HarnessEnvironmentCredentials, ("encrypted_environment",)),
+            (HostedHarnessSecret, ("encrypted_value",)),
+            (HarnessAgentVersionRuntime, ("credential_blob",)),
+            (RlSession, ("sandbox_token",)),
         )
-        for model, cols in reencrypt.COLUMNS:
+        discovered = reencrypt.discover_columns()
+        discovered_pairs = {(m, c) for m, cols in discovered for c in cols}
+        if apps.is_installed("ee.falcon_ai"):
+            mcp_connector = apps.get_model("falcon_ai", "MCPConnector")
+            assert (mcp_connector, "auth_header_value") in discovered_pairs
+
+        for model, cols in discovered:
             cursor_pk = uuid.uuid4()
             qs = (
                 model._base_manager.using("default")
@@ -464,7 +486,7 @@ class TestIntegrationsReencryptLifecycle:
                 assert count_qs.query.where
 
     def test_guard_every_credential_manager_encrypted_column_is_registered(self):
-        """Guard: fail if any installed Django model defines an encrypted_* BinaryField missing from COLUMNS."""
+        """Guard: fail if any installed model defines an encrypted_* Binary/Text/CharField missing from COLUMNS."""
         from django.apps import apps
         from django.db import models as django_models
 
@@ -478,7 +500,12 @@ class TestIntegrationsReencryptLifecycle:
                 continue
             for field in model._meta.local_fields:
                 if isinstance(
-                    field, django_models.BinaryField
+                    field,
+                    (
+                        django_models.BinaryField,
+                        django_models.TextField,
+                        django_models.CharField,
+                    ),
                 ) and field.name.startswith("encrypted_"):
                     if (model, field.name) not in registered:
                         missing.append(f"{model._meta.label}.{field.name}")
@@ -486,6 +513,63 @@ class TestIntegrationsReencryptLifecycle:
         assert missing == [], (
             f"CredentialManager-encrypted columns missing from reencrypt.COLUMNS: {missing}"
         )
+
+    def test_enc_text_columns_rotate_skip_plaintext_and_flag_malformed(
+        self, settings, monkeypatch
+    ):
+        """enc:: text columns rotate cleanly, skip plaintext/empty strings, and count malformed enc:: values."""
+        from agentcc.services.credential_manager import decrypt_token, encrypt_token
+        from simulate.models.rl_session import RlSession
+
+        key_a = Fernet.generate_key().decode()
+        key_b = Fernet.generate_key().decode()
+        stray_key = Fernet.generate_key()
+
+        _configure_keys(settings, "keys_list", key_a)
+        tok_a = encrypt_token("sandbox-secret-a")
+        assert tok_a.startswith("enc::")
+
+        _configure_keys(settings, "keys_list", key_b, key_a)
+        tok_b = encrypt_token("sandbox-secret-b")
+        tok_stray = "enc::" + Fernet(stray_key).encrypt(b'{"v":"stray"}').decode(
+            "utf-8"
+        )
+
+        store = _InMemoryConnectionStore()
+        row_a = SimpleNamespace(pk=uuid.uuid4(), sandbox_token=tok_a)
+        row_b = SimpleNamespace(pk=uuid.uuid4(), sandbox_token=tok_b)
+        row_empty = SimpleNamespace(pk=uuid.uuid4(), sandbox_token="")
+        row_plain = SimpleNamespace(pk=uuid.uuid4(), sandbox_token="legacy-plain")
+        row_stray = SimpleNamespace(pk=uuid.uuid4(), sandbox_token=tok_stray)
+        row_bare = SimpleNamespace(pk=uuid.uuid4(), sandbox_token="enc::")
+        store.rows.extend([row_a, row_b, row_empty, row_plain, row_stray, row_bare])
+
+        fake_model = SimpleNamespace(_meta=RlSession._meta, _base_manager=store)
+        monkeypatch.setattr(reencrypt, "COLUMNS", ((fake_model, ("sandbox_token",)),))
+        monkeypatch.setattr(reencrypt.router, "db_for_write", lambda m: "default")
+        monkeypatch.setattr(reencrypt.router, "db_for_read", lambda m: "default")
+        monkeypatch.setattr(
+            reencrypt.transaction, "atomic", lambda using=None: nullcontext()
+        )
+
+        dry = reencrypt.run(dry_run=True)
+        assert (dry["migrated"], dry["remaining"], dry["undecryptable"]) == (0, 1, 2)
+
+        buf = StringIO()
+        with pytest.raises(CommandError, match="cannot be decrypted"):
+            call_command("integrations_reencrypt", stdout=buf)
+        assert "migrated 1; remaining 0; undecryptable 2" in buf.getvalue()
+
+        assert row_a.sandbox_token.startswith("enc::")
+        assert row_empty.sandbox_token == ""
+        assert row_plain.sandbox_token == "legacy-plain"
+        assert row_stray.sandbox_token == tok_stray
+        assert row_bare.sandbox_token == "enc::"
+
+        # Drop old key A: both rotated row_a and key-B row_b decrypt cleanly under key B alone.
+        _configure_keys(settings, "keys_list", key_b)
+        assert decrypt_token(row_a.sandbox_token) == "sandbox-secret-a"
+        assert decrypt_token(row_b.sandbox_token) == "sandbox-secret-b"
 
     def test_reencrypt_rotates_all_four_models_and_new_key_alone_decrypts(
         self, settings, monkeypatch
@@ -549,6 +633,148 @@ class TestIntegrationsReencryptLifecycle:
             raw = getattr(row, col)
             assert CredentialManager.on_newest_key(raw) is True
             assert CredentialManager.decrypt(raw) == expected_payload
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_binary_and_enc_text_columns(settings):
+    """Real Postgres E2E proof: BinaryField and enc:: TextField stores all survive key retirement."""
+    from datetime import timedelta
+
+    from django.apps import apps
+    from django.utils import timezone
+
+    from accounts.models.organization import Organization
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace
+    from agentcc.models.provider_credential import AgentccProviderCredential
+    from agentcc.services.credential_manager import decrypt_token, encrypt_token
+    from simulate.models.agent_definition import ProviderCredentials
+    from simulate.models.harness_environment_credentials import (
+        HarnessCredentialFile,
+        HarnessEnvironmentCredentials,
+    )
+    from simulate.models.hosted_harness import HostedHarnessSecret
+    from simulate.models.rl_session import RlSession
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+    _configure_keys(settings, "keys_list", key_a)
+
+    org = Organization.objects.create(name="reencrypt-e2e-org")
+    owner = User.objects.create_user(
+        email=f"reencrypt-{uuid.uuid4().hex[:8]}@example.test",
+        password="testpassword123",
+        name="Reencrypt Tester",
+        organization=org,
+    )
+    ws = Workspace.objects.create(
+        name="reencrypt-e2e-ws", organization=org, created_by=owner
+    )
+
+    conn = IntegrationConnection.objects.create(
+        organization=org,
+        workspace=ws,
+        platform="datadog",
+        display_name="dd",
+        host_url="https://api.datadoghq.example",
+        encrypted_credentials=CredentialManager.encrypt({"api_key": "ic-db-secret"}),
+        external_project_name="proj",
+    )
+    gw_cred = AgentccProviderCredential.objects.create(
+        organization=org,
+        workspace=ws,
+        provider_name="openai",
+        encrypted_credentials=CredentialManager.encrypt({"api_key": "gw-db-secret"}),
+    )
+    sim_creds = ProviderCredentials.objects.create(
+        provider_type=ProviderCredentials.ProviderType.VAPI,
+        api_key="sim-key-db-secret",
+        api_secret="sim-secret-db-secret",
+    )
+    cred_file = HarnessCredentialFile(
+        organization=org,
+        workspace=ws,
+        environment_name="env-a",
+        filename="cred.json",
+        size=10,
+    )
+    cred_file.set_content(b"file-bytes-secret")
+    cred_file.save()
+
+    env_creds = HarnessEnvironmentCredentials(
+        harness_job_id=f"job-{uuid.uuid4()}",
+        organization=org,
+        workspace=ws,
+    )
+    env_creds.set_environment({"TOKEN": "env-db-secret"})
+    env_creds.save()
+
+    harness_secret = HostedHarnessSecret.objects.create(
+        organization=org,
+        name="API_SECRET",
+        version="1",
+        encrypted_value="harness-db-secret",
+    )
+    now = timezone.now()
+    rl_session = RlSession.objects.create(
+        organization=org,
+        workspace=ws,
+        sandbox_token="rl-sandbox-db-secret",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+    )
+
+    falcon_connector = None
+    expected_migrated = 8
+    if apps.is_installed("ee.falcon_ai"):
+        MCPConnector = apps.get_model("falcon_ai", "MCPConnector")
+        falcon_connector = MCPConnector.objects.create(
+            organization=org,
+            workspace=ws,
+            name="falcon-mcp",
+            server_url="https://mcp.example.test",
+            auth_type="bearer",
+            auth_header_value=encrypt_token("falcon-header-db-secret"),
+        )
+        expected_migrated += 1
+
+    # Rotate to [B, A], dry-run sees every column on key A, real run migrates all to B.
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining"] >= expected_migrated
+    assert dry["undecryptable"] == 0
+
+    buf = StringIO()
+    call_command("integrations_reencrypt", "--chunk", "2", stdout=buf)
+    assert "remaining 0; undecryptable 0" in buf.getvalue()
+
+    # Retire key A completely: every single DB row must decrypt cleanly under key B alone.
+    _configure_keys(settings, "keys_list", key_b)
+    conn.refresh_from_db()
+    gw_cred.refresh_from_db()
+    sim_creds.refresh_from_db()
+    cred_file.refresh_from_db()
+    env_creds.refresh_from_db()
+    harness_secret.refresh_from_db()
+    rl_session.refresh_from_db()
+
+    assert CredentialManager.decrypt(conn.encrypted_credentials) == {
+        "api_key": "ic-db-secret"
+    }
+    assert CredentialManager.decrypt(gw_cred.encrypted_credentials) == {
+        "api_key": "gw-db-secret"
+    }
+    assert sim_creds.get_api_key() == "sim-key-db-secret"
+    assert sim_creds.get_api_secret() == "sim-secret-db-secret"
+    assert cred_file.get_content() == b"file-bytes-secret"
+    assert env_creds.get_environment() == {"TOKEN": "env-db-secret"}
+    assert harness_secret.get_value() == "harness-db-secret"
+    assert rl_session.bearer() == "rl-sandbox-db-secret"
+    if falcon_connector is not None:
+        falcon_connector.refresh_from_db()
+        assert decrypt_token(falcon_connector.auth_header_value) == (
+            "falcon-header-db-secret"
+        )
 
 
 # ---------------------------------------------------------------------------

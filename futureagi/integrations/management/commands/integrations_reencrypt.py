@@ -1,6 +1,7 @@
 """``manage.py integrations_reencrypt [--chunk N] [--dry-run]``: re-encrypt every
 ``CredentialManager``-encrypted column (integration credentials, AI Gateway
-provider keys, guardrail secret configs, and email alert configs) under the
+provider keys, guardrail secret configs, email alert configs, simulate/harness/RL
+``enc::`` credentials, and Falcon AI MCP connector auth headers) under the
 newest configured encryption key and report exact migrated, remaining, and
 undecryptable counts.
 
@@ -18,7 +19,8 @@ from integrations.services.credentials import EncryptionKeyNotConfigured
 class Command(BaseCommand):
     help = (
         "Re-encrypt all CredentialManager-encrypted columns (integrations, "
-        "gateway provider credentials, guardrail secrets, email alert configs) "
+        "gateway provider credentials, guardrail secrets, email alert configs, "
+        "simulate/harness/RL enc:: credentials, and Falcon AI connector headers) "
         "under the newest INTEGRATION_ENCRYPTION_KEYS / INTEGRATION_ENCRYPTION_KEY entry."
     )
 

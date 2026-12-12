@@ -2,21 +2,29 @@
 under the newest configured encryption key, in chunks, and report exact
 migrated, remaining, and undecryptable counts.
 
-Covers all ``CredentialManager``-encrypted columns across installed apps:
+Covers all ``CredentialManager``-encrypted columns across installed apps — both
+raw-Fernet ``BinaryField`` columns and ``enc::``-prefixed ``TextField`` columns
+encrypted via ``agentcc.services.credential_manager.encrypt_token``:
 - ``integrations.IntegrationConnection.encrypted_credentials``
 - ``agentcc.AgentccProviderCredential.encrypted_credentials``
 - ``agentcc.AgentccGuardrailPolicy.encrypted_check_configs``
 - ``agentcc.AgentccEmailAlert.encrypted_config``
-- Any additional installed ``BinaryField`` columns prefixed with ``encrypted_``
-  that share the ``CredentialManager`` key set (for example OAuth account-pool
-  credentials once enabled).
+- ``simulate.ProviderCredentials.api_key`` and ``api_secret``
+- ``simulate.HarnessCredentialFile.encrypted_content``
+- ``simulate.HarnessEnvironmentCredentials.encrypted_environment``
+- ``simulate.HostedHarnessSecret.encrypted_value``
+- ``simulate.HarnessAgentVersionRuntime.credential_blob``
+- ``simulate.RlSession.sandbox_token``
+- ``falcon_ai.MCPConnector.auth_header_value`` (when ``ee.falcon_ai`` is installed)
+- Any additional installed ``BinaryField``, ``TextField``, or ``CharField``
+  columns prefixed with ``encrypted_`` that share the ``CredentialManager`` key set.
 
 A retired key may be removed from ``INTEGRATION_ENCRYPTION_KEYS`` /
 ``INTEGRATION_ENCRYPTION_PREVIOUS_KEYS`` ONLY once ``remaining`` is 0 and
 ``undecryptable`` is 0 across EVERY column encrypted with this key set. A blob
-that no configured key decrypts is counted as ``undecryptable`` and left
-untouched (never overwritten). No key, plaintext, or ciphertext is logged or
-returned: only counts.
+or ``enc::`` token that no configured key decrypts is counted as
+``undecryptable`` and left untouched (never overwritten). No key, plaintext, or
+ciphertext is logged or returned: only counts.
 """
 
 from __future__ import annotations
@@ -34,41 +42,106 @@ from integrations.services.credentials import (
     CredentialManager,
     UnreadableCredentials,
 )
+from simulate.models.agent_definition import ProviderCredentials
+from simulate.models.harness_environment_credentials import (
+    HarnessCredentialFile,
+    HarnessEnvironmentCredentials,
+)
+from simulate.models.harness_versioning import HarnessAgentVersionRuntime
+from simulate.models.hosted_harness import HostedHarnessSecret
+from simulate.models.rl_session import RlSession
 
 log = logging.getLogger("integrations.reencrypt")
+
+ENC_PREFIX = "enc::"
 
 COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (IntegrationConnection, ("encrypted_credentials",)),
     (AgentccProviderCredential, ("encrypted_credentials",)),
     (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
     (AgentccEmailAlert, ("encrypted_config",)),
+    (ProviderCredentials, ("api_key", "api_secret")),
+    (HarnessCredentialFile, ("encrypted_content",)),
+    (HarnessEnvironmentCredentials, ("encrypted_environment",)),
+    (HostedHarnessSecret, ("encrypted_value",)),
+    (HarnessAgentVersionRuntime, ("credential_blob",)),
+    (RlSession, ("sandbox_token",)),
 )
+
+# Optional EE/feature-gated models whose columns hold ``enc::`` ciphertexts.
+OPTIONAL_MODEL_COLUMNS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("falcon_ai", "MCPConnector", ("auth_header_value",)),
+)
+
 CHUNK = 500
 
 
+def _inspect_value(value) -> tuple[str, bytes | None]:
+    """Classify a stored BinaryField or ``enc::`` TextField column value.
+
+    Returns ``(kind, raw_fernet_bytes)`` where ``kind`` is one of:
+    - ``"skip"``: ``None``, empty bytes/text, or non-``enc::`` plaintext text.
+    - ``"binary"``: raw Fernet ciphertext bytes from a ``BinaryField``.
+    - ``"enc_text"``: ``enc::``-prefixed Fernet ciphertext string.
+    - ``"undecryptable"``: malformed ``enc::`` value with missing/invalid payload.
+    """
+    if value is None:
+        return ("skip", None)
+    if isinstance(value, str):
+        if not value or not value.startswith(ENC_PREFIX):
+            return ("skip", None)
+        payload = value[len(ENC_PREFIX) :]
+        if not payload:
+            return ("undecryptable", None)
+        try:
+            raw = payload.encode("utf-8")
+        except UnicodeEncodeError:
+            return ("undecryptable", None)
+        return ("enc_text", raw)
+    raw = bytes(value)
+    if not raw:
+        return ("skip", None)
+    return ("binary", raw)
+
+
 def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]:
-    """Return ``COLUMNS`` plus any extra installed CredentialManager-encrypted binary columns."""
+    """Return ``COLUMNS`` plus optional EE and discovered encrypted_* columns."""
     seen: dict[type[models.Model], list[str]] = {}
     order: list[type[models.Model]] = []
+
+    def _register(model: type[models.Model], cols: tuple[str, ...] | list[str]) -> None:
+        if model not in seen:
+            order.append(model)
+            seen[model] = []
+        for col in cols:
+            if col not in seen[model]:
+                seen[model].append(col)
+
     for model, cols in COLUMNS:
-        order.append(model)
-        seen[model] = list(cols)
+        _register(model, cols)
+
     if apps.ready:
+        for app_label, model_name, cols in OPTIONAL_MODEL_COLUMNS:
+            try:
+                opt_model = apps.get_model(app_label, model_name)
+            except LookupError:
+                continue
+            _register(opt_model, cols)
+
         for installed_model in apps.get_models():
             if installed_model._meta.abstract or installed_model._meta.proxy:
                 continue
             extra = [
                 field.name
                 for field in installed_model._meta.local_fields
-                if isinstance(field, models.BinaryField)
+                if isinstance(
+                    field, (models.BinaryField, models.TextField, models.CharField)
+                )
                 and field.name.startswith("encrypted_")
                 and field.name not in seen.get(installed_model, ())
             ]
             if extra:
-                if installed_model not in seen:
-                    order.append(installed_model)
-                    seen[installed_model] = []
-                seen[installed_model].extend(extra)
+                _register(installed_model, extra)
     return tuple((m, tuple(seen[m])) for m in order)
 
 
@@ -116,15 +189,18 @@ def count_status(
             key_name = f"{model._meta.db_table}.{col}"
             rem_count = 0
             undec_count = 0
-            blobs = (
+            values = (
                 model._base_manager.using(alias)
                 .filter(**{f"{col}__isnull": False})
                 .values_list(col, flat=True)
                 .iterator(chunk_size=chunk)
             )
-            for blob in blobs:
-                raw = bytes(blob)
-                if not raw:
+            for value in values:
+                kind, raw = _inspect_value(value)
+                if kind == "skip":
+                    continue
+                if kind == "undecryptable" or raw is None:
+                    undec_count += 1
                     continue
                 if CredentialManager.on_newest_key(raw):
                     continue
@@ -153,13 +229,14 @@ def run(
     *,
     using: str | None = None,
 ) -> dict:
-    """Re-encrypt stored integration credentials under the newest key.
+    """Re-encrypt stored credentials (BinaryField and ``enc::`` TextField) under the newest key.
 
     Resumable and idempotent: processes rows in primary-key order in atomic
     chunks with ``SELECT ... FOR UPDATE SKIP LOCKED`` (when supported), skips
-    empty/disconnected blobs and blobs already encrypted under the newest key,
-    leaves undecryptable blobs untouched, and performs a fresh post-pass count
-    reporting exact ``migrated``, ``remaining``, and ``undecryptable`` counts.
+    empty/disconnected/plaintext values and values already encrypted under the
+    newest key, leaves undecryptable values untouched, and performs a fresh
+    post-pass count reporting exact ``migrated``, ``remaining``, and
+    ``undecryptable`` counts.
     """
     if chunk < 1:
         raise ValueError("chunk must be at least 1")
@@ -180,19 +257,25 @@ def run(
                     for row in rows:
                         fields = {}
                         for col in cols:
-                            blob = getattr(row, col)
-                            if blob is None:
+                            value = getattr(row, col)
+                            kind, raw = _inspect_value(value)
+                            if kind == "skip":
                                 skipped += 1
                                 continue
-                            raw = bytes(blob)
-                            if not raw or CredentialManager.on_newest_key(raw):
+                            if kind == "undecryptable" or raw is None:
+                                continue
+                            if CredentialManager.on_newest_key(raw):
                                 skipped += 1
                                 continue
                             try:
-                                fields[col] = CredentialManager.rotate_credentials(raw)
+                                rotated = CredentialManager.rotate_credentials(raw)
                             except UnreadableCredentials:
-                                # Leave undecryptable blobs untouched; fresh post-pass count reports them.
+                                # Leave undecryptable values untouched; fresh post-pass count reports them.
                                 continue
+                            if kind == "enc_text":
+                                fields[col] = ENC_PREFIX + rotated.decode("utf-8")
+                            else:
+                                fields[col] = rotated
                         if fields:
                             model._base_manager.using(alias).filter(pk=row.pk).update(
                                 **fields
