@@ -1751,7 +1751,7 @@ def test_writer_cleanup_preserves_result_or_writer_error(monkeypatch, writer_exi
     sandbox.delete.side_effect = ConnectionError("sandbox cleanup interrupted")
     sandbox.process.exec.return_value.exit_code = writer_exit
     files = {"scenarios.json": b"[]", "manifest.json": b"{}"}
-    sandbox.fs.download_file.return_value = archives.pack_archive(files)
+    sandbox.fs.download_file_stream.return_value = (archives.pack_archive(files),)
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
     )
@@ -1766,6 +1766,48 @@ def test_writer_cleanup_preserves_result_or_writer_error(monkeypatch, writer_exi
         assert exc.value.code == "source_writer_failed"
     else:
         assert writer.author_additions(owner, files, {}, []) == files
+    sandbox.delete.assert_called_once()
+
+
+def test_writer_stops_reading_additions_past_the_size_limit(monkeypatch):
+    from unittest.mock import Mock
+
+    from simulate.services import harness_source_writer as writer
+
+    closed = []
+
+    def chunks(path, timeout):
+        assert (path, timeout) == ("/work/additions.tgz", 300)
+        try:
+            yield b"1234"
+            yield b"5"
+            pytest.fail("read past the additions limit")
+        finally:
+            closed.append(True)
+
+    provider = Mock(name="provider", max_egress_domains=8)
+    provider.name = "e2b"
+    sandbox = provider.create.return_value
+    sandbox.process.exec.return_value.exit_code = 0
+    # The guest decides the archive's size, so it is never read whole.
+    sandbox.fs.download_file.side_effect = AssertionError("additions read whole")
+    sandbox.fs.download_file_stream.side_effect = chunks
+    monkeypatch.setattr(writer, "ADDITIONS_MAX_BYTES", 4)
+    monkeypatch.setattr(
+        writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
+    )
+    monkeypatch.setattr(writer.gateway, "_platform_simulator_material", lambda: {})
+    monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    owner = SimpleNamespace(
+        pk="test", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+    )
+    files = {"scenarios.json": b"[]", "manifest.json": b"{}"}
+
+    with pytest.raises(HostedHarnessError) as exc:
+        writer.author_additions(owner, files, {}, [])
+
+    assert (exc.value.code, exc.value.status_code) == ("source_writer_failed", 422)
+    assert closed == [True]
     sandbox.delete.assert_called_once()
 
 

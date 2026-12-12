@@ -31,20 +31,19 @@ from simulate.services.hosted_harness_gateway import (
     authoring_stage_outputs_from_archive,
     prepare_dispatch_payload,
 )
+from simulate.tests.sandbox_reads import reading_exec, refuse_read
 
 
-class _FakeSandboxFS:
-    def __init__(self, files: dict[str, bytes]) -> None:
-        self._files = dict(files)
-
-    def download_file(self, path: str, timeout: int = 30) -> bytes:
-        if path not in self._files:
-            raise FileNotFoundError(path)
-        return self._files[path]
-
-
-def _make_sandbox(files: dict[str, bytes]) -> SimpleNamespace:
-    return SimpleNamespace(fs=_FakeSandboxFS(files))
+def _make_sandbox(files: dict[str, bytes], reads=None) -> SimpleNamespace:
+    # Stage files are read through bounded execs. There is no archive to stream,
+    # so any download fails the test, past any broad except in the gateway.
+    return SimpleNamespace(
+        fs=SimpleNamespace(
+            download_file=refuse_read,
+            download_file_stream=refuse_read,
+        ),
+        process=SimpleNamespace(exec=reading_exec(files, reads=reads)),
+    )
 
 
 def _website_payload(
@@ -462,18 +461,12 @@ def test_sync_provenance_is_noop_for_non_website_job(workspace) -> None:
     assert url_gym.sync_provenance(job, _forbidden_reader) is None
     assert called is False
 
-    downloaded_paths: list[str] = []
-
-    class _TrackingFS(_FakeSandboxFS):
-        def download_file(self, path: str, timeout: int = 30) -> bytes:
-            downloaded_paths.append(path)
-            return super().download_file(path, timeout=timeout)
-
+    reads = []
     HostedHarnessGateway._sync_authoring_progress(
-        attempt, SimpleNamespace(fs=_TrackingFS({}))
+        attempt, _make_sandbox({}, reads=reads)
     )
 
-    assert not any(URL_GYM_PROVENANCE_FILENAME in p for p in downloaded_paths)
+    assert not any(URL_GYM_PROVENANCE_FILENAME in read.path for read in reads)
     assert not HarnessUrlGymBuild.objects.filter(job=job).exists()
 
 

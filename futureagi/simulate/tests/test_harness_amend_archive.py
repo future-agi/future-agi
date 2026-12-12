@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import json
+import shlex
 import tarfile
 from types import SimpleNamespace
 
@@ -18,9 +19,12 @@ from simulate.services.hosted_harness import (
     register_attempt,
 )
 from simulate.services.hosted_harness_gateway import (
+    _AUTHORING_DOCUMENT_MAX_BYTES,
     _rewritten_authoring_archive,
     push_scenarios_into_live_sandbox,
 )
+from simulate.services.hosted_sandbox import SandboxNotFoundError
+from simulate.tests.sandbox_reads import Oversized, answer_read
 from simulate.tests.test_harness_provider import _v1_payload
 
 NAMES = ("book_ride_airport", "cancel_active_ride", "explain_pin")
@@ -236,19 +240,30 @@ class _Result:
 
 
 class _Sandbox:
-    def __init__(self, folders):
+    def __init__(self, folders, entries=None):
         self.folders = {
             name: json.loads(_files(name)["scenario.json"]) for name in folders
         }
+        self.folders.update(entries or {})
         self.removed, self.uploaded = [], {}
         self.process, self.fs = self, self
 
     def exec(self, command, timeout=None):
         if command.startswith("ls "):
             return _Result("\n".join(self.folders))
+        files = {
+            f"/work/authoring/scenarios/{name}/scenario.json": doc
+            for name, doc in self.folders.items()
+        }
+        if command.startswith("test -f "):
+            # An entry given as a result answers its read with that exec result.
+            own = files.get(shlex.split(command)[2])
+            if isinstance(own, _Result):
+                return own
+        if (answer := answer_read(files, command)) is not None:
+            return answer
+        assert command.startswith("rm -rf ")
         folder = command.split("/work/authoring/scenarios/")[1].split("/")[0].strip("'")
-        if command.startswith("cat "):
-            return _Result(json.dumps(self.folders[folder]))
         self.removed.append(folder)
         return _Result()
 
@@ -256,10 +271,7 @@ class _Sandbox:
         self.uploaded[path] = json.loads(data)
 
 
-@pytest.mark.django_db
-def test_live_sandbox_keeps_the_folders_of_scenarios_still_in_the_suite(
-    user, workspace, monkeypatch
-):
+def _push_live(user, workspace, monkeypatch, sandbox, suite):
     environment, _ = create_hosted_job(
         user.organization,
         _v1_payload(scenario_count=3),
@@ -268,7 +280,6 @@ def test_live_sandbox_keeps_the_folders_of_scenarios_still_in_the_suite(
     )
     register_attempt(environment.id, endpoint_base_url="https://harness.example.test")
     environment.refresh_from_db()
-    sandbox = _Sandbox(NAMES)
 
     class _Client:
         def get(self, ref, request_timeout=None):
@@ -283,9 +294,20 @@ def test_live_sandbox_keeps_the_folders_of_scenarios_still_in_the_suite(
     HostedHarnessAttempt.no_workspace_objects.filter(job=environment).update(
         provider_ref="sandbox-1"
     )
+    return push_scenarios_into_live_sandbox(environment, suite)
 
-    delivered = push_scenarios_into_live_sandbox(
-        environment,
+
+@pytest.mark.django_db
+def test_live_sandbox_keeps_the_folders_of_scenarios_still_in_the_suite(
+    user, workspace, monkeypatch
+):
+    sandbox = _Sandbox(NAMES)
+
+    delivered = _push_live(
+        user,
+        workspace,
+        monkeypatch,
+        sandbox,
         _suite(NAMES[:2], cancel_active_ride={"background_noise": "street"}),
     )
 
@@ -296,6 +318,45 @@ def test_live_sandbox_keeps_the_folders_of_scenarios_still_in_the_suite(
     ]
     assert edited["background_noise"] == "street"
     assert edited["scenario_key"] == "cancel-active-ride"
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"airport_draft": Oversized(_AUTHORING_DOCUMENT_MAX_BYTES + 1)},
+        # A plain file listed among the folders: its probe reports unknown (exit 2).
+        {"README.md": _Result(exit_code=2)},
+        {"airport_draft": _Result("no byte count")},
+    ],
+    ids=["too-large", "plain-file-entry", "unreadable"],
+)
+@pytest.mark.django_db
+def test_a_scenario_file_it_cannot_read_is_kept_and_the_push_goes_on(
+    user, workspace, monkeypatch, entry
+):
+    sandbox = _Sandbox(NAMES, entry)
+    suite = _suite(NAMES[:2], cancel_active_ride={"background_noise": "street"})
+
+    delivered = _push_live(user, workspace, monkeypatch, sandbox, suite)
+
+    assert delivered is True
+    # The entry sorts first, so every folder after it is still pruned and edited.
+    assert sandbox.removed == ["explain_pin"]
+    edited = sandbox.uploaded[
+        "/work/authoring/scenarios/cancel_active_ride/scenario.json"
+    ]
+    assert edited["background_noise"] == "street"
+    assert sandbox.uploaded["/work/authoring/scenarios.json"] == suite
+
+
+@pytest.mark.django_db
+def test_a_sandbox_gone_mid_push_delivers_nothing(user, workspace, monkeypatch):
+    sandbox = _Sandbox(NAMES, {"airport_draft": SandboxNotFoundError("gone")})
+
+    delivered = _push_live(user, workspace, monkeypatch, sandbox, _suite(NAMES[:2]))
+
+    assert delivered is False
+    assert sandbox.uploaded == {}
 
 
 @pytest.mark.django_db

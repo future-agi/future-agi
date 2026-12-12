@@ -42,6 +42,7 @@ from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     _empty_source_archive,
 )
+from simulate.tests.sandbox_reads import answer_read
 from simulate.tests.test_harness_amend_archive import NAMES, _key
 from simulate.tests.test_harness_versioning_backfill import (
     _agent_version,
@@ -1839,19 +1840,24 @@ class _FillFilesystem:
     def upload_file(self, content, path):
         self.uploads[path] = content
 
-    def download_file(self, path, timeout=None):
+    def download_file_stream(self, path, timeout=None):
         self.downloads.append(path)
         if path not in self.files:
             raise FileNotFoundError(path)
-        return self.files[path]
+        yield self.files[path]
 
 
 class _FillProcess:
-    def __init__(self, exit_code=0):
+    def __init__(self, fs, exit_code=0):
+        self.fs = fs
         self.exit_code = exit_code
         self.exec_calls = []
+        self.reads = []
 
     def exec(self, command, **kwargs):
+        answered = answer_read(self.fs.files, command, self.reads)
+        if answered is not None:
+            return answered
         self.exec_calls.append(command)
         return SimpleNamespace(exit_code=self.exit_code, result="")
 
@@ -1899,7 +1905,8 @@ def _fill_sandbox(
     }
     if report is not None:
         files[assembly.CERTIFY_REPORT_PATH] = json.dumps(report).encode()
-    return SimpleNamespace(fs=_FillFilesystem(files), process=_FillProcess(exit_code))
+    fs = _FillFilesystem(files)
+    return SimpleNamespace(fs=fs, process=_FillProcess(fs, exit_code))
 
 
 def _outcomes(logs):
@@ -2015,11 +2022,18 @@ class TestFill:
         )
         sandbox = _fill_sandbox()
         HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        certificate = "/work/runtime-validation.json"
+        assert [r.kind for r in sandbox.process.reads if r.path == certificate] == [
+            "head"
+        ]
+        assert sandbox.fs.downloads == ["/tmp/harness-bundle-fill.tar.gz"]
+        sandbox.process.reads.clear()
         sandbox.fs.downloads.clear()
 
         HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
 
-        assert "/work/runtime-validation.json" not in sandbox.fs.downloads
+        assert certificate not in {r.path for r in sandbox.process.reads}
+        assert sandbox.fs.downloads == []
         assert len(sandbox.process.exec_calls) == 1
 
     def test_an_incomplete_bundle_is_filled_on_a_later_poll(
@@ -2153,16 +2167,14 @@ class TestFill:
             user, workspace, storage, "asm-fill-index", settings
         )
         suite = [_scenario(name) for name in NAMES[:2]]
-        sandbox = SimpleNamespace(
-            fs=_FillFilesystem(
-                {
-                    # Certifying pruned the authoring index to one scenario.
-                    "/work/authoring/scenarios.json": json.dumps(suite[:1]).encode(),
-                    assembly.SUITE_INDEX_PATH: json.dumps(suite).encode(),
-                }
-            ),
-            process=_FillProcess(),
+        fs = _FillFilesystem(
+            {
+                # Certifying pruned the authoring index to one scenario.
+                "/work/authoring/scenarios.json": json.dumps(suite[:1]).encode(),
+                assembly.SUITE_INDEX_PATH: json.dumps(suite).encode(),
+            }
         )
+        sandbox = SimpleNamespace(fs=fs, process=_FillProcess(fs))
 
         HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
 

@@ -212,7 +212,9 @@ class AgentFixWorkflow:
                     "watch_agent_fix_engine",
                     input,
                     task_queue=QUEUE_RUNNER,
-                    # Three sandbox API calls of 15 seconds at most, and the database.
+                    # Up to five sandbox API calls on E2B: the command log's read
+                    # of 60 seconds at most and the others of 15 each (about 105 s
+                    # in all), and the database.
                     start_to_close_timeout=timedelta(minutes=2),
                     retry_policy=_WATCH_RETRY,
                     result_type=AgentFixWatch,

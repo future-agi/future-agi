@@ -495,9 +495,9 @@ def test_the_gateway_settles_a_copy_from_its_design_output(submit):
     ).encode()
 
     class Files:
-        def download_file(self, path, timeout):
+        def download_file_stream(self, path, timeout):
             packed.append(path)
-            return _targz({"result.json": stopped})
+            yield _targz({"result.json": stopped})
 
     sandbox = SimpleNamespace(
         fs=Files(),
@@ -567,8 +567,8 @@ def _sandbox(files_by_path):
     from simulate.tests.test_harness_compositions import _Gone
 
     class Files:
-        def download_file(self, path, timeout):
-            return files_by_path[path]
+        def download_file_stream(self, path, timeout):
+            yield files_by_path[path]
 
     sandbox = SimpleNamespace(
         fs=Files(),
@@ -921,8 +921,8 @@ def test_a_paused_design_too_large_to_keep_fails_the_copy(submit, store):
         )
 
     class Files:
-        def download_file(self, path, timeout):
-            return _targz({"result.json": WAITING})
+        def download_file_stream(self, path, timeout):
+            yield _targz({"result.json": WAITING})
 
     sandbox = SimpleNamespace(fs=Files(), process=SimpleNamespace(exec=run))
     client = _Gone()
@@ -938,6 +938,74 @@ def test_a_paused_design_too_large_to_keep_fails_the_copy(submit, store):
     assert store == {}
     attempt.refresh_from_db()
     assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+
+
+# Archives are read up to this many bytes in the tests below.
+_READ_LIMIT = 64 * 1024
+
+
+def _streamed_past_the_limit(submit, monkeypatch, bodies):
+    """Reconcile a copy whose sandbox exited 0 and streams `bodies` by path, and any
+    other archive past the read limit: the settled copy, its attempt, each path read,
+    and the provider's lifecycle."""
+    from simulate.services import hosted_harness_gateway
+    from simulate.tests.test_harness_compositions import _attempted
+    from simulate.tests.test_hosted_harness_gateway import _Daytona, _exited_gateway
+
+    monkeypatch.setattr(hosted_harness_gateway, "_ADAPTATION_MAX_BYTES", _READ_LIMIT)
+    submit()
+    job = HostedHarnessJob.no_workspace_objects.get(id=submit.started[0])
+    attempt = _attempted(job)
+    client = _Daytona()
+    streamed = []
+
+    def download_file_stream(path, timeout=None):
+        streamed.append(path)
+        # Any other archive is larger than the size checked when it was packed.
+        yield bodies.get(path, b"\0" * (_READ_LIMIT + 1))
+
+    client.sandbox.fs.download_file_stream = download_file_stream
+    settled = _exited_gateway(client, monkeypatch).reconcile_completed(attempt)
+    attempt.refresh_from_db()
+    return settled, attempt, streamed, client.lifecycle
+
+
+@pytest.mark.django_db
+def test_a_copy_whose_output_streams_past_the_limit_fails_and_its_sandbox_is_deleted(
+    submit, store, monkeypatch
+):
+    settled, attempt, streamed, lifecycle = _streamed_past_the_limit(
+        submit, monkeypatch, {}
+    )
+
+    assert streamed == ["/tmp/design.tar.gz"]
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure["code"] == "design_result_missing"
+    assert store == {}
+    assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+    assert attempt.cleanup_verified_at is not None
+    assert lifecycle == ["delete"]
+
+
+@pytest.mark.django_db
+def test_a_paused_design_streaming_past_the_limit_fails_the_copy(
+    submit, store, monkeypatch
+):
+    from simulate.tests.test_harness_compositions import _targz
+
+    settled, attempt, streamed, lifecycle = _streamed_past_the_limit(
+        submit, monkeypatch, {"/tmp/design.tar.gz": _targz({"result.json": WAITING})}
+    )
+
+    # Paused, but its workspace can't be kept: the copy ends for good.
+    assert streamed == ["/tmp/design.tar.gz", "/tmp/design-checkpoint.tar.gz"]
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure["code"] == "design_checkpoint_too_large"
+    assert harness_releases.parked_checkpoint(settled) is None
+    assert store == {}
+    assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+    assert attempt.cleanup_verified_at is not None
+    assert lifecycle == ["delete"]
 
 
 @pytest.mark.django_db

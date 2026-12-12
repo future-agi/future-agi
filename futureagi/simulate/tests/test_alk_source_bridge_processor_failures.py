@@ -15,8 +15,11 @@ import pytest
 
 from simulate.services import alk_source_bridge
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_sandbox import SandboxProviderError
+from simulate.tests.sandbox_reads import Oversized, Read, reading_exec
 
 PAYLOAD = {"version": "environment-sources.request.v1", "operation": "prepare"}
+RESPONSE_PATH = "/work/source-response.json"
 GOOD_RESPONSE = json.dumps(
     {
         "version": "environment-sources.response.v1",
@@ -28,19 +31,22 @@ GOOD_RESPONSE = json.dumps(
 
 
 class _Sandbox:
+    """Serves ``body`` as the response file through bounded reads; None is absent."""
+
     def __init__(self, exit_code, body, stderr=""):
-        self.downloads = 0
+        self.reads = []
         self.deleted = False
-        self._body = body
         run = SimpleNamespace(exit_code=exit_code, stderr=stderr)
+        files = {} if body is None else {RESPONSE_PATH: body}
         self.fs = SimpleNamespace(
             upload_file=lambda data, path: None, download_file=self._download
         )
-        self.process = SimpleNamespace(exec=lambda command, env=None, timeout=0: run)
+        self.process = SimpleNamespace(
+            exec=reading_exec(files, lambda command, **kwargs: run, reads=self.reads)
+        )
 
     def _download(self, path, timeout):
-        self.downloads += 1
-        return self._body
+        raise AssertionError(f"{path} was downloaded whole")
 
     def delete(self):
         self.deleted = True
@@ -86,7 +92,7 @@ def test_a_processor_that_died_is_logged_with_its_exit_code(run_processor, caplo
     assert "exited with an error" in message
     assert "exit code 2" in message
     assert "ModuleNotFoundError" in message
-    assert sandbox.downloads == 0
+    assert sandbox.reads == []
     assert sandbox.deleted
 
 
@@ -122,6 +128,29 @@ def test_the_logged_stderr_is_redacted_and_only_its_tail(run_processor, caplog):
     assert "abcdef0123456789secret" not in message
     assert "last line" in message
     assert message.count("x") <= alk_source_bridge.STDERR_TAIL_CHARS
+
+
+@pytest.mark.parametrize(
+    "body",
+    [Oversized(4096), None, SandboxProviderError("read failed")],
+    ids=["over-the-cap", "absent", "provider-error"],
+)
+def test_the_response_is_read_no_further_than_the_cap(
+    run_processor, caplog, monkeypatch, body
+):
+    # A small cap keeps the oversized file small here too.
+    monkeypatch.setattr(alk_source_bridge, "MAX_RESPONSE_BYTES", 64)
+    sandbox = run_processor(0, body)
+
+    with pytest.raises(HostedHarnessError) as caught:
+        alk_source_bridge.execute_source_request(PAYLOAD)
+
+    assert caught.value.code == "source_processor_unavailable"
+    assert caught.value.retryable
+    assert _failure_logs(caplog) == []
+    # One read of at most the cap plus one byte, never a whole download.
+    assert sandbox.reads == [Read("head", RESPONSE_PATH, 65)]
+    assert sandbox.deleted
 
 
 def test_a_good_response_is_returned_and_nothing_is_logged(run_processor, caplog):

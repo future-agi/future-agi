@@ -250,14 +250,14 @@ class TestUnversionedEnvironments:
         assert environment.environment_version_id is None
         _mark_extend(environment)
         sandbox = freeze._sandbox(record_tests._authoring(NAMES))
-        download = sandbox.fs.download_file
+        download = sandbox.fs.download_file_stream
 
         def download_then_backfill(path, timeout=None):
             if path == "/tmp/authoring-rerun.tar.gz":
                 backfill_environment(environment.id)
             return download(path, timeout)
 
-        sandbox.fs.download_file = download_then_backfill
+        sandbox.fs.download_file_stream = download_then_backfill
         monkeypatch.setattr(
             "simulate.services.harness_usage.record_sandbox_runtime",
             lambda *args, **kwargs: None,

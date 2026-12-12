@@ -14,6 +14,7 @@ import time
 import tracemalloc
 import uuid
 import zlib
+from collections.abc import Mapping
 from contextlib import nullcontext
 from datetime import timedelta
 from types import ModuleType, SimpleNamespace
@@ -104,7 +105,6 @@ from simulate.services.hosted_harness_gateway import (
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.services.hosted_sandbox import (
     SandboxConflictError,
-    SandboxFileNotFoundError,
     SandboxNotFoundError,
     SandboxProviderError,
 )
@@ -114,6 +114,13 @@ from simulate.tests.e2b_commands import (
     fake_e2b_module,
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload as _payload
+from simulate.tests.sandbox_reads import (
+    Oversized,
+    RefusedRead,
+    answer_read,
+    reading_exec,
+    refuse_read,
+)
 from simulate.tests.test_agent_setup_service import source_agent
 from tfc.ee_loader import has_ee
 
@@ -1396,10 +1403,8 @@ def test_unified_progress_freezes_authoring_for_saved_reruns(organization, monke
         "/tmp/authoring-rerun.tar.gz": b"frozen-authoring",
     }
     sandbox = SimpleNamespace(
-        fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
-        process=SimpleNamespace(
-            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
-        ),
+        fs=SimpleNamespace(download_file_stream=lambda path, timeout: (files[path],)),
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
 
     monkeypatch.setattr(
@@ -1434,10 +1439,8 @@ def test_validation_evidence_written_after_the_first_freeze_is_frozen_again(
         "/tmp/authoring-rerun.tar.gz": b"early-authoring",
     }
     sandbox = SimpleNamespace(
-        fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
-        process=SimpleNamespace(
-            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
-        ),
+        fs=SimpleNamespace(download_file_stream=lambda path, timeout: (files[path],)),
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
     monkeypatch.setattr(
         "simulate.services.harness_usage.record_sandbox_runtime",
@@ -1498,10 +1501,8 @@ def test_a_build_the_agent_supports_fewer_cases_for_freezes_with_what_it_wrote(
             {"supports": supports}
         ).encode()
     sandbox = SimpleNamespace(
-        fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
-        process=SimpleNamespace(
-            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
-        ),
+        fs=SimpleNamespace(download_file_stream=lambda path, timeout: (files[path],)),
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
     monkeypatch.setattr(
         "simulate.services.harness_usage.record_sandbox_runtime",
@@ -2305,6 +2306,29 @@ def test_gateway_clones_exact_commit_without_archiving_git_credentials(
     assert list(memory_storage.objects.values()) == [archive]
 
 
+class _ServedFiles(Mapping):
+    """The files a test serves through its own ``fs.serve_file``, by path. A path it
+    has no file for (``KeyError``) is absent."""
+
+    def __init__(self, download):
+        self._download = download
+
+    def __getitem__(self, path):
+        return self._download(path)
+
+    def __iter__(self):
+        return iter(())
+
+    def __len__(self):
+        return 0
+
+
+def _served_download(fs):
+    """The ``serve_file`` a test set on this fake filesystem, or None. It is a hook of
+    the fake only, so a gateway read through ``download_file`` never reaches it."""
+    return vars(fs).get("serve_file") if fs is not None else None
+
+
 class _Filesystem:
     def __init__(self):
         self.uploads = {}
@@ -2313,11 +2337,26 @@ class _Filesystem:
         self.uploads[path] = content
 
     def download_file(self, path, timeout=None):
+        # Guest files are read capped or streamed, so a whole read is a call site that
+        # went back to download_file: it must not get the bytes a test serves.
+        if type(self).download_file is _Filesystem.download_file:
+            raise RefusedRead(f"a sandbox file was read whole: {path}")
+        # A subclass that answers whole reads itself (the seed filesystem in
+        # test_build_lifecycle_fixes) still falls back to the command id here.
         return b"command-1"
+
+    def download_file_stream(self, path, timeout=None):
+        # An archive streams from the files a test serves through serve_file; without
+        # them this fake has no archive to stream.
+        served = _served_download(self)
+        if served is None:
+            raise AttributeError("download_file_stream")
+        return iter([served(path, timeout)])
 
 
 class _Process:
-    def __init__(self):
+    def __init__(self, fs=None):
+        self.fs = fs
         self.exec_calls = []
         self.sessions = []
         self.command_exit_code = None
@@ -2326,6 +2365,16 @@ class _Process:
         self.process_output = ""
 
     def exec(self, command, **kwargs):
+        # A bounded read answers from the files a test serves through fs.serve_file,
+        # when it serves any.
+        served = _served_download(self.fs)
+        files = (
+            _ServedFiles(served)
+            if served is not None
+            else {"/run/futureagi/entrypoint-command-id": b"command-1"}
+        )
+        if (answer := answer_read(files, command)) is not None:
+            return answer
         self.exec_calls.append(command)
         result = self.process_output if "find /work/authoring" in command else ""
         return SimpleNamespace(exit_code=0, result=result)
@@ -2351,7 +2400,7 @@ class _Sandbox:
     def __init__(self):
         self.id = "sandbox-1"
         self.fs = _Filesystem()
-        self.process = _Process()
+        self.process = _Process(self.fs)
 
 
 class _Daytona:
@@ -2383,6 +2432,95 @@ class _Daytona:
     def delete(self, sandbox, **kwargs):
         self.lifecycle.append("delete")
         self.deleted = True
+
+
+def _exited_gateway(client, monkeypatch):
+    """A gateway reconciling a sandbox whose process exited 0. Its cleanup reads no
+    diagnostics, spend or usage from the sandbox before deleting it."""
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    monkeypatch.setattr(gateway, "inspect", lambda attempt: {"exit_code": 0})
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *args: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *args: None,
+    )
+    return gateway
+
+
+@pytest.mark.django_db
+def test_a_reviewed_build_archive_over_its_read_limit_fails_the_build_and_ends_it(
+    organization, monkeypatch
+):
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="reviewed-build-over-limit"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sandbox-1"
+    ).attempt
+    # Built from an accepted source review: the exited guest's workspace is published.
+    job.refresh_from_db()
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        payload={
+            **job.payload,
+            "metadata": {
+                **(job.payload.get("metadata") or {}),
+                "build_source_selection": {"document_ids": [str(uuid.uuid4())]},
+            },
+        }
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.AUTHORING_ARCHIVE_MAX_BYTES", 1024
+    )
+    client = _Daytona()
+    streamed, closed = [], []
+
+    def download_file_stream(path, timeout=None):
+        streamed.append(path)
+        try:
+            yield b"\0" * 1024
+            yield b"\0"
+            pytest.fail("read past the archive limit")
+        finally:
+            closed.append(path)
+
+    client.sandbox.fs.download_file_stream = download_file_stream
+
+    settled = _exited_gateway(client, monkeypatch).reconcile_completed(attempt)
+
+    # The read stops at the limit and the build fails as an archive too large to
+    # publish, which no retry changes; its sandbox is deleted.
+    assert streamed == closed == ["/tmp/reviewed-build.tar.gz"]
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure["code"] == "archive_too_large"
+    assert settled.terminal_at is not None
+    attempt.refresh_from_db()
+    assert attempt.terminal_stage == "failed"
+    assert attempt.terminal_failure["code"] == "archive_too_large"
+    assert attempt.cleanup_verified_at is not None
+    assert client.lifecycle == ["delete"]
+
+
+def test_a_packed_archive_read_that_fails_otherwise_is_raised():
+    from simulate.services.hosted_harness_gateway import _read_packed_archive
+
+    def download_file_stream(path, timeout=None):
+        yield b"\0"
+        raise SandboxProviderError("stream reset")
+
+    sandbox = SimpleNamespace(
+        fs=SimpleNamespace(download_file_stream=download_file_stream)
+    )
+
+    # Only an archive over its limit is read as none; a failed read is tried again.
+    with pytest.raises(SandboxProviderError, match="stream reset"):
+        _read_packed_archive(
+            SimpleNamespace(id="attempt-1"), sandbox, "/tmp/design.tar.gz", 1024
+        )
 
 
 def test_authoring_launch_uses_requested_resources(monkeypatch):
@@ -2822,7 +2960,21 @@ def test_offline_delivery_rejects_a_damaged_gzip_stream_before_replay(
         gateway._recover_offline_delivery(attempt)
 
 
-def test_offline_control_processes_scenario_registration(monkeypatch):
+@pytest.mark.parametrize(
+    ("probe", "pending"),
+    [
+        (SimpleNamespace(exit_code=1, result="futureagi-path-absent\n"), True),
+        (SimpleNamespace(exit_code=0, result=""), False),
+        (SimpleNamespace(exit_code=1), False),
+        (
+            SimpleNamespace(exit_code=1, result="futureagi-path-absent", stdout=""),
+            False,
+        ),
+        (SimpleNamespace(exit_code=1, result="warning: futureagi-path-absent"), False),
+    ],
+    ids=["absent", "already-served", "unknown", "stderr-only", "not-the-probe-line"],
+)
+def test_offline_control_processes_scenario_registration(monkeypatch, probe, pending):
     request_path = "/work/outbound-spool/control/one.request.json"
     response_path = "/work/outbound-spool/control/one.response.json"
     request = {
@@ -2832,22 +2984,20 @@ def test_offline_control_processes_scenario_registration(monkeypatch):
         "payload": {"operation": "provision", "personas": [{"scenario_key": "a"}]},
     }
     uploads = {}
+    reads = []
+    probes = []
 
-    def download(path, timeout=None):
-        if path == request_path:
-            return json.dumps(request).encode()
-        raise FileNotFoundError(path)
+    def list_or_probe(command, **kwargs):
+        if command.startswith("find "):
+            return SimpleNamespace(exit_code=0, result=request_path)
+        probes.append(command)
+        return probe
 
     sandbox = SimpleNamespace(
         process=SimpleNamespace(
-            exec=lambda *args, **kwargs: SimpleNamespace(
-                exit_code=0, result=request_path
-            )
+            exec=reading_exec({request_path: request}, list_or_probe, reads=reads)
         ),
-        fs=SimpleNamespace(
-            download_file=download,
-            upload_file=lambda body, path: uploads.__setitem__(path, body),
-        ),
+        fs=SimpleNamespace(upload_file=lambda body, path: uploads.update({path: body})),
     )
     attempt = SimpleNamespace(id="attempt-1", job_id="job-1", attempt_number=1)
     monkeypatch.setattr(
@@ -2862,6 +3012,13 @@ def test_offline_control_processes_scenario_registration(monkeypatch):
 
     HostedHarnessGateway._sync_offline_control(attempt, sandbox)
 
+    [command] = probes
+    assert command.startswith(f"test -f {response_path} || ")
+    if not pending:
+        assert reads == []
+        assert uploads == {}
+        return
+    assert [(read.kind, read.path) for read in reads] == [("head", request_path)]
     assert json.loads(uploads[response_path]) == {
         "result": {
             "run_test_id": "run-test-1",
@@ -5090,15 +5247,8 @@ def test_read_failure_file_tells_absent_from_malformed():
     )
 
     def _sandbox(body):
-        def download(path, timeout=None):
-            assert path == "/work/authoring/failure.json"
-            if body is None:
-                raise FileNotFoundError(path)
-            if isinstance(body, Exception):
-                raise body
-            return body
-
-        return SimpleNamespace(fs=SimpleNamespace(download_file=download))
+        files = {} if body is None else {"/work/authoring/failure.json": body}
+        return SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
 
     assert read_failure_file(_sandbox(None)) is None
     assert read_failure_file(_sandbox(SandboxFileNotFoundError("gone"))) is None
@@ -5109,6 +5259,7 @@ def test_read_failure_file_tells_absent_from_malformed():
     assert read_failure_file(_sandbox(b"not json")) == "invalid"
     assert read_failure_file(_sandbox(b"\xff\xfe")) == "invalid"
     assert read_failure_file(_sandbox(json.dumps(_refusal()).encode())) == _refusal()
+    assert read_failure_file(_sandbox(Oversized(200 * 1024 * 1024))) == "unreadable"
 
 
 @pytest.mark.django_db
@@ -5127,14 +5278,14 @@ def test_inspect_reads_the_refusal_file_only_on_a_failed_exit(
     client = _Daytona()
     process = client.sandbox.process
     reads = []
-
-    def download(path, timeout=None):
-        reads.append(path)
-        if path == "/work/authoring/failure.json":
-            return json.dumps(_refusal()).encode()
-        return b"command-1"
-
-    client.sandbox.fs.download_file = download
+    process.exec = reading_exec(
+        {
+            "/run/futureagi/entrypoint-command-id": b"command-1",
+            "/work/authoring/failure.json": json.dumps(_refusal()).encode(),
+        },
+        process.exec,
+        reads=reads,
+    )
     monkeypatch.setattr(
         "simulate.services.hosted_harness_gateway.HostedHarnessGateway._capture_diagnostics",
         lambda *args, **kwargs: None,
@@ -5146,13 +5297,162 @@ def test_inspect_reads_the_refusal_file_only_on_a_failed_exit(
     process.command_exit_code = 0
     process.command_status = "finished"
     assert "refusal_file" not in gateway.inspect(attempt)
-    assert "/work/authoring/failure.json" not in reads
+    assert "/work/authoring/failure.json" not in {read.path for read in reads}
 
     process.command_exit_code = 1
     observation = gateway.inspect(attempt)
 
     assert observation["exit_code"] == 1
     assert observation["refusal_file"] == _refusal()
+
+
+_EVENTS_PATH = "/work/authoring/harness-events.jsonl"
+
+
+def _failed_poll(organization, monkeypatch, files, key):
+    """Poll once a run whose guest exited 1 with ``files`` in its sandbox.
+
+    Returns the job as the poll left it, the observation, each bounded read, and each
+    path downloaded whole.
+    """
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=key)
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        current_stage="queued"
+    )
+    client = _Daytona()
+    process = client.sandbox.process
+    process.command_exit_code = 1
+    process.command_status = "finished"
+    reads = []
+    process.exec = reading_exec(
+        {"/run/futureagi/entrypoint-command-id": b"command-1", **files},
+        process.exec,
+        reads=reads,
+    )
+    downloads = []
+    whole = client.sandbox.fs.download_file
+
+    def download(path, timeout=None):
+        # Recorded before the fake raises its RefusedRead.
+        downloads.append(path)
+        return whole(path, timeout)
+
+    client.sandbox.fs.download_file = download
+    monkeypatch.setattr(
+        HostedHarnessGateway, "_capture_diagnostics", lambda *args, **kwargs: None
+    )
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    observation = gateway.inspect(attempt)
+    job.refresh_from_db()
+    return job, observation, reads, downloads
+
+
+@pytest.mark.django_db
+def test_a_poll_reads_oversized_guest_files_only_up_to_their_limits(
+    organization, monkeypatch
+):
+    from simulate.services import hosted_harness_gateway as module
+
+    record = module._GUEST_RECORD_MAX_BYTES + 1
+    limits = {
+        "/work/usage.json": module._USAGE_JOURNAL_MAX_BYTES + 1,
+        "/work/authoring/cost.json": record,
+        "/work/builder-cost.json": record,
+        "/work/authoring/failure.json": record,
+    }
+    huge = Oversized(200 * 1024 * 1024)
+    files = dict.fromkeys([*limits, _EVENTS_PATH], huge)
+
+    job, observation, reads, downloads = _failed_poll(
+        organization, monkeypatch, files, "inspect-oversized"
+    )
+
+    # Every one of them went through a capped read, none through a whole download.
+    assert downloads == []
+    for path, count in limits.items():
+        assert [(r.kind, r.count) for r in reads if r.path == path] == [("head", count)]
+    events = [read for read in reads if read.path == _EVENTS_PATH]
+    assert [(read.kind, read.count) for read in events] == [
+        ("events", module._HARNESS_EVENTS_TAIL_BYTES)
+    ]
+    # A file over its limit reads as unreadable: nothing from it is kept.
+    assert observation["refusal_file"] == "unreadable"
+    assert "harness_spend" not in (job.payload.get("metadata") or {})
+
+
+@pytest.mark.django_db
+def test_a_poll_still_reads_guest_files_of_an_ordinary_size(organization, monkeypatch):
+    events = [
+        {"type": "harness.stage.started", "payload": {"stage": "scenarios"}},
+        {"event_id": "e-1", "type": "model.turn", "sequence": 1, "payload": {"n": 1}},
+    ]
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        "/work/authoring/cost.json": _ledger("build-environment", 0.5),
+        "/work/authoring/failure.json": json.dumps(_refusal()).encode(),
+        _EVENTS_PATH: "".join(json.dumps(event) + "\n" for event in events),
+    }
+
+    job, observation, _reads, downloads = _failed_poll(
+        organization, monkeypatch, files, "inspect-ordinary"
+    )
+
+    assert not set(files) & set(downloads)
+    assert observation["refusal_file"] == _refusal()
+    assert job.payload["metadata"]["harness_spend"]["total_usd"] == 0.5
+    # The stage the pipeline last started wins over what the files alone would say.
+    assert job.current_stage == "generating_scenarios"
+    activity = next(item for item in job.stage_outputs if item["kind"] == "activity")
+    assert activity["events"] == [
+        {
+            "event_id": None,
+            "event_type": "harness.stage.started",
+            "sequence": None,
+            "payload": {"stage": "scenarios"},
+        },
+        {
+            "event_id": "e-1",
+            "event_type": "model.turn",
+            "sequence": 1,
+            "payload": {"n": 1},
+        },
+    ]
+
+
+@pytest.mark.django_db
+def test_a_long_event_log_shows_its_latest_events_and_keeps_its_stage(
+    organization, monkeypatch
+):
+    from simulate.services import hosted_harness_gateway as module
+
+    started = {"type": "harness.stage.started", "payload": {"stage": "scenarios"}}
+    later = [
+        {"event_id": f"e-{n}", "type": "model.turn", "payload": {"text": "x" * 1000}}
+        for n in range(400)
+    ]
+    log = "".join(json.dumps(event) + "\n" for event in [started, *later])
+    assert len(log) > module._HARNESS_EVENTS_TAIL_BYTES
+
+    job, _observation, reads, _downloads = _failed_poll(
+        organization, monkeypatch, {_EVENTS_PATH: log}, "inspect-long-events"
+    )
+
+    events = {(read.kind, read.count) for read in reads if read.path == _EVENTS_PATH}
+    assert events == {("events", module._HARNESS_EVENTS_TAIL_BYTES)}
+    # The stage event is older than the tail read, and still sets the stage.
+    assert job.current_stage == "generating_scenarios"
+    activity = next(item for item in job.stage_outputs if item["kind"] == "activity")
+    # The latest 200, each whole: the line the byte limit cut is dropped.
+    assert [event["event_id"] for event in activity["events"]] == [
+        f"e-{n}" for n in range(200, 400)
+    ]
 
 
 @pytest.mark.django_db
@@ -9582,11 +9882,8 @@ def test_a_stale_adjustment_save_keeps_the_observability_refusal(organization):
     second = {"adjustment_id": "adj-2", "status": "pending", "instruction": "two"}
     _write_metadata(job.id, observability_refusal=refusal, adjustments=[first, second])
     status_line = json.dumps({"adjustment_id": "adj-1", "status": "applied"})
-    sandbox = SimpleNamespace(
-        fs=SimpleNamespace(
-            download_file=lambda path, timeout=None: status_line.encode()
-        )
-    )
+    files = {"/run/futureagi/adjustment-status.jsonl": status_line}
+    sandbox = SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
 
     HostedHarnessGateway._sync_adjustment_progress(stale, sandbox)
 
@@ -9946,12 +10243,7 @@ def _ledger(stage: str, usd: float) -> bytes:
 
 
 def _sandbox_holding(files: dict[str, bytes]) -> SimpleNamespace:
-    def download_file(path, timeout=None):
-        if path not in files:
-            raise SandboxFileNotFoundError(path)
-        return files[path]
-
-    return SimpleNamespace(fs=SimpleNamespace(download_file=download_file))
+    return SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
 
 
 @pytest.mark.django_db
@@ -10639,7 +10931,7 @@ def test_finished_provided_bundle_records_certified_version(
         }
     )
     client = _Daytona()
-    client.sandbox.fs.download_file = lambda path, timeout=None: files[path]
+    client.sandbox.fs.serve_file = lambda path, timeout=None: files[path]
     client.sandbox.process.command_exit_code = 0
     client.sandbox.process.command_status = "finished"
     # The command id is part of the real inspection path.
@@ -11372,16 +11664,20 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
         URL_GYM_PROVENANCE_SANDBOX_PATH,
     )
 
-    class _SpyFS:
-        def __init__(self, files: dict[str, bytes]) -> None:
-            self._files = dict(files)
-            self.downloaded: list[str] = []
+    def _sandbox(files: dict[str, bytes], reads: list) -> SimpleNamespace:
+        # Stage files are read through bounded execs, recorded in ``reads``. There
+        # is no archive to stream, so any download fails the test, past any broad
+        # except in the gateway.
+        return SimpleNamespace(
+            fs=SimpleNamespace(
+                download_file=refuse_read,
+                download_file_stream=refuse_read,
+            ),
+            process=SimpleNamespace(exec=reading_exec(files, reads=reads)),
+        )
 
-        def download_file(self, path: str, timeout: int = 30) -> bytes:
-            self.downloaded.append(path)
-            if path not in self._files:
-                raise FileNotFoundError(path)
-            return self._files[path]
+    def _provenance_reads(reads: list) -> list[str]:
+        return [read.path for read in reads if URL_GYM_PROVENANCE_FILENAME in read.path]
 
     now = timezone.now()
 
@@ -11399,9 +11695,9 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
 
     # 1. Non-website job -> 0 provenance downloads
     _gh_job, gh_attempt = _make_job_and_attempt(_payload(), "prov-dl-github")
-    gh_fs = _SpyFS({})
-    HostedHarnessGateway._sync_authoring_progress(gh_attempt, SimpleNamespace(fs=gh_fs))
-    assert [p for p in gh_fs.downloaded if URL_GYM_PROVENANCE_FILENAME in p] == []
+    gh_reads = []
+    HostedHarnessGateway._sync_authoring_progress(gh_attempt, _sandbox({}, gh_reads))
+    assert _provenance_reads(gh_reads) == []
 
     # 2. Website job (absent file) -> exactly 1 canonical download
     web_payload = _payload()
@@ -11415,13 +11711,11 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
     }
     web_payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     _web_job, web_attempt = _make_job_and_attempt(web_payload, "prov-dl-website")
-    web_fs_empty = _SpyFS({})
+    empty_reads = []
     HostedHarnessGateway._sync_authoring_progress(
-        web_attempt, SimpleNamespace(fs=web_fs_empty)
+        web_attempt, _sandbox({}, empty_reads)
     )
-    assert [p for p in web_fs_empty.downloaded if URL_GYM_PROVENANCE_FILENAME in p] == [
-        URL_GYM_PROVENANCE_SANDBOX_PATH
-    ]
+    assert _provenance_reads(empty_reads) == [URL_GYM_PROVENANCE_SANDBOX_PATH]
 
     # 3. Website job (present file) -> still exactly 1 canonical download
     prov_bytes = json.dumps(
@@ -11432,10 +11726,9 @@ def test_sync_authoring_progress_provenance_download_count_per_job_kind(organiza
             "origins": ["docs.example.com"],
         }
     ).encode("utf-8")
-    web_fs_present = _SpyFS({URL_GYM_PROVENANCE_SANDBOX_PATH: prov_bytes})
+    present_reads = []
     HostedHarnessGateway._sync_authoring_progress(
-        web_attempt, SimpleNamespace(fs=web_fs_present)
+        web_attempt,
+        _sandbox({URL_GYM_PROVENANCE_SANDBOX_PATH: prov_bytes}, present_reads),
     )
-    assert [
-        p for p in web_fs_present.downloaded if URL_GYM_PROVENANCE_FILENAME in p
-    ] == [URL_GYM_PROVENANCE_SANDBOX_PATH]
+    assert _provenance_reads(present_reads) == [URL_GYM_PROVENANCE_SANDBOX_PATH]

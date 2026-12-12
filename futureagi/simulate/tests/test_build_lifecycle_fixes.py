@@ -122,6 +122,7 @@ from simulate.tests.test_hosted_harness_gateway import (
 )
 
 GATEWAY = "simulate.services.hosted_harness_gateway"
+GUEST_FILES = "simulate.services.hosted_sandbox.guest_files"
 CONVERSATION = "simulate.services.hosted_harness_conversation"
 START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
 AUTHORING = "simulate.services.harness_usage.require_harness_authoring"
@@ -3605,7 +3606,7 @@ def test_text_past_what_the_cap_can_print_as_is_never_decoded(monkeypatch):
         decoded.append(args)
         return USED_RECEIPT
 
-    monkeypatch.setattr(f"{GATEWAY}.base64", SimpleNamespace(b64decode=b64decode))
+    monkeypatch.setattr(f"{GUEST_FILES}.base64", SimpleNamespace(b64decode=b64decode))
     # Counted within the cap, followed by far more text than its cut prints as.
     answer = SimpleNamespace(exit_code=0, result=f"31\n{'A' * 100_000}")
 
