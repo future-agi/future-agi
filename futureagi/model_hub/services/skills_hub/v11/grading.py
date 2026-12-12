@@ -80,6 +80,11 @@ def validate_schema(schema: dict) -> None:
     validate_json_schema(schema)
 
 
+_SCHEMA_STARTUP_SECONDS = 5.0
+_SCHEMA_EVALUATION_SECONDS = 1.0
+_SCHEMA_READY = "ready"
+
+
 def _schema_worker(schema: dict, value: object, sender) -> None:
     """Trusted validator only. A separate killable process bounds recursion/regex CPU."""
     import jsonschema
@@ -90,6 +95,9 @@ def _schema_worker(schema: dict, value: object, sender) -> None:
         raise NoSuchResource(uri)
 
     try:
+        # Imports run in a fresh interpreter. Start the evaluation budget
+        # before constructing the validator or processing the schema.
+        sender.send(_SCHEMA_READY)
         # The installed referencing stubs omit its attrs-generated initializer.
         sender.send(
             jsonschema.Draft202012Validator(
@@ -113,12 +121,15 @@ def bounded_schema_matches(schema: dict, value: object) -> bool | None:
     try:
         process.start()
         sender.close()
-        if receiver.poll(1.0):
-            try:
-                result = receiver.recv()
-                return result if isinstance(result, bool) else None
-            except EOFError:
-                return None
+        if not receiver.poll(_SCHEMA_STARTUP_SECONDS):
+            return None
+        if receiver.recv() != _SCHEMA_READY:
+            return None
+        if not receiver.poll(_SCHEMA_EVALUATION_SECONDS):
+            return None
+        result = receiver.recv()
+        return result if isinstance(result, bool) else None
+    except EOFError:
         return None
     finally:
         if process.pid is not None:
