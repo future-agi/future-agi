@@ -1,9 +1,11 @@
 import asyncio
 import json
 import time
+from urllib.parse import parse_qs
 from uuid import UUID
 
 import structlog
+from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.db import DatabaseError
 
@@ -14,6 +16,11 @@ from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 from sockets.targets import relay_group
 from sockets.template_scope import template_workspace_access
+from sockets.workspace_access import (
+    NOT_FOUND,
+    WorkspaceAccessGate,
+    user_can_access_workspace_scope,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -33,6 +40,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         self._known_templates: set[UUID] = set()
         self.user = None
         self.organization_id = None
+        self.workspace_id: str | None = None
         self.user_group_name = None
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
@@ -67,7 +75,32 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                 await self.close(code=4002)
                 return
             if await refuse_marked_socket(self):
+                self.room_group_name = None
                 return
+
+            ws_valid, requested_workspace_id = self._requested_workspace_id()
+            if not ws_valid:
+                self.room_group_name = None
+                self._membership.closed = True
+                await self.accept()
+                await self.close(code=4403)
+                return
+            if requested_workspace_id is not None:
+                access = await WorkspaceAccessGate(
+                    user=self.user,
+                    workspace_id=requested_workspace_id,
+                    auth_scope=self.scope.get("auth_scope"),
+                ).resolve(require_write=False)
+                if not access.ok or str(access.org_id) != str(self.organization_id):
+                    close_code = 4404 if access.reason == NOT_FOUND else 4403
+                    self.room_group_name = None
+                    self._membership.closed = True
+                    await self.accept()
+                    await self.close(code=close_code)
+                    return
+                if access.workspace is not None:
+                    self.workspace_id = str(access.workspace.id)
+                    self._membership.set_workspace(self.workspace_id)
 
             # The per-user group lets membership changes close this socket.
             self.user_group_name = user_socket_group(self.user.id)
@@ -480,6 +513,9 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                 return
         else:
             return
+        if "workspace_id" in target:
+            if not await self._can_receive_workspace_event(target["workspace_id"]):
+                return
         token = live_update_send.set(True)
         try:
             await self.send_json(data)
@@ -506,6 +542,42 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             # Answering kept frames stops when a check starts; this one
             # succeeded, so answer the rest now rather than at the next frame.
             await self._answer_pending_subscription_frames()
+
+    def _requested_workspace_id(self) -> tuple[bool, str | None]:
+        raw_query = self.scope.get("query_string", b"")
+        if not raw_query:
+            return True, None
+        try:
+            values = parse_qs(raw_query.decode(), keep_blank_values=True).get(
+                "workspace_id"
+            )
+        except UnicodeError:
+            return False, None
+        if values is None:
+            return True, None
+        if len(values) != 1:
+            return False, None
+        return True, values[0] or None
+
+    async def _can_receive_workspace_event(self, event_workspace_id) -> bool:
+        user = self.user
+        if user is None or self.organization_id is None:
+            return False
+        try:
+            check = database_sync_to_async(user_can_access_workspace_scope)
+            allowed = await check(
+                user.id,
+                self.organization_id,
+                event_workspace_id,
+                socket_workspace_id=self.workspace_id,
+            )
+            return bool(allowed)
+        except Exception as exc:  # noqa: BLE001 - fail closed on workspace checks
+            logger.warning(
+                "websocket_workspace_event_check_failed",
+                error_type=type(exc).__name__,
+            )
+            return False
 
     def _uuid_group_name(self, uuid):
         return relay_group(self.organization_id, uuid)

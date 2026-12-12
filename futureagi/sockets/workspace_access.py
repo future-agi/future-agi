@@ -17,6 +17,7 @@ in Channels.
 """
 
 from dataclasses import dataclass
+from uuid import UUID
 
 from channels.db import database_sync_to_async
 from django.core.exceptions import ValidationError
@@ -178,3 +179,191 @@ def workspace_membership_is_active(user_id, organization_id, workspace_id) -> bo
     if workspace is None:
         return False
     return bool(user.can_access_workspace(workspace))
+
+
+def user_can_access_workspace_scope(
+    user_id,
+    organization_id,
+    workspace_id,
+    *,
+    socket_workspace_id=None,
+) -> bool:
+    """Return whether ``user_id`` may receive events for the workspace scope.
+
+    Mirrors the HTTP workspace rule:
+    - An explicit ``workspace_id`` requires an active workspace in
+      ``organization_id`` and ``user.can_access_workspace(workspace)``.
+    - ``workspace_id is None`` belongs to the organization's active default
+      workspace when one exists; otherwise only an organization Admin or
+      Owner (``user.has_global_workspace_access``) may access it.
+    - When ``socket_workspace_id`` is bound on the socket, the resolved
+      workspace must also match it.
+    """
+    if user_id is None or organization_id is None:
+        return False
+    from accounts.models.organization import Organization
+    from accounts.models.user import User
+
+    user = User.objects.filter(pk=user_id, is_active=True).first()
+    if user is None:
+        return False
+
+    if workspace_id is not None:
+        if socket_workspace_id is not None:
+            if str(workspace_id) != str(socket_workspace_id):
+                return False
+        try:
+            workspace = (
+                Workspace.no_workspace_objects.filter(
+                    id=workspace_id,
+                    organization_id=organization_id,
+                    is_active=True,
+                    deleted=False,
+                )
+                .select_related("organization")
+                .first()
+            )
+        except (ValueError, ValidationError, TypeError):
+            return False
+        if workspace is None:
+            return False
+        return bool(user.can_access_workspace(workspace))
+
+    try:
+        default_workspace = (
+            Workspace.no_workspace_objects.filter(
+                organization_id=organization_id,
+                is_default=True,
+                is_active=True,
+                deleted=False,
+            )
+            .select_related("organization")
+            .first()
+        )
+    except (ValueError, ValidationError, TypeError):
+        return False
+    if default_workspace is not None:
+        if socket_workspace_id is not None:
+            if str(default_workspace.id) != str(socket_workspace_id):
+                return False
+        return bool(user.can_access_workspace(default_workspace))
+
+    if socket_workspace_id is not None:
+        return False
+    try:
+        organization = Organization.objects.filter(id=organization_id).first()
+    except (ValueError, ValidationError, TypeError):
+        return False
+    if organization is None:
+        return False
+    return bool(user.has_global_workspace_access(organization))
+
+
+def run_test_workspace_access(
+    user,
+    organization_id,
+    test_id,
+    *,
+    requested_workspace_id=None,
+) -> tuple[bool, str | None, bool]:
+    """Authorize ``user`` to subscribe to simulation updates for ``test_id``.
+
+    Returns ``(allowed, bound_workspace_id, require_global_access)``:
+    - When ``test_id`` matches a ``RunTest`` row, it must belong to
+      ``organization_id``, not be deleted, and its workspace (or the
+      organization's active default workspace when ``workspace`` is null;
+      or global workspace access when no active default workspace exists)
+      must authorize ``user`` and match ``requested_workspace_id`` if given.
+    - When no ``RunTest`` row exists for a valid UUID ``test_id``, an
+      explicitly gated ``requested_workspace_id`` or the organization's
+      active default workspace / global workspace access rule decides.
+    """
+    if (
+        user is None
+        or not getattr(user, "is_active", False)
+        or organization_id is None
+        or not test_id
+    ):
+        return False, None, False
+
+    from accounts.models.organization import Organization
+    from simulate.models.run_test import RunTest
+
+    try:
+        run_test_uuid = UUID(str(test_id))
+    except (ValueError, TypeError, AttributeError):
+        return False, None, False
+
+    run_test = (
+        RunTest._base_manager.filter(id=run_test_uuid)
+        .select_related("organization", "workspace__organization")
+        .first()
+    )
+    if run_test is not None:
+        if run_test.deleted or str(run_test.organization_id) != str(organization_id):
+            return False, None, False
+        workspace = run_test.workspace
+        if workspace is not None:
+            if (
+                workspace.deleted
+                or not workspace.is_active
+                or workspace.organization_id != run_test.organization_id
+            ):
+                return False, None, False
+            if requested_workspace_id is not None:
+                if str(workspace.id) != str(requested_workspace_id):
+                    return False, None, False
+            if not user.can_access_workspace(workspace):
+                return False, None, False
+            return True, str(workspace.id), False
+        default_workspace = (
+            Workspace.no_workspace_objects.filter(
+                organization_id=run_test.organization_id,
+                is_default=True,
+                is_active=True,
+                deleted=False,
+            )
+            .select_related("organization")
+            .first()
+        )
+        if default_workspace is not None:
+            if requested_workspace_id is not None:
+                if str(default_workspace.id) != str(requested_workspace_id):
+                    return False, None, False
+            if not user.can_access_workspace(default_workspace):
+                return False, None, False
+            return True, str(default_workspace.id), False
+        if requested_workspace_id is not None:
+            return False, None, False
+        if user.has_global_workspace_access(run_test.organization):
+            return True, None, True
+        return False, None, False
+
+    if requested_workspace_id is not None:
+        return True, str(requested_workspace_id), False
+
+    try:
+        default_workspace = (
+            Workspace.no_workspace_objects.filter(
+                organization_id=organization_id,
+                is_default=True,
+                is_active=True,
+                deleted=False,
+            )
+            .select_related("organization")
+            .first()
+        )
+    except (ValueError, ValidationError, TypeError):
+        return False, None, False
+    if default_workspace is not None:
+        if user.can_access_workspace(default_workspace):
+            return True, str(default_workspace.id), False
+        return False, None, False
+
+    try:
+        organization = Organization.objects.filter(id=organization_id).first()
+    except (ValueError, ValidationError, TypeError):
+        return False, None, False
+    if organization is not None and user.has_global_workspace_access(organization):
+        return True, None, True
+    return False, None, False

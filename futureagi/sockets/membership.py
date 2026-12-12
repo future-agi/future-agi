@@ -24,7 +24,10 @@ from django.db import transaction
 
 from sockets.org_scope import organization_membership_is_active
 from sockets.template_scope import template_workspace_access
-from sockets.workspace_access import workspace_membership_is_active
+from sockets.workspace_access import (
+    has_global_workspace_access,
+    workspace_membership_is_active,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -97,6 +100,7 @@ class MembershipSocketGuard:
         self.closed = False
         self.template_id: UUID | None = None
         self.workspace_id: str | None = None
+        self.require_global_workspace_access = False
         self._subscription_revision = 0
         self._cached_template_frames = 0
         self._last_validated_at: float | None = None
@@ -124,6 +128,10 @@ class MembershipSocketGuard:
 
     def set_workspace(self, workspace_id: str | None) -> None:
         self.workspace_id = str(workspace_id) if workspace_id else None
+        self._subscription_revision += 1
+
+    def set_global_workspace_access(self, required: bool) -> None:
+        self.require_global_workspace_access = bool(required)
         self._subscription_revision += 1
 
     def _resolved_workspace_id(self) -> str | None:
@@ -188,6 +196,13 @@ class MembershipSocketGuard:
                 workspace_allowed = await database_sync_to_async(
                     workspace_membership_is_active
                 )(user.id, organization_id, workspace_id)
+            global_allowed = True
+            if member and self.require_global_workspace_access:
+                if self.closed or version != self.check_version:
+                    return False
+                global_allowed = bool(
+                    await has_global_workspace_access(user, organization_id)
+                )
         except Exception as exc:  # noqa: BLE001 - skip delivery until a check succeeds
             self._last_validated_at = None
             logger.warning(
@@ -202,7 +217,9 @@ class MembershipSocketGuard:
         if not member:
             await self._close()
             return False
-        if workspace_id is not None and not workspace_allowed:
+        if (workspace_id is not None and not workspace_allowed) or (
+            self.require_global_workspace_access and not global_allowed
+        ):
             await self._close(code=WORKSPACE_ACCESS_CLOSE_CODE)
             return False
         if template_id is not None and not template_allowed:
@@ -226,6 +243,7 @@ class MembershipSocketGuard:
             return True
         if (
             self._resolved_workspace_id() is None
+            and not self.require_global_workspace_access
             and self.consumer.scope.get("auth_scope") is not None
         ):
             return True

@@ -1062,6 +1062,10 @@ def _broadcast_annotation_discussion_update(item, comment, thread=None):
     if not item.organization_id:
         return
 
+    workspace_id = item.workspace_id
+    if workspace_id is None and item.queue_id:
+        workspace_id = item.queue.workspace_id
+
     payload = {
         "type": "annotation_discussion_updated",
         "data": {
@@ -1079,7 +1083,12 @@ def _broadcast_annotation_discussion_update(item, comment, thread=None):
 
     def _send():
         try:
-            send_message_to_channel(item.organization_id, payload)
+            send_message_to_channel(
+                item.organization_id,
+                payload,
+                workspace_id=workspace_id,
+                workspace_scoped=True,
+            )
         except Exception:
             logger.exception(
                 "annotation_discussion_websocket_broadcast_failed",
