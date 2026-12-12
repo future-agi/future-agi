@@ -673,7 +673,7 @@ def _serialize_external_entry(
 
 
 def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
-    releases = list_releases(organization)
+    releases = list_releases(organization, workspace)
     release_ids = [item["id"] for item in releases]
     release_meta: dict[str, tuple[datetime | None, dict[str, Any]]] = {}
     if release_ids:
@@ -716,7 +716,7 @@ def _entry_exists_for_org(organization, workspace, entry_key: str) -> bool:
             .filter(entry_key=entry_key)
             .exists()
         )
-    releases = list_releases(organization)
+    releases = list_releases(organization, workspace)
     if not releases:
         return False
     manifests = {

@@ -863,6 +863,7 @@ def _register(
         output / "environment",
         output / "suite",
         organization=job.organization,
+        workspace=job.workspace,
         expected_design=_expected_design(job, result),
     )
     return {

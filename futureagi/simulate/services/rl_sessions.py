@@ -433,9 +433,14 @@ def _published_locks(request):
 
 def _named_releases(request):
     """The environment releases the caller's organization may use: its own and the system's."""
+    from simulate.services.harness_provider import request_workspace
     from simulate.services.harness_releases import _usable
 
-    return _usable(HarnessEnvironmentRelease, request_organization(request))
+    return _usable(
+        HarnessEnvironmentRelease,
+        request_organization(request),
+        request_workspace(request),
+    )
 
 
 def _built_locks(request):
