@@ -6566,7 +6566,11 @@ class CSVExportView(APIView):
             if export_type == "runtest":
                 # Export RunTest data
                 run_test = get_object_or_404(
-                    RunTest, id=item_id, organization=user_organization, deleted=False
+                    RunTest,
+                    run_test_workspace_filter(request),
+                    id=item_id,
+                    organization=user_organization,
+                    deleted=False,
                 )
 
                 # Get all call executions for all test executions of this run test
