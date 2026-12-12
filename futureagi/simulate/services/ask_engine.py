@@ -1654,7 +1654,8 @@ def launch_ask(
                     build_from_version_enabled,
                 )
 
-                if build_from_version_enabled():
+                from_version = build_from_version_enabled()
+                if from_version:
                     from model_hub.models.evals_metric import EvalTemplateVersion
 
                     # The version number and the digest from one read, so the
@@ -1669,6 +1670,16 @@ def launch_ask(
                         template, stored_version, build_from_version=True
                     )
                 stored_digest = template_digest(stored_template)
+                if from_version and (
+                    version != definition.template_version
+                    or stored_digest != definition.template_digest
+                ):
+                    # The check above ran on another version than the one read
+                    # back here: a version saved between the two. Nothing stored
+                    # has been checked, so refuse rather than bill it.
+                    raise LaunchRefused(
+                        "question_changed", "This eval was changed. Choose it again."
+                    )
             else:
                 built, expected_digest, _ = typed_built[index]
                 template, version, stored_digest = _find_or_persist_question_template(

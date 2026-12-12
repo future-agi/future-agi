@@ -235,6 +235,50 @@ def test_a_new_current_version_between_the_check_and_the_launch_is_refused_with_
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_a_version_saved_right_after_the_launch_check_is_not_stored_unchecked(
+    settings, organization, workspace, user, selection, gate_passes, queued, enabled
+):
+    """The check reads one current version and the stored copy another, when a new
+    one is saved in between. The same prompt and labels with other scores pass the
+    grading's own comparison, since it compares the stored copy with itself, so the
+    launch refuses what the check never saw."""
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = enabled
+    template = _saved(organization, workspace, user)
+    definition = configured_eval("c1", template, modality="voice")
+    checked = ask_engine._configured_template
+
+    def check_then_save_a_new_version(*args, **kwargs):
+        found = checked(*args, **kwargs)
+        EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=template.config,
+            criteria=template.criteria,
+            model=template.model,
+            choice_scores={"Yes": 0.5, "No": 0.25},
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+        return found
+
+    with patch.object(
+        ask_engine, "_configured_template", side_effect=check_then_save_a_new_version
+    ):
+        if enabled:
+            with pytest.raises(LaunchRefused) as refused:
+                _launch(selection, organization, workspace, user, definition)
+            assert refused.value.code == "question_changed"
+            queued.assert_not_called()
+        else:
+            # Off, the row decides and a version saved after the check changes
+            # nothing the launch stores.
+            ask = _launch(selection, organization, workspace, user, definition)
+            assert ask.questions[0]["template_version"] == 1
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "change",
     [
