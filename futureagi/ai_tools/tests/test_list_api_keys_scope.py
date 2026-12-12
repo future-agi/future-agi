@@ -14,6 +14,7 @@ from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from ai_tools.base import ToolContext
 from ai_tools.tests.conftest import run_tool
+from ai_tools.tools.users._membership import SUPPORT_SESSION_MESSAGE
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
@@ -78,13 +79,13 @@ def _jwt_client(user, organization, workspace):
     return client
 
 
-def _ctx(user, organization, workspace):
+def _ctx(user, organization, workspace, *, support_session=False):
     clear_workspace_context()
     return ToolContext(
         user=user,
         organization=organization,
         workspace=workspace,
-        support_session=False,
+        support_session=support_session,
     )
 
 
@@ -553,3 +554,40 @@ def test_key_type_filter_preserves_workspace_scope_and_platform_exclusions(key_e
     assert not emit_keys.is_error, emit_keys.content
     assert emit_keys.data["api_keys"] == []
     assert emit_keys.data["total"] == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "support_session",
+    [True, None],
+    ids=["support-session", "unset-support-session"],
+)
+def test_support_session_and_unset_are_refused(key_env, support_session):
+    env = key_env
+    ctx = _ctx(env.member_a, env.org, env.ws_a, support_session=support_session)
+
+    result = run_tool("list_api_keys", {}, ctx)
+
+    assert result.is_error is True
+    assert result.error_code == "PERMISSION_DENIED"
+    assert result.data is None
+    assert SUPPORT_SESSION_MESSAGE in result.content
+    for marker in (
+        env.key_a.name,
+        env.key_b.name,
+        env.coding_agent_key.name,
+        env.system_key.name,
+        env.key_a.api_key[:8],
+        env.ws_a.name,
+        env.ws_b.name,
+    ):
+        assert marker not in result.content
+
+    allowed = run_tool(
+        "list_api_keys",
+        {},
+        _ctx(env.member_a, env.org, env.ws_a, support_session=False),
+    )
+    assert not allowed.is_error, allowed.content
+    allowed_ids = {row["id"] for row in allowed.data["api_keys"]}
+    assert allowed_ids == {str(env.key_a.id), str(env.coding_agent_key.id)}

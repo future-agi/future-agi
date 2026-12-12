@@ -12,11 +12,14 @@ from ai_tools.formatting import (
     section,
 )
 from ai_tools.registry import register_tool
+from ai_tools.tools.users._membership import refuse_support_session
 
 _ACCESS_DENIED_MESSAGE = "You do not have permission to see API keys."
 
 
 def _workspace_in_scope(key_workspace, active_workspace) -> bool:
+    # Must match tfc.utils.base_model.workspace_scope_q so rendered workspace
+    # names stay aligned with the queryset visibility rule.
     if key_workspace is None or getattr(key_workspace, "deleted", False):
         return False
     if active_workspace is None:
@@ -53,6 +56,10 @@ class ListApiKeysTool(BaseTool):
     input_model = ListApiKeysInput
 
     def execute(self, params: ListApiKeysInput, context: ToolContext) -> ToolResult:
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
+
         from django.db.models import Q
 
         from accounts.models.user import OrgApiKey
