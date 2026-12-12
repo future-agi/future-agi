@@ -9,9 +9,9 @@ import time
 from threading import Event
 
 from channels.db import database_sync_to_async
+from ee.falcon_ai.tool_scope import connector_for_execution
 from rest_framework.exceptions import PermissionDenied
 
-from ee.falcon_ai.tool_scope import connector_for_execution
 from tracer.services.falcon_analysis_scope import resolve_analysis_scope
 
 
@@ -96,7 +96,7 @@ class AnalysisGuard:
                     value = operation()
                     self.check()
                     outcome.append((True, value))
-            except BaseException as exc:
+            except BaseException as exc:  # noqa: BLE001 - marshal worker thread exception back to caller thread
                 outcome.append((False, exc))
             finally:
                 try:

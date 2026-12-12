@@ -138,7 +138,7 @@ def litellm_try_except(
         raise Exception(error_message) from root_exc
 
 
-def _vertex_sign_in_message(exception: BaseException) -> Optional[str]:
+def _vertex_sign_in_message(exception: BaseException) -> str | None:
     """The fixed message when Google's service account sign-in failed.
 
     The token endpoint's own reply is not shown to the user, and only the

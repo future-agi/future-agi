@@ -67,14 +67,16 @@ def _summary(project_id: str, window: RunSummaryWindow, row: dict | None) -> dic
         "errors": errors,
         "error_rate": (errors / runs) if runs else None,
         "latency_ms": (
-            {"p50": row["latency_p50"], "p95": row["latency_p95"]} if runs else None
+            {"p50": row["latency_p50"], "p95": row["latency_p95"]}
+            if row is not None and runs
+            else None
         ),
         "cost": (
             {"estimated_usd": float(row["usd_total"]), "source": COST_SOURCE}
-            if usd_span_count
+            if row is not None and usd_span_count
             else None
         ),
-        "last_run_at": _iso(row["last_run_at"]) if runs else None,
+        "last_run_at": _iso(row["last_run_at"]) if row is not None and runs else None,
     }
 
 

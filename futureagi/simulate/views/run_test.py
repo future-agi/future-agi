@@ -58,6 +58,7 @@ from simulate.models import (
 from simulate.models.agent_version import AgentVersion
 from simulate.models.run_test import CreateCallExecution
 from simulate.models.scenario_graph import ScenarioGraph
+from simulate.models.scenarios import run_test_scenario_scope
 from simulate.models.simulator_agent import run_test_simulator_agent_scope
 from simulate.models.test_execution import (
     CallExecutionSnapshot,
@@ -1239,12 +1240,24 @@ class RunTestExecutionView(APIView):
             requested_max_credits = request.validated_data.get("max_credits")
             # select_all = request.data.get("select_all", False)
 
-            # Get all available scenario IDs for this run test
+            # Get all available scenario IDs for this run test, inside the
+            # organization and workspace scope its runs load scenarios from
             run_test_scenario_ids = list(
-                run_test.scenarios.filter(deleted=False).values_list("id", flat=True)
+                run_test.scenarios.filter(
+                    run_test_scenario_scope(run_test), deleted=False
+                ).values_list("id", flat=True)
             )
 
             if scenario_ids:
+                # A run executes only scenarios attached to this run test.
+                attached_ids = {
+                    str(scenario_id) for scenario_id in run_test_scenario_ids
+                }
+                requested_ids = {str(scenario_id) for scenario_id in scenario_ids}
+                if not requested_ids <= attached_ids:
+                    return self.gm.not_found(
+                        "One or more selected scenarios are not attached to this run test."
+                    )
                 final_scenario_ids = scenario_ids
             else:
                 final_scenario_ids = [
@@ -7262,15 +7275,19 @@ def _reset_for_hosted_rerun(test_execution, call_execution) -> None:
     runner. One transaction under the execution's row lock, the lock ALK /batch
     allocation takes first, then the call's: no batch sees the call reset and
     claimable before it is the hosted runner's. The execution's other calls,
-    and who records them, are left as they are."""
+    and who records them, are left as they are. A call allocated from a
+    manifest keeps its manifest identity, so /batch adopts that same call."""
     from simulate.services.alk_simulate_ingestion import (
         HOSTED_RUNNER_RESULT_SINK,
+        MANIFEST_CALL_METADATA_KEYS,
         with_result_sink,
     )
 
     with transaction.atomic():
         TestExecution.no_workspace_objects.select_for_update().get(id=test_execution.id)
-        clear_call_for_rerun(call_execution)
+        clear_call_for_rerun(
+            call_execution, keep_metadata_keys=MANIFEST_CALL_METADATA_KEYS
+        )
         call_execution.call_metadata = with_result_sink(
             call_execution.call_metadata, HOSTED_RUNNER_RESULT_SINK
         )

@@ -211,6 +211,8 @@ class KeyMoment:
 
     kevinified: str
     verbatim: str
+    # The trace the moment is read from, for the recording gate; not serialized.
+    trace_id: str | None = None
 
 
 @dataclass

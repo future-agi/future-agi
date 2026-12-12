@@ -16,13 +16,13 @@ from __future__ import annotations
 import uuid
 
 import structlog
+from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-
-from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from tfc.constants.roles import OrganizationRoles
+
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2 import collector_tombstones
@@ -126,8 +126,6 @@ def _tombstone_ch_traces(
     retried like a failed write; the retry reads only spans still live, so the
     counts accumulate. After the last attempt the call gives up.
     """
-    from tracer.views.trace import _mirror_with_retry
-
     written = 0
 
     def step() -> bool:
@@ -137,7 +135,17 @@ def _tombstone_ch_traces(
         )
         return written >= expected
 
-    return _mirror_with_retry(step, "collector_spans")
+    for attempt in range(3):
+        try:
+            if step():
+                return True
+        except Exception as exc:  # noqa: BLE001 - retry best-effort CH tombstone
+            logger.warning(
+                "collector_spans_tombstone_retry",
+                attempt=attempt + 1,
+                error_type=type(exc).__name__,
+            )
+    return False
 
 
 def _still_live(project, ch_ids) -> set[str]:
@@ -154,7 +162,7 @@ def _still_live(project, ch_ids) -> set[str]:
                 project.id, ch_ids, server_execution_cap_ms=LIVE_SPAN_READ_CAP_MS
             )
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - treat ClickHouse recount failure as still live
         logger.warning(
             "public_trace_delete_recount_failed",
             project_id=str(project.id),
@@ -186,6 +194,7 @@ def _retire_ch_only_dependents(
     span (its trace left empty) is retired with them.
     """
     from model_hub.models.score import Score
+
     from tracer.models.eval_task import EvalTask
     from tracer.models.observation_span import EvalLogger
     from tracer.models.trace_annotation import TraceAnnotation
@@ -237,7 +246,7 @@ def _retire_ch_only_dependents_logged(
     DELETE no longer finds the ids and would never run it again."""
     try:
         _retire_ch_only_dependents(project, ch_ids, cutoff=cutoff, span_ids=span_ids)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - post-delete cascade is best-effort; log and queue durable retry
         logger.error(
             "public_trace_delete_ch_cascade_failed",
             project_id=str(project.id),
@@ -262,7 +271,7 @@ def _queue_cascade_retry(
     def queue() -> None:
         try:
             retire_ch_only_dependents_task.delay(str(project.id), ids, **extra)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - best-effort cascade retry enqueue on commit
             logger.error(
                 "public_trace_delete_ch_cascade_retry_not_queued",
                 project_id=str(project.id),
@@ -383,7 +392,7 @@ def delete_traces(
                 api_key=api_key,
                 action=AuditAction.TRACES_DELETE_FAILED,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - best-effort failure audit; preserve DeleteUnavailable 503
             # The caller still gets the 503, never a 500.
             logger.error(
                 "trace_delete_failed_audit_not_written",

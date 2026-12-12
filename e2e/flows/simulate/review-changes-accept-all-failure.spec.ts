@@ -1,4 +1,6 @@
 import { test, expect } from '../../lib/fixtures';
+import { E2E } from '../../lib/env';
+import { firstHopOptions } from '../../lib/backend-transport';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedHarnessEnvironment, seedReviewDraft } from '../../lib/simulate-seed';
 
@@ -92,7 +94,7 @@ test('SIM-E2E-100: Accept all shows an inline error on network failure, recovers
       decisionPosts += 1;
       if (decisionPosts === 1) {
         // Let the real backend commit the decisions, then reply with a CORS-less 504 like a timed-out proxy.
-        await route.fetch();
+        await route.fetch(firstHopOptions(route.request(), E2E.apiUrl, {}));
         await route.fulfill({ status: 504, contentType: 'text/html', body: '<html>504 Gateway Time-out</html>' });
         return;
       }
@@ -118,7 +120,7 @@ test('SIM-E2E-100: Accept all shows an inline error on network failure, recovers
     const { environmentId, changeCount } = await seedPendingReview(actor);
     const decisionsPattern = `**/harness-environments/${environmentId}/drafts/review/decisions/`;
     let decisionPosts = 0;
-    let releaseFirst: (() => void) | null = null;
+    let releaseFirst: () => void = () => {};
     const gate = new Promise<void>((resolve) => { releaseFirst = resolve; });
 
     await page.route(decisionsPattern, async (route) => {
@@ -137,7 +139,7 @@ test('SIM-E2E-100: Accept all shows an inline error on network failure, recovers
     );
     await acceptAll.dblclick();
     await expect(drawer.getByRole('button', { name: 'Accepting…' })).toBeDisabled();
-    releaseFirst?.();
+    releaseFirst();
     await firstResponse;
     await expect(drawer.getByText(`${changeCount} of ${changeCount} decided`)).toBeVisible({ timeout: UI_READY });
     // Wait for any queued second mutation in the TanStack scope to flush before asserting count.

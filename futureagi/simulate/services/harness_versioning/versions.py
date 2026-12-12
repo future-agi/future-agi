@@ -1963,10 +1963,12 @@ def _move_agent_default(
     from simulate.models import AgentVersion
     from simulate.services.harness_agent_versions import (
         _record_activation,
+        _side_row,
         hand_move,
         require_agent_pick,
     )
     from simulate.services.harness_versioning.nudges import schedule_environment_nudge
+    from simulate.services.harness_versioning.read import _activation_outcome
     from simulate.services.harness_versioning.validation import (
         drop_waiting_moves,
         gate_agent_move,
@@ -1999,6 +2001,11 @@ def _move_agent_default(
         _record_activation(version.id, {str(locked.id): "validating"})
         return locked, validation
     move_agent(locked, version, moved=hand_move(user, version.id))
+    report = getattr(_side_row(version.id), "preflight_report", None)
+    if _activation_outcome(report, locked.id) == "validating":
+        # An earlier pick of this version that waited here was replaced by this one:
+        # recorded as moved, as the validation would have recorded it.
+        _record_activation(version.id, {str(locked.id): "activated"})
     schedule_environment_nudge(
         locked.id,
         version.id,

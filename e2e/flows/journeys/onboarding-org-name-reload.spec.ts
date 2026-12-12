@@ -1,7 +1,9 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../../lib/backend-request";
+import { E2E } from "../../lib/env";
 
-const BASE_URL = process.env.E2E_BASE_URL || "http://127.0.0.1:3000";
-const API_URL = process.env.E2E_API_URL || "http://127.0.0.1:8000";
+const ROLE = "Backend / Platform Engineer / DevOps";
+const GOAL = "Monitor LLMs and Agents";
+const UI_READY = 60_000;
 
 test.describe("Onboarding organization name reload recovery", () => {
   test("reloading /auth/jwt/setup-org after role/goals returns to org-name step and persists submitted name", async ({
@@ -13,38 +15,48 @@ test.describe("Onboarding organization name reload recovery", () => {
     const password = `LaunchPass!${unique}9`;
     const submittedOrgName = `Acme Reload Org ${unique}`;
 
-    await page.goto(`${BASE_URL}/auth/jwt/register`);
-    await page.getByLabel(/email/i).fill(email);
-    await page.getByLabel(/password/i).first().fill(password);
-    const nameInput = page.getByLabel(/name/i).first();
-    if (await nameInput.isVisible()) {
-      await nameInput.fill("Reload Owner");
+    await page.goto(`${E2E.appUrl}/auth/jwt/register`);
+    const fullName = page.getByLabel(/Full Name/i);
+    const testFlight = page.getByText("Test flight", { exact: true });
+    await expect(fullName.or(testFlight)).toBeVisible({ timeout: UI_READY });
+    if (await testFlight.isVisible()) {
+      await testFlight.click();
+      await page.getByRole("button", { name: "Continue", exact: true }).click();
+      const next = page.getByRole("button", { name: "Continue", exact: true });
+      await expect(next).toBeEnabled({ timeout: UI_READY });
+      await next.click();
     }
-    await page.getByRole("button", { name: /sign up|register|create/i }).click();
-    await page.waitForURL(/setup-org/);
+    const signUp = page.getByRole("link", { name: "Create an account", exact: true });
+    await expect(fullName.or(signUp)).toBeVisible({ timeout: UI_READY });
+    if (await signUp.isVisible()) await signUp.click();
+
+    await fullName.fill("Reload Owner");
+    await page.getByLabel("Email address", { exact: true }).fill(email);
+    await page.getByLabel("Set password", { exact: true }).fill(password);
+    await page.getByLabel("Confirm password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Create account", exact: true }).click();
+    await page.waitForURL(/setup-org/, { timeout: UI_READY });
 
     // Complete step 0 (role) and step 1 (goals) to reach step 2 (Organization Name).
-    const firstRole = page.getByRole("button").first();
-    await firstRole.click();
-    await page.getByRole("button", { name: /continue/i }).click();
-    await page.getByRole("button").first().click();
-    await page.getByRole("button", { name: /continue/i }).click();
-    await expect(page).toHaveURL(/setup-org.*step=2/);
+    await page.getByText(ROLE, { exact: true }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByText(GOAL, { exact: true }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const orgInput = page.getByLabel(/Organization Name/i);
+    await expect(orgInput).toBeVisible({ timeout: UI_READY });
 
     // Reload bare /auth/jwt/setup-org and verify we return to step 2 instead of dashboard.
-    await page.goto(`${BASE_URL}/auth/jwt/setup-org`);
-    await expect(page).toHaveURL(/setup-org.*step=2/);
-
-    const orgInput = page.getByPlaceholder(/organization|company/i);
-    await expect(orgInput).toBeVisible();
+    await page.goto(`${E2E.appUrl}/auth/jwt/setup-org`);
+    await expect(page).toHaveURL(/\/auth\/jwt\/setup-org/, { timeout: UI_READY });
+    await expect(orgInput).toBeVisible({ timeout: UI_READY });
     await orgInput.fill(submittedOrgName);
-    await page.getByRole("button", { name: /continue|finish|get started/i }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
 
-    await page.waitForURL(/dashboard/);
+    await page.waitForURL(/\/dashboard\//, { timeout: UI_READY });
 
     const token = await page.evaluate(() => localStorage.getItem("accessToken"));
     expect(token).toBeTruthy();
-    const orgsResp = await request.get(`${API_URL}/accounts/organizations/`, {
+    const orgsResp = await request.get(`${E2E.apiUrl}/accounts/organizations/`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(orgsResp.ok()).toBeTruthy();

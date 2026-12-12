@@ -11,7 +11,9 @@ never uploads bytes (same pattern as the Vapi provider adapter).
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
@@ -37,6 +39,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.models.scenarios import run_test_scenario_scope
 from simulate.models.test_execution import CallTranscript
 from simulate.pydantic_schemas.chat import ChatRole
 from simulate.semantics import SupportedProviders
@@ -832,8 +835,6 @@ def _build_persona_scenario_dataset(
 
 def _append_persona_dataset_rows(dataset, personas, *, columns=None):
     """Append persona datapoints, preserving stable row order."""
-    import json
-
     from model_hub.models.develop_dataset import Cell, Column, Row
 
     if columns is None:
@@ -939,6 +940,155 @@ def resolved_agent_version(run_test: RunTest) -> AgentVersion | None:
     return resolve_run_agent_version(run_test)
 
 
+def _grouped_persona_rows(scenario: Scenarios) -> dict[str, set[str]]:
+    from model_hub.models.develop_dataset import Cell
+
+    rows_by_name: dict[str, set[str]] = defaultdict(set)
+    dataset_id = scenario.dataset_id
+    if dataset_id is None:
+        return rows_by_name
+    cells = Cell.objects.filter(
+        row__dataset_id=dataset_id,
+        row__deleted=False,
+        column__name="persona",
+        column__deleted=False,
+    ).values_list("row_id", "value")
+    for row_id, value in cells:
+        try:
+            identity = json.loads(value or "{}")
+        except ValueError:
+            continue
+        if isinstance(identity, dict) and identity.get("name"):
+            rows_by_name[str(identity["name"]).strip()].add(str(row_id))
+    return rows_by_name
+
+
+def _selectors_fit_rows(
+    rows: dict[str, Any],
+    persona_rows: dict[str, set[str]],
+    keys: list[str],
+    selectors: list[dict[str, str]],
+) -> bool:
+    """Whether every selector can be the row in its position.
+
+    Unless a key is its row's name, it must not be another row's name, and a
+    selector's persona name must equal its row's persona name when both exist.
+    """
+    names = {name for name in rows.values() if name}
+    row_personas = {row: name for name, ids in persona_rows.items() for row in ids}
+    for (row_id, name), key, selector in zip(
+        rows.items(), keys, selectors, strict=True
+    ):
+        persona = str(selector.get("persona_name") or "").strip()
+        if key == name:
+            continue
+        if key in names or (persona and row_personas.get(row_id, persona) != persona):
+            return False
+    return True
+
+
+def _grouped_selector_metadata(
+    run_test: RunTest,
+    scenario: Scenarios,
+    selectors: list[dict[str, str]],
+    *,
+    with_ids: bool,
+) -> dict[str, Any]:
+    """Bind the provisioned order once; reruns may reorder or omit rows.
+
+    Rows added after the binding was saved are matched by name or persona.
+    """
+    from model_hub.models.develop_dataset import Row
+
+    scenario_id = str(scenario.id)
+    dataset_id = scenario.dataset_id
+    rows = (
+        {
+            str(row.id): (row.metadata or {}).get("scenario_name")
+            for row in Row.objects.filter(
+                dataset_id=dataset_id, dataset__deleted=False, deleted=False
+            ).order_by("order", "id")
+        }
+        if dataset_id is not None
+        else {}
+    )
+    keys = [str(selector.get("scenario_key") or "").strip() for selector in selectors]
+    saved = (
+        run_test.executions.filter(
+            scenario_ids=[scenario_id], execution_metadata__alk_grouped_binding=True
+        )
+        .order_by("created_at", "id")
+        .values_list("execution_metadata__harness_executions", flat=True)
+        .first()
+    )
+    metadata: dict[str, Any] = {"alk_grouped_manifest": True}
+    by_persona = _grouped_persona_rows(scenario)
+    # Only the full start immediately after provision supplies a positional map,
+    # and only when no selector names a different row than the one in its place.
+    if (
+        with_ids
+        and not saved
+        and len(keys) == len(rows)
+        and all(keys)
+        and _selectors_fit_rows(rows, by_persona, keys, selectors)
+    ):
+        if len(set(keys)) != len(keys):
+            raise ALKSimulateIngestionError("Grouped scenario keys must be unique")
+        selected = list(rows)
+        metadata["alk_grouped_binding"] = True
+    else:
+        bound = {
+            entry["scenario_key"]: entry["dataset_row_id"] for entry in saved or []
+        }
+        held = set(bound.values())
+        by_key: dict[str, set[str]] = defaultdict(set)
+        for row_id, name in rows.items():
+            if name:
+                by_key[str(name)].add(row_id)
+        if not saved:
+            # A single-case suite may have the name only on the parent persona.
+            if len(rows) == 1 and scenario.metadata.get("persona_count") == 1:
+                persona = scenario.metadata.get("persona") or {}
+                if persona.get("scenario_key"):
+                    by_key[persona["scenario_key"]].update(rows)
+                if persona.get("name") and not by_persona:
+                    by_persona[persona["name"]] = set(rows)
+        selected = []
+        for key, selector in zip(keys, selectors, strict=True):
+            persona_name = str(selector.get("persona_name") or "").strip()
+            # A key the binding lacks can name only a row the binding does not hold.
+            taken = held if key else set()
+            matches = {bound[key]} if key in bound else by_key.get(key, set()) - taken
+            if persona_name and key not in bound:
+                persona_matches = by_persona.get(persona_name, set()) - taken
+                if matches and persona_matches and matches.isdisjoint(persona_matches):
+                    raise ALKSimulateIngestionError(
+                        "Scenario name and persona match different rows"
+                    )
+                matches = matches or persona_matches
+            if len(matches) != 1:
+                label = key or persona_name or "<empty>"
+                raise ALKSimulateIngestionError(
+                    f"Scenario selector {label!r} matched {len(matches)} saved rows"
+                )
+            (row_id,) = matches
+            if row_id not in rows or row_id in selected:
+                raise ALKSimulateIngestionError("Scenario row is missing or repeated")
+            selected.append(row_id)
+
+    metadata["harness_executions"] = [
+        {
+            "scenario_id": scenario_id,
+            "dataset_row_id": row_id,
+            "scenario_key": key,
+            "execution_key": uuid.uuid4().hex,
+            "trial_index": 1,
+        }
+        for key, row_id in zip(keys, selected, strict=True)
+    ]
+    return metadata
+
+
 def create_alk_sim_test_execution(
     run_test: RunTest,
     *,
@@ -958,9 +1108,8 @@ def create_alk_sim_test_execution(
     ``result_sink`` names who records the execution's call results (see
     ``RESULT_SINK_KEY``); none is recorded when it is not given.
     """
-    active_scenario_ids = list(
-        run_test.scenarios.filter(deleted=False).values_list("id", flat=True)
-    )
+    active = run_test.scenarios.filter(deleted=False)
+    active_scenario_ids = list(active.values_list("id", flat=True))
     if scenario_ids:
         requested = {str(sid) for sid in scenario_ids}
         allowed = {str(sid) for sid in active_scenario_ids}
@@ -970,8 +1119,21 @@ def create_alk_sim_test_execution(
             raise ALKSimulateIngestionError(
                 f"Scenarios not attached to this run test: {sorted(missing)}"
             )
-    elif scenario_selectors:
-        attached = list(run_test.scenarios.filter(deleted=False))
+    else:
+        chosen = [str(sid) for sid in active_scenario_ids]
+
+    selector_metadata = {}
+    attached = list(active.filter(id__in=chosen)) if scenario_selectors else []
+    if (
+        scenario_selectors
+        and len(attached) == 1
+        and (attached[0].metadata or {}).get("origin") == GROUPED_SCENARIOS_ORIGIN
+    ):
+        chosen = [str(attached[0].id)]
+        selector_metadata = _grouped_selector_metadata(
+            run_test, attached[0], scenario_selectors, with_ids=bool(scenario_ids)
+        )
+    elif scenario_selectors and not scenario_ids:
         chosen = []
         used: set[str] = set()
         for selector in scenario_selectors:
@@ -998,8 +1160,6 @@ def create_alk_sim_test_execution(
             selected = matches[0]
             chosen.append(str(selected.id))
             used.add(str(selected.id))
-    else:
-        chosen = [str(sid) for sid in active_scenario_ids]
 
     if not chosen:
         raise ALKSimulateIngestionError(
@@ -1017,6 +1177,7 @@ def create_alk_sim_test_execution(
         agent_definition=run_test.agent_definition,
         agent_version=agent_version or resolved_agent_version(run_test),
         execution_metadata={
+            **selector_metadata,
             **({"harness_job_id": str(harness_job_id)} if harness_job_id else {}),
             **({RESULT_SINK_KEY: result_sink} if result_sink else {}),
             GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
@@ -1478,7 +1639,7 @@ def _build_expected_call_executions(
         try:
             scenario = Scenarios.objects.select_related(
                 "simulator_agent", "dataset", "agent_definition"
-            ).get(id=scenario_id, deleted=False)
+            ).get(run_test_scenario_scope(run_test), id=scenario_id, deleted=False)
         except Scenarios.DoesNotExist:
             logger.warning(
                 "livekit_batch_scenario_missing", scenario_id=str(scenario_id)
@@ -1601,6 +1762,28 @@ def _build_manifest_call_executions(
             "a selected harness scenario is no longer available"
         )
 
+    if (test_execution.execution_metadata or {}).get("alk_grouped_manifest"):
+        from model_hub.models.develop_dataset import Row
+
+        (parent,) = scenarios.values()
+        row_ids = [entry["dataset_row_id"] for entry in execution_manifest]
+        # Lock the rows and their current dataset link until the batch is written.
+        active_rows = (
+            Row.objects.select_for_update()
+            .filter(
+                id__in=row_ids,
+                deleted=False,
+                dataset__deleted=False,
+                dataset__scenarios=parent,
+                dataset__scenarios__deleted=False,
+            )
+            .values_list("id", flat=True)
+        )
+        if len(active_rows) != len(row_ids):
+            raise ALKSimulateIngestionError(
+                "A selected scenario row is no longer available"
+            )
+
     test_executor = TestExecutor(initialize_voice_service=False)
     expected: list[CallExecution] = []
     for entry in execution_manifest:
@@ -1648,6 +1831,15 @@ def _call_execution_key(call_execution: CallExecution) -> tuple[str, ...]:
         str(call_execution.scenario_id),
         str(call_execution.row_id) if call_execution.row_id else "",
     )
+
+
+# The manifest identity `_call_execution_key` matches a call by. A call reset for a
+# rerun keeps it, so /batch adopts that call again instead of allocating another.
+MANIFEST_CALL_METADATA_KEYS = (
+    "harness_execution_key",
+    SCENARIO_KEY,
+    "harness_trial_index",
+)
 
 
 def _simulator_llm_model() -> str:
@@ -1958,11 +2150,8 @@ def _reconcile_template_row_attribution(
     merged = dict(call_execution.call_metadata or {})
     existing_row = merged.get("row_data")
     row_data = dict(existing_row) if isinstance(existing_row, dict) else {}
-    incoming_meta = (
-        payload.get("call_metadata")
-        if isinstance(payload.get("call_metadata"), dict)
-        else {}
-    )
+    raw_meta = payload.get("call_metadata")
+    incoming_meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
 
     submitted_persona = (
         payload.get("persona")
