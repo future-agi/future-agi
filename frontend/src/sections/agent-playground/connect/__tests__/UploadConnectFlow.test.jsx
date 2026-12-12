@@ -941,7 +941,10 @@ describe("UploadConnectFlow", () => {
 
   it("hands the picked agent's entry options to the build form", () => {
     const onComplete = vi.fn();
-    startAt(SERVER_SCAN, { onComplete });
+    startAt(SERVER_SCAN, {
+      onComplete,
+      draftKey: "agents.connect.upload.draft",
+    });
     pick("api");
     fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
 

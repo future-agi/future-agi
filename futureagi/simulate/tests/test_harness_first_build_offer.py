@@ -4,8 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 
-from simulate.models import HarnessNudge, HostedHarnessJob
+from simulate.models import HarnessNudge, HostedHarnessAttempt, HostedHarnessJob
 from simulate.services.agent_compatibility import compare_contracts
 from simulate.services.harness_versioning import first_build, nudges
 from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
@@ -61,6 +62,9 @@ def _stopped_first_build(user, workspace, storage, key):
         suite_version=None,
         payload=payload,
         failure={"domain": "agent", "code": "health_check_failed", "retryable": True},
+    )
+    HostedHarnessAttempt.no_workspace_objects.filter(job=environment).update(
+        cleanup_verified_at=timezone.now()
     )
     environment.refresh_from_db()
     return environment, a1, a2
@@ -351,6 +355,21 @@ class TestOffer:
         nudges.reconcile_environment_nudges(environment.id)
 
         assert _cards(environment) == []
+
+    def test_a_version_that_passes_preflight_is_offered_to_a_stopped_first_build(
+        self, user, workspace, storage, scheduled
+    ):
+        environment, a1, a2 = _stopped_first_build(user, workspace, storage, "fb-raise")
+
+        nudge = nudges.raise_environment_nudge(
+            environment.id, a2.id, default_moved=False
+        )
+
+        [card] = _cards(environment)
+        assert nudge is not None and nudge.id == card.id
+        assert card.state == "pending"
+        assert card.trigger_agent_version_id == a2.id
+        assert card.base_agent_version_id == a1.id
 
     def test_a_build_that_landed_closes_its_open_offer(
         self, user, workspace, storage, scheduled

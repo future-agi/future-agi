@@ -1534,8 +1534,11 @@ def _raise_environment_nudge(
         moved_quietly,
         values_only,
     )
+    from simulate.services.harness_versioning import first_build
 
     environment = _head(environment_id)
+    if first_build.never_built_failed(environment):
+        return first_build.offer_first_build(environment_id)
     if (
         environment is None
         or not _raisable(environment)
@@ -1774,7 +1777,7 @@ def _missed_offer(environment: HostedHarnessJob) -> Any:
             trigger_agent_version_id=runtime.agent_version_id,
         )
         .exclude(state=State.REPLACED)
-        .exclude(facts__first_build=True),
+        .exclude(facts__contains={"first_build": True}),
         _asked_at(environment, runtime.agent_version_id),
     ).exists()
     return None if offered else runtime.agent_version_id
