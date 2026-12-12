@@ -1,11 +1,20 @@
+from typing import Any
+
 from django.db.models import Q
 from rest_framework import serializers
 
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from tracer.models.eval_ci_cd import EvaluationRun
 from tracer.models.project import Project
+from tracer.utils.request_authority import (
+    current_request_workspace,
+    project_workspace_scope_q,
+    reads_without_workspace,
+)
 
 
 def _request_organization(context):
@@ -23,6 +32,93 @@ def _request_organization(context):
     return organization
 
 
+def eval_template_scope_q(organization: Any, workspace: Any) -> Q:
+    """Return the EvalTemplate visibility filter for (organization, workspace).
+
+    Matches templates in ``organization`` and ``workspace`` (plus legacy
+    null-workspace rows when ``workspace`` is the organization's default or
+    when a legacy null-workspace project runs without a selected workspace),
+    together with truly global built-in system templates.
+    """
+    organization_pk: Any = getattr(organization, "pk", None)
+    if organization_pk is None:
+        return Q(pk__in=[])
+
+    builtin = Q(
+        owner=OwnerChoices.SYSTEM.value,
+        organization__isnull=True,
+        workspace__isnull=True,
+    )
+    if workspace is None:
+        return Q(organization_id=organization_pk, workspace__isnull=True) | builtin
+
+    in_workspace = Q(organization_id=organization_pk, workspace=workspace)
+    if getattr(workspace, "is_default", False):
+        in_workspace |= Q(
+            organization_id=organization_pk,
+            workspace__isnull=True,
+        )
+    return in_workspace | builtin
+
+
+def _resolve_project_workspace(
+    request: Any, organization: Any, project: Project
+) -> Workspace | None:
+    """Resolve the active, caller-accessible workspace authorized for ``project``."""
+    organization_pk: Any = getattr(organization, "pk", None)
+    if organization_pk is None:
+        raise serializers.ValidationError("No organization for this request.")
+
+    request_workspace = current_request_workspace(request)
+    if getattr(request, "workspace", None) is not None:
+        if not isinstance(request_workspace, Workspace):
+            raise serializers.ValidationError(
+                {"project_name": f"Project with name '{project.name}' not found."}
+            )
+        if project.workspace_id is None:
+            if not getattr(request_workspace, "is_default", False):
+                msg = f"Project with name '{project.name}' not found."
+                raise serializers.ValidationError({"project_name": msg})
+            return request_workspace
+        if project.workspace_id != request_workspace.pk:
+            raise serializers.ValidationError(
+                {"project_name": f"Project with name '{project.name}' not found."}
+            )
+        return request_workspace
+
+    # A request with no selected workspace reaches here only for an active
+    # org Admin/Owner already verified by project_workspace_scope_q. Scope
+    # templates to the project's active workspace, or None for legacy projects.
+    if project.workspace_id is None:
+        return None
+
+    workspace = (
+        Workspace.no_workspace_objects.select_related("organization")
+        .filter(
+            pk=project.workspace_id,
+            organization_id=organization_pk,
+            is_active=True,
+        )
+        .first()
+    )
+    actor = getattr(request, "user", None)
+    actor_pk: Any = getattr(actor, "pk", None)
+    live_user = (
+        User.objects.filter(pk=actor_pk, is_active=True).first()
+        if actor_pk is not None
+        else None
+    )
+    if (
+        workspace is None
+        or live_user is None
+        or not live_user.can_access_workspace(workspace)
+    ):
+        raise serializers.ValidationError(
+            {"project_name": f"Project with name '{project.name}' not found."}
+        )
+    return workspace
+
+
 class CICDEvaluationItemSerializer(serializers.Serializer):
     eval_template = serializers.CharField(required=True, allow_blank=False)
     inputs = serializers.DictField(required=True, allow_empty=False)
@@ -31,19 +127,21 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
     )
     config = serializers.DictField(required=False, default={})
 
-    def _get_eval_template(self, eval_template_name, organization):
-        """Fetches and returns the evaluation template."""
+    def _get_eval_template(self, eval_template_name, organization, workspace):
+        """Fetches and returns the authorized evaluation template."""
         try:
-            return EvalTemplate.no_workspace_objects.get(
-                Q(name=eval_template_name)
-                & (Q(organization=organization) | Q(organization__isnull=True))
-            )
+            return EvalTemplate.no_workspace_objects.filter(
+                eval_template_scope_q(organization, workspace)
+            ).get(name=eval_template_name)
         except EvalTemplate.DoesNotExist:
-            raise serializers.ValidationError(  # noqa: B904
-                {
-                    "eval_template": f"Evaluation template with name '{eval_template_name}' not found."
-                }
+            msg = f"Evaluation template with name '{eval_template_name}' not found."
+            raise serializers.ValidationError({"eval_template": msg}) from None
+        except EvalTemplate.MultipleObjectsReturned:
+            msg = (
+                "More than one evaluation template matches name "
+                f"'{eval_template_name}'."
             )
+            raise serializers.ValidationError({"eval_template": msg}) from None
 
     def _check_model(self, eval_template, model_name):
         """Validates the model for system-owned evaluation templates."""
@@ -109,13 +207,14 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
                     {"inputs": "All input lists must have the same length."}
                 )
 
-    def validate(self, data):
-        organization = _request_organization(self.context)
+    def validate_for_scope(self, data, organization, workspace):
         eval_template_name = data.get("eval_template")
         model_name = data.get("model_name")
         inputs = data.get("inputs")
 
-        eval_template = self._get_eval_template(eval_template_name, organization)
+        eval_template = self._get_eval_template(
+            eval_template_name, organization, workspace
+        )
         self._check_model(eval_template, model_name)
         self._check_input_keys(eval_template, inputs)
         self._check_input_values(inputs)
@@ -125,9 +224,27 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
                 eval_template.config, data.get("config", {})
             )
         except ValueError as e:
-            raise serializers.ValidationError({"config": str(e)})  # noqa: B904
+            raise serializers.ValidationError({"config": str(e)}) from e
 
+        data["eval_template_obj"] = eval_template
         return data
+
+    def validate(self, data):
+        self._check_input_values(data.get("inputs"))
+        if getattr(self, "parent", None) is not None:
+            return data
+
+        organization = _request_organization(self.context)
+        request = self.context.get("request")
+        workspace = current_request_workspace(request)
+        if workspace is None and (
+            getattr(request, "workspace", None) is not None
+            or not reads_without_workspace(request)
+        ):
+            name = data.get("eval_template")
+            msg = f"Evaluation template with name '{name}' not found."
+            raise serializers.ValidationError({"eval_template": msg})
+        return self.validate_for_scope(data, organization, workspace)
 
 
 class CICDJobSerializer(serializers.Serializer):
@@ -137,35 +254,69 @@ class CICDJobSerializer(serializers.Serializer):
         many=True, required=True, allow_empty=False
     )
 
-    def _validate_project(self, project_name, organization):
-        """Validates that the project exists and belongs to the user's organization."""
+    def _validate_project(self, project_name, organization, request):
+        """Validates that the project exists in the caller's authorized scope."""
         try:
-            return Project.objects.get(
-                name=project_name, organization=organization, trace_type="observe"
+            return Project.no_workspace_objects.filter(
+                project_workspace_scope_q(request, project_prefix="")
+            ).get(
+                name=project_name,
+                organization=organization,
+                trace_type="observe",
             )
         except Project.DoesNotExist:
-            raise serializers.ValidationError(  # noqa: B904
+            raise serializers.ValidationError(
                 {"project_name": f"Project with name '{project_name}' not found."}
-            )
+            ) from None
+        except Project.MultipleObjectsReturned:
+            raise serializers.ValidationError(
+                {"project_name": f"Multiple projects match name '{project_name}'."}
+            ) from None
 
     def _validate_version(self, project, version):
         """Validates that the version is unique for the given project."""
-        if EvaluationRun.objects.filter(project=project, version=version).exists():
-            raise serializers.ValidationError(
-                {
-                    "version": f"An evaluation run for version '{version}' already exists in this project."
-                }
+        if EvaluationRun.no_workspace_objects.filter(
+            project=project, version=version
+        ).exists():
+            msg = (
+                f"An evaluation run for version '{version}' "
+                "already exists in this project."
             )
+            raise serializers.ValidationError({"version": msg})
 
     def validate(self, data):
         project_name = data.get("project_name")
         version = data.get("version")
         organization = _request_organization(self.context)
+        request = self.context.get("request")
 
-        project = self._validate_project(project_name, organization)
+        project = self._validate_project(project_name, organization, request)
+        workspace = _resolve_project_workspace(request, organization, project)
         self._validate_version(project, version)
 
+        item_serializer = CICDEvaluationItemSerializer(context=self.context)
+        validated_items: list[dict[str, Any]] = []
+        item_errors: list[Any] = []
+        has_errors = False
+        for item in data.get("eval_data", []):
+            try:
+                validated_item = item_serializer.validate_for_scope(
+                    item, organization, workspace
+                )
+            except serializers.ValidationError as exc:
+                has_errors = True
+                item_errors.append(exc.detail)
+            else:
+                validated_items.append(validated_item)
+                item_errors.append({})
+
+        if has_errors:
+            raise serializers.ValidationError({"eval_data": item_errors})
+
         data["project"] = project
+        data["organization"] = organization
+        data["workspace"] = workspace
+        data["eval_data"] = validated_items
         return data
 
 

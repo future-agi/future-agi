@@ -5,8 +5,11 @@ Tests for SDK CI/CD evaluation endpoints that allow running evaluations via pipe
 Note: These endpoints use APIKeyAuthentication which accepts both JWT and API key auth.
 """
 
+from unittest.mock import patch
+
 import pytest
 from rest_framework import status
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 
 @pytest.fixture
@@ -74,6 +77,11 @@ def eval_template(db):
             "organization": None,  # System template
         },
     )
+    EvalTemplate.all_objects.filter(pk=template.pk).update(
+        organization=None,
+        workspace=None,
+    )
+    template.refresh_from_db()
     return template
 
 
@@ -342,3 +350,533 @@ class TestCICDEvaluationsGetAPI:
         )
         # Returns 400 because version doesn't exist, but auth succeeded
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+CICD_PIPELINE_URL = "/sdk/api/v1/evaluate-pipeline/"
+
+
+def _create_cicd_template(
+    name,
+    organization,
+    workspace,
+    *,
+    eval_id,
+    owner="user",
+    required_keys=None,
+    deleted=False,
+):
+    from model_hub.models.evals_metric import EvalTemplate
+    from tfc.middleware.workspace_context import (
+        clear_workspace_context,
+        set_workspace_context,
+    )
+
+    clear_workspace_context()
+    if workspace is not None and organization is not None:
+        set_workspace_context(workspace=workspace, organization=organization)
+    try:
+        template = EvalTemplate.no_workspace_objects.create(
+            name=name,
+            description=f"CI template {name}",
+            eval_id=eval_id,
+            eval_tags=["test", "cicd"],
+            config={
+                "eval_type_id": "TestEval",
+                "required_keys": required_keys or ["text"],
+                "optional_keys": [],
+                "custom_eval": owner == "user",
+            },
+            owner=owner,
+            organization=organization,
+            workspace=workspace,
+            deleted=deleted,
+        )
+        EvalTemplate.all_objects.filter(pk=template.pk).update(
+            organization=organization,
+            workspace=workspace,
+            deleted=deleted,
+        )
+        template.refresh_from_db()
+        return template
+    finally:
+        clear_workspace_context()
+
+
+def _create_observe_project(name, organization, workspace):
+    from model_hub.models.ai_model import AIModel
+    from tfc.middleware.workspace_context import clear_workspace_context
+    from tracer.models.project import Project
+
+    clear_workspace_context()
+    project = Project.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    Project.all_objects.filter(pk=project.pk).update(
+        organization=organization,
+        workspace=workspace,
+    )
+    project.refresh_from_db()
+    return project
+
+
+def _post_cicd_pipeline(key, *, project_name, version, eval_template, inputs):
+    from accounts.tests.legacy_org_helpers import key_headers
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    clear_workspace_context()
+    try:
+        with patch("tfc.temporal.evaluations.start_evaluation_workflow"):
+            return APIClient().post(
+                CICD_PIPELINE_URL,
+                {
+                    "project_name": project_name,
+                    "version": version,
+                    "eval_data": [
+                        {
+                            "eval_template": eval_template,
+                            "inputs": inputs,
+                        }
+                    ],
+                },
+                format="json",
+                **key_headers(key),
+            )
+    finally:
+        clear_workspace_context()
+
+
+@pytest.fixture
+def cicd_workspaces(db):
+    from accounts.models.workspace import Workspace
+    from accounts.tests.legacy_org_helpers import org_with_workspace, user_key
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    clear_workspace_context()
+    org, ws_default = org_with_workspace("CICD Scope Org")
+    founder = ws_default.created_by
+    ws_red = Workspace.no_workspace_objects.create(
+        name="Red Workspace",
+        organization=org,
+        is_default=False,
+        is_active=True,
+        created_by=founder,
+    )
+    ws_blue = Workspace.no_workspace_objects.create(
+        name="Blue Workspace",
+        organization=org,
+        is_default=False,
+        is_active=True,
+        created_by=founder,
+    )
+    red_user = _make_workspace_user(
+        org,
+        ws_red,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+        prefix="red-writer",
+    )
+    blue_user = _make_workspace_user(
+        org,
+        ws_blue,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+        prefix="blue-writer",
+    )
+    default_user = _make_workspace_user(
+        org,
+        ws_default,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+        prefix="default-writer",
+    )
+    red_key = user_key(red_user, org, ws_red)
+    blue_key = user_key(blue_user, org, ws_blue)
+    default_key = user_key(default_user, org, ws_default)
+    red_project = _create_observe_project("red-observe", org, ws_red)
+    blue_project = _create_observe_project("blue-observe", org, ws_blue)
+    default_project = _create_observe_project("default-observe", org, ws_default)
+    clear_workspace_context()
+    return {
+        "org": org,
+        "ws_default": ws_default,
+        "ws_red": ws_red,
+        "ws_blue": ws_blue,
+        "red_user": red_user,
+        "blue_user": blue_user,
+        "default_user": default_user,
+        "red_key": red_key,
+        "blue_key": blue_key,
+        "default_key": default_key,
+        "red_project": red_project,
+        "blue_project": blue_project,
+        "default_project": default_project,
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestCICDEvaluationsWorkspaceScope:
+    """CI evaluation template lookup and persistence stay within workspace scope."""
+
+    def test_sibling_workspace_private_template_rejected_and_leaves_no_rows(
+        self, cicd_workspaces
+    ):
+        from model_hub.models.evaluation import Evaluation
+        from tracer.models.eval_ci_cd import EvaluationResult, EvaluationRun
+
+        org = cicd_workspaces["org"]
+        ws_red = cicd_workspaces["ws_red"]
+        ws_blue = cicd_workspaces["ws_blue"]
+        red_template = _create_cicd_template(
+            "quality-check", org, ws_red, eval_id=991001
+        )
+
+        red_resp = _post_cicd_pipeline(
+            cicd_workspaces["red_key"],
+            project_name=cicd_workspaces["red_project"].name,
+            version="red-v1",
+            eval_template="quality-check",
+            inputs={"text": ["sample"]},
+        )
+        assert red_resp.status_code == status.HTTP_200_OK, red_resp.content
+        run_id = red_resp.json()["result"]["evaluation_run_id"]
+        run = EvaluationRun.no_workspace_objects.get(id=run_id)
+        assert run.organization_id == org.id
+        assert run.workspace_id == ws_red.id
+
+        results = list(
+            EvaluationResult.no_workspace_objects.select_related("evaluation").filter(
+                evaluation_run=run
+            )
+        )
+        assert len(results) == 1
+        assert results[0].organization_id == org.id
+        assert results[0].workspace_id == ws_red.id
+        assert results[0].evaluation.eval_template_id == red_template.id
+        assert results[0].evaluation.organization_id == org.id
+        assert results[0].evaluation.workspace_id == ws_red.id
+
+        blue_resp = _post_cicd_pipeline(
+            cicd_workspaces["blue_key"],
+            project_name=cicd_workspaces["blue_project"].name,
+            version="blue-v1",
+            eval_template="quality-check",
+            inputs={"text": ["sample"]},
+        )
+        assert blue_resp.status_code == status.HTTP_400_BAD_REQUEST, blue_resp.content
+        assert "eval_data.0.eval_template" in blue_resp.json()["errors"]
+        assert not EvaluationRun.no_workspace_objects.filter(
+            project=cicd_workspaces["blue_project"]
+        ).exists()
+        assert not Evaluation.no_workspace_objects.filter(
+            user=cicd_workspaces["blue_user"]
+        ).exists()
+        assert not EvaluationResult.no_workspace_objects.filter(
+            workspace=ws_blue
+        ).exists()
+
+    def test_same_named_custom_templates_resolve_independently_per_workspace(
+        self, cicd_workspaces
+    ):
+        from tracer.models.eval_ci_cd import EvaluationResult
+
+        org = cicd_workspaces["org"]
+        ws_red = cicd_workspaces["ws_red"]
+        ws_blue = cicd_workspaces["ws_blue"]
+        red_template = _create_cicd_template(
+            "quality-check", org, ws_red, eval_id=991002
+        )
+        blue_template = _create_cicd_template(
+            "quality-check", org, ws_blue, eval_id=991003
+        )
+
+        red_resp = _post_cicd_pipeline(
+            cicd_workspaces["red_key"],
+            project_name=cicd_workspaces["red_project"].name,
+            version="red-same-v1",
+            eval_template="quality-check",
+            inputs={"text": ["sample-red"]},
+        )
+        assert red_resp.status_code == status.HTTP_200_OK, red_resp.content
+        red_run_id = red_resp.json()["result"]["evaluation_run_id"]
+        [red_result] = EvaluationResult.no_workspace_objects.select_related(
+            "evaluation"
+        ).filter(evaluation_run_id=red_run_id)
+        assert red_result.workspace_id == ws_red.id
+        assert red_result.evaluation.eval_template_id == red_template.id
+        assert red_result.evaluation.workspace_id == ws_red.id
+
+        blue_resp = _post_cicd_pipeline(
+            cicd_workspaces["blue_key"],
+            project_name=cicd_workspaces["blue_project"].name,
+            version="blue-same-v1",
+            eval_template="quality-check",
+            inputs={"text": ["sample-blue"]},
+        )
+        assert blue_resp.status_code == status.HTTP_200_OK, blue_resp.content
+        blue_run_id = blue_resp.json()["result"]["evaluation_run_id"]
+        [blue_result] = EvaluationResult.no_workspace_objects.select_related(
+            "evaluation"
+        ).filter(evaluation_run_id=blue_run_id)
+        assert blue_result.workspace_id == ws_blue.id
+        assert blue_result.evaluation.eval_template_id == blue_template.id
+        assert blue_result.evaluation.workspace_id == ws_blue.id
+
+    def test_global_builtin_works_and_inaccessible_template_controls_rejected(
+        self, cicd_workspaces
+    ):
+        from accounts.models import Organization
+        from model_hub.models.evaluation import Evaluation
+        from tracer.models.eval_ci_cd import EvaluationResult, EvaluationRun
+
+        org = cicd_workspaces["org"]
+        ws_red = cicd_workspaces["ws_red"]
+        ws_blue = cicd_workspaces["ws_blue"]
+        other_org = Organization.objects.create(name="CICD Other Org")
+
+        global_template = _create_cicd_template(
+            "global-ci-check", None, None, eval_id=991004, owner="system"
+        )
+        _create_cicd_template(
+            "orgless-user-check", None, None, eval_id=991005, owner="user"
+        )
+        _create_cicd_template(
+            "ws-system-check", None, ws_red, eval_id=991006, owner="system"
+        )
+        _create_cicd_template(
+            "other-org-sys-check", other_org, None, eval_id=991007, owner="system"
+        )
+        _create_cicd_template(
+            "deleted-blue-check",
+            org,
+            ws_blue,
+            eval_id=991008,
+            owner="user",
+            deleted=True,
+        )
+
+        for key_name, proj_name, ws_name, ver in (
+            ("red_key", "red_project", "ws_red", "red-global-v1"),
+            ("blue_key", "blue_project", "ws_blue", "blue-global-v1"),
+        ):
+            resp = _post_cicd_pipeline(
+                cicd_workspaces[key_name],
+                project_name=cicd_workspaces[proj_name].name,
+                version=ver,
+                eval_template=global_template.name,
+                inputs={"text": ["sample"]},
+            )
+            assert resp.status_code == status.HTTP_200_OK, resp.content
+            run_id = resp.json()["result"]["evaluation_run_id"]
+            [result] = EvaluationResult.no_workspace_objects.select_related(
+                "evaluation"
+            ).filter(evaluation_run_id=run_id)
+            assert result.evaluation.eval_template_id == global_template.id
+            assert result.evaluation.workspace_id == cicd_workspaces[ws_name].id
+
+        blocked_names = (
+            "orgless-user-check",
+            "ws-system-check",
+            "other-org-sys-check",
+            "deleted-blue-check",
+        )
+        for idx, blocked_name in enumerate(blocked_names):
+            resp = _post_cicd_pipeline(
+                cicd_workspaces["blue_key"],
+                project_name=cicd_workspaces["blue_project"].name,
+                version=f"blue-blocked-{idx}",
+                eval_template=blocked_name,
+                inputs={"text": ["sample"]},
+            )
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+            assert not EvaluationRun.no_workspace_objects.filter(
+                project=cicd_workspaces["blue_project"],
+                version=f"blue-blocked-{idx}",
+            ).exists()
+
+        blue_eval_count = Evaluation.no_workspace_objects.filter(
+            user=cicd_workspaces["blue_user"]
+        ).count()
+        assert blue_eval_count == 1
+
+    def test_legacy_null_workspace_template_visible_only_in_default_workspace(
+        self, cicd_workspaces
+    ):
+        from tracer.models.eval_ci_cd import EvaluationResult, EvaluationRun
+
+        org = cicd_workspaces["org"]
+        ws_default = cicd_workspaces["ws_default"]
+        legacy_template = _create_cicd_template(
+            "legacy-org-check", org, None, eval_id=991009, owner="user"
+        )
+
+        default_resp = _post_cicd_pipeline(
+            cicd_workspaces["default_key"],
+            project_name=cicd_workspaces["default_project"].name,
+            version="default-legacy-v1",
+            eval_template="legacy-org-check",
+            inputs={"text": ["sample"]},
+        )
+        assert default_resp.status_code == status.HTTP_200_OK, default_resp.content
+        run_id = default_resp.json()["result"]["evaluation_run_id"]
+        [result] = EvaluationResult.no_workspace_objects.select_related(
+            "evaluation"
+        ).filter(evaluation_run_id=run_id)
+        assert result.evaluation.eval_template_id == legacy_template.id
+        assert result.evaluation.workspace_id == ws_default.id
+
+        blue_resp = _post_cicd_pipeline(
+            cicd_workspaces["blue_key"],
+            project_name=cicd_workspaces["blue_project"].name,
+            version="blue-legacy-v1",
+            eval_template="legacy-org-check",
+            inputs={"text": ["sample"]},
+        )
+        assert blue_resp.status_code == status.HTTP_400_BAD_REQUEST, blue_resp.content
+        assert not EvaluationRun.no_workspace_objects.filter(
+            project=cicd_workspaces["blue_project"]
+        ).exists()
+
+    def test_ambiguous_template_returns_400_without_run(self, cicd_workspaces):
+        from model_hub.models.evals_metric import EvalTemplate
+        from model_hub.models.evaluation import Evaluation
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        org = cicd_workspaces["org"]
+        ws_default = cicd_workspaces["ws_default"]
+        _create_cicd_template(
+            "ambiguous-ci-check", org, ws_default, eval_id=991010, owner="user"
+        )
+        EvalTemplate.all_objects.bulk_create(
+            [
+                EvalTemplate(
+                    name="ambiguous-ci-check",
+                    description="Legacy duplicate",
+                    eval_id=991011,
+                    eval_tags=["test"],
+                    config={
+                        "eval_type_id": "TestEval",
+                        "required_keys": ["text"],
+                        "optional_keys": [],
+                        "custom_eval": True,
+                    },
+                    owner="user",
+                    organization=org,
+                    workspace=None,
+                )
+            ]
+        )
+
+        resp = _post_cicd_pipeline(
+            cicd_workspaces["default_key"],
+            project_name=cicd_workspaces["default_project"].name,
+            version="default-ambig-v1",
+            eval_template="ambiguous-ci-check",
+            inputs={"text": ["sample"]},
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+        assert "eval_data.0.eval_template" in resp.json()["errors"]
+        assert not EvaluationRun.no_workspace_objects.filter(
+            project=cicd_workspaces["default_project"]
+        ).exists()
+        assert not Evaluation.no_workspace_objects.filter(
+            user=cicd_workspaces["default_user"]
+        ).exists()
+
+    def test_cross_workspace_project_submission_rejected(self, cicd_workspaces):
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        global_template = _create_cicd_template(
+            "cross-proj-global", None, None, eval_id=991012, owner="system"
+        )
+        resp = _post_cicd_pipeline(
+            cicd_workspaces["blue_key"],
+            project_name=cicd_workspaces["red_project"].name,
+            version="blue-to-red-v1",
+            eval_template=global_template.name,
+            inputs={"text": ["sample"]},
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+        assert "project_name" in resp.json()["errors"]
+        assert not EvaluationRun.no_workspace_objects.filter(
+            project=cicd_workspaces["red_project"]
+        ).exists()
+
+    def test_creation_uses_validated_template_without_second_name_lookup(
+        self, cicd_workspaces
+    ):
+        from sdk.serializers.eval_ci_cd import CICDJobSerializer
+        from sdk.utils.cicd_evaluations import create_evaluation_run
+        from tfc.middleware.workspace_context import clear_workspace_context
+        from tracer.models.eval_ci_cd import EvaluationResult
+
+        org = cicd_workspaces["org"]
+        ws_red = cicd_workspaces["ws_red"]
+        ws_blue = cicd_workspaces["ws_blue"]
+        red_template = _create_cicd_template(
+            "quality-check", org, ws_red, eval_id=991013
+        )
+        _create_cicd_template("quality-check", org, ws_blue, eval_id=991014)
+
+        request = APIRequestFactory().post(CICD_PIPELINE_URL, {}, format="json")
+        force_authenticate(request, user=cicd_workspaces["red_user"])
+        request.user = cicd_workspaces["red_user"]
+        request.organization = org
+        request.workspace = ws_red
+
+        clear_workspace_context()
+        serializer = CICDJobSerializer(
+            data={
+                "project_name": cicd_workspaces["red_project"].name,
+                "version": "red-no-requery-v1",
+                "eval_data": [
+                    {
+                        "eval_template": "quality-check",
+                        "inputs": {"text": ["sample"]},
+                    }
+                ],
+            },
+            context={"request": request},
+        )
+        assert serializer.is_valid(), serializer.errors
+        resolved = serializer.validated_data["eval_data"][0]["eval_template_obj"]
+        assert resolved.id == red_template.id
+
+        with (
+            patch(
+                "sdk.utils.cicd_evaluations.EvalTemplate.no_workspace_objects.filter",
+                side_effect=AssertionError("unexpected template lookup during create"),
+            ),
+            patch(
+                "sdk.utils.cicd_evaluations.EvalTemplate.no_workspace_objects.get",
+                side_effect=AssertionError("unexpected template lookup during create"),
+            ),
+            patch("tfc.temporal.evaluations.start_evaluation_workflow"),
+        ):
+            run = create_evaluation_run(
+                serializer.validated_data, cicd_workspaces["red_user"]
+            )
+
+        assert run.workspace_id == ws_red.id
+        assert run.organization_id == org.id
+        [result] = EvaluationResult.no_workspace_objects.select_related(
+            "evaluation"
+        ).filter(evaluation_run=run)
+        assert result.workspace_id == ws_red.id
+        assert result.evaluation.eval_template_id == red_template.id
+        assert result.evaluation.workspace_id == ws_red.id
+        assert result.evaluation.organization_id == org.id
