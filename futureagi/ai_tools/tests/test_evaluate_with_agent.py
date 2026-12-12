@@ -465,6 +465,7 @@ class TestOptionalParams:
                 eval_template_id=None,
                 kb_id=kb_id,
                 workspace_id=str(tool_context.workspace.id),
+                workspace_is_default=True,
             )
 
     def test_eval_template_id_passed_to_gather_resources(
@@ -502,6 +503,7 @@ class TestOptionalParams:
                 eval_template_id=template_id,
                 kb_id=None,
                 workspace_id=str(tool_context.workspace.id),
+                workspace_is_default=True,
             )
 
     def test_eval_config_carries_kb_and_template(

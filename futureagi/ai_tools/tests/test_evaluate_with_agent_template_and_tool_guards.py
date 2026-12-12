@@ -28,7 +28,7 @@ from ai_tools.tools.evaluations.evaluate_with_agent import (
 from ee.agenthub.eval_orchestrator import EvalConfig, EvalOrchestrator
 from ee.agenthub.eval_orchestrator.utils import gather_available_resources
 from model_hub.models.develop_dataset import Cell, Row
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import EvalTemplate, Feedback
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.observation_span import ObservationSpan
 
@@ -645,9 +645,17 @@ class TestFeedbackFewShotWorkspaceScope:
                     _gateway_reply(_tool_call("submit_result", _SUBMIT_PARAMS)),
                 ]
             )
-            with patch(
-                "agentic_eval.core.embeddings.embedding_manager.EmbeddingManager"
-            ) as mock_em_cls:
+            with (
+                patch(
+                    "agentic_eval.core.embeddings.embedding_manager.EmbeddingManager"
+                ) as mock_em_cls,
+                patch(
+                    "model_hub.utils.optimization_feedback.DatasetFeedbackVectorDB"
+                ) as scoped_vectors,
+            ):
+                scoped_vectors.return_value.feedback_vector_ids.return_value = [
+                    str(uuid.uuid4())
+                ]
                 em = mock_em_cls.return_value
                 em.get_feedback_count.return_value = 3
                 em.retrieve_avg_rag_based_examples.return_value = [
@@ -660,16 +668,151 @@ class TestFeedbackFewShotWorkspaceScope:
                 result = _evaluate_with_template(trace, ctx, str(system_tmpl.id))
 
             assert not result.is_error, result.content
-            em.get_feedback_count.assert_called_once_with(
-                eval_id=str(system_tmpl.id),
-                organization_id=str(ctx.organization.id),
-                workspace_id=str(expected_ws.id),
-            )
+            if expected_ws.is_default:
+                scoped_vectors.return_value.feedback_vector_ids.assert_called_once_with(
+                    str(system_tmpl.id)
+                )
+                assert em.db_client is scoped_vectors.return_value
+                em.get_feedback_count.assert_not_called()
+            else:
+                scoped_vectors.assert_not_called()
+                em.get_feedback_count.assert_called_once_with(
+                    eval_id=str(system_tmpl.id),
+                    organization_id=str(ctx.organization.id),
+                    workspace_id=str(expected_ws.id),
+                )
             em.retrieve_avg_rag_based_examples.assert_called_once()
             rag_kwargs = em.retrieve_avg_rag_based_examples.call_args.kwargs
             assert rag_kwargs["eval_id"] == str(system_tmpl.id)
             assert rag_kwargs["organization_id"] == str(ctx.organization.id)
-            assert rag_kwargs["workspace_id"] == str(expected_ws.id)
+            assert rag_kwargs["workspace_id"] == (
+                None if expected_ws.is_default else str(expected_ws.id)
+            )
+
+    def test_feedback_vector_params_keep_legacy_and_private_rows_separate(
+        self, tool_context, sibling_workspace, monkeypatch
+    ):
+        """Run the manager's count and ranking paths at the vector read boundary."""
+        from agentic_eval.core.database import ch_vector
+        from agentic_eval.core.embeddings import embedding_manager
+
+        template = _create_template("feedback-scope", owner="system")
+        template_id = str(template.id)
+        org_id = str(tool_context.organization.id)
+        default = tool_context.workspace
+        vectors = {}
+        for workspace, comment in (
+            (None, "legacy-example"),
+            (default, "default-example"),
+            (sibling_workspace, "private-example"),
+        ):
+            feedback = Feedback.no_workspace_objects.create(
+                source="eval_playground",
+                source_id=str(uuid.uuid4()),
+                eval_template=template,
+                organization=tool_context.organization,
+                workspace=workspace,
+                user=tool_context.user,
+                value="Passed",
+            )
+            # BaseModel may fill a missing workspace from the active context.
+            Feedback._base_manager.filter(pk=feedback.pk).update(workspace=workspace)
+            metadata = {
+                "item_id": str(feedback.id),
+                "feedback_id": str(feedback.id),
+                "organization_id": org_id,
+                "input_type": "text",
+                "prompt": "question",
+                "feedback_comment": comment,
+                "feedback_value": feedback.value,
+            }
+            if workspace is not None:
+                metadata["workspace_id"] = str(workspace.id)
+            vectors[str(uuid.uuid4())] = metadata
+
+        def count(sql, params):
+            assert ("%(workspace_id)s" in sql) == ("workspace_id" in params)
+            assert params["organization_id"] == org_id
+            assert params["eval_id"] == template_id
+            matches = sum(
+                "workspace_id" not in params
+                or meta.get("workspace_id") == params["workspace_id"]
+                for meta in vectors.values()
+            )
+            return [(matches,)]
+
+        def read(sql, params=None):
+            if params is not None:
+                assert params["eval_id"] == template_id
+                return [
+                    (key,)
+                    for key, meta in vectors.items()
+                    if meta["feedback_id"] in params["feedback_ids"]
+                ]
+            assert org_id in sql
+            rows = []
+            for key, meta in vectors.items():
+                if "id IN (" in sql and key not in sql:
+                    continue
+                if "'workspace_id'" in sql and (
+                    "workspace_id" not in meta or meta["workspace_id"] not in sql
+                ):
+                    continue
+                rows.append(
+                    (key, template_id, [1.0], list(meta), list(meta.values()), 0, 0.1)
+                )
+            return rows
+
+        monkeypatch.setattr(embedding_manager, "serving_available", lambda: True)
+        monkeypatch.setattr(
+            embedding_manager,
+            "model_manager",
+            SimpleNamespace(_use_serving=True, text_model=lambda text: [1.0]),
+        )
+        with (
+            patch.object(ch_vector.clickhouse_driver, "Client") as client,
+            patch.object(
+                ch_vector.ClickHouseVectorDB, "execute_read", side_effect=read
+            ),
+            patch.object(embedding_manager.EmbeddingManager, "close"),
+        ):
+            client.return_value.execute.side_effect = count
+            for workspace, expected in (
+                (default, {"legacy-example", "default-example"}),
+                (sibling_workspace, {"private-example"}),
+            ):
+                resources = gather_available_resources(
+                    organization_id=org_id,
+                    eval_template_id=template_id,
+                    workspace_id=str(workspace.id),
+                    workspace_is_default=workspace.is_default,
+                )
+                assert resources["feedback_count"] == len(expected)
+                orch = EvalOrchestrator(
+                    eval_config=EvalConfig(
+                        criteria=_CRITERIA,
+                        input_scope="trace",
+                        source_id=str(uuid.uuid4()),
+                        organization_id=org_id,
+                        eval_template_id=template_id,
+                        workspace=workspace,
+                    ),
+                    scout_brief={"available_resources": resources},
+                )
+                with patch.object(
+                    orch,
+                    "_resolve_input_mapping",
+                    return_value=(["question"], ["prompt"]),
+                ):
+                    result = orch._execute_tool(
+                        "get_feedback_examples", {"eval_template_id": template_id}
+                    )
+                assert result["count"] > 0
+                assert {
+                    meta["feedback_comment"]
+                    for meta in vectors.values()
+                    if meta["feedback_comment"] in str(result["fewshots"])
+                } == expected
 
     def test_gather_resources_omits_workspace_when_none_and_skips_missing_org(
         self, tool_context

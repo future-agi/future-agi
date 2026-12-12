@@ -41,6 +41,7 @@ from ee.agenthub.eval_orchestrator.tools import (
 from ee.agenthub.eval_orchestrator.usage import usage_entry
 from ee.agenthub.eval_orchestrator.utils import (
     build_trace_outline,
+    default_feedback_vectors,
     serialize_span_full,
     _truncate,
 )
@@ -1113,6 +1114,14 @@ class EvalOrchestrator:
 
         em = EmbeddingManager()
         try:
+            if workspace is not None and workspace.is_default:
+                em.db_client.close()
+                em.db_client = default_feedback_vectors(
+                    org_id, self.eval_config.eval_template_id, str(workspace.id)
+                )
+                # The identity filter includes feedback written without a
+                # workspace tag and runs before the nearest-neighbor limit.
+                workspace_id = None
             examples = em.retrieve_avg_rag_based_examples(
                 eval_id=self.eval_config.eval_template_id,
                 inputs=inputs,
