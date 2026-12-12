@@ -18,11 +18,24 @@ from tfc.temporal.common.media_tool_interceptor import MediaToolActivityIntercep
 # Queues in this set have their own workload-level concurrency boundary. A
 # generic local ``--all-queues`` worker must not also poll them, otherwise its
 # much higher concurrency silently defeats that admission control.
-_DEDICATED_TASK_QUEUES = frozenset({"exact_aggregation", "sql_workbench"})
+_DEDICATED_TASK_QUEUES = frozenset(
+    {
+        "exact_aggregation",
+        "sql_workbench",
+        "simulation_runner_launch",
+        "simulation_runner_poll",
+    }
+)
 
 
 # Blocking provider calls share these queues with the short polls that must keep running.
-_OWN_THREAD_ACTIVITY_QUEUES = frozenset({"simulation_runner"})
+_OWN_THREAD_ACTIVITY_QUEUES = frozenset(
+    {
+        "simulation_runner",
+        "simulation_runner_launch",
+        "simulation_runner_poll",
+    }
+)
 
 
 def _generic_all_queues(registered_queues: list[str]) -> list[str]:
@@ -262,6 +275,12 @@ class Command(BaseCommand):
             help="Send reload signal to CallDispatcherWorkflow on startup to pick up new code. "
             "Useful for development. (default: true, set TEMPORAL_RELOAD_DISPATCHER_ON_START=false to disable)",
         )
+        parser.add_argument(
+            "--metrics-prometheus-bind-address",
+            type=str,
+            default=os.getenv("TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS", ""),
+            help="Host:port for Temporal SDK Prometheus metrics exporter (disabled when empty).",
+        )
 
     def handle(self, *args, **options):
         # Initialize OpenTelemetry FIRST (before other imports)
@@ -302,6 +321,10 @@ class Command(BaseCommand):
         target_memory_usage = options["target_memory_usage"]
         target_cpu_usage = options["target_cpu_usage"]
         reload_dispatcher = options["reload_dispatcher"]
+        metrics_bind_address = options.get(
+            "metrics_prometheus_bind_address",
+            os.getenv("TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS", ""),
+        )
 
         # Clean up stale DB connections
         close_old_connections()
@@ -391,13 +414,16 @@ class Command(BaseCommand):
 
             # Get OpenTelemetry tracing interceptors (handles logging internally)
             from tfc.telemetry.temporal import get_interceptors_for_client
+            from tfc.temporal.common.metrics import build_temporal_runtime
 
             interceptors = get_interceptors_for_client()
+            runtime = build_temporal_runtime(metrics_bind_address)
 
             client = await Client.connect(
                 temporal_host,
                 namespace=namespace,
                 interceptors=interceptors,
+                runtime=runtime,
             )
 
             if not await _wait_for_namespace(client, shutdown_event, log):

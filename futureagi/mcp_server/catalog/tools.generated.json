@@ -9294,6 +9294,30 @@
               "minLength": 1
             }
           },
+          "required_env_names": {
+            "description": "Names the scan found the agent requires; kept on its first version.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
+          },
+          "required_env_choices": {
+            "description": "Groups of names the scan found the agent needs one of; kept on its first version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
+          },
           "files": {
             "description": "Credential files staged through secret-files/, by their refs.",
             "type": "array",
@@ -9388,6 +9412,8 @@
             "subfolder",
             "entry",
             "env_values",
+            "required_env_names",
+            "required_env_choices",
             "files"
           ]
         }
@@ -10539,6 +10565,7 @@
             "enum": [
               "reading",
               "awaiting_approval",
+              "needs_input",
               "building",
               "running",
               "completed",
@@ -10684,6 +10711,30 @@
               "type": "string",
               "maxLength": 65536
             }
+          },
+          "required_env_names": {
+            "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
+          },
+          "required_env_choices": {
+            "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
           }
         },
         "additionalProperties": false,
@@ -10813,6 +10864,60 @@
                 "maxItems": 100
               }
             }
+          },
+          "HarnessBuildOptions": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "python_version": {
+                    "anyOf": [
+                      {
+                        "title": "Python version",
+                        "type": "string",
+                        "enum": [
+                          "3.12",
+                          "3.13",
+                          "3.11",
+                          "3.14"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "node_lockfile": {
+                    "anyOf": [
+                      {
+                        "title": "Node lockfile",
+                        "type": "string",
+                        "enum": [
+                          "use_committed",
+                          "ignore_and_resolve"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "python_extras": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+                      "maxLength": 40,
+                      "minLength": 1
+                    },
+                    "maxItems": 8
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "HarnessDesignSourceSelection": {
             "type": "object",
@@ -11147,6 +11252,9 @@
                   "maxLength": 65536,
                   "minLength": 1
                 }
+              },
+              "build_options": {
+                "$ref": "#/definitions/HarnessBuildOptions"
               }
             }
           },
@@ -11357,7 +11465,9 @@
             "artifacts",
             "platform_run_id",
             "metadata",
-            "credential_values"
+            "credential_values",
+            "required_env_names",
+            "required_env_choices"
           ]
         }
       },
@@ -11466,6 +11576,30 @@
               "maxLength": 65536,
               "minLength": 1
             }
+          },
+          "required_env_names": {
+            "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
+          },
+          "required_env_choices": {
+            "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
           },
           "Idempotency-Key": {
             "type": "string",
@@ -11601,6 +11735,60 @@
                 "maxItems": 100
               }
             }
+          },
+          "HarnessBuildOptions": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "python_version": {
+                    "anyOf": [
+                      {
+                        "title": "Python version",
+                        "type": "string",
+                        "enum": [
+                          "3.12",
+                          "3.13",
+                          "3.11",
+                          "3.14"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "node_lockfile": {
+                    "anyOf": [
+                      {
+                        "title": "Node lockfile",
+                        "type": "string",
+                        "enum": [
+                          "use_committed",
+                          "ignore_and_resolve"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "python_extras": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+                      "maxLength": 40,
+                      "minLength": 1
+                    },
+                    "maxItems": 8
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "HarnessDesignSourceSelection": {
             "type": "object",
@@ -11935,6 +12123,9 @@
                   "maxLength": 65536,
                   "minLength": 1
                 }
+              },
+              "build_options": {
+                "$ref": "#/definitions/HarnessBuildOptions"
               }
             }
           },
@@ -12145,7 +12336,9 @@
             "artifacts",
             "platform_run_id",
             "metadata",
-            "credential_values"
+            "credential_values",
+            "required_env_names",
+            "required_env_choices"
           ],
           "header": [
             "Idempotency-Key"
@@ -18121,6 +18314,11 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "start_over": {
+            "title": "Start over",
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -18142,7 +18340,9 @@
             "id"
           ],
           "query": [],
-          "body": []
+          "body": [
+            "start_over"
+          ]
         }
       },
       "response": {
@@ -18997,6 +19197,39 @@
           "policy": {
             "$ref": "#/definitions/RlPolicy"
           },
+          "training_run": {
+            "anyOf": [
+              {
+                "title": "Training run",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "round": {
+            "anyOf": [
+              {
+                "title": "Round",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checkpoint": {
+            "anyOf": [
+              {
+                "title": "Checkpoint",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -19066,7 +19299,10 @@
             "lock_id",
             "release_digest",
             "parallelism",
-            "policy"
+            "policy",
+            "training_run",
+            "round",
+            "checkpoint"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"
@@ -24091,10 +24327,6 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^\\d{4}-\\d{2}$"
-          },
-          "workspace_id": {
-            "type": "string",
-            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -24112,8 +24344,7 @@
           "path": [],
           "query": [
             "period",
-            "period_end",
-            "workspace_id"
+            "period_end"
           ],
           "body": []
         }

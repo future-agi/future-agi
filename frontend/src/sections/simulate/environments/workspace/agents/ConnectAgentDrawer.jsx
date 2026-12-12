@@ -260,8 +260,10 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
   useEffect(() => {
     if (atEnd && hasNextPage && !isFetchingNextPage) fetchNextPage();
   }, [atEnd, hasNextPage, isFetchingNextPage, fetchNextPage]);
-  const listed = data?.items ?? [];
-  const total = data?.total ?? 0;
+  const rawListed = data?.items ?? [];
+  const listed = rawListed.filter((a) => a.source !== "public_benchmark");
+  const excludedCount = rawListed.length - listed.length;
+  const total = Math.max(0, (data?.total ?? 0) - excludedCount);
   // Agents connected here are in this browser only, so they're matched here.
   const local = samples.filter(
     (s) => !search || s.name.toLowerCase().includes(search.toLowerCase()),

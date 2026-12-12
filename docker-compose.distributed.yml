@@ -62,7 +62,9 @@ x-backend-env: &backend-env
   # Empty -> settings.py auto-generates a throwaway dev key. Set in .env for
   # persistence across restarts (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
   INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
-  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
+  # x-release-please-start-version
+  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.65.0}
+  # x-release-please-end
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
   FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
   FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
@@ -243,6 +245,7 @@ x-backend-env: &backend-env
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
   AWS_REGION: ${AWS_REGION:-us-east-1}
@@ -356,6 +359,8 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
     depends_on:
       - backend
     restart: unless-stopped
@@ -634,6 +639,7 @@ services:
       # Load UI-created keys and org settings from the backend, and send
       # request logs to it (AGENTCC_WEBHOOK_SECRET, as the backend has it).
       AGENTCC_CONTROL_PLANE_URL: http://backend
+      FI_BASE_URL: http://backend
       AGENTCC_CONTROL_PLANE_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
       AGENTCC_SYNC_ON_STARTUP: "true"
       # Re-read keys and org settings every minute too, so a gateway that
@@ -645,9 +651,14 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GEMINI_API_KEY: ${GOOGLE_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       GOOGLE_APPLICATION_CREDENTIALS: /app/Vertex_AI_Creds.json
+      # Optional Future AGI credentials forwarded for gateway OTLP export.
+      FI_API_KEY: ${FI_API_KEY:-}
+      FI_SECRET_KEY: ${FI_SECRET_KEY:-}
+      FI_PROJECT_NAME: ${FI_PROJECT_NAME:-agentcc-gateway}
     volumes:
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/app/config.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/Vertex_AI_Creds.json:ro
@@ -1042,13 +1053,13 @@ services:
 
   minio:
     # MinIO stopped publishing images (Docker Hub removed minio/minio, quay.io
-    # refuses anonymous pulls). This is a frozen build of the last community
-    # release (Coolify's, pinned by digest): same binary, flags, env vars and
-    # data format, so existing volumes keep working. It gets no more fixes;
-    # moving to a maintained S3 server is tracked separately.
-    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+    # refuses anonymous pulls). Default pins the frozen community build by
+    # digest so existing volumes keep working; override MINIO_IMAGE (or switch
+    # STORAGE_BACKEND to external S3/GCS) to run a maintained S3 server.
+    image: ${MINIO_IMAGE:-ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9}
     command: server /data --console-address ":9001"
     environment:
+      MINIO_BROWSER: "off"
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-futureagi}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-futureagi}
     ports:
@@ -1166,9 +1177,10 @@ services:
     restart: unless-stopped
 
   peerdb-minio:
-    # Same frozen MinIO build as the minio service.
-    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+    # Same frozen MinIO build as the minio service; override via MINIO_IMAGE.
+    image: ${MINIO_IMAGE:-ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9}
     environment:
+      MINIO_BROWSER: "off"
       MINIO_ROOT_USER: _peerdb_minioadmin
       MINIO_ROOT_PASSWORD: _peerdb_minioadmin
     volumes:

@@ -158,6 +158,25 @@ describe("Header", () => {
     expect(saveButton).not.toBeDisabled();
   });
 
+  it("wraps header controls so Back and Save Agent remain accessible on narrow phone widths", () => {
+    useAgentPlaygroundStore.setState({
+      currentAgent: {
+        id: "g1",
+        name: "Very Long Agent Name",
+        version_name: "v1.0.0",
+        is_draft: true,
+      },
+      nodes: [],
+      edges: [],
+      isGraphReady: true,
+    });
+
+    const { container } = renderHeader();
+    const headerBar = container.firstElementChild;
+    expect(window.getComputedStyle(headerBar).flexWrap).toBe("wrap");
+    expect(screen.getByRole("button", { name: /save agent/i })).toBeInTheDocument();
+  });
+
   // ---- handleSaveClick ----
   it("opens save dialog when validation passes", () => {
     useAgentPlaygroundStore.setState({

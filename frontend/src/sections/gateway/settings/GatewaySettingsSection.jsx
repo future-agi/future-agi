@@ -39,6 +39,7 @@ import SectionHeader from "../components/SectionHeader";
 import { GATEWAY_ICONS } from "../constants/gatewayIcons";
 import { enqueueSnackbar } from "notistack";
 import { useGatewayHealthCheck } from "../hooks/useGatewayHealthCheck";
+import { maskSensitiveConfig } from "../hooks/useConfigPatch";
 import {
   useGatewayConfig,
   useReloadConfig,
@@ -178,7 +179,7 @@ const SettingsTab = ({ config, gateway }) => {
 const FullConfigTab = ({ config }) => {
   const [search, setSearch] = useState("");
   const jsonStr = useMemo(
-    () => JSON.stringify(config || {}, null, 2),
+    () => JSON.stringify(maskSensitiveConfig(config || {}), null, 2),
     [config],
   );
 

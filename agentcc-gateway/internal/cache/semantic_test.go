@@ -231,7 +231,7 @@ func TestSemanticStore_Dims(t *testing.T) {
 
 func TestSemanticStore_Defaults(t *testing.T) {
 	s := NewSemanticStore(0, 0, 0)
-	if s.threshold != 0.85 {
+	if s.threshold != 0.95 {
 		t.Errorf("default threshold = %f", s.threshold)
 	}
 	if s.dims != 256 {
