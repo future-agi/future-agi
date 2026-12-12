@@ -693,7 +693,7 @@ describe("DatasetPanel", () => {
 
       expect(
         await screen.findByText(
-          "Not all the rows already added or drafted here are marked: there are too many to show. Every row can't be imported at once, and rows you pick may include some already here.",
+          "Not all the rows already added or drafted here are marked: there are too many to show. You can't select every row at once, and rows you pick one by one may include some already here.",
         ),
       ).toBeInTheDocument();
       expect(
@@ -710,6 +710,16 @@ describe("DatasetPanel", () => {
       expect(
         screen.getByRole("button", { name: "Continue with 1 row" }),
       ).toBeEnabled();
+
+      // A search's Select all stays off too: its matches past the marked
+      // rows may be held.
+      fireEvent.change(screen.getByLabelText("Search rows"), {
+        target: { value: "my" },
+      });
+      expect(await screen.findByText("3 of 3 rows match")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Select all 3" }),
+      ).toBeDisabled();
     });
 
     it("still refuses a search's Select all that left matches unread once more of its picks read as held", async () => {

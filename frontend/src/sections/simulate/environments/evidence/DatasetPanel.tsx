@@ -616,7 +616,7 @@ function RowsPicker({
             allShownPicked ||
             (picks.all && !picks.ids.size) ||
             !heldRead.answered ||
-            (!rowSearch && heldRead.truncated)
+            heldRead.truncated
           }
           onClick={selectAll}
         >

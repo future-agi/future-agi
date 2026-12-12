@@ -273,7 +273,7 @@ export const DATASET_COPY = {
   heldColumn: "In this environment",
   heldError: "Couldn't check which rows are already added or drafted here.",
   heldTruncated:
-    "Not all the rows already added or drafted here are marked: there are too many to show. Every row can't be imported at once, and rows you pick may include some already here.",
+    "Not all the rows already added or drafted here are marked: there are too many to show. You can't select every row at once, and rows you pick one by one may include some already here.",
   chooseDataset: "Choose a dataset to see its rows.",
   noDatasets: "No datasets in this workspace yet.",
   uploadFile: "Upload a CSV or JSON",
