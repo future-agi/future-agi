@@ -2,6 +2,7 @@ package piiscrub
 
 import (
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -676,16 +677,16 @@ func TestScrubAttributesSelection(t *testing.T) {
 	}
 
 	content := newAttrs()
-	valueScrubAttributes(content, newValueTestScanner(), IsContentKey)
+	valueScrubAttributes(content, newValueTestScanner(), isScrubbedAttributeKey)
 	want := map[string]string{
 		"input.value":          "mail <EMAIL_ADDRESS>",
-		"gen_ai.request.model": "jane.doe@example.com",
+		"gen_ai.request.model": "<EMAIL_ADDRESS>",
 		"exception.type":       "jane.doe@example.com",
 		"jane.doe@example.com": "jane.doe@example.com",
 	}
 	for k, w := range want {
 		if v, ok := content.Get(k); !ok || v.Str() != w {
-			t.Errorf("content rule: %s = %q, want %q", k, v.Str(), w)
+			t.Errorf("attribute rule: %s = %q, want %q", k, v.Str(), w)
 		}
 	}
 
@@ -713,7 +714,8 @@ func TestScrubValueFailureMasksOnlyThatValue(t *testing.T) {
 	m.PutStr("input.value", "boom jane.doe@example.com")
 	m.PutStr("output.value", "jane.doe@example.com")
 	m.PutStr("gen_ai.request.model", "boom")
-	valueScrubAttributes(m, panicky, IsContentKey)
+	m.PutStr("exception.type", "boom")
+	valueScrubAttributes(m, panicky, isScrubbedAttributeKey)
 
 	if v, _ := m.Get("input.value"); v.Str() != UnscannableValue {
 		t.Errorf("panicking value = %q, want UnscannableValue", v.Str())
@@ -721,8 +723,11 @@ func TestScrubValueFailureMasksOnlyThatValue(t *testing.T) {
 	if v, _ := m.Get("output.value"); v.Str() != "<EMAIL_ADDRESS>" {
 		t.Errorf("other value = %q, want it scrubbed", v.Str())
 	}
-	if v, _ := m.Get("gen_ai.request.model"); v.Str() != "boom" {
-		t.Errorf("structural value = %q, want it unchanged", v.Str())
+	if v, _ := m.Get("gen_ai.request.model"); v.Str() != UnscannableValue {
+		t.Errorf("panicking whole value = %q, want UnscannableValue", v.Str())
+	}
+	if v, _ := m.Get("exception.type"); v.Str() != "boom" {
+		t.Errorf("unselected value = %q, want it unchanged", v.Str())
 	}
 
 	nested := pcommon.NewValueMap()
@@ -843,13 +848,59 @@ func TestScrubValueWithCache(t *testing.T) {
 	m := pcommon.NewMap()
 	m.PutStr("output.value", "mail jane.doe@example.com")
 	m.PutStr("gen_ai.request.model", "jane.doe@example.com")
+	m.PutStr("llm.prompt.model", "jane.doe@example.com")
 	if err := ScrubContentAttributes(m, c); err != nil {
 		t.Fatalf("ScrubContentAttributes: %v", err)
 	}
 	if v, _ := m.Get("output.value"); v.Str() != "mail <EMAIL_ADDRESS>" {
 		t.Errorf("output.value = %q", v.Str())
 	}
-	if v, _ := m.Get("gen_ai.request.model"); v.Str() != "jane.doe@example.com" {
-		t.Errorf("gen_ai.request.model = %q, want it unchanged", v.Str())
+	if v, _ := m.Get("gen_ai.request.model"); v.Str() != "<EMAIL_ADDRESS>" {
+		t.Errorf("gen_ai.request.model = %q, want it scrubbed whole", v.Str())
+	}
+	if v, _ := m.Get("llm.prompt.model"); v.Str() != "jane.doe@example.com" {
+		t.Errorf("llm.prompt.model = %q, want it unchanged", v.Str())
+	}
+}
+
+// Whole-value attributes get the content value rules: native maps and JSON
+// text are walked, integers that could be a card number are scanned, and
+// tag lists are scanned element by element.
+func TestScrubContentAttributesWholeValueKeys(t *testing.T) {
+	m := pcommon.NewMap()
+	params := m.PutEmptyMap("gen_ai.request.parameters")
+	params.PutStr("user", "jane.doe@example.com")
+	params.PutInt("max_tokens", 256)
+	m.PutStr("llm.invocation_parameters", `{"user": "jane.doe@example.com", "n": 2}`)
+	m.PutStr("metadata", `{"customer": "jane.doe@example.com"}`)
+	m.PutEmptyMap("user.metadata").PutStr("email", "jane.doe@example.com")
+	tags := m.PutEmptySlice("tag.tags")
+	tags.AppendEmpty().SetStr("vip")
+	tags.AppendEmpty().SetStr("jane.doe@example.com")
+	m.PutInt("LLM.Provider", 4111111111111111)
+	m.PutStr("Langfuse.Observation.Model.Name", "jane.doe@example.com")
+	m.PutStr("langfuse.observation.modelx", "jane.doe@example.com")
+	m.PutStr("llm.invocation_parameters.temperature", "jane.doe@example.com")
+	valueScrubAttributes(m, newValueTestScanner(), isScrubbedAttributeKey)
+
+	want := map[string]any{
+		"gen_ai.request.parameters":             map[string]any{"user": "<EMAIL_ADDRESS>", "max_tokens": int64(256)},
+		"llm.invocation_parameters":             `{"user": "<EMAIL_ADDRESS>", "n": 2}`,
+		"metadata":                              `{"customer": "<EMAIL_ADDRESS>"}`,
+		"user.metadata":                         map[string]any{"email": "<EMAIL_ADDRESS>"},
+		"tag.tags":                              []any{"vip", "<EMAIL_ADDRESS>"},
+		"LLM.Provider":                          "<CREDIT_CARD>",
+		"Langfuse.Observation.Model.Name":       "<EMAIL_ADDRESS>",
+		"langfuse.observation.modelx":           "jane.doe@example.com",
+		"llm.invocation_parameters.temperature": "jane.doe@example.com",
+	}
+	got := m.AsRaw()
+	if len(got) != len(want) {
+		t.Fatalf("attributes = %v, want %v", got, want)
+	}
+	for k, w := range want {
+		if !reflect.DeepEqual(got[k], w) {
+			t.Errorf("%s = %#v, want %#v", k, got[k], w)
+		}
 	}
 }

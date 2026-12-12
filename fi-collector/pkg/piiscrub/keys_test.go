@@ -179,6 +179,120 @@ func TestKeyContentExactNamesAreLowerCase(t *testing.T) {
 	}
 }
 
+func TestIsWholeValueKey(t *testing.T) {
+	cases := []struct {
+		key  string
+		want bool
+	}{
+		// Span and end user metadata.
+		{"metadata", true},
+		{"user.metadata", true},
+		{"Metadata", true},
+		{"USER.METADATA", true},
+
+		// Model sources.
+		{"llm.model_name", true},
+		{"gen_ai.request.model", true},
+		{"gen_ai.response.model", true},
+		{"llm.request.model", true},
+		{"LLM.Model_Name", true},
+
+		// Provider sources.
+		{"gen_ai.provider.name", true},
+		{"llm.system", true},
+		{"gen_ai.system", true},
+		{"llm.vendor", true},
+		{"llm.provider", true},
+		{"GEN_AI.PROVIDER.NAME", true},
+
+		// Operation name, request parameters and tags.
+		{"gen_ai.operation.name", true},
+		{"gen_ai.request.parameters", true},
+		{"llm.invocation_parameters", true},
+		{"tag.tags", true},
+		{"Tag.Tags", true},
+
+		// Adapter model keys, by prefix, in any letter case.
+		{"langfuse.observation.model.name", true},
+		{"langfuse.observation.model.parameters", true},
+		{"Langfuse.Observation.Model.Name", true},
+		{"LANGFUSE.OBSERVATION.MODEL.PARAMETERS", true},
+		{"langfuse.observation.model.", true},
+
+		// Only whole names, and only the listed prefix.
+		{"llm.prompt.model", false},
+		{"llm.invocation_parameters.temperature", false},
+		{"gen_ai.request.model.version", false},
+		{"llm.model_name.raw", false},
+		{"span.metadata", false},
+		{"metadata.customer", false},
+		{"user.metadata.plan", false},
+		{"tag.tags.0", false},
+		{"tags", false},
+		{"langfuse.observation.modelx", false},
+		{"langfuse.observation.model", false},
+		{"langfuse.trace.model.name", false},
+		{"x.langfuse.observation.model.name", false},
+		{"gen_ai.request.temperature", false},
+		{"service.name", false},
+		{"user.id", false},
+		{"", false},
+
+		// U+0130 lower-cases to "i" and U+0307 as in Python, so it never
+		// forms one of these names.
+		{"LLM.SYSTEM", true},
+		{"LLM.SYSTEMİ", false},
+		{"gen_ai.operatİon.name", false},
+	}
+	for _, tc := range cases {
+		if got := IsWholeValueKey(tc.key); got != tc.want {
+			t.Errorf("IsWholeValueKey(%q) = %v, want %v", tc.key, got, tc.want)
+		}
+	}
+}
+
+func TestWholeValueKeysAreNotContentKeys(t *testing.T) {
+	for _, key := range keyWholeValueExact {
+		if IsContentKey(key) {
+			t.Errorf("whole-value name %q is also a content key", key)
+		}
+		if !isScrubbedAttributeKey(key) {
+			t.Errorf("whole-value name %q is not selected for the attribute walk", key)
+		}
+	}
+	for _, key := range []string{"input.value", "gen_ai.choice", "langfuse.observation.input"} {
+		if !isScrubbedAttributeKey(key) {
+			t.Errorf("content key %q is not selected for the attribute walk", key)
+		}
+	}
+	for _, key := range []string{"llm.prompt.model", "service.name", "user.id"} {
+		if isScrubbedAttributeKey(key) {
+			t.Errorf("key %q is selected for the attribute walk", key)
+		}
+	}
+}
+
+func TestKeyWholeValueNamesAreLowerCase(t *testing.T) {
+	if len(keyWholeValueExact) != 15 {
+		t.Fatalf("whole-value names = %d, want the 2 metadata and 13 column-source names", len(keyWholeValueExact))
+	}
+	seen := make(map[string]bool, len(keyWholeValueExact))
+	for _, key := range keyWholeValueExact {
+		if keyLower(key) != key {
+			t.Errorf("whole-value name %q is not lower case", key)
+		}
+		if seen[key] {
+			t.Errorf("whole-value name %q is listed twice", key)
+		}
+		seen[key] = true
+	}
+	for _, prefix := range keyWholeValuePrefixes {
+		if keyLower(prefix) != prefix {
+			t.Errorf("whole-value prefix %q is not lower case", prefix)
+		}
+	}
+}
+
 func TestKeyLower(t *testing.T) {
 	cases := map[string]string{
 		"Input.Value":     "input.value",
