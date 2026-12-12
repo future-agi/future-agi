@@ -482,7 +482,7 @@ class SimulationEvaluator(Evaluator):
 
             except EvaluationDenied:
                 raise
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - per-scenario provider boundary
                 refused = input_too_large_refusal(e)
                 if refused:
                     results.append(

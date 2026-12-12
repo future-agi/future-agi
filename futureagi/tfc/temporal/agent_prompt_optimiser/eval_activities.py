@@ -284,7 +284,7 @@ def evaluate_scenario_task(
             "agent_prompt": scenario.get("agent_prompt", ""),
             "denial": denial.as_dict(),
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - sanitize errors at the activity boundary
         refusal = input_too_large_refusal(e)
         if refusal is not None:
             # Every eval of the scenario was refused before anything was sent:

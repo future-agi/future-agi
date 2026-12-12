@@ -76,7 +76,7 @@ class GEPAOptimizer(BaseOptimizer):
             raise RuntimeError(
                 "Reflection model rejected the configured API key"
             ) from e
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - best-effort external provider probe
             logger.warning(
                 "Reflection auth pre-flight inconclusive; continuing",
                 extra=error_log_fields(e),

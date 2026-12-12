@@ -582,9 +582,9 @@ def test_temporal_simulation_stores_only_neutral_failure_reasons(
     monkeypatch, agent_run_case, stage, expected_reason, score
 ):
     """Run the actual activity and trial writer with in-process dispatch."""
-    import agentic_eval.core_evals.fi_evals as fi_evals
     from structlog.testing import capture_logs
 
+    import agentic_eval.core_evals.fi_evals as fi_evals
     from ee.agenthub.fix_your_agent.fix_your_agent import SimulationEvaluator
     from simulate.models import ComponentEvaluation, TrialItemResult
     from simulate.utils.agent_prompt_optimiser import store_single_trial as save_trial
