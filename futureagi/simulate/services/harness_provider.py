@@ -6626,6 +6626,8 @@ class HostedHarnessProvider:
             receipts: list[AmendReceipt] = []
             touched = False
             changed: set[str] = set()
+            # Fields set earlier in this batch: an equal value repeats that edit.
+            fields_set: set[tuple[str, str]] = set()
             # One change may name many scenarios; each gets its own receipt.
             spread = []
             for change in changes:
@@ -6764,7 +6766,6 @@ class HostedHarnessProvider:
                                 }
                             )
                             continue
-                        _store_edited_sources(job, target, change.get("value"))
                     if field == "must_pass" and not isinstance(
                         change.get("value"), bool
                     ):
@@ -6835,8 +6836,10 @@ class HostedHarnessProvider:
                                 }
                             )
                             continue
-                    if not on_draft and _same_field_value(
-                        target, field, change.get("value")
+                    if (
+                        not on_draft
+                        and (name, field) not in fields_set
+                        and _same_field_value(target, field, change.get("value"))
                     ):
                         # Nothing to save: the archive, and the Runs keyed to it, stay.
                         # Drafts never rewrite the archive; _amend_draft answers there.
@@ -6845,12 +6848,15 @@ class HostedHarnessProvider:
                                 "scenario": name,
                                 "outcome": "applied",
                                 "why": f"{field} unchanged: it already has that value",
-                                "code": "applied",
+                                "code": "unchanged",
                                 "field": field,
                             }
                         )
                         continue
+                    if field == "sources":
+                        _store_edited_sources(job, target, change.get("value"))
                     target[field] = change.get("value")
+                    fields_set.add((name, field))
                     touched = True
                     changed.add(name)
                     receipts.append(
@@ -6996,7 +7002,7 @@ class HostedHarnessProvider:
                                     "why": f"nothing changed: {kept}",
                                     "code": "not_saved",
                                 }
-                                if one.get("outcome") == "applied"
+                                if one.get("code") == "applied"
                                 else one
                                 for one in receipts
                             ]
@@ -7029,7 +7035,7 @@ class HostedHarnessProvider:
                 if delivered:
                     receipts = [
                         AmendReceipt(**{**one, "outcome": "queued"})
-                        if one.get("outcome") == "applied"
+                        if one.get("code") == "applied"
                         else one
                         for one in receipts
                     ]

@@ -13348,6 +13348,15 @@ def _archive_parts(name: str) -> tuple[str, ...]:
     return tuple(part for part in Path(name).parts if part not in {"", "."})
 
 
+def _keys_sorted(value: Any) -> Any:
+    """``value`` with every object's keys in sorted order; lists keep their order."""
+    if isinstance(value, dict):
+        return {key: _keys_sorted(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [_keys_sorted(one) for one in value]
+    return value
+
+
 def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None:
     """The archive with the suite's edits applied, or None when the result would break a run."""
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as source:
@@ -13385,9 +13394,9 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
 
     out = io.BytesIO()
     written: set[tuple[str, ...]] = set()
-    # A fixed gzip time, and an index with sorted keys (the suite's key order is the
-    # database's): the same suite gives the same bytes, so the same content-keyed
-    # object, whenever it is written. A case's file keeps its own key order.
+    # Fix the gzip time and sort the index keys. Each case file keeps its own key
+    # order for the suite hash; fields added by an edit follow in sorted order, and
+    # so do the keys inside them.
     with (
         gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as zipped,
         tarfile.open(fileobj=zipped, mode="w") as target,
@@ -13405,16 +13414,20 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
                 edit = _edit_for(parts[1], document, suite)
                 if isinstance(document, dict) and edit is not None:
                     # The case's own fields only: the edit is its suite index entry, whose bookkeeping stays there.
+                    own = {
+                        key: value
+                        for key, value in edit.items()
+                        if key not in {"scenario_key", "scenario_id"}
+                    }
+                    merged = {
+                        **document,
+                        **{key: own[key] for key in own if key in document},
+                    }
+                    added = {key: own[key] for key in own if key not in document}
+                    merged.update(_keys_sorted(added))
                     document = {
                         key: value
-                        for key, value in {
-                            **document,
-                            **{
-                                key: value
-                                for key, value in edit.items()
-                                if key not in {"scenario_key", "scenario_id"}
-                            },
-                        }.items()
+                        for key, value in merged.items()
                         if key not in INDEX_ONLY_FIELDS
                     }
                     data = json.dumps(document, indent=2).encode("utf-8")
