@@ -47,12 +47,19 @@ def clock(monkeypatch):
     return clock
 
 
+# The requests connect from this proxy, listed in AUTH_TRUSTED_PROXY_CIDRS, so
+# X-Forwarded-For names each source.
+_PROXY = ("10.0.0.1", 50000)
+
+
 @pytest.fixture
-def register(monkeypatch):
+def register(monkeypatch, settings):
     from mcp_server import mcp_app
 
+    monkeypatch.delenv("AUTH_TRUSTED_PROXY_CIDRS", raising=False)
+    settings.AUTH_TRUSTED_PROXY_CIDRS = f"{_PROXY[0]}/32"
     monkeypatch.setattr(mcp_app, "_oauth_app", None)
-    transport = httpx.ASGITransport(app=mcp_app.get_mcp_oauth_app())
+    transport = httpx.ASGITransport(app=mcp_app.get_mcp_oauth_app(), client=_PROXY)
 
     async def _register(source):
         async with httpx.AsyncClient(
