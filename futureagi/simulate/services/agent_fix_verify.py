@@ -248,6 +248,14 @@ def start_verify_change(
             "This baseline run has no scenarios to verify against.",
             status_code=422,
         )
+    if split.flaky_only:
+        raise HostedHarnessError(
+            "fix_verify_nothing_to_fix",
+            "Every failing scenario in this baseline run passed in most of its trials,"
+            " so no change can show a fix against it. Pick a run where a scenario"
+            " failed most of its trials.",
+            status_code=422,
+        )
     target_keys = split.target_keys[:SCENARIOS_MAX]
     target_set = set(target_keys)
     held_back = [key for key in split.held_back_keys if key in target_set]
@@ -908,14 +916,18 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
     return False
 
 
+def _in_most_trials(row: LaunchScenario | None) -> bool | None:
+    """A scenario's result in most of its trials, the one rule both versions are read by."""
+    return majority_passed(row.trial_outcomes) if row is not None else None
+
+
 def _pass_rate(
     keys: Sequence[str], results_by_key: Mapping[str, LaunchScenario]
 ) -> tuple[int, int, float]:
     judged = [
         verdict
         for key in keys
-        if key in results_by_key
-        and (verdict := majority_passed(results_by_key[key].trial_outcomes)) is not None
+        if (verdict := _in_most_trials(results_by_key.get(key))) is not None
     ]
     if not judged:
         return 0, 0, 0.0
@@ -1389,10 +1401,8 @@ def _score_and_finish(
     for key in req.protected_scenario_keys:
         base_row = base_by_key.get(key)
         cand_row = cand_by_key.get(key)
-        cand_passed = (
-            majority_passed(cand_row.trial_outcomes) if cand_row is not None else None
-        )
-        if base_row is not None and majority_passed(base_row.trial_outcomes) is True:
+        cand_passed = _in_most_trials(cand_row)
+        if _in_most_trials(base_row) is True:
             if cand_passed is None:
                 must_pass_regressions.append(f"{key}: unjudged")
             elif cand_passed is False:
@@ -1402,11 +1412,38 @@ def _score_and_finish(
                 else:
                     must_pass_regressions.append(f"{key}: failed")
 
-    target_ok = (
-        cand_t_n > 0
-        and cand_target_rate >= base_target_rate
-        and (cand_target_rate > base_target_rate if base_target_rate < 1.0 else True)
-    )
+    # A target the baseline failed in most of its trials has to pass in most of the
+    # candidate's; one the baseline passed in most has only to keep passing.
+    to_fix = [
+        key
+        for key in target_eval_keys
+        if _in_most_trials(base_by_key.get(key)) is not True
+    ]
+    nothing_to_fix = False
+    if to_fix:
+        _, _, base_fix_rate = _pass_rate(to_fix, base_by_key)
+        _, cand_fix_n, cand_fix_rate = _pass_rate(to_fix, cand_by_key)
+        fix_set = set(to_fix)
+        to_keep = [key for key in target_eval_keys if key not in fix_set]
+        target_ok = (
+            cand_fix_n > 0
+            and cand_fix_rate > base_fix_rate
+            and not any(
+                _in_most_trials(cand_by_key.get(key)) is False for key in to_keep
+            )
+        )
+    else:
+        # Every target passed in most baseline trials. A baseline with no failing
+        # scenario (a regression check) or a re-check only has to hold them; any
+        # other has nothing a change could fix.
+        nothing_to_fix = req.recheck is None and any(
+            base_by_key[key].failing_sub_goals
+            for key in target_eval_keys
+            if key in base_by_key
+        )
+        target_ok = (
+            not nothing_to_fix and cand_t_n > 0 and cand_target_rate >= base_target_rate
+        )
     held_ok = (
         cand_held_rate >= base_held_rate if held_back_pass_rate is not None else True
     )
@@ -1444,7 +1481,9 @@ def _score_and_finish(
         reason = "Improved or held target and held-back pass rates with zero must-pass regressions."
     else:
         reasons = []
-        if not target_ok:
+        if nothing_to_fix:
+            reasons.append("every target already passed in most baseline trials")
+        elif not target_ok:
             reasons.append("target pass rate did not improve")
         if not held_ok:
             reasons.append("held-back pass rate regressed")

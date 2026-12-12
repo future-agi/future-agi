@@ -16,6 +16,7 @@ from simulate.pydantic_schemas.agent_fix import (
     CandidateOutcome,
     FixRequest,
     LaunchScenario,
+    RecheckSpec,
     Surface,
     VerifyChangeSpec,
 )
@@ -52,10 +53,21 @@ def _request(
     target_keys: list[str],
     held_back_keys: list[str] | None = None,
     protected_keys: list[str] | None = None,
+    recheck: bool = False,
 ) -> FixRequest:
     held = list(held_back_keys or [])
     all_targets = list(dict.fromkeys([*target_keys, *held]))
     return FixRequest(
+        recheck=(
+            RecheckSpec(
+                source_fix_run_id=uuid.uuid4(),
+                source_candidate_id=uuid.uuid4(),
+                target_agent_version_id=uuid.uuid4(),
+                target_version_number=9,
+            )
+            if recheck
+            else None
+        ),
         target_scenario_keys=all_targets,
         held_back_scenario_keys=held,
         protected_scenario_keys=list(protected_keys or []),
@@ -437,6 +449,85 @@ def test_dominant_unjudged_failure_counts_non_agent_codes_and_breaks_ties() -> N
     with patch(f"{SELECTOR}.HostedHarnessExecution.no_workspace_objects", mgr):
         assert dominant_unjudged_failure(fake_run, []) is None
         mgr.filter.assert_not_called()
+
+
+def _trials(key: str, outcomes: str) -> LaunchScenario:
+    """A scenario read over its trials: ``outcomes`` holds one p (passed) or f (failed)
+    per trial."""
+    trial_outcomes = [{"p": "passed", "f": "failed"}[one] for one in outcomes]
+    return LaunchScenario(
+        key=key,
+        name=key,
+        passed="f" not in outcomes,
+        failing_sub_goals=["policy_followed"] if "f" in outcomes else [],
+        trial_outcomes=trial_outcomes,
+    )
+
+
+def test_a_target_the_baseline_passed_in_most_trials_is_not_a_fix() -> None:
+    """Ticket regression: baseline A fails one trial of three; a candidate that passes
+    all three only matches the baseline, so it is not a winner."""
+    req = _request(target_keys=["a"])
+
+    out = _run_score(
+        base_rows=[_trials("a", "pfp")], cand_rows=[_trials("a", "ppp")], req=req
+    )
+
+    assert out.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+    assert out.candidate.outcome == CandidateOutcome.REJECTED.value
+    assert out.candidate.verdict["accepted"] is False
+    assert "already passed in most baseline trials" in out.candidate.verdict["reason"]
+
+
+def test_one_lucky_candidate_trial_is_not_a_fix() -> None:
+    req = _request(target_keys=["a"])
+
+    out = _run_score(
+        base_rows=[_trials("a", "ffp")], cand_rows=[_trials("a", "pff")], req=req
+    )
+
+    assert out.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+    assert out.candidate.verdict["target_pass_rate"] == [0.0, 0.0]
+
+
+def test_a_fix_that_breaks_a_target_the_baseline_passed_in_most_trials_is_rejected() -> (
+    None
+):
+    req = _request(target_keys=["a", "b"])
+
+    out = _run_score(
+        base_rows=[_trials("a", "fff"), _trials("b", "pfp")],
+        cand_rows=[_trials("a", "ppp"), _trials("b", "ffp")],
+        req=req,
+    )
+
+    assert out.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+    assert out.candidate.verdict["accepted"] is False
+
+
+def test_a_fix_in_most_trials_that_keeps_the_other_targets_wins() -> None:
+    req = _request(target_keys=["a", "b"])
+
+    out = _run_score(
+        base_rows=[_trials("a", "fff"), _trials("b", "pfp")],
+        cand_rows=[_trials("a", "pfp"), _trials("b", "ppf")],
+        req=req,
+    )
+
+    assert out.fix_run.state == AgentFixRun.State.READY
+    assert out.candidate.outcome == CandidateOutcome.WINNER.value
+
+
+def test_a_recheck_whose_baseline_already_passes_holds_the_targets() -> None:
+    """A re-check asks whether the earlier winner still holds: targets the newer
+    version already passes in most trials only have to stay passing."""
+    req = _request(target_keys=["a"], recheck=True)
+
+    out = _run_score(
+        base_rows=[_trials("a", "pfp")], cand_rows=[_trials("a", "ppp")], req=req
+    )
+
+    assert out.fix_run.state == AgentFixRun.State.READY
 
 
 def test_compose_files_forward_agent_fix_e2b_template_reference() -> None:
