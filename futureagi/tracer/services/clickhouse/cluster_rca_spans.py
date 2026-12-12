@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
-from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2 import get_reader, trajectory_sql
 from tracer.services.clickhouse.v2.span_reader import CHSpan
 
 logger = structlog.get_logger(__name__)
@@ -282,7 +282,10 @@ _RCA_TRACE_SCOPE_CTE = "WITH rca_traces AS (SELECT arrayJoin(%(tids)s) AS rca_tr
 # the project's other spans are rejected on their filter columns, so their
 # content, envelopes and hash arrays are read only in a granule that also
 # holds a searched span.
-_RCA_TRACE_SCOPE = "toString(trace_id) IN (SELECT rca_trace_id FROM rca_traces)"
+# Both scopes are registered with the logical SQL's fragment allowlist.
+_RCA_TRACE_SCOPE = trajectory_sql.scope_fragment(
+    "toString(trace_id) IN (SELECT rca_trace_id FROM rca_traces)"
+)
 # The searched traces' live spans: the row source each side's relation is
 # joined onto, once per side. ``*`` leaves out MATERIALIZED columns, so the
 # one ``_SPAN_COLS`` reads (``trace_name``) is named.
@@ -294,9 +297,16 @@ _RCA_SCOPED_ROWS = (
 )
 # The same scope on a joined row, qualified: the outer SELECT aliases
 # trace_id (``_SPAN_COLS``).
-_RCA_ROW_SCOPE = (
+_RCA_ROW_SCOPE = trajectory_sql.scope_fragment(
     f"{_RCA_ROWS}.project_id = %(pid)s AND {_RCA_ROWS}.is_deleted = 0 "
     f"AND toString({_RCA_ROWS}.trace_id) IN (SELECT rca_trace_id FROM rca_traces)"
+)
+# The dev predicates, registered for the inline-scope guard.
+_RCA_DEV_INPUT_PRED = trajectory_sql.predicate_fragment(
+    "positionCaseInsensitive(input, %(q)s) > 0"
+)
+_RCA_DEV_OUTPUT_PRED = trajectory_sql.predicate_fragment(
+    "positionCaseInsensitive(output, %(q)s) > 0"
 )
 
 
@@ -316,8 +326,6 @@ def _rca_logical_text_preds(project_id: str) -> tuple[str, list[str]] | None:
     fails the statement (``logical_content_error``) rather than being
     skipped. The kill switch refuses (503).
     """
-    from tracer.services.clickhouse.v2 import trajectory_sql
-
     if not trajectory_sql.require_logical_reads_for(project_id):
         return None
     joins, preds = [], []
@@ -347,7 +355,6 @@ def _execute_logical_read(query: str, params: dict, *, surface: str) -> list:
     it); that error is raised unchanged. One that arrives as a raw
     ClickHouse error is typed and reported here. A timeout or memory error
     is retryable."""
-    from tracer.services.clickhouse.v2 import trajectory_sql
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         TrajectoryContentUnavailable,
         TrajectoryHydrationUnavailable,
@@ -377,14 +384,9 @@ def _rca_dev_text_preds(include_traj: bool) -> tuple[str, str]:
     not see fails the statement rather than match its preview (not yet
     visible, which is retryable, when it can be replica lag; unavailable
     otherwise). NOT_READY keeps the dev SQL byte for byte."""
-    preds = (
-        "positionCaseInsensitive(input, %(q)s) > 0",
-        "positionCaseInsensitive(output, %(q)s) > 0",
-    )
+    preds = (_RCA_DEV_INPUT_PRED, _RCA_DEV_OUTPUT_PRED)
     if not include_traj:
         return preds
-    from tracer.services.clickhouse.v2 import trajectory_sql
-
     return (
         trajectory_sql.inline_scope_guard_sql(trajectory_sql.INPUT_SIDE, preds[0]),
         trajectory_sql.inline_scope_guard_sql(trajectory_sql.OUTPUT_SIDE, preds[1]),
@@ -399,7 +401,6 @@ def _execute_guarded_read(query: str, params: dict, *, surface: str) -> list:
     One that arrives as a raw ClickHouse error is typed and reported here.
     Any other failure keeps the dev read's behaviour (logged, empty
     result)."""
-    from tracer.services.clickhouse.v2 import trajectory_sql
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         TrajectoryContentUnavailable,
         TrajectoryHydrationUnavailable,

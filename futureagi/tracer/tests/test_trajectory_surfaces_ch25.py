@@ -977,6 +977,12 @@ def _cost_line(label, row):
     )
 
 
+# The probes' other forms of the trace scope, registered with the allowlist
+# so the relation builders accept them.
+_PROBE_LITERAL_SCOPE = trajectory_sql.scope_fragment("toString(trace_id) IN %(tids)s")
+_PROBE_CONST_SCOPE = trajectory_sql.scope_fragment("toString(trace_id) IN rca_traces")
+
+
 def _cost_probes():
     """``(label, sql)`` reads of GROWN's spans, each one read shape of the
     RCA search on its own: the statement's PREWHERE read, and each side's
@@ -992,8 +998,8 @@ def _cost_probes():
             cluster_rca_spans._RCA_TRACE_SCOPE_CTE,
             cluster_rca_spans._RCA_TRACE_SCOPE,
         ),
-        ("literal", "", "toString(trace_id) IN %(tids)s"),
-        ("const", "WITH %(tids)s AS rca_traces", "toString(trace_id) IN rca_traces"),
+        ("literal", "", _PROBE_LITERAL_SCOPE),
+        ("const", "WITH %(tids)s AS rca_traces", _PROBE_CONST_SCOPE),
     )
     head = (
         "SELECT sum(length(payload_envelope)) FROM spans "
