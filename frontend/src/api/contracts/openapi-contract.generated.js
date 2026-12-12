@@ -37190,6 +37190,1491 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/omega-hub/internal/checker/claim": {
+      post: {
+        operationId: "omega-hub_internal_checker_claim_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/checker/jobs/{job_id}/bundle": {
+      get: {
+        operationId: "omega-hub_internal_checker_jobs_bundle_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/checker/jobs/{job_id}/context": {
+      post: {
+        operationId: "omega-hub_internal_checker_jobs_context_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          type: "object",
+          properties: {
+            name: {
+              type: "string",
+            },
+            version: {
+              type: "string",
+            },
+            remixOf: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/checker/jobs/{job_id}/heartbeat": {
+      post: {
+        operationId: "omega-hub_internal_checker_jobs_heartbeat_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/checker/jobs/{job_id}/previous-bundle": {
+      get: {
+        operationId: "omega-hub_internal_checker_jobs_previous-bundle_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/checker/jobs/{job_id}/result": {
+      post: {
+        operationId: "omega-hub_internal_checker_jobs_result_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/ops/metrics": {
+      get: {
+        operationId: "omega-hub_internal_ops_metrics_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/blocklist": {
+      get: {
+        operationId: "omega-hub_v1_blocklist_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries": {
+      get: {
+        operationId: "omega-hub_v1_entries_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}": {
+      get: {
+        operationId: "omega-hub_v1_entries_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/like": {
+      post: {
+        operationId: "omega-hub_v1_entries_like_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "omega-hub_v1_entries_like_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/remixes": {
+      get: {
+        operationId: "omega-hub_v1_entries_remixes_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/unlist": {
+      post: {
+        operationId: "omega-hub_v1_entries_unlist_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions": {
+      get: {
+        operationId: "omega-hub_v1_entries_versions_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions/{version}": {
+      get: {
+        operationId: "omega-hub_v1_entries_versions_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions/{version}/bundle": {
+      get: {
+        operationId: "omega-hub_v1_entries_versions_bundle_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions/{version}/cast": {
+      get: {
+        operationId: "omega-hub_v1_entries_versions_cast_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions/{version}/files/{path}":
+      {
+        get: {
+          operationId: "omega-hub_v1_entries_versions_files_read",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: false,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions/{version}/yank": {
+      post: {
+        operationId: "omega-hub_v1_entries_versions_yank_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["reason"],
+          type: "object",
+          properties: {
+            reason: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/export": {
+      get: {
+        operationId: "omega-hub_v1_export_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me": {
+      get: {
+        operationId: "omega-hub_v1_me_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me/email-verification": {
+      post: {
+        operationId: "omega-hub_v1_me_email-verification_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me/email-verification/confirm": {
+      post: {
+        operationId: "omega-hub_v1_me_email-verification_confirm_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["token"],
+          type: "object",
+          properties: {
+            token: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me/likes": {
+      get: {
+        operationId: "omega-hub_v1_me_likes_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me/tokens": {
+      get: {
+        operationId: "omega-hub_v1_me_tokens_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_me_tokens_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["publisher", "name"],
+          type: "object",
+          properties: {
+            publisher: {
+              type: "string",
+            },
+            name: {
+              type: "string",
+            },
+            days: {
+              type: "integer",
+              maximum: 365,
+              minimum: 1,
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me/tokens/{token_id}": {
+      delete: {
+        operationId: "omega-hub_v1_me_tokens_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/picks": {
+      get: {
+        operationId: "omega-hub_v1_picks_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/publishers": {
+      get: {
+        operationId: "omega-hub_v1_publishers_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_publishers_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["handle", "kind", "displayName"],
+          type: "object",
+          properties: {
+            handle: {
+              type: "string",
+            },
+            kind: {
+              type: "string",
+              enum: ["user", "organization"],
+            },
+            organizationId: {
+              type: "string",
+            },
+            displayName: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/publishers/{handle}": {
+      get: {
+        operationId: "omega-hub_v1_publishers_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "omega-hub_v1_publishers_partial_update",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          type: "object",
+          properties: {
+            displayName: {
+              type: "string",
+            },
+            bio: {
+              type: "string",
+            },
+            website: {
+              type: "string",
+            },
+            githubLogin: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/publishers/{handle}/avatar": {
+      get: {
+        operationId: "omega-hub_v1_publishers_avatar_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_publishers_avatar_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/publishers/{handle}/verification-request": {
+      post: {
+        operationId: "omega-hub_v1_publishers_verification-request_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["evidence"],
+          type: "object",
+          properties: {
+            evidence: {
+              type: "string",
+              maxLength: 1000,
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/reports": {
+      post: {
+        operationId: "omega-hub_v1_reports_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["entry", "reason", "details"],
+          type: "object",
+          properties: {
+            entry: {
+              type: "string",
+            },
+            version: {
+              type: "string",
+            },
+            reason: {
+              type: "string",
+              enum: [
+                "security",
+                "licence",
+                "impersonation",
+                "broken",
+                "spam",
+                "other",
+              ],
+            },
+            details: {
+              type: "string",
+              maxLength: 2000,
+              minLength: 20,
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/appeals": {
+      post: {
+        operationId: "omega-hub_v1_review_appeals_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["targetType", "targetId", "outcome", "note"],
+          type: "object",
+          properties: {
+            targetType: {
+              type: "string",
+              enum: ["submission", "entry", "version", "publisher"],
+            },
+            targetId: {
+              type: "string",
+            },
+            outcome: {
+              type: "string",
+              enum: ["upheld", "granted"],
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/audit": {
+      get: {
+        operationId: "omega-hub_v1_review_audit_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/blocklist": {
+      get: {
+        operationId: "omega-hub_v1_review_blocklist_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_review_blocklist_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["category", "note"],
+          type: "object",
+          properties: {
+            digest: {
+              type: "string",
+            },
+            bundleSha256: {
+              type: "string",
+            },
+            category: {
+              type: "string",
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/blocklist/{block_id}/lift": {
+      post: {
+        operationId: "omega-hub_v1_review_blocklist_lift_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/likers": {
+      get: {
+        operationId: "omega-hub_v1_review_entries_likers_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/move": {
+      post: {
+        operationId: "omega-hub_v1_review_entries_move_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            toPublisher: {
+              type: "string",
+            },
+            toName: {
+              type: "string",
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/remove": {
+      post: {
+        operationId: "omega-hub_v1_review_entries_remove_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["category", "note"],
+          type: "object",
+          properties: {
+            category: {
+              type: "string",
+              enum: [
+                "security issue",
+                "licence issue",
+                "breaks Hub rules",
+                "publisher's request",
+              ],
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/rerank": {
+      post: {
+        operationId: "omega-hub_v1_review_entries_rerank_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/restore": {
+      post: {
+        operationId: "omega-hub_v1_review_entries_restore_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/unrank": {
+      post: {
+        operationId: "omega-hub_v1_review_entries_unrank_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["reason", "note"],
+          type: "object",
+          properties: {
+            reason: {
+              type: "string",
+              enum: [
+                "rules change not yet met",
+                "quality",
+                "misleading listing",
+                "under investigation",
+                "other",
+              ],
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/picks": {
+      get: {
+        operationId: "omega-hub_v1_review_picks_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_review_picks_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["entry", "why"],
+          type: "object",
+          properties: {
+            entry: {
+              type: "string",
+            },
+            week: {
+              type: "string",
+              format: "date",
+            },
+            why: {
+              type: "string",
+              maxLength: 140,
+              minLength: 20,
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/picks/{pick_id}": {
+      delete: {
+        operationId: "omega-hub_v1_review_picks_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers": {
+      get: {
+        operationId: "omega-hub_v1_review_publishers_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers/{handle}/rename": {
+      post: {
+        operationId: "omega-hub_v1_review_publishers_rename_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["toHandle", "note"],
+          type: "object",
+          properties: {
+            toHandle: {
+              type: "string",
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers/{handle}/suspend": {
+      post: {
+        operationId: "omega-hub_v1_review_publishers_suspend_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers/{handle}/unsuspend": {
+      post: {
+        operationId: "omega-hub_v1_review_publishers_unsuspend_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers/{handle}/unverify": {
+      post: {
+        operationId: "omega-hub_v1_review_publishers_unverify_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers/{handle}/verify": {
+      post: {
+        operationId: "omega-hub_v1_review_publishers_verify_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/queue": {
+      get: {
+        operationId: "omega-hub_v1_review_queue_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/reports": {
+      get: {
+        operationId: "omega-hub_v1_review_reports_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/reports/{report_id}/resolve": {
+      post: {
+        operationId: "omega-hub_v1_review_reports_resolve_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["action", "note"],
+          type: "object",
+          properties: {
+            action: {
+              type: "string",
+              enum: [
+                "dismiss",
+                "ask_publisher",
+                "unrank_entry",
+                "yank_version",
+                "remove_entry",
+                "suspend_publisher",
+                "restore",
+              ],
+            },
+            category: {
+              type: "string",
+            },
+            reason: {
+              type: "string",
+            },
+            version: {
+              type: "string",
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}": {
+      get: {
+        operationId: "omega-hub_v1_review_submissions_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/decision": {
+      post: {
+        operationId: "omega-hub_v1_review_submissions_decision_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["decision", "rulesVersion"],
+          type: "object",
+          properties: {
+            decision: {
+              type: "string",
+              enum: ["approve", "reject", "request_changes"],
+            },
+            rulesVersion: {
+              type: "integer",
+            },
+            reason: {
+              type: "string",
+              maxLength: 2000,
+              minLength: 20,
+            },
+            checklist: {
+              type: "object",
+              properties: {},
+              additionalProperties: {
+                type: "boolean",
+                enum: [true],
+              },
+            },
+            acknowledgedFlags: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+            disclosure: {
+              required: [
+                "summary",
+                "network",
+                "files",
+                "shell",
+                "background",
+                "credentials",
+              ],
+              type: "object",
+              properties: {
+                summary: {
+                  type: "string",
+                  maxLength: 200,
+                  minLength: 20,
+                },
+                network: {
+                  type: "string",
+                  maxLength: 1200,
+                  minLength: 4,
+                },
+                files: {
+                  type: "string",
+                  maxLength: 1200,
+                  minLength: 4,
+                },
+                shell: {
+                  type: "string",
+                  maxLength: 300,
+                  minLength: 4,
+                },
+                background: {
+                  type: "string",
+                  maxLength: 300,
+                  minLength: 4,
+                },
+                credentials: {
+                  type: "string",
+                  maxLength: 1200,
+                  minLength: 4,
+                },
+              },
+            },
+            notes: {
+              type: "array",
+              items: {
+                required: ["file", "note"],
+                type: "object",
+                properties: {
+                  file: {
+                    type: "string",
+                  },
+                  line: {
+                    type: "integer",
+                  },
+                  note: {
+                    type: "string",
+                    maxLength: 500,
+                  },
+                },
+              },
+              maxItems: 30,
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/diff": {
+      get: {
+        operationId: "omega-hub_v1_review_submissions_diff_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/files/{path}": {
+      get: {
+        operationId: "omega-hub_v1_review_submissions_files_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/recheck": {
+      post: {
+        operationId: "omega-hub_v1_review_submissions_recheck_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/start": {
+      post: {
+        operationId: "omega-hub_v1_review_submissions_start_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/take-over": {
+      post: {
+        operationId: "omega-hub_v1_review_submissions_take-over_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/versions/{publisher}/{name}/{version}/yank": {
+      post: {
+        operationId: "omega-hub_v1_review_versions_yank_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["reason"],
+          type: "object",
+          properties: {
+            reason: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/rules": {
+      get: {
+        operationId: "omega-hub_v1_rules_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/submissions": {
+      get: {
+        operationId: "omega-hub_v1_submissions_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_submissions_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/submissions/{submission_id}": {
+      get: {
+        operationId: "omega-hub_v1_submissions_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/submissions/{submission_id}/bundle": {
+      get: {
+        operationId: "omega-hub_v1_submissions_bundle_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/submissions/{submission_id}/withdraw": {
+      post: {
+        operationId: "omega-hub_v1_submissions_withdraw_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/tags": {
+      get: {
+        operationId: "omega-hub_v1_tags_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/saml2_auth/acs/": {
       post: {
         operationId: "saml2_auth_acs_create",
@@ -71258,7 +72743,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         auth_type: {
           title: "Auth type",
           type: "string",
-          default: "oauth",
         },
         scope: {
           title: "Scope",
@@ -71279,6 +72763,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        user_models: {
           type: "array",
           items: {
             type: "string",
@@ -71459,6 +72950,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Require admin approval",
           type: "boolean",
         },
+        fallback_to_byok: {
+          title: "Fallback to byok",
+          type: "boolean",
+        },
+        fallback_to_credits: {
+          title: "Fallback to credits",
+          type: "boolean",
+        },
+        allow_shared_codex_subscriptions: {
+          title: "Allow shared codex subscriptions",
+          type: "boolean",
+        },
       },
     },
     AccountPoolPolicyResponse: {
@@ -71479,6 +72982,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         require_admin_approval: {
           title: "Require admin approval",
           type: "boolean",
+        },
+        fallback_to_byok: {
+          title: "Fallback to byok",
+          type: "boolean",
+        },
+        fallback_to_credits: {
+          title: "Fallback to credits",
+          type: "boolean",
+        },
+        allow_shared_codex_subscriptions: {
+          title: "Allow shared codex subscriptions",
+          type: "boolean",
+        },
+        source: {
+          title: "Source",
+          type: "string",
         },
       },
     },
@@ -71508,8 +73027,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         oauth_provider: {
           title: "Oauth provider",
+          type: "string",
+        },
+        priority: {
+          title: "Priority",
+          type: "integer",
+        },
+        weight: {
+          title: "Weight",
+          type: "integer",
+        },
+        daily_token_cap: {
+          title: "Daily token cap",
+          type: "integer",
+          minimum: 0,
+        },
+        monthly_usd_cap: {
+          title: "Monthly usd cap",
+          type: "number",
+          minimum: 0,
+        },
+        strategy: {
+          title: "Strategy",
           type: "string",
         },
       },
@@ -134083,13 +135631,75 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        discovered_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        models_verified: {
+          title: "Models verified",
+          type: "boolean",
+          default: false,
+        },
+        models_status: {
+          title: "Models status",
+          type: "string",
+        },
         oauth_provider: {
           title: "Oauth provider",
           type: "string",
         },
+        owner_name: {
+          title: "Owner name",
+          type: "string",
+        },
+        owner_email: {
+          title: "Owner email",
+          type: "string",
+        },
+        priority: {
+          title: "Priority",
+          type: "integer",
+        },
+        weight: {
+          title: "Weight",
+          type: "integer",
+        },
+        daily_token_cap: {
+          title: "Daily token cap",
+          type: "integer",
+        },
+        monthly_usd_cap: {
+          title: "Monthly usd cap",
+          type: "number",
+        },
+        needs_reconnect: {
+          title: "Needs reconnect",
+          type: "boolean",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          "x-nullable": true,
+        },
       },
       default: {
         models: [],
+        user_models: [],
+        discovered_models: [],
+        models_verified: false,
+        created_at: null,
       },
     },
     AccountPoolsAnalyticsByAccount: {
@@ -145101,6 +146711,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         account_exists: {
           title: "Account exists",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        public_signup_open: {
+          title: "Public signup open",
           type: "boolean",
           "x-nullable": true,
         },

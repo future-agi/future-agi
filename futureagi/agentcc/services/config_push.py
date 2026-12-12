@@ -31,6 +31,7 @@ from agentcc.contracts.gateway_admin import (
     KeyGuardrailPolicy as GatewayKeyGuardrailPolicy,
 )
 from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
+from agentcc.contracts.gateway_admin import PrivacyConfig as GatewayPrivacyConfig
 from agentcc.contracts.gateway_admin import ProviderConfig as GatewayProviderConfig
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
@@ -1610,6 +1611,107 @@ def _transport_key_configs(org_id, payload, key_policies):
     return _serialize_org_payload(org_id, payload)
 
 
+_VALID_LOG_STORAGE_MODES = frozenset({"off", "raw_050", "observe_100"})
+_ENTITLEMENT_LOG_STORAGE_FEATURES = (
+    "gateway_log_storage_mode",
+    "gateway_logs_storage_mode",
+    "gateway_log_storage_enabled",
+)
+
+
+def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
+    """Resolve the org's gateway_log_storage_mode for config push / ZDR checks.
+
+    Checks ``OrganizationRetentionPolicy`` (when installed), then
+    ``PlanEntitlement`` per-org overrides, then ``privacy['gateway_log_storage_mode']``.
+    Fails closed to ``"off"`` on lookup error.
+    """
+    try:
+        try:
+            from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+        except ImportError:
+            OrganizationRetentionPolicy = None
+
+        if OrganizationRetentionPolicy is not None:
+            mode = (
+                OrganizationRetentionPolicy.objects.filter(
+                    organization_id=org_id,
+                    data_type="gateway_logs",
+                    deleted=False,
+                )
+                .values_list("gateway_log_storage_mode", flat=True)
+                .first()
+            )
+            if mode is not None:
+                normalized = str(mode).strip().lower()
+                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+
+        entitlement_model: Any = None
+        try:
+            from ee.usage.models.usage import PlanEntitlement
+
+            entitlement_model = PlanEntitlement
+        except ImportError:
+            pass
+
+        if entitlement_model is not None:
+            ent = (
+                entitlement_model.objects.filter(
+                    organization_id=org_id,
+                    feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                    deleted=False,
+                )
+                .only("value_int", "value_bool")
+                .first()
+            )
+            if ent is not None:
+                if ent.value_bool is False or ent.value_int == 0:
+                    return "off"
+                if ent.value_int == 2:
+                    return "observe_100"
+                if ent.value_bool is True or ent.value_int == 1:
+                    return "raw_050"
+
+        if isinstance(privacy, dict):
+            raw_mode = privacy.get("gateway_log_storage_mode") or privacy.get(
+                "gatewayLogStorageMode"
+            )
+            if raw_mode is not None:
+                normalized = str(raw_mode).strip().lower()
+                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+
+        return "raw_050"
+    except Exception:
+        logger.exception(
+            "gateway_log_storage_mode_config_push_lookup_failed",
+            org_id=str(org_id),
+        )
+        return "off"
+
+
+def _privacy_payload(org_id, privacy):
+    """Return org privacy config, augmenting gateway_log_storage_mode when
+    supported by the gateway contract."""
+    has_mode_field = "gateway_log_storage_mode" in GatewayPrivacyConfig.model_fields
+    if not has_mode_field:
+        if not isinstance(privacy, dict):
+            return privacy
+        if (
+            "gateway_log_storage_mode" not in privacy
+            and "gatewayLogStorageMode" not in privacy
+        ):
+            return privacy
+        cleaned = {
+            k: v
+            for k, v in privacy.items()
+            if k not in ("gateway_log_storage_mode", "gatewayLogStorageMode")
+        }
+        return cleaned or None
+    result = dict(privacy) if isinstance(privacy, dict) else {}
+    result["gateway_log_storage_mode"] = resolve_org_log_storage_mode(org_id, privacy)
+    return result
+
+
 def _load_metadata_properties(org_id):
     from agentcc.models.custom_property import AgentccCustomPropertySchema
 
@@ -1655,7 +1757,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "cost_tracking": config.cost_tracking,
         "ip_acl": config.ip_acl,
         "alerting": _normalize_alerting(config.alerting),
-        "privacy": config.privacy,
+        "privacy": _privacy_payload(org_id, config.privacy),
         "tool_policy": config.tool_policy,
         "mcp": config.mcp,
         "a2a": config.a2a,
@@ -2153,6 +2255,17 @@ def delete_org_config(org_id):
     except Exception as e:
         logger.warning("config_delete_error", org_id=org_id, **error_log_fields(e))
         return False
+
+
+def push_active_org_config(org_id):
+    """Push the org's active AgentccOrgConfig (or a minimal default carrying
+    current retention/privacy settings) to the gateway."""
+    active = AgentccOrgConfig.no_workspace_objects.filter(
+        organization_id=org_id, is_active=True, deleted=False
+    ).first()
+    if active is None:
+        active = AgentccOrgConfig(organization_id=org_id, version=0)
+    return push_org_config(str(org_id), active)
 
 
 def push_all_org_configs():

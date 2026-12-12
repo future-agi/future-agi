@@ -166,9 +166,54 @@ describe("AutomationRulesTab", () => {
 
     await user.click(runNow);
 
+    expect(mockEvaluateRule).toHaveBeenCalledWith(
+      expect.objectContaining({
+        queueId: "queue-1",
+        ruleId: "rule-2",
+      }),
+    );
+  });
+
+  it("passes the rule's destination metadata when running a dataset rule", async () => {
+    const user = userEvent.setup();
+    mockEvaluateRule.mockClear();
+    mockUseAutomationRules.mockReturnValue({
+      isLoading: false,
+      data: {
+        results: [
+          {
+            id: "rule-d",
+            name: "Dataset Rule",
+            source_type: "observation_span",
+            enabled: true,
+            destination: "dataset",
+            dataset: "dataset-1",
+            queue: "queue-1",
+            trigger_frequency: "manual",
+            trigger_count: 0,
+          },
+        ],
+      },
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
+      isFetchingNextPage: false,
+    });
+    mockUseEvaluateRule.mockImplementation(() => ({
+      mutate: mockEvaluateRule,
+      isPending: false,
+    }));
+
+    render(<AutomationRulesTab queueId="queue-1" queue={{ id: "queue-1" }} />);
+
+    await user.click(screen.getByRole("button", { name: /^run now$/i }));
+
     expect(mockEvaluateRule).toHaveBeenCalledWith({
       queueId: "queue-1",
-      ruleId: "rule-2",
+      ruleId: "rule-d",
+      rule: expect.objectContaining({
+        destination: "dataset",
+        dataset: "dataset-1",
+      }),
     });
   });
 

@@ -5,15 +5,11 @@ from typing import Any
 
 import structlog
 
+from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
-from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
-from tfc.utils.safe_traceback import sanitized_exception_traceback
-
-logger = structlog.get_logger(__name__)
-from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
@@ -21,10 +17,15 @@ from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
+    _is_deterministic_code_eval,
     _without_unconfigured_jev_label,
 )
 from tfc.constants.api_calls import APICallStatusChoices
+from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tracer.utils.inline_evals import trigger_inline_eval
+
+logger = structlog.get_logger(__name__)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -605,23 +606,37 @@ def _run_eval(
                     ),
                 )
             ):
+                event_type = _get_billing_event_type(
+                    api_call_type,
+                    # The caller's model counts only while the run
+                    # keeps its Jev label.
+                    model
+                    if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
+                    else None,
+                    getattr(result, "model_used", None),
+                    evaluator=evaluator,
+                    eval_template=eval_template,
+                )
+                # Deterministic hosted code checks emit 1 completed check count
+                # (rated at $0.0005/check in Pricing V2), not fractional credit
+                # quantities on a judge meter.
+                is_code_check = _is_deterministic_code_eval(
+                    eval_template=eval_template,
+                    evaluator=evaluator,
+                    model=model,
+                    model_used=getattr(result, "model_used", None),
+                )
                 emit(
                     UsageEvent(
                         org_id=str(organization.id),
-                        event_type=_get_billing_event_type(
-                            api_call_type,
-                            # The caller's model counts only while the run
-                            # keeps its Jev label.
-                            model
-                            if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
-                            else None,
-                            getattr(result, "model_used", None),
-                            evaluator=evaluator,
-                        ),
-                        amount=credits,
+                        event_type=event_type,
+                        amount=1,
                         properties={
                             "source": "standalone_v2",
                             "source_id": str(eval_template.id),
+                            "unit": "check" if is_code_check else "run",
+                            "count_is_runs": True,
+                            "legacy_credits": str(credits),
                             "raw_cost_usd": str(actual_cost),
                             "log_id": str(api_call_log_row.log_id)
                             if api_call_log_row
@@ -1077,10 +1092,13 @@ def _run_protect(
                             event_type=_get_api_call_type(
                                 "protect_flash" if protect_flash else "protect"
                             ),
-                            amount=credits,
+                            amount=1,
                             properties={
                                 "source": "standalone_v2",
                                 "source_id": str(eval_template.id),
+                                "unit": "check",
+                                "count_is_runs": True,
+                                "legacy_credits": str(credits),
                                 "raw_cost_usd": str(actual_cost),
                                 **token_usage_properties(token_usage),
                             },

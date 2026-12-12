@@ -180,6 +180,12 @@ and `CH_PASSWORD` once in use: their rows say what breaks.
     text = "Shared secret the LLM gateway sends its request logs to the app with. Both read it on start, so it can change at any time. Helm: `secrets.agentccWebhookSecret` when set, else the key of that name in `secrets.existingSecret` when that is set, else generated."
 
     [[part.section.row]]
+    keys = ["GATEWAY_POOL_MASTER_KEY"]
+    default = { S = "empty (set a 32-byte key to enable the gateway Connected Accounts vault)", D = "empty (set a 32-byte key to enable the gateway Connected Accounts vault)", H = "`secrets.gatewayPoolMasterKey` when set, else `GATEWAY_POOL_MASTER_KEY` in `secrets.existingSecret`, else generated" }
+    setups = ["S", "D", "H"]
+    text = "Master key (32 random bytes, URL-safe base64) that encrypts the gateway's Connected Accounts vault. Keep it stable across restarts so saved gateway vault entries remain readable; Django also keeps an encrypted Postgres mirror encrypted with `INTEGRATION_ENCRYPTION_KEY`."
+
+    [[part.section.row]]
     keys = ["INTEGRATION_ENCRYPTION_KEY"]
     default = "Empty. With `ENV_TYPE=local`, every process start makes a throwaway key, so saved integration credentials do not survive a restart. Other `ENV_TYPE`s: connecting an integration fails."
     setups = ["S", "D", "H"]
@@ -2384,6 +2390,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`60s` (Helm: `60s`, from `agentccGateway.config.control_plane.sync_interval`)"
     setups = ["S", "D", "H"]
     text = "A Go duration (`60s`, `5m`): the gateway also re-reads keys and org settings from the app this often, so a gateway that started before the app (Distributed on a slow host) or several gateway replicas catch up. A gateway from before this setting ignores it and syncs only on start: its `control plane sync enabled` log line shows an `interval` of `0s`. Helm sets it in the gateway's config file, which every gateway reads."
+
+    [[part.section.row]]
+    keys = ["GATEWAY_POOL_STORE_PATH"]
+    default = "`/tmp/account-pools.json` (Helm: `agentccGateway.poolStorePath`)"
+    setups = ["S", "D", "H"]
+    text = "Path inside the gateway container where the encrypted Connected Accounts vault file is written. Must be on a writable filesystem; point it at a persistent volume when you want pod-local durability in addition to Postgres rehydration."
 
     [[part.section.row]]
     keys = ["APP_VERSION"]

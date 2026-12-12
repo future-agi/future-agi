@@ -697,16 +697,21 @@ class TestSessionCacheKey:
         ],
     )
     def test_changed_auth_fields_open_a_new_session(self, mcp_server, field, value):
+        from ee.falcon_ai.credentials import encrypt_falcon_token
+
         proxy = MCPConnectorProxy()
         connector = self._connector(
             auth_type="bearer",
             auth_header_name="X-API-Key",
-            auth_header_value="first-value",
+            auth_header_value=encrypt_falcon_token("first-value"),
         )
         proxy.execute_tool_sync(connector, "remember", {"value": MARKER})
         assert proxy.execute_tool_sync(connector, "recall", {})["content"] == MARKER
 
-        setattr(connector, field, value)
+        new_value = (
+            encrypt_falcon_token(value) if field == "auth_header_value" else value
+        )
+        setattr(connector, field, new_value)
         result = proxy.execute_tool_sync(connector, "recall", {})
 
         assert result["is_error"]
@@ -779,7 +784,7 @@ class TestSessionCacheKey:
         result = proxy.execute_tool_sync(connector, "recall", {})
 
         assert result["is_error"]
-        assert "404" in result["content"]
+        assert result["content"] == "MCP tool call failed"
         assert mcp_server.issued == ["session-1", "session-2"]
         initializes = [c for c in mcp_server.calls if c[1] == "initialize"]
         assert len(initializes) == 2
