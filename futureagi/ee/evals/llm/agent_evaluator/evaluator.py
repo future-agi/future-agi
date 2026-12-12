@@ -2851,14 +2851,21 @@ class AgentEvaluator:
             except (ValueError, TypeError):
                 raise GradingError("invalid_output") from None
             result_value = clamp_unit_score(result_value)
-        elif self._output_type == "Pass/Fail":
-            if str(result_value).lower() not in ("pass", "fail"):
-                raise GradingError("invalid_output")
         elif self._output_type == "choices" and self._choices:
             if not is_valid_choices_result(
                 result_value, self._choices, multi_choice=self._multi_choice
             ):
                 raise GradingError("invalid_output")
+        elif self._output_type in ("Pass/Fail", "choices"):
+            # "choices" without any choices is prompted as Pass/Fail.
+            if str(result_value).lower() not in ("pass", "fail"):
+                raise GradingError("invalid_output")
+        elif self._output_type == "reason":
+            # A reason-only eval records the explanation and has no verdict.
+            pass
+        else:
+            # An unrecognised type must not pass unvalidated.
+            raise GradingError("invalid_output")
 
         # Build metadata
         tool_calls = agent_result.get("tool_calls", [])
@@ -2892,15 +2899,7 @@ class AgentEvaluator:
         )
 
         # Determine failure based on output type
-        if self._output_type == "Pass/Fail":
-            failure = str(result_value).lower() in ("fail", "failed", "false", "0")
-        elif self._output_type in ("score", "numeric"):
-            try:
-                score = float(result_value)
-                failure = score < self._pass_threshold
-            except (ValueError, TypeError):
-                failure = True
-        elif self._output_type == "choices" and self._choices:
+        if self._output_type == "choices" and self._choices:
             failure = compute_choices_failure(
                 result_value,
                 self._choices,
@@ -2908,8 +2907,18 @@ class AgentEvaluator:
                 self._pass_threshold,
                 multi_choice=self._multi_choice,
             )
-        else:
+        elif self._output_type in ("Pass/Fail", "choices"):
+            failure = str(result_value).lower() in ("fail", "failed", "false", "0")
+        elif self._output_type in ("score", "numeric"):
+            try:
+                score = float(result_value)
+                failure = score < self._pass_threshold
+            except (ValueError, TypeError):
+                failure = True
+        elif self._output_type == "reason":
             failure = False
+        else:
+            raise GradingError("invalid_output")
 
         # reverse_output flips the final failure bit. Used by evals where the
         # LLM is instructed to return "Pass" when the undesirable condition
