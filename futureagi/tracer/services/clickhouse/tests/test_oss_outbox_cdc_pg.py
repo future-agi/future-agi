@@ -54,6 +54,9 @@ _PG_TYPES = {
     "found_checked_at": "timestamptz NULL",
     "production_project_id": "uuid NULL",
     "source_checked_at": "timestamptz NULL",
+    "surface_measurement_status": "varchar(32) NULL",
+    "next_attempt_at": "timestamptz NULL",
+    "upstream_wait": "jsonb NULL",
     "target_speaks_first": "boolean NULL",
     "prompt_tokens": "integer NULL",
     "pass_rate": "numeric(5,2) NULL",
@@ -417,12 +420,19 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
     assert set(ch.versions) == {
         "cdc_002_usage_eval_fields.sql",
         "cdc_003_agent_definition_fields.sql",
+        "cdc_004_call_execution_surface_measurement_status.sql",
+        "cdc_005_eval_logger_retry_fields.sql",
     }
     assert [e for e in ch.events if e[0] == "ADD"] == [
         ("ADD", "usage_apicalllog", column) for _, column in DERIVED
     ] + [
         ("ADD", table, col)
-        for table, col in upgrade.MIGRATIONS["cdc_003_agent_definition_fields.sql"]
+        for name in (
+            "cdc_003_agent_definition_fields.sql",
+            "cdc_004_call_execution_surface_measurement_status.sql",
+            "cdc_005_eval_logger_retry_fields.sql",
+        )
+        for table, col in upgrade.MIGRATIONS[name]
     ]
     usage = ch.columns["usage_apicalllog"]
     assert usage["eval_score"][1] == "MATERIALIZED"
