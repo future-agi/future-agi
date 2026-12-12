@@ -43115,6 +43115,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
               enum: [
                 "reading",
+                "reading_sources",
+                "applying_sources",
+                "source_failed",
+                "needs_review",
                 "awaiting_approval",
                 "needs_input",
                 "building",
@@ -55581,11 +55585,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/eval-task/dataset-source/": {
       post: {
         operationId: "tracer_eval-task_dataset-source_create",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: false,
-        requestBody: null,
+        requestBody: {
+          $ref: "#/definitions/DatasetSourceTaskRequest",
+        },
         queryParameters: {},
         responses: {
+          201: {
+            $ref: "#/definitions/DatasetSourceTaskRequest",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -56261,11 +56270,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/eval-task/{task_id}/dataset-run/": {
       post: {
         operationId: "tracer_eval-task_dataset-run_create",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: false,
-        requestBody: null,
+        requestBody: {
+          $ref: "#/definitions/DatasetRunRequest",
+        },
         queryParameters: {},
         responses: {
+          201: {
+            $ref: "#/definitions/DatasetRunRequest",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -61703,6 +61717,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ApiErrorResponse",
           },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
           404: {
             $ref: "#/definitions/ApiErrorResponse",
           },
@@ -61837,9 +61854,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/project/{project_id}/otlp-forwarding/test/": {
       post: {
         operationId: "tracer_project_otlp-forwarding_test_create",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
-        requestBody: null,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
         queryParameters: {},
         responses: {
           200: {
@@ -71767,75 +71786,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/UsageErrorResponse",
-          },
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
-    "/usage/v2/retention/": {
-      get: {
-        operationId: "usage_v2_retention_list",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
-        requestBody: null,
-        queryParameters: {},
-        responses: {
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-      patch: {
-        operationId: "usage_v2_retention_partial_update",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
-        requestBody: {
-          $ref: "#/definitions/RetentionPolicyUpdateRequest",
-        },
-        queryParameters: {},
-        responses: {
-          200: {
-            $ref: "#/definitions/RetentionPolicyUpdateRequest",
-          },
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
-    "/usage/v2/retention/preview/": {
-      post: {
-        operationId: "usage_v2_retention_preview_create",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
-        requestBody: {
-          $ref: "#/definitions/RetentionPolicyUpdateRequest",
-        },
-        queryParameters: {},
-        responses: {
-          201: {
-            $ref: "#/definitions/RetentionPolicyUpdateRequest",
-          },
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
-    "/usage/v2/retention/update/": {
-      post: {
-        operationId: "usage_v2_retention_update_create",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
-        requestBody: {
-          $ref: "#/definitions/RetentionPolicyUpdateRequest",
-        },
-        queryParameters: {},
-        responses: {
-          201: {
-            $ref: "#/definitions/RetentionPolicyUpdateRequest",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -88520,6 +88470,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: ["minute", "hour", "day", "week", "month"],
           default: "day",
         },
+        query_mode: {
+          title: "Query mode",
+          description:
+            "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+          type: "string",
+          enum: ["time_series", "distribution"],
+        },
         metrics: {
           type: "array",
           items: {
@@ -88694,7 +88651,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         chart_config: {
           title: "Chart config",
           description:
-            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
           type: "object",
         },
         created_by: {
@@ -89544,6 +89501,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetRunRequest: {
+      type: "object",
+      properties: {
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        force_rescore: {
+          title: "Force rescore",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
     DatasetSdkRowsRequest: {
       type: "object",
       properties: {
@@ -89569,6 +89544,76 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/DatasetSdkRowsResult",
+        },
+      },
+    },
+    DatasetSourceTaskRequest: {
+      required: ["dataset_id"],
+      type: "object",
+      properties: {
+        task_id: {
+          title: "Task id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        project: {
+          title: "Project",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        evals: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        dataset_version_id: {
+          title: "Dataset version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        column_mapping: {
+          title: "Column mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        run_immediately: {
+          title: "Run immediately",
+          type: "boolean",
+          default: true,
         },
       },
     },
@@ -160532,6 +160577,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "reading",
+            "reading_sources",
+            "applying_sources",
+            "source_failed",
+            "needs_review",
             "building",
             "designing",
             "awaiting_approval",
@@ -160975,6 +161024,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "reading",
+            "reading_sources",
+            "applying_sources",
+            "source_failed",
+            "needs_review",
             "building",
             "designing",
             "awaiting_approval",
@@ -161064,6 +161117,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
     HarnessEnvironmentStatusCounts: {
       required: [
         "reading",
+        "reading_sources",
+        "applying_sources",
+        "source_failed",
+        "needs_review",
         "awaiting_approval",
         "needs_input",
         "building",
@@ -161075,6 +161132,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         reading: {
           title: "Reading",
+          type: "integer",
+        },
+        reading_sources: {
+          title: "Reading sources",
+          type: "integer",
+        },
+        applying_sources: {
+          title: "Applying sources",
+          type: "integer",
+        },
+        source_failed: {
+          title: "Source failed",
+          type: "integer",
+        },
+        needs_review: {
+          title: "Needs review",
           type: "integer",
         },
         awaiting_approval: {
@@ -164099,10 +164172,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         code: {
           title: "Code",
           description:
-            "applied (also when queued); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
+            "applied (also when queued); unchanged: the field already had that value (outcome applied); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
           type: "string",
           enum: [
             "applied",
+            "unchanged",
             "fault_invalid",
             "needs_rework",
             "not_editable",
@@ -169785,6 +169859,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Author",
           type: "object",
           readOnly: true,
+          "x-nullable": true,
         },
         mentioned_users: {
           type: "array",
@@ -194217,6 +194292,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         series_truncated: {
           title: "Series truncated",
           type: "boolean",
+        },
+        unscored_count: {
+          title: "Unscored count",
+          type: "integer",
+          minimum: 0,
         },
         query_complete: {
           title: "Query complete",
@@ -223874,13 +223954,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DashboardQuerySeriesPoint: {
-      required: ["timestamp", "value"],
+      required: ["value"],
       type: "object",
       properties: {
         timestamp: {
           title: "Timestamp",
           type: "string",
           minLength: 1,
+        },
+        bucket_start: {
+          title: "Bucket start",
+          type: "number",
+        },
+        bucket_end: {
+          title: "Bucket end",
+          type: "number",
         },
         value: {
           title: "Value",

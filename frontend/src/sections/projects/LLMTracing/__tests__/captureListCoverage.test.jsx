@@ -57,9 +57,9 @@ describe("typed capture companion reaches actual list cells", () => {
   });
 
   it.each([
-    [0, 0, 0, "Observed-only · $0.00", "Observed-only · 0 tokens"],
-    [3, null, 43071, "Observed-only · Unknown", "Observed-only · 43,071 tokens"],
-    [3, 0, 43071, "Observed-only · $0.00", "Observed-only · 43,071 tokens"],
+    [0, 0, 0, "$0.00*", "0 tokens*"],
+    [3, null, 43071, "Unknown*", "43,071 tokens*"],
+    [3, 0, 43071, "$0.00*", "43,071 tokens*"],
   ])("renders source-only, late children and replay without a completeness claim (%s)",
     (count, cost, tokens, costLabel, tokenLabel) => {
       const row = traceRow(count, cost, tokens);
@@ -74,9 +74,9 @@ describe("typed capture companion reaches actual list cells", () => {
     });
 
   it.each([
-    [0, 0, "Observed-only · $0.00"],
-    [3, null, "Observed-only · Unknown"],
-    [3, 1.25, "Observed-only · $1.25"],
+    [0, 0, "$0.00*"],
+    [3, null, "Unknown*"],
+    [3, 1.25, "$1.25*"],
   ])("dispatches qualified cost through the actual grid selector (%s, %s)",
     async (count, cost, label) => {
       const colDef = getTraceListColumnDefs({ id: "cost", name: "Total Cost", isVisible: true });
@@ -87,8 +87,11 @@ describe("typed capture companion reaches actual list cells", () => {
       const { container } = render(<Renderer {...params} />);
       expect(container.textContent).toBe(label);
       fireEvent.mouseOver(screen.getByText(label));
+      const received = count
+        ? `Counts only the ${count} model calls we received.`
+        : "We haven't received any model calls.";
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
-        `Capture coverage unknown. ${count} observed requests. Source summaries are nonadditive; observed amounts do not prove complete capture.`,
+        `${received} The agent's own run summary isn't added, so the real total may be higher.`,
       );
       expect(params.data.cost).toBe(cost);
     });
@@ -105,9 +108,9 @@ describe("typed capture companion reaches actual list cells", () => {
 
   it("explains the literal observed count, not an inferred complete turn", async () => {
     render(<CostCell value={0} data={traceRow(0, 0, 0)} />);
-    fireEvent.mouseOver(screen.getByText("Observed-only · $0.00"));
+    fireEvent.mouseOver(screen.getByText("$0.00*"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Capture coverage unknown. 0 observed requests. Source summaries are nonadditive; observed amounts do not prove complete capture.",
+      "We haven't received any model calls. The agent's own run summary isn't added, so the real total may be higher.",
     );
   });
 
@@ -118,9 +121,9 @@ describe("typed capture companion reaches actual list cells", () => {
         capture_coverage: coverage(count),
       }])).table[0];
       const { container, rerender } = render(<SessionCellRenderer column={{ colId: "total_cost" }} value={cost} data={row} />);
-      expect(container.textContent).toBe(`Observed-only · ${cost === null ? "Unknown" : "$0.00"}`);
+      expect(container.textContent).toBe(`${cost === null ? "Unknown" : "$0.00"}*`);
       rerender(<SessionCellRenderer column={{ colId: "total_tokens" }} value={tokens} data={row} />);
-      expect(container.textContent).toBe(`Observed-only · ${tokens === 0 ? "0" : "43,071"} tokens`);
+      expect(container.textContent).toBe(`${tokens === 0 ? "0" : "43,071"} tokens*`);
       expect(row.total_cost).toBe(cost);
     },
   );
@@ -133,11 +136,11 @@ describe("typed capture companion reaches actual list cells", () => {
         data={{ capture_coverage: coverage(3) }}
       />,
     );
-    const label = screen.getByText("Observed-only · 43,071 tokens");
+    const label = screen.getByText("43,071 tokens*");
     expect(label).toHaveClass("MuiTypography-noWrap");
     fireEvent.mouseOver(label);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Observed-only · 43,071 tokens. Capture coverage unknown. 3 observed requests. Source summaries are nonadditive; observed amounts do not prove complete capture.",
+      "43,071 tokens. Counts only the 3 model calls we received. The agent's own run summary isn't added, so the real total may be higher.",
     );
   });
 

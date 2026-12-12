@@ -10,11 +10,13 @@ import re
 import statistics
 import uuid
 from collections import Counter
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import structlog
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import transaction
@@ -55,7 +57,7 @@ from tracer.models.trace_investigation import (
 )
 from tracer.queries import deep_analysis_state
 from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.clickhouse.v2.span_reader import CHSpan, merge_span_attributes
 from tracer.services.grouping.human_edits import (
     GroupingHumanEditUnavailable,
     edit_grouping_issue,
@@ -100,6 +102,7 @@ from tracer.types.feed_types import (
 
 if TYPE_CHECKING:
     from tfc.logging.feed_stages import FeedStages
+    from tracer.services.simulation_recordings import TracePageRecordingGate
 
 logger = structlog.get_logger(__name__)
 User = get_user_model()
@@ -696,13 +699,21 @@ def get_stats(
 
 
 def get_cluster_detail(
-    cluster_id: str, project_ids: list[str] | None = None
+    cluster_id: str, project_ids: list[str] | None = None, organization: Any = None
 ) -> FeedDetailCore | None:
     """
     Full detail core for a single cluster.
 
     If project_ids is None, finds by cluster_id alone (unique in practice since
     cluster_id is hashed from project+content).
+
+    The success and representative previews are served under the recording
+    gate of their traces in ``organization`` (``_feed_recording_gate``): a
+    withheld trace's preview, and every preview where ``organization`` is
+    ``None``, is served in strict mode, with no URL at all. The RCA's
+    synthesis, fix and trail are always served in strict mode, with no URL
+    at all, whatever traces it cites and whatever the organization: nothing
+    is read for them, so they never make the detail unavailable.
     """
     qs = (
         TraceErrorGroup.objects.filter(deleted=False, target_type="error_feed")
@@ -801,14 +812,26 @@ def get_cluster_detail(
             str(row.trace_id), str(cluster.project_id)
         )
 
+    previews = [p for p in (success_trace, representative_trace) if p is not None]
+    gate = _feed_recording_gate(
+        organization, str(cluster.project_id), [p.trace_id for p in previews]
+    )
+    for preview in previews:
+        gate.preview(preview)
+
+    from tracer.services.simulation_recordings import strict_mode_value
+
+    # The RCA's synthesis, fix and trail (its frames' open tool args and
+    # results included) are always served in strict mode, with no URL at all,
+    # whatever traces it cites: nothing is read for them.
     rca = RcaSummary(
-        synthesis=cluster.rca_synthesis,
-        fix=cluster.rca_fix,
+        synthesis=strict_mode_value(cluster.rca_synthesis),
+        fix=strict_mode_value(cluster.rca_fix),
         confidence=cluster.rca_confidence,
         evidence_trace_ids=cluster.rca_evidence_trace_ids or [],
         analyzed_at=cluster.rca_at,
         failures_at_run=cluster.rca_failures_at_run,
-        trace=cluster.rca_trace or [],
+        trace=strict_mode_value(cluster.rca_trace or []),
     )
 
     return FeedDetailCore(
@@ -826,8 +849,17 @@ def update_cluster(
     cluster_id: str,
     project_ids: list[str] | None,
     payload: FeedUpdatePayload,
+    organization: Any = None,
 ) -> FeedDetailCore | None:
-    """Update status/severity/assignee on a cluster, return fresh detail."""
+    """Update status/severity/assignee on a cluster, return fresh detail.
+
+    The detail is read as ``get_cluster_detail`` reads it in ``organization``.
+    The update is saved before the detail is read, so where the recording
+    gate of its traces reaches no verdict (``TraceEvidenceUnavailable``,
+    ``RecordingLookupUnavailable``), the detail is read again as where the
+    organization is unknown: every preview in strict mode, with no URL at
+    all, as the RCA always is, and nothing read for the gate.
+    """
     qs = TraceErrorGroup.objects.filter(
         cluster_id=cluster_id, deleted=False, target_type="error_feed"
     )
@@ -838,6 +870,10 @@ def update_cluster(
         return None
 
     from tracer.services.feed_alerts.events import issue_snapshot, record_issue_event
+    from tracer.services.simulation_recordings import (
+        RecordingLookupUnavailable,
+        TraceEvidenceUnavailable,
+    )
 
     with transaction.atomic():
         alert_before = issue_snapshot(cluster)
@@ -867,7 +903,17 @@ def update_cluster(
             source_key=f"feed-patch:{uuid.uuid4()}",
         )
 
-    return get_cluster_detail(cluster_id, project_ids)
+    try:
+        return get_cluster_detail(cluster_id, project_ids, organization)
+    except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+        # A retry would save the update again, so the saved update is
+        # answered, its previews and RCA with no URL at all.
+        logger.warning(
+            "feed_update_detail_recordings_unavailable",
+            cluster_id=cluster_id,
+            error_type=type(exc.__cause__ or exc).__name__,
+        )
+        return get_cluster_detail(cluster_id, project_ids, None)
 
 
 def _set_cluster_update_fields(
@@ -938,6 +984,292 @@ def _set_cluster_update_fields(
             update_fields.append("assignee")
 
     return update_fields
+
+
+# ---------------------------------------------------------------------------
+# Recording gate
+# ---------------------------------------------------------------------------
+
+# The wall of the probe and the evidence read of the traces one feed read
+# serves, the one the trace list's row gate runs under.
+FEED_RECORDING_GATE_WALL_MS: int = int(
+    cast(Any, settings).INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+)
+
+
+class _CardSources:
+    """What the Overview cards serve that is read from more than a card's own
+    root span (``_fetch_representative_traces``), kept for the recording gate.
+
+    ``spans`` holds the attributed span of each Omega step, by ``(trace_id,
+    span_id)``, as the reel reads it (``_finding_span_context``).
+    ``session_traces`` holds, for a card whose judge reason is its session's
+    evaluation, every trace of that session, by the card's trace id.
+    """
+
+    def __init__(self) -> None:
+        self.spans: dict[tuple[str, str], dict] = {}
+        self.session_traces: dict[str, list[str]] = {}
+
+
+def _joined_step(step: Any) -> Any:
+    """A reel step with its text joined back into one string where
+    highlighting split it into segments (``_highlight_text``), so a URL split
+    across segments is read whole. A copy where it changes; ``step`` itself
+    is not changed."""
+    text = step.get("text") if isinstance(step, dict) else None
+    if not isinstance(text, list):
+        return step
+    joined = "".join(
+        str(segment.get("t") or "") if isinstance(segment, dict) else str(segment)
+        for segment in text
+    )
+    return {**step, "text": joined}
+
+
+class _FeedRecordingGate:
+    """The recording gate of the traces one feed read serves, each by its
+    ``(project_id, trace_id)`` (``_feed_recording_gate``).
+
+    Everything served of a trace whose recordings are withheld
+    (``TracePageRecordingGate``) is served in strict mode, with no URL at all
+    (``strict_mode_value``). So is everything served of any trace where there
+    is no gate (the organization is unknown), and of a trace the gate was not
+    built for, as it has no verdict.
+    """
+
+    def __init__(
+        self,
+        gate: "TracePageRecordingGate | None",
+        project_id: str,
+        trace_ids: Iterable[str],
+    ) -> None:
+        self._gate = gate
+        self._project_id = project_id
+        self._trace_ids = frozenset(trace_ids)
+
+    def withholds_trace(self, trace_id: Any) -> bool:
+        """Whether what is served of this trace is served in strict mode."""
+        if self._gate is None or not trace_id or str(trace_id) not in self._trace_ids:
+            return True
+        return self._gate.withholds_trace((self._project_id, str(trace_id)))
+
+    @property
+    def withholds_any(self) -> bool:
+        """Whether anything served is served in strict mode: where there is
+        no gate, or it withholds any trace it was built for."""
+        return self._gate is None or any(
+            self.withholds_trace(trace_id) for trace_id in self._trace_ids
+        )
+
+    def value(self, value: Any, trace_id: Any) -> Any:
+        """``value``, served of ``trace_id``: in strict mode where the trace
+        is withheld, otherwise as it is."""
+        from tracer.services.simulation_recordings import strict_mode_value
+
+        if not self.withholds_trace(trace_id):
+            return value
+        return strict_mode_value(value)
+
+    def preview(self, preview: TracePreview) -> None:
+        """Serve a trace preview's input and output as its trace's gate
+        decides. Changes it in place."""
+        preview.input = self.value(preview.input, preview.trace_id)
+        preview.output = self.value(preview.output, preview.trace_id)
+
+    def reel(self, steps: list[dict], trace_id: Any) -> Any:
+        """A reel served of ``trace_id``: in strict mode where the trace is
+        withheld, each step's text joined back into one string first where
+        highlighting split it (``_joined_step``), so a URL split across its
+        segments is left out whole; otherwise as it is."""
+        if not self.withholds_trace(trace_id):
+            return steps
+        return self.value([_joined_step(step) for step in steps], trace_id)
+
+    def card(
+        self,
+        card: RepresentativeTrace,
+        pass_trace_id: str | None,
+        session_trace_ids: Iterable[str] = (),
+    ) -> None:
+        """Serve an Overview card as the gate decides: its input, output and
+        fail reel (every step's text, raw excerpt and span previews) by its
+        own trace. Its judge reason is read from its own trace and, where it
+        is its session's evaluation, from every trace of the session
+        (``session_trace_ids``): in strict mode where any of them is withheld.
+        Its pass reel is read from the passing trace: in strict mode where
+        that trace is withheld, and with the rest of the card where the card's
+        own trace is. Changes it in place."""
+        from tracer.services.simulation_recordings import strict_mode_value
+
+        evidence = card.evidence
+        evidence.input = self.value(evidence.input, card.id)
+        evidence.output = self.value(evidence.output, card.id)
+        evidence.fail_reel = self.reel(evidence.fail_reel, card.id)
+        if self.withholds_trace(card.id) or any(
+            self.withholds_trace(trace_id) for trace_id in session_trace_ids
+        ):
+            evidence.judge_reason = strict_mode_value(evidence.judge_reason)
+        pass_trace = card.id if self.withholds_trace(card.id) else pass_trace_id
+        evidence.pass_reel = self.reel(evidence.pass_reel, pass_trace)
+
+    def key_moments(self, moments: Iterable[KeyMoment]) -> None:
+        """Serve key moments read across several traces: each by the trace it
+        is read from, and one whose trace is not known in strict mode wherever
+        any trace served is withheld. Changes them in place."""
+        from tracer.services.simulation_recordings import strict_mode_value
+
+        unknown_withheld = self.withholds_any
+        for moment in moments:
+            if moment.trace_id is None:
+                withheld = unknown_withheld
+            else:
+                withheld = self.withholds_trace(moment.trace_id)
+            if withheld:
+                moment.kevinified = strict_mode_value(moment.kevinified)
+                moment.verbatim = strict_mode_value(moment.verbatim)
+
+
+def _span_field(span: Any, name: str) -> Any:
+    """A field of a span (``CHSpan``) or of a span row read by column."""
+    if isinstance(span, Mapping):
+        return span.get(name)
+    return getattr(span, name, None)
+
+
+def _gate_row_attributes(span: Any) -> dict[str, Any]:
+    """A span's attributes as the trace list reads a row's: its typed maps
+    with ``attributes_extra`` merged over them. A new ``{}`` where there is
+    no span (a trace with no root span)."""
+    if span is None:
+        return {}
+    return merge_span_attributes(
+        _span_field(span, "attrs_string"),
+        _span_field(span, "attrs_number"),
+        _span_field(span, "attrs_bool"),
+        _span_field(span, "attributes_extra"),
+    )
+
+
+def _feed_recording_gate(
+    organization: Any,
+    project_id: str,
+    trace_ids: Iterable[Any],
+    *,
+    spans: Iterable[Mapping[str, Any]] = (),
+    also: Iterable[Any] = (),
+) -> _FeedRecordingGate:
+    """The recording gate of the traces one feed read serves, built as the
+    trace list builds the gate of its rows (``_trace_row_gate``).
+
+    Each trace of ``trace_ids`` is keyed by ``(project_id, trace_id)`` and
+    read as a row by its root span, read here with its heavy columns: its
+    attributes with ``attributes_extra`` merged over them, its metadata and
+    the marks of its resource attributes. Each of ``spans``, the other spans
+    the read serves of a trace (span rows holding ``trace_id``), is one row
+    more of its trace, read by its own attributes and metadata. Each trace
+    of ``also`` is one the read serves something of in aggregate only (the
+    other traces of a session whose evaluation a card serves): it is read as
+    a row by its root span too, its heavy columns included, as the session
+    list reads every root of a session's traces, so a link an earlier trace
+    of the session holds starts the read. A trace whose root span is not
+    read (none is stored, or the trace is one of ``spans`` only) adds a row
+    that names nothing.
+
+    Where a row names a call or a simulation mark, or the organization has
+    any simulation run (``spans_may_link_a_call``), or else a span of any of
+    the traces has a resource mark path (``read_resource_marked_traces``, one
+    bounded probe asked only where nothing else starts the read), every
+    trace is decided by every physical row of it with the evidence read
+    (``read_trace_evidence``), and a trace with no row in the trace store is
+    served in strict mode; elsewhere each trace is decided by its own rows'
+    links (``TracePageRecordingGate``). The probe and the read share one wall
+    (``FEED_RECORDING_GATE_WALL_MS``). Where ``organization`` is ``None``
+    nothing is read and every trace is served with no URL at all.
+
+    A read of the root spans that fails, or a probe or an evidence read that
+    fails or runs out of time, raises ``TraceEvidenceUnavailable``, and a
+    recording lookup that fails raises ``RecordingLookupUnavailable``: no
+    verdict is reached, and the read it serves is unavailable rather than
+    served.
+    """
+    # The evidence executor is looked up on the module, so a stand-in for it
+    # is seen here.
+    from tracer.services import simulation_recordings as recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+
+    project_id = str(project_id)
+    keys = list(dict.fromkeys(str(trace_id) for trace_id in trace_ids if trace_id))
+    span_rows = [span for span in spans if span.get("trace_id")]
+    span_trace_ids = [str(span["trace_id"]) for span in span_rows]
+    also_ids = [str(trace_id) for trace_id in also if trace_id]
+    every = list(dict.fromkeys([*keys, *span_trace_ids, *also_ids]))
+    if organization is None or not every:
+        return _FeedRecordingGate(None, project_id, every)
+    root_ids = list(dict.fromkeys([*keys, *also_ids]))
+    try:
+        roots = _get_root_spans_batch(root_ids, project_id, include_heavy=True)
+    except Exception as exc:  # noqa: BLE001 - no verdict: the read is unavailable
+        # No row is read, so no verdict is reached: the read is unavailable.
+        raise recordings.TraceEvidenceUnavailable(
+            "feed gate root read unavailable"
+        ) from exc
+    root_keys = set(keys)
+    # One row per trace served or read in aggregate only, by its root span,
+    # and one per other span served, each with its own attributes object: the
+    # gate keeps each row's links by the object's identity.
+    rows: list[tuple[str, Any]] = [
+        *((trace_id, roots.get(trace_id)) for trace_id in keys),
+        *zip(span_trace_ids, span_rows, strict=True),
+        *(
+            (trace_id, roots.get(trace_id))
+            for trace_id in every
+            if trace_id not in root_keys
+        ),
+    ]
+    attributes = [_gate_row_attributes(span) for _, span in rows]
+    metadata = [_span_field(span, "metadata") for _, span in rows]
+    resources = [
+        recordings.recording_resource_marks(_span_field(span, "resource_attrs"))
+        for _, span in rows
+    ]
+    row_keys = [(project_id, trace_id) for trace_id, _ in rows]
+    trace_keys = [(project_id, trace_id) for trace_id in every]
+    memo: dict = {}
+    deadline = ReadDeadline.start(FEED_RECORDING_GATE_WALL_MS)
+    read = recordings.spans_may_link_a_call(
+        organization, list(zip(attributes, metadata, resources, strict=True)), memo
+    )
+    if not read:
+        # A trace marked only in the resource attributes of its spans names
+        # nothing in its rows: one bounded probe of the traces finds it, and
+        # is asked only where nothing else starts the read.
+        read = bool(
+            recordings.read_resource_marked_traces(
+                trace_keys, execute=recordings.evidence_execute, deadline=deadline
+            )
+        )
+    evidence = (
+        recordings.read_trace_evidence(
+            trace_keys,
+            execute=recordings.evidence_execute,
+            deadline=deadline,
+            missing="strict",
+            memo=memo,
+        )
+        if read
+        else None
+    )
+    gate = recordings.TracePageRecordingGate(
+        organization,
+        attributes,
+        row_keys,
+        span_metadata=metadata,
+        span_resources=resources,
+        evidence=evidence,
+        memo=memo,
+    )
+    return _FeedRecordingGate(gate, project_id, every)
 
 
 # ---------------------------------------------------------------------------
@@ -1795,7 +2127,8 @@ def _scanner_key_moments(
 ) -> list[KeyMoment]:
     """Deduped key moments from current investigation reports (max 8).
 
-    Only ``project_id``'s reports count (see ``_insight_missing_tool``)."""
+    Only ``project_id``'s reports count (see ``_insight_missing_tool``). Each
+    moment keeps the trace it is read from, for the recording gate."""
     if not trace_ids or not project_id:
         return []
     rows = TraceInvestigationKeyMoment.objects.filter(
@@ -1804,14 +2137,20 @@ def _scanner_key_moments(
         report__is_current=True,
         report__deleted=False,
         deleted=False,
-    ).values_list("kevinified", "verbatim")
+    ).values_list("kevinified", "verbatim", "report__trace_id")
     seen: set = set()
     out: list[KeyMoment] = []
-    for kevinified, verbatim in rows:
+    for kevinified, verbatim, trace_id in rows:
         if not kevinified or kevinified in seen:
             continue
         seen.add(kevinified)
-        out.append(KeyMoment(kevinified=kevinified, verbatim=verbatim or ""))
+        out.append(
+            KeyMoment(
+                kevinified=kevinified,
+                verbatim=verbatim or "",
+                trace_id=str(trace_id) if trace_id else None,
+            )
+        )
         if len(out) >= 8:
             return out
     return out
@@ -1888,19 +2227,27 @@ def _get_root_span(trace_id: str, project_id: str | None = None) -> CHSpan | Non
     return roots.get(str(trace_id))
 
 
-def _get_root_spans_batch(trace_ids: list[str], project_id: str | None = None) -> dict:
+def _get_root_spans_batch(
+    trace_ids: list[str], project_id: str | None = None, *, include_heavy: bool = False
+) -> dict:
     """Return {trace_id_str: CHSpan} -- latest root span per trace.
 
     ``project_id`` (optional, single tenant) pins the CH read so the root-span
     FINAL scan prunes by primary-key prefix instead of relying on the trace_id
     bloom alone — on a large tenant an unscoped batch reads hundreds of granules
     across every part. Pass it wherever the caller knows the traces' project.
+
+    The read is lean unless ``include_heavy``: ``attributes_extra`` and
+    ``resource_attrs`` come back as '' (``roots_by_trace_ids``). The recording
+    gate reads them (``_feed_recording_gate``).
     """
     if not trace_ids:
         return {}
     with get_reader() as reader:
         spans = reader.roots_by_trace_ids(
-            [str(t) for t in trace_ids], project_id=project_id
+            [str(t) for t in trace_ids],
+            project_id=project_id,
+            include_heavy=include_heavy,
         )
     out: dict = {}
     # CH orders by (trace_id, start_time, id) ASC; we want the latest root
@@ -2082,7 +2429,15 @@ def _cluster_findings_by_trace(
 
 
 def _finding_span_context(findings_by_trace: dict, project_id: str) -> dict:
-    """Read only attributed spans that can appear in the bounded reel."""
+    """Read only attributed spans that can appear in the bounded reel, keyed
+    by ``(trace_id, span_id)`` as the reel looks a span up.
+
+    Each is read with what the recording gate reads of a row besides what
+    the reel serves: its typed attributes, ``attributes_extra`` and metadata
+    (``_feed_recording_gate``). A read that fails raises
+    ``TraceEvidenceUnavailable``: the gate counts each span as a row of its
+    trace, so no verdict is reached, and the read it serves is unavailable
+    rather than served."""
     wanted = {
         (trace_id, step["span"])
         for trace_id, findings in findings_by_trace.items()
@@ -2100,21 +2455,31 @@ def _finding_span_context(findings_by_trace: dict, project_id: str) -> dict:
                     reader.list_by_ids(
                         span_ids[offset : offset + 128],
                         project_id=project_id,
-                        include_heavy=False,
+                        include_heavy=True,
                         columns=[
                             "id",
                             "trace_id",
                             "name",
                             "operation_name",
                             "attrs_string",
+                            "attrs_number",
+                            "attrs_bool",
+                            "attributes_extra",
+                            "metadata",
                             "input",
                             "output",
                         ],
                     )
                 )
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - no verdict: the read is unavailable
+        from tracer.services import simulation_recordings as recordings
+
         logger.warning("omega_reel_span_context_unavailable", exc_info=True)
-        return {}
+        # The gate counts each span as a row of its trace, so with none read
+        # no verdict is reached: the read is unavailable.
+        raise recordings.TraceEvidenceUnavailable(
+            "feed attributed span read unavailable"
+        ) from exc
     return {
         (str(row["trace_id"]), str(row["id"])): row
         for row in rows
@@ -2696,6 +3061,7 @@ def _fetch_representative_traces(
     pass_reel: list[dict] | None = None,
     highlight_terms: list[str] | None = None,
     score_q: Q = _SPAN_EVAL_SCORE_Q,
+    sources: _CardSources | None = None,
 ) -> list[RepresentativeTrace]:
     """
     Failing traces in the cluster (Overview tab's "Traces affected" list).
@@ -2713,6 +3079,11 @@ def _fetch_representative_traces(
 
     The success trace itself is NOT added to this list — it's surfaced via
     FeedDetailCore.success_trace for future comparison features.
+
+    ``sources``, where given, is filled with what the cards serve that is
+    read from more than a card's own root span (``_CardSources``), for the
+    recording gate. A read of the attributed spans of an Omega issue that
+    fails raises ``TraceEvidenceUnavailable`` (``_finding_span_context``).
     """
     if pass_reel is None:
         pass_reel = _fetch_success_trace_pass_reel(cluster_id, project_id)
@@ -2727,6 +3098,7 @@ def _fetch_representative_traces(
         .order_by("-occurrence_at")
     )
     session_by_trace: dict[str, str] = {}
+    session_traces: dict[str, list[str]] = {}
     is_omega = _is_omega_group(cluster_id, project_id)
     if is_omega:
         # Group by trace in SQL before LIMIT. A trace may have 100 findings;
@@ -2749,7 +3121,11 @@ def _fetch_representative_traces(
             for e in ect_rows
             if e.trace_session_id and not e.trace_id
         ]
-        rep_map = _session_rep_trace_map(member_session_ids, project_id)
+        # A session is represented by its latest trace
+        # (``_session_rep_trace_map``); all its traces are kept for the
+        # recording gate of its judge reason.
+        session_traces = _session_traces_map(member_session_ids, project_id)
+        rep_map = {sid: tids[0] for sid, tids in session_traces.items()}
         ordered_ids = []
         seen_ids: set = set()
         for ect in ect_rows:
@@ -2796,6 +3172,14 @@ def _fetch_representative_traces(
     session_judges = _session_judges_batch(
         list(session_by_trace.values()), project_id=project_id
     )
+    if sources is not None:
+        sources.spans.update(span_context)
+        for tid in trace_ids:
+            sid = session_by_trace.get(tid)
+            # The card's judge reason is its session's evaluation
+            # (``_judge_for``), read across every trace of the session.
+            if sid and sid in session_judges:
+                sources.session_traces[tid] = session_traces.get(sid) or [tid]
 
     def _judge_for(tid: str) -> tuple[str | None, float | None] | None:
         sid = session_by_trace.get(tid)
@@ -2825,10 +3209,9 @@ def _fetch_representative_traces(
                 if findings_by_trace is not None
                 else None
             ),
+            # Keyed by ``(trace_id, span_id)``, as the reel looks a span up.
             span_context={
-                span_id: row
-                for (tid, span_id), row in span_context.items()
-                if tid == str(trace.id)
+                key: row for key, row in span_context.items() if key[0] == str(trace.id)
             },
             judge=_judge_for(str(trace.id)),
             _prefetched=True,
@@ -2858,6 +3241,7 @@ def get_overview(
     project_ids: list[str] | None = None,
     *,
     rep_limit: int = 20,
+    organization: Any = None,
 ) -> OverviewResponse | None:
     """Full Overview tab payload for a cluster.
 
@@ -2865,6 +3249,18 @@ def get_overview(
     lives in the Traces tab, which paginates properly. Building a card is
     the expensive part (CH root span + totals + judges per trace), so
     shipping all members made big clusters crawl.
+
+    What the tab serves of a trace is served under the recording gate of
+    its traces in ``organization`` (``_feed_recording_gate``): each card by
+    its own trace, the attributed spans its Omega steps preview counted as
+    rows of it, its pass reel by the passing trace as well, a session's
+    judge reason by every trace of the session as well, and each pattern
+    summary key moment by the trace it is read from. A withheld trace, and
+    every trace where ``organization`` is ``None``, is served in strict
+    mode, with no URL at all (``_FeedRecordingGate.card``). A read of those
+    attributed spans that fails raises ``TraceEvidenceUnavailable``, as a
+    read of the gate does: no verdict is reached, and the tab is unavailable
+    rather than served.
     """
     cluster = _cluster_qs_for_access(cluster_id, project_ids).first()
     if not cluster:
@@ -2882,17 +3278,39 @@ def get_overview(
     pass_reel = _fetch_success_trace_pass_reel(cluster_id, project_id)
     highlight_terms = _cluster_highlight_terms(cluster_id, project_id)
 
+    events_over_time = _fetch_events_over_time(cluster_id, project_id=project_id)
+    pattern_summary = _fetch_pattern_summary(cluster_id, project_id)
+    sources = _CardSources()
+    representative_traces = _fetch_representative_traces(
+        cluster_id,
+        project_id,
+        limit=rep_limit,
+        pass_reel=pass_reel,
+        highlight_terms=highlight_terms,
+        score_q=_cluster_eval_score_q(cluster),
+        sources=sources,
+    )
+
+    pass_trace_id = str(cluster.success_trace_id) if cluster.success_trace_id else None
+    gate = _feed_recording_gate(
+        organization,
+        project_id,
+        [
+            pass_trace_id,
+            *(card.id for card in representative_traces),
+            *(moment.trace_id for moment in pattern_summary.key_moments),
+        ],
+        spans=sources.spans.values(),
+        also=[tid for tids in sources.session_traces.values() for tid in tids],
+    )
+    for card in representative_traces:
+        gate.card(card, pass_trace_id, sources.session_traces.get(card.id, ()))
+    gate.key_moments(pattern_summary.key_moments)
+
     return OverviewResponse(
-        events_over_time=_fetch_events_over_time(cluster_id, project_id=project_id),
-        pattern_summary=_fetch_pattern_summary(cluster_id, project_id),
-        representative_traces=_fetch_representative_traces(
-            cluster_id,
-            project_id,
-            limit=rep_limit,
-            pass_reel=pass_reel,
-            highlight_terms=highlight_terms,
-            score_q=_cluster_eval_score_q(cluster),
-        ),
+        events_over_time=events_over_time,
+        pattern_summary=pattern_summary,
+        representative_traces=representative_traces,
         representative_total=member_total or 0,
     )
 
@@ -2993,8 +3411,14 @@ def _fetch_trace_rows(
     offset: int,
     *,
     score_q: Q = _SPAN_EVAL_SCORE_Q,
+    organization: Any = None,
 ) -> tuple[list[TracesListRow], int]:
-    """Paginated list of traces in the cluster for the AG Grid."""
+    """Paginated list of traces in the cluster for the AG Grid.
+
+    Each row's input is served under the recording gate of the page's traces
+    in ``organization`` (``_feed_recording_gate``): in strict mode, with no
+    URL at all, where its trace is withheld or ``organization`` is ``None``.
+    """
     base = (
         _members_with_occurrence_time()
         .filter(cluster__cluster_id=cluster_id, cluster__project_id=project_id)
@@ -3067,6 +3491,7 @@ def _fetch_trace_rows(
     )
     roots_by_trace = _get_root_spans_batch(page_trace_ids, project_id)
     reports_by_trace = _get_investigation_reports_batch(page_trace_ids, project_id)
+    gate = _feed_recording_gate(organization, project_id, page_trace_ids)
 
     rows: list[TracesListRow] = []
     for trace in page_traces:
@@ -3097,7 +3522,7 @@ def _fetch_trace_rows(
         rows.append(
             TracesListRow(
                 id=tid,
-                input=input_text,
+                input=gate.value(input_text, tid),
                 timestamp=trace.created_at,
                 latency_ms=latency,
                 tokens=tokens if tokens else None,
@@ -3115,8 +3540,10 @@ def get_traces_tab(
     project_ids: list[str] | None = None,
     limit: int = 50,
     offset: int = 0,
+    organization: Any = None,
 ) -> TracesTabResponse | None:
-    """Full Traces tab payload."""
+    """Full Traces tab payload, its rows gated in ``organization``
+    (``_fetch_trace_rows``)."""
     cluster = _cluster_qs_for_access(cluster_id, project_ids).first()
     if not cluster:
         return None
@@ -3125,7 +3552,12 @@ def get_traces_tab(
     score_q = _cluster_eval_score_q(cluster)
     aggregates = _fetch_traces_aggregates(cluster_id, project_id, score_q=score_q)
     rows, total = _fetch_trace_rows(
-        cluster_id, project_id, limit=limit, offset=offset, score_q=score_q
+        cluster_id,
+        project_id,
+        limit=limit,
+        offset=offset,
+        score_q=score_q,
+        organization=organization,
     )
     return TracesTabResponse(aggregates=aggregates, traces=rows, total=total)
 

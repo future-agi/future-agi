@@ -76,6 +76,18 @@ class TestPlaygroundOutcome:
         messages = gateway_chat_post.call_args.kwargs["json"]["messages"]
         assert messages == [{"role": "user", "content": prompt}]
 
+    def test_playground_key_is_minted_for_the_requesting_user(
+        self, auth_client, user, gateway_chat_post
+    ):
+        with patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._create_playground_api_key",
+            return_value=("playground-key", "sk-test-playground"),
+        ) as create_key:
+            response = _post_prompt(auth_client, "hello")
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        create_key.assert_called_once()
+        assert create_key.call_args.kwargs["user_id"] == user.pk
+
     def test_rejects_whitespace_without_chat(self, auth_client, gateway_chat_post):
         response = _post_prompt(auth_client, " \t\n")
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()

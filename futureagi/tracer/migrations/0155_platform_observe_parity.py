@@ -14,7 +14,11 @@ import tracer.models.shared_link
 UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["data_migration"],
-    "tables": ["postgres:tracer_sharedlink"],
+    "tables": [
+        "postgres:tracer_eval_logger",
+        "postgres:tracer_eval_task",
+        "postgres:tracer_sharedlink",
+    ],
     "mitigation": (
         "Idempotently hashes any legacy plaintext trace/session tokens in "
         "tracer_sharedlink in chunks of 500 before adding the hash-only check "

@@ -1,5 +1,7 @@
 """Bounded, synchronous Observe imports with transactionally durable receipts."""
 
+from typing import Any, cast
+
 from django.conf import settings
 from django.db import transaction
 
@@ -7,7 +9,8 @@ from model_hub.models.develop_dataset import Column, Dataset
 from tracer.models.dataset_import import DatasetImportReceipt
 from tracer.models.project import Project
 from tracer.services.clickhouse.v2 import get_reader, reader_with_server_cap
-from tracer.tasks.dataset import write_spans_to_dataset
+from tracer.services.dataset_export_scope import workspace_scope_q as _workspace_scope_q
+from tracer.tasks import dataset as _dataset_tasks
 
 BULK_IMPORT_MAX_ITEMS = 200
 SPANS_UNAVAILABLE = "One or more selected spans are unavailable in this project"
@@ -61,8 +64,6 @@ def import_spans_bulk_added_ids(
     The others already had a receipt for this dataset and project, read under
     the dataset lock, so they were left as they were.
     """
-    from tracer.views.dataset import _workspace_scope_q
-
     ids = [str(value) for value in span_ids]
     if not ids or len(ids) > BULK_IMPORT_MAX_ITEMS:
         raise ValueError("Select between 1 and 200 spans for a bulk import")
@@ -101,7 +102,7 @@ def import_spans_bulk_added_ids(
             raise ValueError("Column unavailable in this dataset")
         # Read under the dataset lock, so the server stops it at the
         # interactive wall instead of holding the lock for as long as it runs.
-        cap_ms = int(settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS)
+        cap_ms = int(getattr(settings, "INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS", 30_000))
         with reader_with_server_cap(cap_ms, get_reader) as reader:
             spans = reader.list_by_ids(
                 unique_ids,
@@ -113,7 +114,7 @@ def import_spans_bulk_added_ids(
         ):
             raise ValueError(SPANS_UNAVAILABLE)
 
-        traces_by_span = {}
+        traces_by_span: dict[str, set[str]] = {}
         for span in spans:
             traces_by_span.setdefault(str(span.id), set()).add(str(span.trace_id))
         if any(len(trace_ids) != 1 for trace_ids in traces_by_span.values()):
@@ -128,7 +129,8 @@ def import_spans_bulk_added_ids(
         )
         pending = [sid for sid in unique_ids if sid not in imported]
         if pending:
-            result = write_spans_to_dataset(
+            write_fn = cast(Any, _dataset_tasks).write_spans_to_dataset
+            result = write_fn(
                 pending,
                 str(dataset.id),
                 column_span_mapping,

@@ -120,7 +120,7 @@ def _enqueue(job_id):
 
     try:
         process_bulk_export.delay(job_id)
-    except Exception:
+    except Exception:  # noqa: BLE001 - broker enqueue boundary; mark job failed for next schedule retry
         fail_export(
             job_id,
             "Export could not be queued. It will be retried on the next schedule tick.",

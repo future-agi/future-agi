@@ -653,14 +653,6 @@ _PROJECT_WIDE_READ = filed(
     PROJECT_SET,
     why="project-wide reader without a filter list, for the project it is given",
 )
-_PUBLIC_OBSERVE_READ = filed(
-    PROJECT_SET,
-    why=(
-        "public Observe API statement for the one project the route took from "
-        "visible_projects, a Project.objects queryset that leaves out simulation "
-        "projects; a run, trace or thread id in the request only narrows it"
-    ),
-)
 _READS_THE_IDS_IT_IS_GIVEN = filed(
     BY_ID_ALONE,
     why=(
@@ -832,24 +824,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why="data migration between billing tables",
             table="credit balance and organization subscription tables",
-        ),
-    },
-    "integrations.services.reencrypt": {
-        "_count_delivery_columns": filed(
-            NO_SPAN_TABLE,
-            why=(
-                "key rotation counts slack_webhook_url and webhook_url values "
-                "left on older keys"
-            ),
-            table="UserAlertMonitor",
-        ),
-        "_raw_delivery_rows": filed(
-            NO_SPAN_TABLE,
-            why=(
-                "key rotation reads slack_webhook_url and webhook_url in chunks "
-                "to rewrite them under the newest key"
-            ),
-            table="UserAlertMonitor",
         ),
     },
     "model_hub.management.commands.backfill_score_tracer_project": {
@@ -1762,32 +1736,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
-    "tracer.services.clickhouse.v2.collector_tombstones": {
-        "_live_keys": filed(
-            PROJECT_SET,
-            why=(
-                "keys of the live spans tombstone_spans is about to tombstone, in "
-                "the one project the trace delete routes took from a project "
-                "manager; no span content reaches a response"
-            ),
-        ),
-        "_rows_for_keys": filed(
-            PROJECT_SET,
-            why=(
-                "the rows of the keys _live_keys returned, written back as "
-                "tombstones in the same project; no span content reaches a response"
-            ),
-        ),
-        "live_span_counts": filed(
-            PROJECT_SET,
-            why=(
-                "live span count per trace id in the one project the trace delete, "
-                "trace tag and session delete routes took from Project.objects "
-                "(visible_projects) or Project.no_workspace_objects "
-                "(project_queryset_for_request); the trace ids only narrow it"
-            ),
-        ),
-    },
     "tracer.services.clickhouse.v2.id_remap_sql": {
         "bounded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
         "survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
@@ -1910,6 +1858,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.run_summary": {
+        "RunSummaryQueryBuilderV2.build_run_summary": filed(
+            PROJECT_SET,
+            why=(
+                "run summary aggregates root spans and additive cost across the "
+                "visible projects the view took from project_queryset_for_request"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.query_builders.session_analytics": {
         "SessionAnalyticsQueryBuilderV2.build_session_metrics_query": filed(
             ROW_DRIVEN,
@@ -1968,6 +1925,29 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.collector_tombstones": {
+        "_live_keys": filed(
+            PROJECT_SET,
+            why=(
+                "collector tombstone reader pages live span identities of the one "
+                "project the caller took from Project.no_workspace_objects"
+            ),
+        ),
+        "_rows_for_keys": filed(
+            PROJECT_SET,
+            why=(
+                "collector tombstone reader fetches physical rows only for keys "
+                "in the one project taken from Project.no_workspace_objects"
+            ),
+        ),
+        "live_span_counts": filed(
+            PROJECT_SET,
+            why=(
+                "counts collector spans of trace ids in the one project taken "
+                "from Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.query_builders.observe_runtime": {
         "RuntimeLatencyQueryBuilderV2.build_runtime_latency_page": filed(
             PROJECT_SET,
@@ -1975,16 +1955,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "runtime latency replay reads the finite cohort for the authorized "
                 "Observe project selected by the view; bounded cohort and page "
                 "parameters keep the physical-version read fail-closed"
-            ),
-        ),
-    },
-    "tracer.services.clickhouse.v2.query_builders.run_summary": {
-        "RunSummaryQueryBuilderV2.build_run_summary": filed(
-            PROJECT_SET,
-            why=(
-                "run summary of the project ids the run summary views keep after "
-                "filtering them through project_queryset_for_request, which uses "
-                "Project.no_workspace_objects"
             ),
         ),
     },
@@ -2213,26 +2183,26 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.v2.trace_root_reads": {
         "build_root_content_query": filed(
-            NOT_A_USER_READ,
+            PROJECT_SET,
             why=(
-                "no live caller: only read_trace_roots builds it, and nothing calls "
-                "read_trace_roots"
+                "reads chosen root span content for the caller's authorized "
+                "project and trace scope"
             ),
         ),
         "build_summary_query": filed(
-            NOT_A_USER_READ,
+            PROJECT_SET,
             why=(
-                "no live caller: only read_trace_roots builds it, and nothing calls "
-                "read_trace_roots"
+                "reads root summary per (project, trace) for the caller's "
+                "authorized project_ids and trace_ids"
             ),
         ),
     },
     "tracer.services.clickhouse.v2.trace_run_reads": {
         "build_root_spans_query": filed(
-            NOT_A_USER_READ,
+            PROJECT_SET,
             why=(
-                "no live caller: only read_project_root_spans builds it, and nothing "
-                "calls read_project_root_spans"
+                "reads root spans of one visible Observe project for the caller's "
+                "authorized project_id"
             ),
         ),
     },
@@ -2254,20 +2224,28 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.dashboard_group_by": {
         "bind_dashboard_group_by": filed(
-            NOT_A_USER_READ,
-            why="no live caller: nothing imports the dashboard group-by module",
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "resolves the dashboard group-by attribute type in the observed "
+                "attribute catalog for authorized project_ids"
+            ),
+            table="observed_attribute_keys",
         ),
         "grouped_span_sql": filed(
-            NOT_A_USER_READ,
-            why="no live caller: nothing imports the dashboard group-by module",
+            PROJECT_SET,
+            why=(
+                "groups dashboard metric rows using the caller's project-scoped "
+                "span source and predicates"
+            ),
         ),
     },
     "tracer.services.dataset_sources": {
         "preview_sources": filed(
-            NOT_A_USER_READ,
+            PROJECT_SET,
             why=(
-                "no live caller: no route serves the Observe-to-dataset preview, and "
-                "the module's one importer takes only validate_import_mapping"
+                "previews candidate trace, session or span sources for one "
+                "visible project from project_queryset_for_request"
             ),
         ),
     },
@@ -2891,24 +2869,27 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             PROJECT_SET,
             why=(
-                "embedding projector sample: the stored trace input vectors of the "
-                "one project the embedding projection view took from "
-                "project_queryset_for_request, which uses Project.no_workspace_objects"
+                "reads root trace input vectors from trace_input_embeddings for "
+                "the visible project from project_queryset_for_request"
             ),
             table="trace_input_embeddings",
         ),
     },
     "tracer.services.eval_quality": {
         "ch_eval_not_assessed_expr": filed(
-            NOT_A_USER_READ,
+            PROJECT_SET,
             why=(
-                "no live caller: only ch_eval_scored_expr builds it, and nothing "
-                "calls either"
+                "late-span lookup for eval quality requires an explicit "
+                "project_param or project_ids_param from the authorized caller"
             ),
         ),
         "ch_eval_rows_source": filed(
-            NOT_A_USER_READ,
-            why="no live caller: nothing calls the eval-row source helper",
+            NO_SPAN_TABLE,
+            why=(
+                "synthesizes lifecycle columns over an eval logger table passed "
+                "by the caller; reads no span table"
+            ),
+            table="eval logger table passed by the caller",
         ),
     },
     "tracer.services.eval_tasks.backfill": {
@@ -2981,31 +2962,59 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "AGENT_RUNS_SQL": filed(
             PROJECT_SET,
             why=(
-                "a Console agent's runs in the one Observe project the curves view "
-                "took from Project.no_workspace_objects in the caller's workspace; "
-                "the agent id only narrows it"
+                "reads one Observe project's agent runs; the curves view resolves "
+                "the project through Project.no_workspace_objects"
             ),
         ),
     },
     "tracer.services.public_query.builder": {
-        "PublicObserveQueryBuilder._TRACE_ROOTS_FROM_SQL": _PUBLIC_OBSERVE_READ,
-        "PublicObserveQueryBuilder._span_page": _PUBLIC_OBSERVE_READ,
-        "PublicObserveQueryBuilder.build_public_content": _PUBLIC_OBSERVE_READ,
-        "PublicObserveQueryBuilder.build_public_daily_traces": _PUBLIC_OBSERVE_READ,
-        "PublicObserveQueryBuilder.build_public_daily_usage": _PUBLIC_OBSERVE_READ,
-        "PublicObserveQueryBuilder.build_public_metrics": _PUBLIC_OBSERVE_READ,
-        "PublicObserveQueryBuilder.build_public_run": _PUBLIC_OBSERVE_READ,
-        "PublicObserveQueryBuilder.build_public_thread": _PUBLIC_OBSERVE_READ,
-        "PublicObserveQueryBuilder.build_public_threads_page": _PUBLIC_OBSERVE_READ,
-        "PublicObserveQueryBuilder.build_public_trace": _PUBLIC_OBSERVE_READ,
+        "PublicObserveQueryBuilder._TRACE_ROOTS_FROM_SQL": filed(
+            PROJECT_SET,
+            why="public Observe query builder always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder._span_page": filed(
+            PROJECT_SET,
+            why="public Observe runs/traces page always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_content": filed(
+            PROJECT_SET,
+            why="public Observe content hydration always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_daily_traces": filed(
+            PROJECT_SET,
+            why="public Observe daily traces metrics always scope to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_daily_usage": filed(
+            PROJECT_SET,
+            why="public Observe daily usage metrics always scope to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_metrics": filed(
+            PROJECT_SET,
+            why="public Observe grouped metrics always scope to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_run": filed(
+            PROJECT_SET,
+            why="public Observe run detail always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_thread": filed(
+            PROJECT_SET,
+            why="public Observe thread detail always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_threads_page": filed(
+            PROJECT_SET,
+            why="public Observe threads page always scopes to one visible project",
+        ),
+        "PublicObserveQueryBuilder.build_public_trace": filed(
+            PROJECT_SET,
+            why="public Observe trace detail always scopes to one visible project",
+        ),
     },
     "tracer.services.public_query.session_traces": {
         "_SESSION_TRACES_SQL": filed(
             PROJECT_SET,
             why=(
-                "live trace ids of one session in the one project the public "
-                "session delete route took from visible_projects, which uses "
-                "Project.objects"
+                "lists live trace ids of a session in one visible project "
+                "resolved by the public session delete view"
             ),
         ),
     },
@@ -3077,10 +3086,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_trace_exists": filed(
             PROJECT_SET,
             why=(
-                "whether a comment's target trace has a live span, a yes or no bit, "
-                "in the one project the comment view took from "
-                "project_queryset_for_request or the public comments route took "
-                "from visible_projects; both leave out simulation projects"
+                "checks trace existence in the one visible project resolved "
+                "through project_queryset_for_request"
             ),
         ),
     },
@@ -3116,6 +3123,24 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "reads spans only to choose the voice CSV shape, a yes or no bit with "
                 "no call content, for the project being exported"
             ),
+        ),
+    },
+    "integrations.services.reencrypt": {
+        "_count_delivery_columns": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "integrations_reencrypt key-rotation service reading Postgres "
+                "EncryptedDeliveryField columns on alert monitors"
+            ),
+            table="the Postgres model tables it is given",
+        ),
+        "_raw_delivery_rows": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "integrations_reencrypt key-rotation service reading Postgres "
+                "EncryptedDeliveryField columns on alert monitors"
+            ),
+            table="the Postgres model tables it is given",
         ),
     },
     "tracer.views.trace_session": {
@@ -3662,6 +3687,7 @@ TABLE_FROM_THE_CALLER = frozenset(
     {
         "agentic_eval.core.database.ch_vector",
         "ee.usage.migrations.0015_backfill_plan_and_wallet_credits",
+        "integrations.services.reencrypt",
         "model_hub.management.commands.migrate_ch_vector_tables",
         "model_hub.management.commands.migrate_m2m_to_fk",
         "model_hub.utils.clickhouse",
@@ -3670,6 +3696,7 @@ TABLE_FROM_THE_CALLER = frozenset(
         "tracer.services.clickhouse.oss_outbox_cdc",
         "tracer.services.clickhouse.schema",
         "tracer.services.clickhouse.v2.id_remap_sql",
+        "tracer.services.eval_quality",
     }
 )
 TEMPLATE_TABLE = re.compile(r"FROM\s+\{([^}]*)\}")
@@ -4337,18 +4364,9 @@ ROW_TYPES = {
     "model_hub.AnnotationsLabels.project": USER_MADE,
     "prism.AgentccProject.tracer_project": USER_MADE,
     "simulate.AgentDefinition.production_project": USER_MADE,
-    # The lifecycle receipt of a background trace error analysis, made with that
-    # job's project and trace ids, as TraceErrorAnalysis is. Nothing on this
-    # branch makes one: analyze_traces_on_demand admits no work, and no task is
-    # wrapped by durable_background_dispatch or run under background_attempt.
     "tracer.BackgroundTraceAnalysisState.project": JOB_THROUGH_MANAGERS,
-    # Started by the Observe export view (project_queryset_for_request), the
-    # public export route (visible_projects) or an export schedule, which copies
-    # the schedule's own project.
     "tracer.BulkExportJob.project": USER_MADE,
     "tracer.CustomEvalConfig.project": USER_MADE,
-    # Written by import_spans_bulk_added_ids only after Project.no_workspace_objects
-    # finds the project in the caller's workspace.
     "tracer.DatasetImportReceipt.project": USER_MADE,
     # Definitions are created through the visible project queryset. Versions,
     # runs and deliveries point to the metric, not directly to a project.
@@ -4361,8 +4379,6 @@ ROW_TYPES = {
     "tracer.ErrorPattern.project": JOB_THROUGH_MANAGERS,
     "tracer.EvalTask.project": USER_MADE,
     "tracer.EvaluationRun.project": USER_MADE,
-    # Created by the schedule views after project_queryset_for_request finds the
-    # project; the public routes only pause, resume and read them.
     "tracer.ExportSchedule.project": USER_MADE,
     "tracer.ImagineAnalysis.project": USER_MADE,
     # Insights reports and Instant eval runs are started from the Insights and
@@ -4384,20 +4400,10 @@ ROW_TYPES = {
     "tracer.MetricRefreshAttempt.project": METRIC_LIFECYCLE_ROW,
     "tracer.ObservabilityProvider.project": OTHER_PROJECTS_ROW,
     "tracer.ObservationSpan.project": TRACE_STORE_ROW,
-    # create_observe_comment takes the project the comment view
-    # (project_queryset_for_request) or the public comments route
-    # (visible_projects) resolved.
     "tracer.ObserveComment.project": USER_MADE,
-    # Span media stored at ingest. Its only writer is the collector's internal
-    # media route, which finds the project through Project.no_workspace_objects,
-    # so a simulation project is not found and gets no row.
     "tracer.ObserveMedia.project": TRACE_STORE_ROW,
-    # The ensure services link a deploy/ or agent/ project from
-    # get_or_create_project, which refuses reserved names and reads through
-    # Project.no_workspace_objects.
     "tracer.OmegaDeploymentObserveLink.project": USER_MADE,
     "tracer.ProjectCapability.project": JOB_THROUGH_MANAGERS,
-    # Set by a project admin on a project from project_queryset_for_request.
     "tracer.ProjectOtlpForwarding.project": USER_MADE,
     "tracer.ProjectVersion.project": USER_MADE,
     "tracer.ProjectVersionWinner.project": USER_MADE,
@@ -4440,10 +4446,6 @@ SOFT_PROJECT_COLUMNS = {
     "model_hub.Score.tracer_project_id": (
         "the project of a trace or span a user scores; written by the score views"
     ),
-    "tracer.DatasetImportRequest.project_id": (
-        "the frozen project of a client-keyed Observe span import; nothing on this "
-        "branch writes the model"
-    ),
     "tracer.MetricPgResponseRevision.project_id": (
         "pg_response_save/queryset hooks bump old/new project scopes when enabled; "
         "the enabled no-hidden-row case must prove simulation exclusion"
@@ -4452,14 +4454,16 @@ SOFT_PROJECT_COLUMNS = {
         "begin_source_intent accepts explicit producer scope; no production "
         "simulation caller is enrolled at this pin, not proof of producer coverage"
     ),
+    "tracer.DatasetImportRequest.project_id": (
+        "dataset import request dedupe record written only by dataset import "
+        "views/tasks, never a simulated run"
+    ),
     "tracer.SharedLink.trace_project_id": (
-        "the project a trace share link was authorized in; nothing on this branch "
-        "writes the field, and the share views find a trace's project through "
-        "Project.no_workspace_objects"
+        "project ID pinned when creating a trace/session/feed share link; "
+        "never written by a simulated run"
     ),
     "tracer.TraceOverlay.project_id": (
-        "the project of a trace a user bookmarks; nothing on this branch writes "
-        "the model"
+        "the project of a trace a user bookmarks or renames; written by the trace view"
     ),
     "tracer.TraceSessionOverlay.project_id": (
         "the project of a session a user bookmarks or renames; written by the "

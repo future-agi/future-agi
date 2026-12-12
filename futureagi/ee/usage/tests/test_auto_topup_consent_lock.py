@@ -11,11 +11,10 @@ from ee.usage.models.managed_credits import ManagedCreditAccount
 from ee.usage.services import auto_topup
 from ee.usage.tests.ledger_support import migrate_usage_to_latest
 
-auto_reload_consent = pytest.importorskip("agentcc.services.auto_reload_consent")
-
 
 @pytest.mark.django_db(transaction=True)
 def test_claim_refuses_missing_consent_while_holding_the_account_lock():
+    auto_reload_consent = pytest.importorskip("agentcc.services.auto_reload_consent")
     migrate_usage_to_latest()
     org = Organization.objects.create(name="Automatic top-up consent lock")
     account = ManagedCreditAccount.objects.create(

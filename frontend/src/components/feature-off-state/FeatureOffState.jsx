@@ -47,7 +47,7 @@ function CopyLinkButton() {
         onClick={copy}
         startIcon={
           <Iconify
-            icon={copied ? "eva:checkmark-fill" : "solar:link-linear"}
+            icon={copied ? "solar:check-linear" : "solar:link-linear"}
             width={14}
           />
         }
@@ -208,7 +208,7 @@ export default function FeatureOffState({
               bgcolor: "action.hover",
             }}
           >
-            <Iconify icon="mdi:power-plug-off-outline" width={20} />
+            <Iconify icon="solar:plug-circle-linear" width={20} />
           </Box>
           <Box sx={{ minWidth: 0, flex: 1 }}>
             <Typography
