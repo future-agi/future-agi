@@ -217,10 +217,10 @@ def safe_prompt_run_error(error: BaseException | None) -> str:
         message = str(error)
     except (ValueError, TypeError, AttributeError, RuntimeError):
         message = None
-    if _is_endpoint_copy(message):
+    if message is not None and _is_endpoint_copy(message):
         return message
 
-    classified = classify_safe_provider_error(error)
+    classified: str | None = classify_safe_provider_error(error)
     if classified is not None:
         return classified
 

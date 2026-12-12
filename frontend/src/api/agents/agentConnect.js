@@ -23,6 +23,7 @@ export const mapScan = (raw) => ({
     name: a.name,
     subfolder: a.subfolder ?? "",
     entry: a.entry,
+    entryOptions: Array.isArray(a.entry_options) ? a.entry_options : [],
     framework: a.framework ?? null,
     confidence: a.confidence,
     evidence: a.evidence ?? [],

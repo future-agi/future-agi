@@ -11,7 +11,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // flows/evals/eval-task.spec.ts (docker-compose.distributed.yml
 // AGENTCC_INTERNAL_URL / AGENTCC_INTERNAL_API_KEY; stack/gateway.e2e.yaml).
 const GATEWAY_INTERNAL_URL = 'http://agentcc-gateway:8080/v1';
-const GATEWAY_INTERNAL_KEY = 'local-dev-only-shared-secret-replace-me';
+const GATEWAY_INTERNAL_KEY = E2E.gatewayInternalKey;
 const JUDGE_MODEL = 'gpt-4o-mini';
 // A string attribute this flow puts on the llm child span; the eval's single
 // input variable maps to it. Its value changes between the task's run and the

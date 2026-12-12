@@ -58,6 +58,7 @@ from simulate.models import (
 from simulate.models.agent_version import AgentVersion
 from simulate.models.run_test import CreateCallExecution
 from simulate.models.scenario_graph import ScenarioGraph
+from simulate.models.simulator_agent import run_test_simulator_agent_scope
 from simulate.models.test_execution import (
     CallExecutionSnapshot,
     EvalExplanationSummaryStatus,
@@ -871,6 +872,20 @@ class CreateRunTestView(APIView):
                 if forbidden is not None:
                     return forbidden
 
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_configs_knowledge_bases,
+            )
+
+            try:
+                validate_eval_configs_knowledge_bases(
+                    validated_data.get("evaluations_config", []),
+                    organization=user_organization,
+                    workspace=getattr(request, "workspace", None),
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self.gm.bad_request(str(exc))
+
             # Evaluation groups come only from the request's organization and
             # current workspace, plus the sample groups. Any other id answers
             # 404 before anything is created.
@@ -1068,6 +1083,7 @@ class RunTestDetailView(APIView):
 
                 if "simulator_agent_id" in validated_data:
                     simulator_agent = SimulatorAgent.objects.get(
+                        run_test_simulator_agent_scope(run_test),
                         id=validated_data["simulator_agent_id"],
                         organization=user_organization,
                     )
@@ -1322,6 +1338,16 @@ class RunTestExecutionView(APIView):
                     )
                 resolved_max_credits = None
 
+            # A requested simulator agent must be in the run test's organization
+            # and workspace scope; any other id answers as a missing agent.
+            if (
+                simulator_id
+                and not SimulatorAgent.objects.filter(
+                    run_test_simulator_agent_scope(run_test), id=simulator_id
+                ).exists()
+            ):
+                return self.gm.not_found("Simulator agent not found")
+
             # Route to the hosted runner (released SDK) when enabled and the run
             # is eligible; otherwise fall through to the native Temporal/Celery
             # paths. Default off — existing flows are unaffected.
@@ -1402,8 +1428,13 @@ class RunTestExecutionView(APIView):
             simulator_agent = None
             if simulator_id:
                 try:
-                    simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                    simulator_agent = SimulatorAgent.objects.get(
+                        run_test_simulator_agent_scope(run_test), id=simulator_id
+                    )
                 except SimulatorAgent.DoesNotExist:
+                    # An id outside the run test's scope is not forwarded;
+                    # the run test's own agent is used.
+                    simulator_id = None
                     simulator_agent = run_test.simulator_agent
             else:
                 simulator_agent = run_test.simulator_agent
@@ -1519,8 +1550,13 @@ class RunTestExecutionView(APIView):
             simulator_agent = None
             if simulator_id:
                 try:
-                    simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                    simulator_agent = SimulatorAgent.objects.get(
+                        run_test_simulator_agent_scope(run_test), id=simulator_id
+                    )
                 except SimulatorAgent.DoesNotExist:
+                    # An id outside the run test's scope is not forwarded;
+                    # the run test's own agent is used.
+                    simulator_id = None
                     simulator_agent = run_test.simulator_agent
             else:
                 simulator_agent = run_test.simulator_agent
@@ -5048,6 +5084,7 @@ class RunTestComponentsUpdateView(APIView):
                     simulator_agent_id = data["simulator_agent_id"]
                     try:
                         simulator_agent = SimulatorAgent.objects.get(
+                            run_test_simulator_agent_scope(run_test),
                             id=simulator_agent_id,
                             organization=user_organization,
                             deleted=False,
@@ -5384,6 +5421,20 @@ class AddEvalConfigView(APIView):
             )
 
             evaluations_config = request.validated_data["evaluations_config"]
+
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_configs_knowledge_bases,
+            )
+
+            try:
+                validate_eval_configs_knowledge_bases(
+                    evaluations_config,
+                    organization=user_organization,
+                    workspace=getattr(request, "workspace", None),
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self.gm.bad_request(str(exc))
 
             # Get existing eval config names for this run test
             existing_eval_configs = SimulateEvalConfig.objects.filter(

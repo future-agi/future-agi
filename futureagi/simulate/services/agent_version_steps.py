@@ -147,6 +147,9 @@ def supersede(version_id: Any) -> list[str]:
                 preflight_report=report,
                 updated_at=timezone.now(),
             )
+            from simulate.services.harness_held_builds import release_on_commit
+
+            release_on_commit(older_id)
         superseded.append(str(older_id))
         logger.info(
             "agent_version_superseded",
@@ -373,6 +376,9 @@ def fail(version_id: Any, *, code: str, message: str, retryable: bool) -> None:
             preflighted_at=now,
             updated_at=now,
         )
+        from simulate.services.harness_held_builds import release_on_commit
+
+        release_on_commit(version_id)
     logger.info("agent_version_failed", version_id=str(version_id), code=code)
 
 
