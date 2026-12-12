@@ -11,6 +11,7 @@ before anything is deleted.
 """
 
 import uuid
+from typing import Any
 
 from django.http import Http404
 from rest_framework import status
@@ -80,6 +81,7 @@ class CanDeleteProjectTraces(BasePermission):
 
 
 class ProjectTraceDeleteView(APIView):
+    project: Any
     # RequiresKeyScope() admits session callers and full keys only: a
     # read-only (observe:read) key is refused with 403.
     permission_classes = [

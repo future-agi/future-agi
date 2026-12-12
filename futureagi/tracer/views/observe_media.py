@@ -11,11 +11,11 @@ from rest_framework.exceptions import APIException
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
+
 from tracer.models.observe_media import ObserveMedia
 from tracer.models.project import Project
 from tracer.serializers.filters import StrictInputSerializer
@@ -79,7 +79,7 @@ class ObserveMediaUrlView(APIView):
         expires_in = media_url_ttl_seconds()
         try:
             url = presign_media_url(media.storage_key, expires_in)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - presign storage boundary; log error_class only and return 404
             logger.warning("media_sign_failed", error_class=type(exc).__name__)
             return gm.not_found(MEDIA_NOT_FOUND)
         return gm.success_response(
@@ -96,7 +96,7 @@ class ObserveMediaCollectorRequestSerializer(StrictInputSerializer):
     project_id = serializers.UUIDField()
     mime_type = serializers.ChoiceField(choices=sorted(ALLOWED_MIME_TYPES))
     # base64 of at most MAX_MEDIA_BYTES; the size rules are re-checked on use.
-    data = serializers.CharField(
+    data = serializers.CharField(  # type: ignore[assignment]  # shadows Serializer.data
         max_length=(MAX_MEDIA_BYTES // 3 + 1) * 4, trim_whitespace=False
     )
 
@@ -232,7 +232,7 @@ class ObserveMediaCollectorView(APIView):
             media = store_collector_media(project, data["mime_type"], data["data"])
         except MediaRefused:
             return _collector_error("This media stays inline.", 400)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - collector storage boundary; log error_class only and return 503
             # The error class only: provider messages can carry keys or URLs.
             logger.warning(
                 "collector_media_store_failed", error_class=type(exc).__name__

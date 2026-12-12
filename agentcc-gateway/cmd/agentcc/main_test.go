@@ -28,6 +28,22 @@ const runGatewayEnv = "AGENTCC_TEST_RUN_GATEWAY"
 // plane refuses to start without one.
 const testAdminToken = "5d1f8b3e7a9c2e4f6b8d0a2c4e6f8a1b3d5f7a9c1e3b5d7f9a2c4e6b8d0f2a4c"
 
+// testConnectorCatalogDir is a small valid catalog directory used by subprocess
+// gateway tests so each child process does not spend >30s decoding the full
+// 2,400-app embedded catalog under -race. Full embedded catalog loading is
+// tested directly by TestConnectorsWiring and catalog/connectors.
+const testConnectorCatalogDir = "../../internal/connectorcatalog/manifest/testdata/valid"
+
+func withTestConnectorCatalog(cfg string) string {
+	if strings.Contains(cfg, "\nconnectors:") || strings.HasPrefix(cfg, "connectors:") {
+		return cfg
+	}
+	if !strings.HasSuffix(cfg, "\n") {
+		cfg += "\n"
+	}
+	return cfg + fmt.Sprintf("connectors:\n  catalog_dir: %q\n", testConnectorCatalogDir)
+}
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runGatewayEnv) == "1" {
 		main()
@@ -134,7 +150,7 @@ logging:
   request_logging:
     enabled: true
 `, port, shutdownTimeout, provider.URL, backend.URL, testAdminToken)
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(withTestConnectorCatalog(cfg)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

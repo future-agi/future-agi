@@ -2298,7 +2298,9 @@ class TestAddCandidate:
         ]
         assert _read(source) == {"source/agent.py": AGENT["agent.py"]}
 
-    @pytest.mark.parametrize("include_link", [True, False], ids=["linked", "files-only"])
+    @pytest.mark.parametrize(
+        "include_link", [True, False], ids=["linked", "files-only"]
+    )
     def test_checked_archive_preserves_unchanged_github_symlink(
         self, source_run, storage, include_link
     ):

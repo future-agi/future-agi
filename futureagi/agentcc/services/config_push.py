@@ -1627,14 +1627,17 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
     Fails closed to ``"off"`` on lookup error.
     """
     try:
+        retention_policy_cls: Any = None
         try:
             from ee.usage.models.retention_policy import OrganizationRetentionPolicy
-        except ImportError:
-            OrganizationRetentionPolicy = None
 
-        if OrganizationRetentionPolicy is not None:
+            retention_policy_cls = OrganizationRetentionPolicy
+        except ImportError:
+            retention_policy_cls = None
+
+        if retention_policy_cls is not None:
             mode = (
-                OrganizationRetentionPolicy.objects.filter(
+                retention_policy_cls.objects.filter(
                     organization_id=org_id,
                     data_type="gateway_logs",
                     deleted=False,

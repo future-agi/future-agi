@@ -133,6 +133,13 @@ class TestCreateKeyReservedMetadata:
         assert stored.user_id == user.pk
         assert stored.metadata == expected
 
+    def test_plain_metadata_is_sent_with_the_keys_own_org_id(
+        self, auth_client, organization, user, gateway_client
+    ):
+        self.test_plain_metadata_is_sent_with_the_keys_own_org_and_user(
+            auth_client, organization, user, gateway_client
+        )
+
 
 @pytest.mark.integration
 @pytest.mark.api

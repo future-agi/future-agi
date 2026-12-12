@@ -13,8 +13,6 @@ import pytest
 
 pytest.importorskip("omega_rollout.enforce")
 
-from omega_rollout.tests.test_refusal_logging import Recorder
-
 from omega_hub.models import CheckJob, Submission
 from omega_hub.tests.helpers import entry_files, submit, token_client
 from omega_rollout import enforce
@@ -22,6 +20,24 @@ from omega_rollout import products as p
 
 pytestmark = pytest.mark.django_db
 TOKENS = "/omega-hub/v1/me/tokens"
+
+
+class Recorder:
+    def __init__(self):
+        self.lines = []
+
+    def info(self, event, **fields):
+        self.lines.append(("info", event, fields))
+
+    def warning(self, event, **fields):
+        self.lines.append(("warning", event, fields))
+
+    def refusals(self):
+        return [
+            (level, fields)
+            for level, event, fields in self.lines
+            if event == "omega_rollout_refused"
+        ]
 
 
 def refused_as_dark(response) -> bool:

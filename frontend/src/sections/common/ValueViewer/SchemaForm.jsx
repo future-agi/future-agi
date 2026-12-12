@@ -262,7 +262,7 @@ function Field({ schema, value, steps, name, onChange, disabled }) {
                 )
               }
             >
-              <Iconify icon="mdi:close" width={16} />
+              <Iconify icon="solar:close-linear" width={16} />
             </IconButton>
           </Stack>
         ))}
@@ -270,7 +270,7 @@ function Field({ schema, value, steps, name, onChange, disabled }) {
           size="small"
           variant="text"
           disabled={disabled}
-          startIcon={<Iconify icon="mdi:plus" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={16} />}
           onClick={() => onChange(steps, [...list, emptyFor(schema?.items)])}
           sx={{ alignSelf: "flex-start", typography: "s2" }}
         >

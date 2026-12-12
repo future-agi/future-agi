@@ -4,6 +4,7 @@ import logging
 import math
 
 from tfc.utils.webhook_delivery import post_webhook
+
 from tracer.models.eval_task import RunType
 from tracer.models.observation_span import EvalEntryStatus, EvalTargetType
 
@@ -100,7 +101,7 @@ def notify_eval_task_result(task, entry, config):
             except Exception:
                 if attempt == 1:
                     raise
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort webhook delivery boundary; never fail eval pipeline
         # Do not log URLs, response bodies, payloads or exception text: they may
         # contain credentials or private evaluation content.
         logger.warning("eval_task_webhook_failed task=%s entry=%s", task.id, entry.id)

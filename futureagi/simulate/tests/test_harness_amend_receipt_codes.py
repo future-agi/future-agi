@@ -144,9 +144,10 @@ def test_a_value_set_twice_in_one_batch_is_not_unchanged(
         response = _post(user, job, changes)
 
     assert response.status_code == 200, response.content
-    assert [
-        (one["outcome"], one["code"]) for one in response.json()["receipts"]
-    ] == [expected, expected]
+    assert [(one["outcome"], one["code"]) for one in response.json()["receipts"]] == [
+        expected,
+        expected,
+    ]
 
 
 def test_a_valid_test_condition_is_applied_on_faults(user, workspace):

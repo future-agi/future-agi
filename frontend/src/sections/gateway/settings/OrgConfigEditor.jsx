@@ -192,6 +192,7 @@ const ScopedOrgConfigEditor = ({
   gatewayId,
   managedOffered,
   currentOrganizationId,
+  gatewayCacheEnabled,
 }) => {
   // Anyone may open the editor to read the config; saving it is Owner or
   // Admin only (useGatewayAdmin).
@@ -693,6 +694,7 @@ const ScopedOrgConfigEditor = ({
               <CacheConfigTab
                 cache={draft.cache}
                 onChange={(cache) => setDraft((d) => ({ ...d, cache }))}
+                gatewayCacheEnabled={gatewayCacheEnabled}
               />
             </Stack>
           )}
@@ -713,6 +715,7 @@ const ScopedOrgConfigEditor = ({
               >
                 <BudgetsConfigTab
                   budgets={budgetsForSave}
+                  gatewayId={gatewayId}
                   admissionActive={admissionActive}
                   alertEntry={alertEntry}
                   onAlertEntryChange={setAlertEntry}

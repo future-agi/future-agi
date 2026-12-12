@@ -138,8 +138,8 @@ def _patch_eval_side_effects(monkeypatch, captured_logs, *, return_data="Yes"):
     )
     monkeypatch.setattr(
         instance_module,
-        "_get_credentials",
-        lambda *_a, **_kw: ("sk-test", "openai"),
+        "_get_credentials_and_model",
+        lambda model, *_a, **_kw: ("sk-test", "openai", model),
     )
     monkeypatch.setattr(
         "ee.usage.services.metering.check_usage",
