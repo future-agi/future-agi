@@ -2272,6 +2272,75 @@ class TestGraphReferenceableGraphs:
         }
         assert str(draft_only_template.id) not in by_id
 
+    def test_picker_previews_listed_system_template_versions_without_query_flag(
+        self,
+        authenticated_client,
+        graph,
+        template_graph,
+        active_template_graph_version,
+    ):
+        inactive = GraphVersion.no_workspace_objects.create(
+            graph=template_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+        )
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        listing = authenticated_client.get(url)
+        assert listing.status_code == status.HTTP_200_OK
+        options = {g["id"]: g for g in listing.data["result"]["graphs"]}
+        option = options[str(template_graph.id)]
+        assert {v["id"] for v in option["versions"]} == {
+            str(active_template_graph_version.id),
+            str(inactive.id),
+        }
+        for version in option["versions"]:
+            preview_url = reverse(
+                "graph-version-detail",
+                kwargs={"pk": option["id"], "version_id": version["id"]},
+            )
+            preview = authenticated_client.get(preview_url)
+            assert preview.status_code == status.HTTP_200_OK
+            assert preview.data["result"]["id"] == version["id"]
+
+    def test_picker_excludes_deleted_graphs_and_versions(
+        self,
+        authenticated_client,
+        graph,
+        template_graph,
+        active_template_graph_version,
+        referenced_graph,
+        active_referenced_graph_version,
+    ):
+        Graph.no_workspace_objects.filter(pk=referenced_graph.pk).update(deleted=True)
+        GraphVersion.no_workspace_objects.filter(
+            pk=active_template_graph_version.pk
+        ).update(deleted=True)
+
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+        assert response.status_code == status.HTTP_200_OK
+        ids = {g["id"] for g in response.data["result"]["graphs"]}
+        assert str(referenced_graph.id) not in ids
+        assert str(template_graph.id) not in ids
+
+    def test_template_preview_stays_on_the_selected_graph_and_non_draft_versions(
+        self,
+        authenticated_client,
+        template_graph,
+        active_template_graph_version,
+        active_referenced_graph_version,
+    ):
+        draft = GraphVersion.no_workspace_objects.create(
+            graph=template_graph, version_number=2, status=GraphVersionStatus.DRAFT
+        )
+        for version in (draft, active_referenced_graph_version):
+            url = reverse(
+                "graph-version-detail",
+                kwargs={"pk": str(template_graph.id), "version_id": str(version.id)},
+            )
+            preview = authenticated_client.get(url)
+            assert preview.status_code == status.HTTP_404_NOT_FOUND
+
     def test_excludes_other_org_and_sibling_workspace_graphs(
         self,
         authenticated_client,
@@ -2380,6 +2449,13 @@ class TestGraphReferenceableGraphs:
         graph_ids = {g["id"] for g in response.data["result"]["graphs"]}
         assert graph_ids == {str(legacy_target.id), str(template_graph.id)}
         assert str(referenced_graph.id) not in graph_ids
+
+        # The same workspace-less request cannot save a reference on a graph
+        # in a workspace. Its picker should give the same answer as save.
+        other_url = reverse(
+            "graph-referenceable-graphs", kwargs={"pk": str(referenced_graph.id)}
+        )
+        assert api_client.get(other_url).status_code == status.HTTP_404_NOT_FOUND
 
     def test_template_referenceable_graphs_lists_other_templates_only(
         self,

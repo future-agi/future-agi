@@ -579,6 +579,7 @@ class TestNodePatchPortsStepScope:
         graph_version,
         other_org,
     ):
+        """The node save lock rejects the stored reference before port updates."""
         parent = _parent_pointing_at(graph_version, other_org["draft"])
         url = _node_detail_url(graph, graph_version, parent.id)
         ref_port = other_org["port"]
@@ -607,6 +608,7 @@ class TestNodePatchPortsStepScope:
         user,
         make_ref_port,
     ):
+        """The node save lock rejects the stored reference before port updates."""
         sibling_workspace = Workspace.objects.create(
             name="Sibling Workspace",
             organization=organization,

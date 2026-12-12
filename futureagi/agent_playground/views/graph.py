@@ -48,7 +48,10 @@ from agent_playground.utils.graph import (
     get_global_variable_names_for_versions,
 )
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
-from agent_playground.utils.reference_locks import lock_reference_graphs
+from agent_playground.utils.reference_locks import (
+    lock_reference_graphs,
+    reference_versions,
+)
 from agent_playground.utils.version_content import update_version_content
 from common.utils.pagination import paginate_queryset
 from model_hub.models.choices import DatasetSourceChoices
@@ -58,6 +61,13 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+_SYSTEM_TEMPLATE = Q(
+    is_template=True,
+    organization__isnull=True,
+    workspace__isnull=True,
+    created_by__isnull=True,
+)
 
 agent_playground_errors = swagger_auto_schema(
     responses=AGENT_PLAYGROUND_ERROR_RESPONSES
@@ -110,8 +120,8 @@ class GraphViewSet(ModelViewSet):
 
         If is_template=true query param is passed, returns system-wide templates
         (no org/workspace filter) for read actions only; write actions get an
-        empty queryset. Otherwise returns user's graphs filtered by
-        org/workspace.
+        empty queryset. The picker also previews system template versions
+        by ID without this flag. Private graphs retain the caller's scope.
         """
         # Templates are system-wide, no org/workspace filter, read-only
         if self._is_template_request():
@@ -132,6 +142,13 @@ class GraphViewSet(ModelViewSet):
 
         if workspace:
             queryset = queryset.filter(workspace=workspace)
+
+        if (
+            self.action == "retrieve_version"
+            and "is_template" not in self.request.query_params
+        ):
+            # The picker uses the same version-detail URL for every option.
+            queryset |= Graph.no_workspace_objects.filter(_SYSTEM_TEMPLATE)
 
         return queryset.order_by("-created_at")
 
@@ -558,7 +575,10 @@ class GraphViewSet(ModelViewSet):
         """
         try:
             graph = self.get_object()
-            version = GraphVersion.no_workspace_objects.get(id=version_id, graph=graph)
+            versions = GraphVersion.no_workspace_objects.filter(graph=graph)
+            if graph.is_template and not self._is_template_request():
+                versions = versions.exclude(status=GraphVersionStatus.DRAFT)
+            version = versions.get(id=version_id)
             version = prefetch_version_detail(version)
             serializer = GraphVersionDetailSerializer(version)
             return self._gm.success_response(serializer.data)
@@ -707,26 +727,30 @@ class GraphViewSet(ModelViewSet):
         """
         try:
             current_graph = self.get_object()
-            organization_id = getattr(request.organization, "id", None)
-            workspace_id = getattr(request.workspace, "id", None)
+            workspace_id = getattr(request.workspace, "pk", None)
+            if (
+                not current_graph.is_template
+                and current_graph.workspace_id != workspace_id
+            ):
+                raise Graph.DoesNotExist
 
-            scope = Q(is_template=True)
-            if not current_graph.is_template and organization_id is not None:
-                scope |= Q(
-                    is_template=False,
-                    organization_id=organization_id,
-                    workspace_id=workspace_id,
-                )
-
+            # Use the same live version scope as saving a reference. Templates
+            # can reference other system templates, never private graphs.
+            versions = reference_versions(
+                None if current_graph.is_template else current_graph.organization_id,
+                current_graph.workspace_id,
+            ).exclude(status=GraphVersionStatus.DRAFT)
             candidate_graphs = (
-                Graph.no_workspace_objects.filter(scope)
+                Graph.no_workspace_objects.using("default")
+                .filter(
+                    Q(is_template=False) | _SYSTEM_TEMPLATE,
+                    pk__in=versions.values("graph_id"),
+                )
                 .exclude(id=current_graph.id)
                 .prefetch_related(
                     Prefetch(
                         "versions",
-                        queryset=GraphVersion.no_workspace_objects.filter(deleted=False)
-                        .exclude(status=GraphVersionStatus.DRAFT)
-                        .order_by("-version_number"),
+                        queryset=versions.order_by("-version_number"),
                         to_attr="non_draft_versions",
                     )
                 )
