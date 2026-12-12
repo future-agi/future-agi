@@ -1158,6 +1158,33 @@ export const FAILURE_ATTRIBUTION_COPY = {
     canceled: "You stopped the build before it finished.",
   },
   checkConnection: "Check the connection",
+  newerVersion: {
+    available: (label) => `A newer agent version (${label}) is available`,
+    tryOn: (label) => `Try again on ${label}`,
+    checking: (label) => `Checking ${label}`,
+    checkingTip: (label) =>
+      `Reading ${label} to see what the build can keep. This takes a minute.`,
+    keepTip: (steps) => `Keeps your approved design and runs ${steps} again.`,
+    startOverNote: "Its tools or rules changed, so the build starts over.",
+    confirmTitle: (label) => `Try again on ${label}?`,
+    confirmContent: (steps, redesign) =>
+      `These steps run again: ${steps}.${
+        redesign
+          ? " The new design waits for your approval before the world is written."
+          : ""
+      }`,
+    confirm: "Try again",
+    failed: "Couldn't start the build again. Try again in a moment.",
+    unnamed: "the newer version",
+    steps: {
+      reading: "reading the agent",
+      design: "the design",
+      world: "the world",
+      scenarios: "the scenarios",
+      validation: "validation",
+      checks: "the release checks",
+    },
+  },
   startOver: "Start over from step 1",
   retry: {
     default: "Try again",

@@ -3137,6 +3137,13 @@ def _activate_on(
             if reason is not None:
                 return reason
         if _busy(locked):
+            from simulate.services.harness_versioning.first_build import (
+                never_built_failed,
+            )
+            from simulate.services.harness_versioning.nudges import schedule_reconcile
+
+            if never_built_failed(locked):
+                schedule_reconcile(locked.id)
             # Moved by rebuild.retry_deferred_activations once it finishes.
             return "environment_busy"
         quiet = quiet and values_only(runtime, _side_row(locked.agent_version_id))

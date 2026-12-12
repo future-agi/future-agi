@@ -5713,6 +5713,16 @@ def _settle_job(
         schedule_reconcile(job.id)
         schedule_deferred_activations(job.id)
     if (
+        job.environment_id is None
+        and job.test_execution_id is None
+        and job.environment_version_id is None
+        and job.state
+        in (HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED)
+    ):
+        from simulate.services.harness_versioning.nudges import schedule_reconcile
+
+        schedule_reconcile(job.id)
+    if (
         job.state == HostedHarnessJob.State.COMPLETED
         and not _scenario_only_source_build(job)
     ):

@@ -90935,6 +90935,29 @@ export const SimulateApiHarnessEnvironmentsNudgesResponseItem = zod.object({
       .describe(
         "Whether the agent version is already this environment's default.",
       ),
+    first_build: zod
+      .boolean()
+      .optional()
+      .describe(
+        "An offer to try a stopped first build again on a newer version.",
+      ),
+    reuse: zod
+      .object({
+        status: zod.enum(["checking", "keep", "start_over"]),
+        runs_again_from: zod.enum([
+          "start",
+          "world",
+          "scenarios",
+          "validation",
+          "checks",
+        ]),
+        steps_again: zod.array(zod.string().min(1)),
+        reason: zod.string().min(1),
+      })
+      .optional()
+      .describe(
+        "What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.",
+      ),
     environment_diff: zod.object({}).passthrough().nullable().optional(),
     environment_summary: zod.string().optional(),
     from_environment_version_id: zod.string().uuid().nullable().optional(),
@@ -91137,6 +91160,29 @@ export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeResponse =
         .describe(
           "Whether the agent version is already this environment's default.",
         ),
+      first_build: zod
+        .boolean()
+        .optional()
+        .describe(
+          "An offer to try a stopped first build again on a newer version.",
+        ),
+      reuse: zod
+        .object({
+          status: zod.enum(["checking", "keep", "start_over"]),
+          runs_again_from: zod.enum([
+            "start",
+            "world",
+            "scenarios",
+            "validation",
+            "checks",
+          ]),
+          steps_again: zod.array(zod.string().min(1)),
+          reason: zod.string().min(1),
+        })
+        .optional()
+        .describe(
+          "What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.",
+        ),
       environment_diff: zod.object({}).passthrough().nullable().optional(),
       environment_summary: zod.string().optional(),
       from_environment_version_id: zod.string().uuid().nullable().optional(),
@@ -91331,6 +91377,29 @@ export const SimulateApiHarnessEnvironmentsNudgesStopNudgeResponse = zod.object(
         .optional()
         .describe(
           "Whether the agent version is already this environment's default.",
+        ),
+      first_build: zod
+        .boolean()
+        .optional()
+        .describe(
+          "An offer to try a stopped first build again on a newer version.",
+        ),
+      reuse: zod
+        .object({
+          status: zod.enum(["checking", "keep", "start_over"]),
+          runs_again_from: zod.enum([
+            "start",
+            "world",
+            "scenarios",
+            "validation",
+            "checks",
+          ]),
+          steps_again: zod.array(zod.string().min(1)),
+          reason: zod.string().min(1),
+        })
+        .optional()
+        .describe(
+          "What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.",
         ),
       environment_diff: zod.object({}).passthrough().nullable().optional(),
       environment_summary: zod.string().optional(),

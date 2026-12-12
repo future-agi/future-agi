@@ -511,6 +511,14 @@ def retry_failed_build(
     )
     fail_stale_reading(job)
     _refuse_while_workflow_exits(job)
+    from simulate.services.harness_versioning.first_build import rebase_moved_build
+
+    rebased = rebase_moved_build(job, request=request, start_over=start_over)
+    if rebased is not None:
+        if rebased.redesigned:
+            job.refresh_from_db()
+            return job, "start"
+        start_over = rebased.start_over
     locked, point, _ = _queue_and_start(
         job,
         user=user,
