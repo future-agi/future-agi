@@ -58,6 +58,7 @@ from simulate.models import (
 from simulate.models.agent_version import AgentVersion
 from simulate.models.run_test import CreateCallExecution
 from simulate.models.scenario_graph import ScenarioGraph
+from simulate.models.scenarios import run_test_scenario_scope
 from simulate.models.simulator_agent import run_test_simulator_agent_scope
 from simulate.models.test_execution import (
     CallExecutionSnapshot,
@@ -1235,9 +1236,12 @@ class RunTestExecutionView(APIView):
             requested_max_credits = request.validated_data.get("max_credits")
             # select_all = request.data.get("select_all", False)
 
-            # Get all available scenario IDs for this run test
+            # Get all available scenario IDs for this run test, inside the
+            # organization and workspace scope its runs load scenarios from
             run_test_scenario_ids = list(
-                run_test.scenarios.filter(deleted=False).values_list("id", flat=True)
+                run_test.scenarios.filter(
+                    run_test_scenario_scope(run_test), deleted=False
+                ).values_list("id", flat=True)
             )
 
             if scenario_ids:

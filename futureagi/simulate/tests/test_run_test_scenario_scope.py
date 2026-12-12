@@ -1,11 +1,12 @@
 """Starting a run test runs only its own scenarios.
 
-The execute endpoint starts a run only for scenarios attached to the run test:
-a request naming a scenario of another organization, or one of the same
-organization that is not attached, is answered 404 and starts nothing.
-Workers that load a run's scenarios by id load only those of the run test's
-organization and, where the run test has a workspace, inside that workspace's
-scope.
+The execute endpoints (run test and prompt simulation) start a run only for
+scenarios attached to the run test: a request naming a scenario of another
+organization, or one of the same organization that is not attached, is
+answered 404 and starts nothing. The run test endpoint also refuses an
+attached scenario outside the run test's workspace scope. Workers that load a
+run's scenarios by id load only those of the run test's organization and,
+where the run test has a workspace, inside that workspace's scope.
 
 Requests run as an organization Owner whose request resolved no workspace,
 and the worker loaders run with no workspace bound, as a Temporal worker does,
@@ -24,11 +25,14 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from model_hub.models.choices import StatusType
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from simulate.models import AgentDefinition, RunTest, Scenarios, SimulatorAgent
 from simulate.models.run_test import CreateCallExecution
 from simulate.models.test_execution import CallExecution
 from simulate.models.test_execution import TestExecution as SimTestExecution
+from simulate.views.prompt_simulation import ExecutePromptSimulationView
 from simulate.views.run_test import RunTestExecutionView
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -149,6 +153,49 @@ def starts(monkeypatch):
 
 
 @pytest.fixture
+def hosted_route(starts, monkeypatch):
+    """Route the execute endpoint to the hosted runner, which pre-creates the
+    run's call rows before its stubbed workflow start."""
+    monkeypatch.setattr(
+        "simulate.views.run_test.app_settings.HOSTED_RUNNER_ENABLED",
+        True,
+        raising=False,
+    )
+    return starts
+
+
+@pytest.fixture
+def workspace_run(scope, user):
+    """A chat run test in a non-default workspace of the organization, with
+    three attached scenarios: one in that workspace, one in the organization's
+    default workspace and one saved with no workspace."""
+    run_workspace = Workspace.objects.create(
+        name=f"Synthetic run workspace {uuid.uuid4().hex[:8]}",
+        organization=scope.org,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    run_test = RunTest.objects.create(
+        name="Synthetic workspace run test",
+        description="Synthetic workspace run test",
+        agent_definition=scope.run_test.agent_definition,
+        organization=scope.org,
+        workspace=run_workspace,
+    )
+    in_scope = _scenario(scope.org, run_workspace, "Run workspace scenario")
+    no_workspace = _scenario(scope.org, run_workspace, "No workspace scenario")
+    Scenarios.no_workspace_objects.filter(id=no_workspace.id).update(workspace=None)
+    run_test.scenarios.add(in_scope, scope.own_a, no_workspace)
+    return SimpleNamespace(
+        run_test=run_test,
+        in_scope=in_scope,
+        default_workspace=scope.own_a,
+        no_workspace=no_workspace,
+    )
+
+
+@pytest.fixture
 def execution(scope):
     """An execution of the run test naming an attached scenario and one of
     another organization."""
@@ -162,12 +209,12 @@ def execution(scope):
     )
 
 
-def _execute(scope, scenario_ids):
-    """POST the execute endpoint as the organization Owner, on a request that
-    resolved the organization and no workspace."""
+def _post(view, path, scope, scenario_ids, **view_kwargs):
+    """POST ``view`` as the organization Owner, on a request that resolved the
+    organization and no workspace."""
     clear_workspace_context()
     request = APIRequestFactory().post(
-        f"/simulate/run-tests/{scope.run_test.id}/execute/",
+        path,
         {"scenario_ids": [str(scenario_id) for scenario_id in scenario_ids]},
         format="json",
     )
@@ -176,21 +223,39 @@ def _execute(scope, scenario_ids):
     force_authenticate(request, user=scope.user)
     set_workspace_context(workspace=None, organization=scope.org, user=scope.user)
     try:
-        return RunTestExecutionView.as_view()(request, run_test_id=scope.run_test.id)
+        return view.as_view()(request, **view_kwargs)
     finally:
         clear_workspace_context()
+
+
+def _execute(scope, scenario_ids, run_test=None):
+    run_test_id = (run_test or scope.run_test).id
+    return _post(
+        RunTestExecutionView,
+        f"/simulate/run-tests/{run_test_id}/execute/",
+        scope,
+        scenario_ids,
+        run_test_id=run_test_id,
+    )
 
 
 def _execution_count(run_test):
     return SimTestExecution.no_workspace_objects.filter(run_test=run_test).count()
 
 
-def _assert_refused(response, scope, starts):
+def _call_count(run_test):
+    return CallExecution.no_workspace_objects.filter(
+        test_execution__run_test=run_test
+    ).count()
+
+
+def _assert_refused(response, run_test, starts):
     assert response.status_code == status.HTTP_404_NOT_FOUND, response.data
     assert response.data["message"] == NOT_ATTACHED
     starts.native.assert_not_called()
     starts.hosted.assert_not_called()
-    assert _execution_count(scope.run_test) == 0
+    assert _execution_count(run_test) == 0
+    assert _call_count(run_test) == 0
 
 
 def test_scenario_of_another_organization_is_not_found_and_nothing_starts(
@@ -198,13 +263,38 @@ def test_scenario_of_another_organization_is_not_found_and_nothing_starts(
 ):
     response = _execute(scope, [scope.own_a.id, scope.other_org.id])
 
-    _assert_refused(response, scope, starts)
+    _assert_refused(response, scope.run_test, starts)
 
 
 def test_unattached_scenario_of_the_same_organization_is_refused(scope, starts):
     response = _execute(scope, [scope.own_a.id, scope.unattached.id])
 
-    _assert_refused(response, scope, starts)
+    _assert_refused(response, scope.run_test, starts)
+
+
+@pytest.mark.parametrize("outside", ["default_workspace", "no_workspace"])
+def test_attached_scenario_outside_the_run_test_workspace_is_refused(
+    scope, workspace_run, hosted_route, outside
+):
+    requested = [workspace_run.in_scope.id, getattr(workspace_run, outside).id]
+
+    response = _execute(scope, requested, workspace_run.run_test)
+
+    _assert_refused(response, workspace_run.run_test, hosted_route)
+
+
+def test_scenario_in_the_run_test_workspace_starts_on_the_hosted_route(
+    scope, workspace_run, hosted_route
+):
+    response = _execute(scope, [workspace_run.in_scope.id], workspace_run.run_test)
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    hosted_route.hosted.assert_called_once()
+    calls = CallExecution.no_workspace_objects.filter(
+        test_execution__run_test=workspace_run.run_test
+    )
+    call_scenarios = set(calls.values_list("scenario_id", flat=True))
+    assert call_scenarios == {workspace_run.in_scope.id}
 
 
 def test_attached_scenarios_start_with_exactly_those_ids(scope, starts):
@@ -220,6 +310,122 @@ def test_attached_scenarios_start_with_exactly_those_ids(scope, starts):
     starts.hosted.assert_not_called()
     execution = SimTestExecution.no_workspace_objects.get(run_test=scope.run_test)
     assert execution.scenario_ids == expected
+
+
+def _prompt_run(organization, workspace, *scenarios):
+    """A prompt simulation in ``workspace`` with ``scenarios`` attached."""
+    template = PromptTemplate.objects.create(
+        name="Synthetic prompt",
+        organization=organization,
+        workspace=workspace,
+    )
+    version = PromptVersion.objects.create(
+        original_template=template,
+        template_version="v1",
+        is_default=True,
+        commit_message="Initial version",
+    )
+    run_test = RunTest.objects.create(
+        name="Synthetic prompt simulation",
+        source_type="prompt",
+        prompt_template=template,
+        prompt_version=version,
+        organization=organization,
+        workspace=workspace,
+    )
+    run_test.scenarios.add(*scenarios)
+    return run_test
+
+
+@pytest.fixture
+def prompt_run(scope):
+    """A prompt simulation of the organization with one attached scenario."""
+    return _prompt_run(scope.org, scope.run_test.workspace, scope.own_a)
+
+
+@pytest.fixture
+def prompt_executor(monkeypatch):
+    """The prompt simulation's executor, stubbed to report a started run."""
+    executor_cls = MagicMock()
+    executor_cls.return_value.execute_test.return_value = {
+        "success": True,
+        "execution_id": str(uuid.uuid4()),
+        "run_test_id": str(uuid.uuid4()),
+        "status": "pending",
+        "total_scenarios": 1,
+        "total_calls": 1,
+    }
+    monkeypatch.setattr("simulate.views.prompt_simulation.TestExecutor", executor_cls)
+    return executor_cls
+
+
+def _execute_prompt(scope, prompt_run, scenario_ids):
+    template_id = prompt_run.prompt_template_id
+    run_id = prompt_run.id
+    return _post(
+        ExecutePromptSimulationView,
+        f"/simulate/prompt-templates/{template_id}/simulations/{run_id}/execute/",
+        scope,
+        scenario_ids,
+        prompt_template_id=template_id,
+        run_test_id=run_id,
+    )
+
+
+def _assert_prompt_refused(response, prompt_run, prompt_executor):
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.data
+    assert response.data["message"] == NOT_ATTACHED
+    prompt_executor.assert_not_called()
+    assert _execution_count(prompt_run) == 0
+
+
+def test_prompt_simulation_refuses_scenario_of_another_organization(
+    scope, prompt_run, prompt_executor
+):
+    requested = [scope.own_a.id, scope.other_org.id]
+
+    response = _execute_prompt(scope, prompt_run, requested)
+
+    _assert_prompt_refused(response, prompt_run, prompt_executor)
+
+
+def test_prompt_simulation_refuses_unattached_scenario_of_the_same_organization(
+    scope, prompt_run, prompt_executor
+):
+    requested = [scope.own_a.id, scope.unattached.id]
+
+    response = _execute_prompt(scope, prompt_run, requested)
+
+    _assert_prompt_refused(response, prompt_run, prompt_executor)
+
+
+@pytest.mark.parametrize("outside", ["default_workspace", "no_workspace"])
+def test_prompt_simulation_refuses_attached_scenario_outside_its_workspace(
+    scope, workspace_run, prompt_executor, outside
+):
+    outside_scenario = getattr(workspace_run, outside)
+    prompt_run = _prompt_run(
+        scope.org,
+        workspace_run.run_test.workspace,
+        workspace_run.in_scope,
+        outside_scenario,
+    )
+    requested = [workspace_run.in_scope.id, outside_scenario.id]
+
+    response = _execute_prompt(scope, prompt_run, requested)
+
+    _assert_prompt_refused(response, prompt_run, prompt_executor)
+
+
+def test_prompt_simulation_starts_attached_scenarios(
+    scope, prompt_run, prompt_executor
+):
+    response = _execute_prompt(scope, prompt_run, [scope.own_a.id])
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    execute_test = prompt_executor.return_value.execute_test
+    execute_test.assert_called_once()
+    assert execute_test.call_args.kwargs["scenario_ids"] == [str(scope.own_a.id)]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -247,14 +453,20 @@ async def test_setup_activity_loads_no_scenario_of_another_organization(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
+@pytest.mark.parametrize("other_org_first", [False, True])
 async def test_call_records_activity_builds_no_call_for_another_organization(
-    scope, execution
+    scope, execution, other_org_first
 ):
     from simulate.temporal.activities.test_execution import (
         create_call_execution_records,
     )
     from simulate.temporal.types.activities import CreateCallRecordsInput
     from tfc.temporal.common.heartbeat import Heartbeater
+
+    ordered = [scope.own_a, scope.other_org]
+    if other_org_first:
+        ordered.reverse()
+    scenarios = [{"id": str(scenario.id), "row_ids": []} for scenario in ordered]
 
     # A Temporal worker runs with no workspace bound.
     clear_workspace_context()
@@ -271,21 +483,23 @@ async def test_call_records_activity_builds_no_call_for_another_organization(
             return_value={},
         ),
     ):
-        await create_call_execution_records(
+        result = await create_call_execution_records(
             CreateCallRecordsInput(
                 test_execution_id=str(execution.id),
-                scenarios=[
-                    {"id": str(scope.own_a.id), "row_ids": []},
-                    {"id": str(scope.other_org.id), "row_ids": []},
-                ],
+                scenarios=scenarios,
             )
         )
 
+    # A scenario outside the run's scope is treated as a missing one: the
+    # activity stops at it and reports an error.
+    assert result.error is not None
+    assert "does not exist" in result.error
     calls = CallExecution.no_workspace_objects.filter(test_execution=execution)
     call_scenarios = await sync_to_async(list)(
         calls.values_list("scenario_id", flat=True)
     )
-    assert set(call_scenarios) == {scope.own_a.id}
+    expected = set() if other_org_first else {scope.own_a.id}
+    assert set(call_scenarios) == expected
     other_prompts = await sync_to_async(
         CreateCallExecution.objects.filter(
             call_execution__test_execution=execution,
@@ -326,3 +540,56 @@ def test_hosted_runner_job_carries_no_scenario_of_another_workspace(scope, execu
 
     cases = job["spec"]["scenario"]["dataset"]
     assert [case["persona"]["name"] for case in cases] == [scope.own_a.name]
+
+
+def test_hosted_call_rows_are_precreated_only_for_scenarios_in_scope(scope, execution):
+    from simulate.services.alk_simulate_ingestion import (
+        precreate_alk_sim_call_executions,
+    )
+
+    # Pre-created with no workspace bound, as for an Owner whose request has none.
+    clear_workspace_context()
+    precreate_alk_sim_call_executions(execution)
+
+    calls = CallExecution.no_workspace_objects.filter(test_execution=execution)
+    call_scenarios = set(calls.values_list("scenario_id", flat=True))
+    assert call_scenarios == {scope.own_a.id}
+
+
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_eval_mismatch_message_names_no_scenario_of_another_organization(
+    scope, execution
+):
+    from simulate.temporal.activities import xl
+
+    # A mapping value that is no column of the run's scenarios, so the
+    # evaluation reports a mismatch naming the run's scenarios.
+    mapping = {"input": str(uuid.uuid4())}
+    eval_config = SimpleNamespace(
+        id="synthetic-eval",
+        name="Synthetic evaluation",
+        eval_template=SimpleNamespace(config={}, output_type_normalized="score"),
+        mapping=mapping,
+        config={},
+        save=MagicMock(),
+    )
+    call = SimpleNamespace(
+        id="synthetic-call",
+        test_execution=execution,
+        agent_version=None,
+        call_metadata={},
+        eval_outputs={},
+        save=MagicMock(),
+    )
+
+    # Evaluations run in a worker, with no workspace bound.
+    clear_workspace_context()
+    with (
+        patch.object(xl, "effective_simulation_mapping", return_value=mapping),
+        patch.object(xl, "build_simulation_context_map", return_value=({}, {})),
+        pytest.raises(EvalConfigError) as raised,
+    ):
+        xl._run_single_evaluation(eval_config, call, {})
+
+    assert scope.own_a.name in str(raised.value)
+    assert scope.other_org.name not in str(raised.value)

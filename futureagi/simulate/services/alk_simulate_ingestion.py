@@ -37,6 +37,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.models.scenarios import run_test_scenario_scope
 from simulate.models.test_execution import CallTranscript
 from simulate.pydantic_schemas.chat import ChatRole
 from simulate.semantics import SupportedProviders
@@ -1478,7 +1479,7 @@ def _build_expected_call_executions(
         try:
             scenario = Scenarios.objects.select_related(
                 "simulator_agent", "dataset", "agent_definition"
-            ).get(id=scenario_id, deleted=False)
+            ).get(run_test_scenario_scope(run_test), id=scenario_id, deleted=False)
         except Scenarios.DoesNotExist:
             logger.warning(
                 "livekit_batch_scenario_missing", scenario_id=str(scenario_id)
