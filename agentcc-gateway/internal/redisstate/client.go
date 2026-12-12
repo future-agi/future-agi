@@ -22,6 +22,25 @@ type Client struct {
 	rdb     redis.UniversalClient
 	breaker *circuitBreaker
 	closed  atomic.Bool
+	// shared is set on a client made by WithOwnBreaker: it uses another
+	// client's connection pool, which only that client closes.
+	shared bool
+}
+
+// WithOwnBreaker returns a client on the same connection pool as c with a
+// circuit breaker of its own, so failures in one group of callers do not open
+// the breaker another group depends on. It starts open when c's breaker is
+// open, so callers still fail closed during an outage seen at boot. Close on
+// the returned client does not close the pool; close c for that.
+func (c *Client) WithOwnBreaker() *Client {
+	if c == nil {
+		return nil
+	}
+	cb := newCircuitBreaker(int(c.breaker.threshold), c.breaker.cooldown)
+	if c.breaker.open() {
+		cb.openNow()
+	}
+	return &Client{rdb: c.rdb, breaker: cb, shared: true}
 }
 
 // Config holds Redis connection parameters.
@@ -206,9 +225,14 @@ func isTransportError(err error) bool {
 		errors.Is(err, redis.ErrPoolExhausted)
 }
 
-// Close closes the underlying Redis connection.
+// Close closes the underlying Redis connection. On a client made by
+// WithOwnBreaker it only marks the client closed: the pool belongs to the
+// client it was made from.
 func (c *Client) Close() error {
 	c.closed.Store(true)
+	if c.shared {
+		return nil
+	}
 	return c.rdb.Close()
 }
 
