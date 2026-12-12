@@ -12,9 +12,9 @@ split follow-up closes that.
 """
 
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from accounts.authentication import is_coding_agent_key
@@ -133,10 +133,98 @@ def refusal_body(exc: Any, request: Any) -> dict[str, Any]:
     return body
 
 
+def _filter_fault_targets(
+    targets: list[Any],
+    kept_actors: Sequence[Mapping[str, Any]],
+    dropped_actors: Sequence[Mapping[str, Any]],
+) -> list[Any]:
+    """Recompute or trim fault_targets approval options after dropping actors."""
+    from simulate.services.harness_actor_rules import ActorRecord
+    from simulate.services.scenario_faults import (
+        APPROVAL_REQUIRED,
+        approval_options,
+        fault_modes,
+    )
+
+    if any(actor.get("permitted_actions") for actor in (*kept_actors, *dropped_actors)):
+        kept_cast: list[ActorRecord] = [
+            cast(ActorRecord, dict(actor)) for actor in kept_actors
+        ]
+        rebuilt: list[Any] = []
+        for target in targets:
+            if not isinstance(target, Mapping):
+                rebuilt.append(target)
+                continue
+            approvals = approval_options(str(target.get("action") or ""), kept_cast)
+            rebuilt.append(
+                {
+                    **target,
+                    "modes": fault_modes(
+                        reachable=bool(target.get("reachable")),
+                        writes=bool(target.get("writes")),
+                        approvals=approvals,
+                    ),
+                }
+            )
+        return rebuilt
+
+    kept_names = {
+        str(actor.get("name") or actor.get("id") or "")
+        for actor in kept_actors
+        if actor.get("name") or actor.get("id")
+    }
+    dropped_names = {
+        str(actor.get("name") or actor.get("id") or "")
+        for actor in dropped_actors
+        if actor.get("name") or actor.get("id")
+    } - kept_names
+    if not dropped_names:
+        return targets
+
+    trimmed: list[Any] = []
+    for target in targets:
+        if not isinstance(target, Mapping) or not isinstance(target.get("modes"), list):
+            trimmed.append(target)
+            continue
+        modes: list[Any] = []
+        for mode in target["modes"]:
+            if (
+                not isinstance(mode, Mapping)
+                or mode.get("mode") != APPROVAL_REQUIRED
+                or not isinstance(mode.get("approval_options"), list)
+            ):
+                modes.append(mode)
+                continue
+            kept_options: list[dict[str, Any]] = []
+            for option in mode["approval_options"]:
+                if not isinstance(option, Mapping):
+                    continue
+                value = str(option.get("value") or "")
+                label = str(option.get("label") or "")
+                prefix = f"{value}, by "
+                if label.startswith(prefix):
+                    holders = [
+                        holder
+                        for holder in label[len(prefix) :].split(", ")
+                        if holder and holder not in dropped_names
+                    ]
+                    if not holders:
+                        continue
+                    kept_options.append(
+                        {**option, "label": f"{prefix}{', '.join(holders)}"}
+                    )
+                else:
+                    kept_options.append(dict(option))
+            if kept_options:
+                modes.append({**mode, "approval_options": kept_options})
+        trimmed.append({**target, "modes": modes})
+    return trimmed
+
+
 def detail_without(detail: dict[str, Any], keys: Collection[str]) -> dict[str, Any]:
     """An environment detail read with the ``keys`` scenarios taken out: their rows,
-    their authoring results, the personas only they use, the checks only they make,
-    and the counts of each."""
+    their authoring results, the personas and actors only they use, the checks only
+    they make, and the counts of each."""
     hidden = set(keys)
     if not hidden:
         return detail
@@ -149,6 +237,19 @@ def detail_without(detail: dict[str, Any], keys: Collection[str]) -> dict[str, A
         if row["scenario_key"] in hidden
         for goal in row["sub_goals"]
     } - shown_goals
+    shown_actor_counts: dict[str, int] = {}
+    for row in scenarios:
+        for actor in row.get("actors") or []:
+            if isinstance(actor, Mapping) and actor.get("id"):
+                actor_id = str(actor["id"])
+                shown_actor_counts[actor_id] = shown_actor_counts.get(actor_id, 0) + 1
+    hidden_only_actors = {
+        str(actor["id"])
+        for row in rows
+        if row["scenario_key"] in hidden
+        for actor in row.get("actors") or []
+        if isinstance(actor, Mapping) and actor.get("id")
+    } - set(shown_actor_counts)
     overview = {
         **detail["overview"],
         "scenario_count": max(
@@ -172,15 +273,47 @@ def detail_without(detail: dict[str, Any], keys: Collection[str]) -> dict[str, A
         shown["world"] = {**detail["world"], "personas": personas}
         if overview.get("personas_count") is not None:
             overview["personas_count"] = len(personas) or None
-    if detail["contract"] is not None and hidden_goals:
-        goals = [
-            goal
-            for goal in detail["contract"]["sub_goals"]
-            if goal["name"] not in hidden_goals
-        ]
-        shown["contract"] = {**detail["contract"], "sub_goals": goals}
-        if overview.get("sub_goals_count") is not None:
-            overview["sub_goals_count"] = len(goals)
+    contract = detail["contract"]
+    if contract is not None:
+        updated_contract: dict[str, Any] = dict(contract)
+        contract_changed = False
+        if hidden_goals:
+            goals = [
+                goal
+                for goal in contract["sub_goals"]
+                if goal["name"] not in hidden_goals
+            ]
+            updated_contract["sub_goals"] = goals
+            contract_changed = True
+            if overview.get("sub_goals_count") is not None:
+                overview["sub_goals_count"] = len(goals)
+        raw_call_actors = contract.get("call_actors")
+        if isinstance(raw_call_actors, list):
+            kept_actors: list[dict[str, Any]] = []
+            dropped_actors: list[Mapping[str, Any]] = []
+            for entry in raw_call_actors:
+                if not isinstance(entry, Mapping):
+                    continue
+                actor_id = str(entry.get("id") or "")
+                if actor_id in hidden_only_actors:
+                    dropped_actors.append(entry)
+                    continue
+                kept_actors.append(
+                    {
+                        **entry,
+                        "scenarios_count": shown_actor_counts.get(actor_id, 0),
+                    }
+                )
+            updated_contract["call_actors"] = kept_actors
+            contract_changed = True
+            if dropped_actors and isinstance(contract.get("fault_targets"), list):
+                updated_contract["fault_targets"] = _filter_fault_targets(
+                    contract["fault_targets"], kept_actors, dropped_actors
+                )
+            if shown.get("actors_tab") == "list" and not kept_actors:
+                shown["actors_tab"] = None
+        if contract_changed:
+            shown["contract"] = updated_contract
     return shown
 
 

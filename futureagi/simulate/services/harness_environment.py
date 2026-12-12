@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
@@ -94,6 +94,7 @@ from simulate.services.harness_environment_evidence import (
     has_verified_system_prompt,
 )
 from simulate.services.harness_scenarios import (
+    actor_ids_named,
     call_actor_choice_labels,
     call_actor_entries,
 )
@@ -1503,8 +1504,90 @@ _SETTINGS_FIELDS = ("runtime", "security", "artifacts", "scenario_count", "seed"
 _PERSONA_COLUMNS = ("persona", "situation", "outcome")
 
 
+def _doc_is_hidden(
+    doc: Mapping[str, Any],
+    hidden: set[str],
+    hidden_normalized: set[str],
+) -> bool:
+    for field in ("scenario_key", "name"):
+        raw = doc.get(field)
+        if raw:
+            text = str(raw)
+            if text in hidden:
+                return True
+            normalized = registration_key(text)
+            if normalized and normalized in hidden_normalized:
+                return True
+    return False
+
+
+def _visible_actor_scope(
+    scenario_docs: object,
+    call_actors: object,
+    actor_cast: list[ActorRecord],
+    hidden_scenarios: Collection[str],
+) -> tuple[object, object, list[ActorRecord]]:
+    """Filter call_actors, actor_cast, and counted scenario docs for hidden cases."""
+    hidden = {str(key) for key in hidden_scenarios if key}
+    if not hidden:
+        return scenario_docs, call_actors, actor_cast
+    from simulate.services.harness_actor_rules import CALLER
+
+    hidden_normalized = {
+        normalized for key in hidden if (normalized := registration_key(key))
+    }
+    docs = (
+        [doc for doc in scenario_docs if isinstance(doc, dict)]
+        if isinstance(scenario_docs, list)
+        else []
+    )
+    visible_docs: list[dict[str, Any]] = []
+    hidden_docs: list[dict[str, Any]] = []
+    for doc in docs:
+        if _doc_is_hidden(doc, hidden, hidden_normalized):
+            hidden_docs.append(doc)
+        else:
+            visible_docs.append(doc)
+    shown_actor_ids = {
+        actor_id for doc in visible_docs for actor_id in actor_ids_named(doc)
+    }
+    if any(not doc.get("starts_with") for doc in visible_docs):
+        shown_actor_ids.add(CALLER)
+    hidden_only_actor_ids = {
+        actor_id for doc in hidden_docs for actor_id in actor_ids_named(doc)
+    } - shown_actor_ids
+    filtered_call_actors = call_actors
+    if isinstance(call_actors, dict) and isinstance(
+        call_actors.get("call_actors"), list
+    ):
+        filtered_call_actors = {
+            **call_actors,
+            "call_actors": [
+                entry
+                for entry in call_actors["call_actors"]
+                if not (
+                    isinstance(entry, dict)
+                    and str(entry.get("id") or "") in hidden_only_actor_ids
+                )
+            ],
+        }
+    filtered_cast = [
+        actor
+        for actor in actor_cast
+        if str(actor.get("id") or "") not in hidden_only_actor_ids
+    ]
+    return (
+        visible_docs if isinstance(scenario_docs, list) else scenario_docs,
+        filtered_call_actors,
+        filtered_cast,
+    )
+
+
 def environment_detail(
-    job: HostedHarnessJob, *, contract_version: int = 1
+    job: HostedHarnessJob,
+    *,
+    contract_version: int = 1,
+    hidden_scenarios: Collection[str] = (),
 ) -> dict[str, Any]:
     """The whole environment, section by section, from what the job already holds.
 
@@ -1540,13 +1623,16 @@ def environment_detail(
         actor_cast, rules = environment_actor_side(job)
     else:
         actor_cast, rules = [], actor_rules({})
+    visible_scenario_docs, visible_call_actors, visible_actor_cast = (
+        _visible_actor_scope(scenario_docs, call_actors, actor_cast, hidden_scenarios)
+    )
     scenarios = _scenarios(
         registrations,
         scenario_docs,
         catalogue,
         receipts,
         rows,
-        targets=door_targets(contract, rules, actor_cast),
+        targets=door_targets(contract, rules, visible_actor_cast),
         actor_cast=actor_cast,
     )
     personas = _personas(scenarios)
@@ -1574,9 +1660,10 @@ def environment_detail(
         job,
         evidence,
         schema_tables,
-        call_actors=call_actors,
+        call_actors=visible_call_actors,
+        call_actor_scenarios=visible_scenario_docs,
         rules=rules,
-        cast=actor_cast,
+        cast=visible_actor_cast,
     )
     if contract_section is not None:
         # An open draft's contract: shown here, used by no run until it is saved.
@@ -2277,6 +2364,7 @@ def _contract_section(
     schema_tables: list[dict[str, Any]] | None,
     *,
     call_actors: object,
+    call_actor_scenarios: object = None,
     rules: ActorRules,
     cast: list[ActorRecord],
 ) -> dict[str, Any] | None:
@@ -2313,7 +2401,10 @@ def _contract_section(
                 }
                 for item in section[field]
             ]
-    section["call_actors"] = _call_actor_list(call_actors, evidence.scenarios)
+    section["call_actors"] = _call_actor_list(
+        call_actors,
+        evidence.scenarios if call_actor_scenarios is None else call_actor_scenarios,
+    )
     section["end_conditions"] = _end_conditions(job, contract, evidence.scenarios)
     section["provenance"] = _provenance(job, evidence.environment)
     from simulate.services.harness_tool_reach import (
