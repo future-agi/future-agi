@@ -1,5 +1,7 @@
 import { request } from '@playwright/test';
-import { test, expect } from '../../lib/fixtures';
+// Error Feed is Enterprise-only: the licensed customer's org, and the Viewer it invites, may use it
+// (lib/licensed-customer.ts).
+import { test, expect } from '../../lib/licensed-customer';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { inspectManagedMock } from '../../lib/managed-mock';
 import { sendTrace } from '../../lib/otlp';
@@ -53,7 +55,7 @@ test('INT-E2E-007: an Error Feed issue becomes a Linear issue', {
   annotation: flowAnnotation({
     id: 'INT-E2E-007',
     area: 'integrations',
-    userGoal: 'An admin connects Linear from Settings > Integrations and files an Error Feed issue in a Linear team; runs on the e2e test image, which opens Error Feed without a licence; a real build without a licence shows the Error Feed upgrade wall',
+    userGoal: 'An admin connects Linear from Settings > Integrations and files an Error Feed issue in a Linear team; runs as the e2e test image\'s licensed customer, whose org may use Error Feed; an org without a licence sees the Error Feed upgrade wall (SET-E2E-009)',
     steps: [
       'send a trace and seed an Error Feed issue in its project',
       'open the issue: its Linear row says Not connected; press Connect',

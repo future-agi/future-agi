@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { request as pwRequest } from '@playwright/test';
 import { test as base, expect } from './backend-request';
-import type { APIRequestContext, Browser, BrowserContext } from '@playwright/test';
+import type { APIRequestContext, Browser, BrowserContext, TestInfo } from '@playwright/test';
 import { firstHopOptions } from './backend-transport';
 import { ApiClient, Tokens } from './api-client';
 import { authInitScript } from './auth';
@@ -207,19 +207,28 @@ export class ScopeActors {
   }
 }
 
+/** One test's scope-actors prefix. */
+export const scopePrefix = (testInfo: TestInfo) => `e2e-h1-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+
+/** The scopeActors fixture for `scopes`: provisions them, attaches their receipts and disposes
+ * them. lib/licensed-customer.ts gives it scopes whose owners are licensed customers. */
+export async function provideScopeActors(scopes: ScopeActors, use: (value: ScopeActors) => Promise<void>,
+  testInfo: TestInfo): Promise<void> {
+  try {
+    await scopes.provision();
+    await testInfo.attach('seeded-scopes', { contentType: 'application/json', body: JSON.stringify(scopes.evidence()) });
+    await use(scopes);
+  } finally {
+    await testInfo.attach('scope-api-receipt', { contentType: 'application/json', body: JSON.stringify(scopes.evidence()) });
+    await scopes.dispose();
+  }
+}
+
 // Separate, test-scoped fixture: no mutation of lib/fixtures.ts or its worker actor.
 // Browser is deliberately NOT a dependency; API-only selection launches none.
 export const test = base.extend<{ scopeActors: ScopeActors; scopeProbe: StateProbe }>({
   scopeActors: async ({}, use, testInfo) => {
-    const scopes = new ScopeActors(`e2e-h1-${testInfo.workerIndex}-${Date.now().toString(36)}`);
-    try {
-      await scopes.provision();
-      await testInfo.attach('seeded-scopes', { contentType: 'application/json', body: JSON.stringify(scopes.evidence()) });
-      await use(scopes);
-    } finally {
-      await testInfo.attach('scope-api-receipt', { contentType: 'application/json', body: JSON.stringify(scopes.evidence()) });
-      await scopes.dispose();
-    }
+    await provideScopeActors(new ScopeActors(scopePrefix(testInfo)), use, testInfo);
   },
   scopeProbe: async ({ scopeActors }, use) => {
     const probe = new StateProbe({ api: scopeActors.ownerA.api,

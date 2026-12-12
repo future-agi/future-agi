@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect } from '../../lib/scope-actors';
+import { licensedScopeTest as test, expect } from '../../lib/licensed-customer';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { INTEGRATIONS_ROUTE, shot } from '../../lib/integration-export';
 import { mintScope } from '../../lib/sinks';
@@ -10,9 +10,11 @@ import { posthogHost } from '../../lib/export-sinks';
 // IntegrationsList.jsx, AddIntegrationWizard.jsx and its credentials steps,
 // access.js (INTEGRATION_ADMIN_ONLY). The page offers exactly the platforms an
 // end-to-end flow proves (flows/integrations/), Slack (ERR-E2E-001..003) and,
-// where the deployment's capabilities allow Error Feed, Linear (INT-E2E-007);
-// the stack's backend allows Error Feed (e2e/stack/backend/settings_e2e.py),
-// so Linear is offered here. Slack's two entry points (the wizard's card and the
+// where the organization's capabilities allow Error Feed, Linear (INT-E2E-007);
+// the scope owners here are licensed customers (lib/licensed-customer.ts), whose
+// organizations the stack's backend allows Error Feed
+// (e2e/stack/backend/settings_e2e.py), so Linear is offered here. Slack's two
+// entry points (the wizard's card and the
 // page's) start the Slack authorization, answered by the stack's mock Slack
 // (e2e/stack/mock-slack/server.mjs, workspace "E2E Slack Workspace"), which
 // returns to the page with ?slack=connected. A Member reads the page with
@@ -92,7 +94,7 @@ test('INT-E2E-006: Settings > Integrations offers only what connects', {
       'a workspace Admin opens Settings > Integrations from the Settings menu',
     ],
     backendChecks: [
-      'the deployment\'s capabilities allow Error Feed, so Linear is offered',
+      'the licensed owner\'s capabilities allow Error Feed, so Linear is offered',
       'another workspace\'s page reads and creates that workspace\'s connections: its list and create requests name it (X-Workspace-Id), its new connection is listed by the API in that workspace only, and the current workspace\'s connection is not shown there',
       'each Slack entry point stores one Slack connection for the workspace, and Disconnect removes it from the connections API',
     ],

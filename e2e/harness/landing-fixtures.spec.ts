@@ -3,7 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
-import { test as scopeTest, type ScopeActor, type ScopeActors } from '../lib/scope-actors';
+import { type ScopeActor, type ScopeActors } from '../lib/scope-actors';
+// Licensed owners: the SAML fixture configures an IdP, which needs a licensed organization.
+import { licensedScopeTest as scopeTest } from '../lib/licensed-customer';
 import { LANDING_CASES, LANDING_V2_CASES, landingPlan, seedLandingFixture, type LandingFixture } from '../lib/landing-fixtures';
 import { djangoFixtureCommand } from '../lib/django-fixture';
 import type { StateProbe } from '../lib/state-probe';

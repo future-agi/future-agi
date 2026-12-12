@@ -62,8 +62,10 @@ test('AUTH-E2E-016: after a same-tab logout the next account sees none of the pr
 
   // ---- seed two accounts in two organizations -------------------------------
   const req = await pwRequest.newContext({ baseURL: E2E.apiUrl });
-  const a = await provisionActor(req, 'auth5a');
-  const b = await provisionActor(req, 'auth5b');
+  // Both sign up as licensed customers (lib/licensed-customer.ts): Error Feed, which each opens,
+  // is Enterprise-only.
+  const a = await provisionActor(req, 'licensed-auth5a');
+  const b = await provisionActor(req, 'licensed-auth5b');
   const probe = new StateProbe({ api: a.api, chUrl: E2E.chUrl, chDatabase: E2E.chDatabase,
     chPassword: E2E.chPassword, pgUrl: E2E.pgUrl });
   const identities: Identity[] = [];

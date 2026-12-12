@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import type { BrowserContext, Page } from '@playwright/test';
-import { test, expect } from '../../lib/scope-actors';
+// Licensed owners: the SAML cases configure an IdP, which needs a licensed organization.
+import { licensedScopeTest as test, expect } from '../../lib/licensed-customer';
 import { LANDING_CASES, LANDING_V2_CASES, seedLandingFixture, type LandingFixture } from '../../lib/landing-fixtures';
 import { WalkBoundary } from '../../lib/walk/boundary';
 import { E2E } from '../../lib/env';
