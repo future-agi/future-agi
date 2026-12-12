@@ -11468,23 +11468,6 @@ export const ApiPublicIngestionCreateBody = zod.object({
 });
 
 /**
- * The Langfuse Python and JS SDKs call ``GET /api/public/projects`` from
-``auth_check()`` to verify credentials before emitting traces. Returns
-the authenticated caller's observe projects scoped to their organization
-(and workspace when bound by the credential).
- * @summary Langfuse-compatible ``GET /api/public/projects``.
- */
-
-export const ApiPublicProjectsListResponse = zod.object({
-  data: zod.array(
-    zod.object({
-      id: zod.string().min(1),
-      name: zod.string().min(1),
-    }),
-  ),
-});
-
-/**
  * Vapi validates Langfuse credentials by calling this endpoint with
 ``?limit=1``.      Returns an empty list with standard pagination
 metadata so the credential check passes.
@@ -68320,6 +68303,17 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
       "checking: the mapping is still being checked on every case; awaiting_approval: Approve and build may be pressed; building: approved; ready: the environment exists.",
     ),
   failure: zod.union([zod.object({}).passthrough(), zod.null()]),
+  retry: zod
+    .union([
+      zod
+        .object({})
+        .passthrough()
+        .describe(
+          "For a failed adaptation: the request that starts it again (POST harness-adaptations/ with a new idempotency_key). Null otherwise.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
   composition_id: zod.union([zod.string().uuid(), zod.null()]),
   recovery: zod
     .union([
@@ -91829,6 +91823,14 @@ export const SimulateApiHarnessEnvironmentsRunPlanQueryParams = zod.object({
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin = 0;
 
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionRequestedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionRunningMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackByMinOne = 0;
+
 export const simulateApiHarnessEnvironmentsRunPlanResponseCostLowOneMin = 0;
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseCostHighOneMin = 0;
@@ -91931,13 +91933,67 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
     .number()
     .min(simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin)
     .describe(
-      "Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.",
+      "Selected scenarios held back by the ready release's binding proof, or by blocked tools or readiness when the run would be refused.",
     ),
   scenario_keys: zod
     .array(zod.string().min(1))
     .optional()
     .describe(
-      "The scenarios a run of the split would run, in suite order; absent without a split.",
+      "The scenarios a split or ready-release run would run, in suite order.",
+    ),
+  selection: zod
+    .object({
+      requested: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunPlanResponseSelectionRequestedMin,
+        ),
+      running: zod
+        .number()
+        .min(simulateApiHarnessEnvironmentsRunPlanResponseSelectionRunningMin),
+      held_back: zod.object({
+        count: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackCountMin,
+          ),
+        keys: zod.array(zod.string().min(1)),
+        truncated: zod.boolean(),
+        names: zod
+          .record(zod.string(), zod.string().min(1))
+          .describe(
+            "Each listed case's current name, by its key; a case without one is shown by its key.",
+          ),
+        by: zod
+          .record(
+            zod.string(),
+            zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackByMinOne,
+              ),
+          )
+          .describe(
+            "Held-back cases per row that held them: a readiness row, worker:<id>, worker_limits, scenario_dropped, no_world_door, or a lifecycle row (not_validated, not_active, proof_failed, tool_not_on_agent, scenario_archived, and unreadable for a case whose cited seed records could not be read just now).",
+          ),
+        by_key: zod
+          .record(zod.string(), zod.string().min(1))
+          .optional()
+          .describe(
+            "The row each listed case is counted under in `by`, by its key; its words are in `reasons`.",
+          ),
+        reason_by_key: zod
+          .record(zod.string(), zod.string().min(1))
+          .optional()
+          .describe(
+            "Each listed case's own reason, by its key, where its lifecycle gives one (not validated, not active, proof failed, archived, seed records unread): show it for that case instead of the row's `reasons`.",
+          ),
+      }),
+      reasons: zod.record(zod.string(), zod.string().min(1)),
+    })
+    .optional()
+    .describe(
+      "For ready-release environments, runnable cases and the binding proof's held-back reasons.",
     ),
   trials: zod.number().describe("Trials per scenario, as asked."),
   calls: zod
@@ -102251,6 +102307,11 @@ export const SimulateApiHarnessReleasesCustomizeContinueCustomizationBody =
 the cases that pairing can measure. Nothing is built.
  */
 export const simulateApiHarnessReleasesFitBodyRetryReadingDefault = false;
+export const simulateApiHarnessReleasesFitBodyProgressIdMax = 64;
+
+export const simulateApiHarnessReleasesFitBodyProgressIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,64}$",
+);
 
 export const SimulateApiHarnessReleasesFitBody = zod.object({
   suite_id: zod.string().uuid(),
@@ -102259,6 +102320,15 @@ export const SimulateApiHarnessReleasesFitBody = zod.object({
     .boolean()
     .default(simulateApiHarnessReleasesFitBodyRetryReadingDefault),
   pairing: zod.record(zod.string(), zod.string().min(1)).optional(),
+  progress_id: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessReleasesFitBodyProgressIdMax)
+    .regex(simulateApiHarnessReleasesFitBodyProgressIdRegExp)
+    .optional()
+    .describe(
+      "An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, dashes or underscores.",
+    ),
 });
 
 export const SimulateApiHarnessReleasesFitResponse = zod.object({
@@ -164632,4 +164702,447 @@ export const WorkspaceConfigStateListResponse = zod.object({
       )
       .optional(),
   }),
+});
+
+/**
+ * GET/POST /agentcc/account-pools[/] — OAuth-only Connected Accounts.
+ */
+
+export const agentccAccountPoolsListResponseAccountsItemModelsDefault = [];
+export const agentccAccountPoolsListResponseAccountsItemDefault = {
+  models: [],
+};
+export const agentccAccountPoolsListResponseAccountsDefault = [];
+
+export const AgentccAccountPoolsListResponse = zod.object({
+  accounts: zod
+    .array(
+      zod
+        .object({
+          id: zod.string().optional(),
+          provider: zod.string().optional(),
+          label: zod.string().optional(),
+          auth_type: zod.string().optional(),
+          scope: zod.string().optional(),
+          owner_user_id: zod.string().optional(),
+          paused: zod.boolean().optional(),
+          models: zod
+            .array(zod.string().min(1))
+            .default(agentccAccountPoolsListResponseAccountsItemModelsDefault),
+          oauth_provider: zod.string().optional(),
+        })
+        .default(agentccAccountPoolsListResponseAccountsItemDefault),
+    )
+    .default(agentccAccountPoolsListResponseAccountsDefault),
+  rehydrated: zod.boolean().optional(),
+  source: zod.string().optional(),
+});
+
+/**
+ * GET/POST /agentcc/account-pools[/] — OAuth-only Connected Accounts.
+ */
+export const agentccAccountPoolsCreateBodyAuthTypeDefault = `oauth`;
+export const agentccAccountPoolsCreateBodyScopeDefault = `personal`;
+
+export const AgentccAccountPoolsCreateBody = zod.object({
+  id: zod.string().optional(),
+  provider: zod.string().optional(),
+  label: zod.string().optional(),
+  auth_type: zod.string().default(agentccAccountPoolsCreateBodyAuthTypeDefault),
+  scope: zod.string().default(agentccAccountPoolsCreateBodyScopeDefault),
+  owner_user_id: zod.string().optional(),
+  credentials: zod.record(zod.string(), zod.string()).optional(),
+  models: zod.array(zod.string().min(1)).optional(),
+  oauth_provider: zod.string().optional(),
+});
+
+export const agentccAccountPoolsCreateResponseAccountModelsDefault = [];
+export const agentccAccountPoolsCreateResponseAccountDefault = { models: [] };
+
+export const AgentccAccountPoolsCreateResponse = zod.object({
+  id: zod.string().optional(),
+  status: zod.string().optional(),
+  account: zod
+    .object({
+      id: zod.string().optional(),
+      provider: zod.string().optional(),
+      label: zod.string().optional(),
+      auth_type: zod.string().optional(),
+      scope: zod.string().optional(),
+      owner_user_id: zod.string().optional(),
+      paused: zod.boolean().optional(),
+      models: zod
+        .array(zod.string().min(1))
+        .default(agentccAccountPoolsCreateResponseAccountModelsDefault),
+      oauth_provider: zod.string().optional(),
+    })
+    .default(agentccAccountPoolsCreateResponseAccountDefault),
+});
+
+/**
+ * GET /agentcc/account-pools/analytics[/]
+ */
+export const agentccAccountPoolsAnalyticsListQueryRangeDefault = `7d`;
+
+export const agentccAccountPoolsAnalyticsListQueryScopeDefault = `all`;
+
+export const AgentccAccountPoolsAnalyticsListQueryParams = zod.object({
+  range: zod
+    .string()
+    .min(1)
+    .default(agentccAccountPoolsAnalyticsListQueryRangeDefault),
+  scope: zod
+    .string()
+    .min(1)
+    .default(agentccAccountPoolsAnalyticsListQueryScopeDefault),
+  account_pool_id: zod.string().optional(),
+  api_key_id: zod.string().optional(),
+  user_id: zod.string().optional(),
+});
+
+export const AgentccAccountPoolsAnalyticsListResponse = zod.object({
+  range: zod.string().min(1),
+  scope: zod.string().min(1),
+  summary: zod.object({
+    total_requests: zod.number(),
+    total_tokens: zod.number(),
+    cached_tokens: zod.number(),
+    total_cost_usd: zod.number(),
+    error_count: zod.number(),
+    error_rate_pct: zod.number(),
+    avg_latency_ms: zod.number(),
+    unique_users: zod.number(),
+    unique_api_keys: zod.number(),
+  }),
+  by_account: zod.array(
+    zod.object({
+      account_pool_id: zod.string().min(1),
+      label: zod.string(),
+      provider: zod.string(),
+      scope: zod.string(),
+      requests: zod.number(),
+      tokens: zod.number(),
+      cost_usd: zod.number(),
+      error_rate_pct: zod.number(),
+      top_model: zod.string(),
+    }),
+  ),
+  by_user: zod.array(
+    zod.object({
+      user_id: zod.string().min(1),
+      email: zod.string(),
+      name: zod.string(),
+      requests: zod.number(),
+      tokens: zod.number(),
+      cost_usd: zod.number(),
+      error_rate_pct: zod.number(),
+      account_count: zod.number(),
+    }),
+  ),
+  by_api_key: zod.array(
+    zod.object({
+      api_key_id: zod.string().min(1),
+      name: zod.string(),
+      key_prefix: zod.string(),
+      requests: zod.number(),
+      tokens: zod.number(),
+      cost_usd: zod.number(),
+      error_rate_pct: zod.number(),
+      account_count: zod.number(),
+    }),
+  ),
+  recent_logs: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      timestamp: zod.string().min(1),
+      account_pool_id: zod.string().min(1),
+      account_label: zod.string(),
+      provider: zod.string(),
+      model: zod.string(),
+      user_id: zod.string(),
+      api_key_id: zod.string(),
+      status_code: zod.number(),
+      total_tokens: zod.number(),
+      cost_usd: zod.number(),
+      latency_ms: zod.number(),
+    }),
+  ),
+});
+
+export const agentccAccountPoolsHealthListResponseAccountsItemModelsDefault =
+  [];
+export const agentccAccountPoolsHealthListResponseAccountsItemDefault = {
+  models: [],
+};
+export const agentccAccountPoolsHealthListResponseAccountsDefault = [];
+
+export const AgentccAccountPoolsHealthListResponse = zod.object({
+  status: zod.string().optional(),
+  accounts: zod
+    .array(
+      zod
+        .object({
+          id: zod.string().optional(),
+          provider: zod.string().optional(),
+          label: zod.string().optional(),
+          auth_type: zod.string().optional(),
+          scope: zod.string().optional(),
+          owner_user_id: zod.string().optional(),
+          paused: zod.boolean().optional(),
+          models: zod
+            .array(zod.string().min(1))
+            .default(
+              agentccAccountPoolsHealthListResponseAccountsItemModelsDefault,
+            ),
+          oauth_provider: zod.string().optional(),
+        })
+        .default(agentccAccountPoolsHealthListResponseAccountsItemDefault),
+    )
+    .default(agentccAccountPoolsHealthListResponseAccountsDefault),
+});
+
+export const AgentccAccountPoolsOauthClientConfigUpdateBody = zod.object({
+  provider: zod.string().optional(),
+  client_id: zod.string().optional(),
+  client_secret: zod.string().optional(),
+  redirect_uri: zod.string().optional(),
+  auth_url: zod.string().optional(),
+  token_url: zod.string().optional(),
+  scopes: zod.array(zod.string().min(1)).optional(),
+});
+
+export const AgentccAccountPoolsOauthClientConfigUpdateResponse = zod.object({
+  provider: zod.string().optional(),
+  client_id: zod.string().optional(),
+});
+
+export const agentccAccountPoolsOauthExchangeCreateBodyScopeDefault = `personal`;
+
+export const AgentccAccountPoolsOauthExchangeCreateBody = zod.object({
+  code: zod.string().optional(),
+  state: zod.string().optional(),
+  provider: zod.string().optional(),
+  label: zod.string().optional(),
+  scope: zod
+    .string()
+    .default(agentccAccountPoolsOauthExchangeCreateBodyScopeDefault),
+  redirect_uri: zod.string().optional(),
+});
+
+export const agentccAccountPoolsOauthExchangeCreateResponseAccountModelsDefault =
+  [];
+export const agentccAccountPoolsOauthExchangeCreateResponseAccountDefault = {
+  models: [],
+};
+
+export const AgentccAccountPoolsOauthExchangeCreateResponse = zod.object({
+  id: zod.string().optional(),
+  status: zod.string().optional(),
+  account: zod
+    .object({
+      id: zod.string().optional(),
+      provider: zod.string().optional(),
+      label: zod.string().optional(),
+      auth_type: zod.string().optional(),
+      scope: zod.string().optional(),
+      owner_user_id: zod.string().optional(),
+      paused: zod.boolean().optional(),
+      models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsOauthExchangeCreateResponseAccountModelsDefault,
+        ),
+      oauth_provider: zod.string().optional(),
+    })
+    .default(agentccAccountPoolsOauthExchangeCreateResponseAccountDefault),
+});
+
+export const agentccAccountPoolsOauthStartCreateBodyScopeDefault = `personal`;
+
+export const AgentccAccountPoolsOauthStartCreateBody = zod.object({
+  provider: zod.string().optional(),
+  label: zod.string().optional(),
+  scope: zod
+    .string()
+    .default(agentccAccountPoolsOauthStartCreateBodyScopeDefault),
+  redirect_uri: zod.string().optional(),
+  auth_url: zod.string().optional(),
+  token_url: zod.string().optional(),
+  scopes: zod.array(zod.string().min(1)).optional(),
+});
+
+export const AgentccAccountPoolsOauthStartCreateResponse = zod.object({
+  authorization_url: zod.string().optional(),
+  state: zod.string().optional(),
+  provider: zod.string().optional(),
+});
+
+export const AgentccAccountPoolsPolicyListResponse = zod.object({
+  strategy: zod.string().optional(),
+  allow_personal_accounts: zod.boolean().optional(),
+  allow_workspace_accounts: zod.boolean().optional(),
+  require_admin_approval: zod.boolean().optional(),
+});
+
+export const AgentccAccountPoolsPolicyUpdateBody = zod.object({
+  strategy: zod.string().optional(),
+  allow_personal_accounts: zod.boolean().optional(),
+  allow_workspace_accounts: zod.boolean().optional(),
+  require_admin_approval: zod.boolean().optional(),
+});
+
+export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
+  strategy: zod.string().optional(),
+  allow_personal_accounts: zod.boolean().optional(),
+  allow_workspace_accounts: zod.boolean().optional(),
+  require_admin_approval: zod.boolean().optional(),
+});
+
+/**
+ * PATCH/DELETE /agentcc/account-pools/<account_id>[/]
+ */
+export const AgentccAccountPoolsPartialUpdateParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsPartialUpdateBody = zod.object({
+  label: zod.string().optional(),
+  auth_type: zod.string().optional(),
+  scope: zod.string().optional(),
+  paused: zod.boolean().optional(),
+  models: zod.array(zod.string().min(1)).optional(),
+  oauth_provider: zod.string().optional(),
+});
+
+export const agentccAccountPoolsPartialUpdateResponseAccountModelsDefault = [];
+export const agentccAccountPoolsPartialUpdateResponseAccountDefault = {
+  models: [],
+};
+
+export const AgentccAccountPoolsPartialUpdateResponse = zod.object({
+  id: zod.string().optional(),
+  status: zod.string().optional(),
+  account: zod
+    .object({
+      id: zod.string().optional(),
+      provider: zod.string().optional(),
+      label: zod.string().optional(),
+      auth_type: zod.string().optional(),
+      scope: zod.string().optional(),
+      owner_user_id: zod.string().optional(),
+      paused: zod.boolean().optional(),
+      models: zod
+        .array(zod.string().min(1))
+        .default(agentccAccountPoolsPartialUpdateResponseAccountModelsDefault),
+      oauth_provider: zod.string().optional(),
+    })
+    .default(agentccAccountPoolsPartialUpdateResponseAccountDefault),
+});
+
+/**
+ * PATCH/DELETE /agentcc/account-pools/<account_id>[/]
+ */
+export const AgentccAccountPoolsDeleteParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const agentccAccountPoolsDeleteResponseAccountModelsDefault = [];
+export const agentccAccountPoolsDeleteResponseAccountDefault = { models: [] };
+
+export const AgentccAccountPoolsDeleteResponse = zod.object({
+  id: zod.string().optional(),
+  status: zod.string().optional(),
+  account: zod
+    .object({
+      id: zod.string().optional(),
+      provider: zod.string().optional(),
+      label: zod.string().optional(),
+      auth_type: zod.string().optional(),
+      scope: zod.string().optional(),
+      owner_user_id: zod.string().optional(),
+      paused: zod.boolean().optional(),
+      models: zod
+        .array(zod.string().min(1))
+        .default(agentccAccountPoolsDeleteResponseAccountModelsDefault),
+      oauth_provider: zod.string().optional(),
+    })
+    .default(agentccAccountPoolsDeleteResponseAccountDefault),
+});
+
+export const AgentccAccountPoolsOauthRefreshCreateParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsOauthRefreshCreateBody = zod.object({});
+
+export const agentccAccountPoolsOauthRefreshCreateResponseAccountModelsDefault =
+  [];
+export const agentccAccountPoolsOauthRefreshCreateResponseAccountDefault = {
+  models: [],
+};
+
+export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
+  id: zod.string().optional(),
+  status: zod.string().optional(),
+  account: zod
+    .object({
+      id: zod.string().optional(),
+      provider: zod.string().optional(),
+      label: zod.string().optional(),
+      auth_type: zod.string().optional(),
+      scope: zod.string().optional(),
+      owner_user_id: zod.string().optional(),
+      paused: zod.boolean().optional(),
+      models: zod
+        .array(zod.string().min(1))
+        .default(
+          agentccAccountPoolsOauthRefreshCreateResponseAccountModelsDefault,
+        ),
+      oauth_provider: zod.string().optional(),
+    })
+    .default(agentccAccountPoolsOauthRefreshCreateResponseAccountDefault),
+});
+
+/**
+ * The Langfuse Python and JS SDKs call ``GET /api/public/projects`` from
+``auth_check()`` to verify credentials before emitting traces. Returns
+the authenticated caller's observe projects scoped to their organization
+(and workspace when bound by the credential).
+ * @summary Langfuse-compatible ``GET /api/public/projects``.
+ */
+
+export const ApiPublicProjectsListResponse = zod.object({
+  data: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+    }),
+  ),
+});
+
+/**
+ * Where a fit asked with this `progress_id` has got, step by step, while it runs: the
+step under way, how many are finished, and the step that failed and why. Every step is
+pending until the fit starts.
+ */
+export const SimulateApiHarnessReleasesFitFitProgressParams = zod.object({
+  progress_id: zod.string(),
+});
+
+export const SimulateApiHarnessReleasesFitFitProgressResponse = zod.object({
+  steps: zod.array(
+    zod.object({
+      key: zod.enum(["agent", "map", "count"]),
+      label: zod.string().min(1),
+      state: zod.enum(["pending", "running", "done", "skipped", "failed"]),
+      detail: zod
+        .string()
+        .min(1)
+        .describe("What the step found, or why it failed."),
+    }),
+  ),
+  done: zod.number(),
+  total: zod.number(),
+  current: zod.string().min(1),
+  failed: zod.boolean(),
 });

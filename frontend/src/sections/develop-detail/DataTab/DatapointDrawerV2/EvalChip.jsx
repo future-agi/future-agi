@@ -71,7 +71,7 @@ const EvalChip = ({ name, verdict, selected, onClick, tooltip }) => {
       {running ? (
         <CircularProgress size={10} thickness={6} sx={{ color: c.fg }} />
       ) : verdict.status === "error" ? (
-        <Iconify icon="mdi:alert-circle-outline" width={13} />
+        <Iconify icon="solar:danger-circle-linear" width={13} />
       ) : (
         <Box
           component="span"
@@ -91,7 +91,7 @@ const EvalChip = ({ name, verdict, selected, onClick, tooltip }) => {
       </Box>
       {onClick && (
         <Iconify
-          icon={selected ? "eva:chevron-up-fill" : "eva:chevron-down-fill"}
+          icon={selected ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
           width={14}
           sx={{ color: "text.disabled", ml: -0.25 }}
         />

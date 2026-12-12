@@ -18,19 +18,19 @@ export const TOOL_MODES = Object.freeze({
   mock: {
     value: "mock",
     label: "Mock",
-    icon: "mdi:test-tube",
+    icon: "solar:test-tube-linear",
     help: "Returns a test answer. Fast and repeatable. Nothing real is called.",
   },
   recorded: {
     value: "recorded",
     label: "Recorded",
-    icon: "mdi:history",
+    icon: "solar:history-linear",
     help: "Returns what this tool returned in production for the row's source session. Rows without a recording use Mock.",
   },
   live: {
     value: "live",
     label: "Live",
-    icon: "mdi:lightning-bolt",
+    icon: "solar:bolt-linear",
     help: "Calls {url}. Real calls can have side effects.",
   },
 });

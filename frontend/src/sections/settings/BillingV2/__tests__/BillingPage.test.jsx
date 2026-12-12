@@ -323,6 +323,19 @@ describe("BillingPageV2", () => {
         },
       ]),
     ).toHaveLength(1);
+    expect(
+      filterContradictingCreditBanners(
+        [
+          {
+            id: "b2",
+            code: "out_of_credit",
+            message:
+              "Your Future AGI credit balance is empty. The gateway refuses requests until credit is added.",
+          },
+        ],
+        { gatewayWarning: "managed_models_disabled" },
+      ),
+    ).toHaveLength(0);
 
     renderWithQuery(<BillingPageV2 />);
 
