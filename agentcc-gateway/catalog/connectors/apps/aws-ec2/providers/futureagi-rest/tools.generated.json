@@ -1,0 +1,189 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/AWSEC2/latest/APIReference/Welcome.html",
+    "sha256": "9314ae23f1e2d36d5cfa38938f8fce555adc980ce1aeab085184826e6bc850d2"
+  },
+  "tools": [
+    {
+      "name": "describe_instances",
+      "title": "Describe AWS EC2 instances",
+      "description": "List EC2 instances and their state, IPs, and tags (Action=DescribeInstances&Version=2016-11-15).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "InstanceId": {
+            "type": "array",
+            "description": "Optional instance IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "MaxResults": {
+            "type": "integer",
+            "description": "Max results",
+            "minimum": 5,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "describe_security_groups",
+      "title": "Describe AWS EC2 security groups",
+      "description": "Inspect VPC security group ingress and egress rules (Action=DescribeSecurityGroups).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "GroupId": {
+            "type": "array",
+            "description": "Security group IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ec2.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_instances",
+      "title": "Start AWS EC2 instances",
+      "description": "Start one or more stopped EBS-backed EC2 instances (Action=StartInstances).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "InstanceId": {
+            "type": "array",
+            "description": "Instance IDs to start",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "InstanceId"
+        ],
+        "x-origin": "https://ec2.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_instances",
+      "title": "Stop AWS EC2 instances",
+      "description": "Stop one or more running EC2 instances (Action=StopInstances).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "InstanceId": {
+            "type": "array",
+            "description": "Instance IDs to stop",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "InstanceId"
+        ],
+        "x-origin": "https://ec2.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "terminate_instances",
+      "title": "Terminate AWS EC2 instances",
+      "description": "Permanently terminate one or more EC2 instances (Action=TerminateInstances).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "InstanceId": {
+            "type": "array",
+            "description": "Instance IDs to terminate",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "InstanceId"
+        ],
+        "x-origin": "https://ec2.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

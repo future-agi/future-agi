@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bridge-xyz"
+version: "1.0.0"
+name: "Bridge"
+description: "Stablecoin API bridging USD/EUR bank rails with USDC/USDT virtual accounts and payouts."
+vendor:
+  name: "Stripe"
+  domains:
+    - "bridge.xyz"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "stablecoins"
+  - "payments"
+  - "fintech"
+tags:
+  - "bridge"
+  - "usdc"
+  - "virtual-accounts"
+  - "onramp"
+docsUrl: "https://apidocs.bridge.xyz/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.bridge.xyz/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

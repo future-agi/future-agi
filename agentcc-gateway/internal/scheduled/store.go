@@ -34,6 +34,7 @@ func NewJobID() string {
 type Store interface {
 	Create(job *ScheduledJob) error
 	Get(id string) (*ScheduledJob, error)
+	GetForOrg(id, orgID string) (*ScheduledJob, error)
 	// GetForPrincipal returns the job only to its owner; any other principal
 	// gets ErrJobNotFound, exactly as for an unknown id. An empty principal
 	// owns nothing, and a job without an owner is returned to no one; the same
@@ -104,6 +105,20 @@ func (s *MemoryStore) SetResultTTL(ttl time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.resultTTL = ttl
+}
+
+// GetForOrg returns the job only when it belongs to orgID, and ErrJobNotFound
+// otherwise so a job id from another org reveals nothing. An orgID of "" is the
+// no-org tenant (single-tenant or org-less keys), not a wildcard.
+func (s *MemoryStore) GetForOrg(id, orgID string) (*ScheduledJob, error) {
+	j, err := s.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	if j.OrgID != orgID {
+		return nil, ErrJobNotFound
+	}
+	return j, nil
 }
 
 // Claim implements Store.

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "zoho-bookings"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zoho-bookings/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Zoho-oauthtoken "
+      secret: true
+      label: "Zoho Bookings API key"
+      help: "API credential from your Zoho Bookings developer settings."
+      helpUrl: "https://www.zoho.com/bookings/help/api/v1/"
+  verify:
+    tool: "list_booking_workspaces"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.zoho.com/bookings/help/api/v1/"
+    format: "openapi-3"
+    sha256: "f72054cefb7ca4fda78d3f6ca66d4abf2c89b090ddb5c8943ddaa4354211bc63"
+    licence: "Vendor API specification at zoho.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.zoho.com/bookings/help/api/v1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

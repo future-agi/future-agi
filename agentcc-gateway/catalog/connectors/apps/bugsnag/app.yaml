@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "bugsnag"
+version: "1.0.0"
+name: "SmartBear BugSnag"
+description: "Triage BugSnag production exceptions, release stability scores, crash events, and project pivots."
+vendor:
+  name: "SmartBear"
+  domains:
+    - "bugsnag.com"
+    - "apiary.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "error-tracking"
+  - "apm"
+  - "observability"
+tags:
+  - "bugsnag"
+  - "crashes"
+  - "stability"
+  - "releases"
+docsUrl: "https://bugsnagapiv2.docs.apiary.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://bugsnagapiv2.docs.apiary.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

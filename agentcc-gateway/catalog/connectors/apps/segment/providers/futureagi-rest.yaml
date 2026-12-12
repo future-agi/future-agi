@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "segment"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/segment/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Twilio Segment API credential"
+      help: "Credential from your Twilio Segment developer dashboard."
+      helpUrl: "https://segment.com/docs/connections/sources/catalog/libraries/server/http-api/"
+  verify:
+    tool: "identify_user"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://segment.com/docs/connections/sources/catalog/libraries/server/http-api/"
+    format: "openapi-3"
+    sha256: "2384af33ca1406d45b9cdd2ed5aaef245994da21fabde3f0eef6e698936ed73f"
+    licence: "Vendor API specification at segment.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://segment.com/docs/connections/sources/catalog/libraries/server/http-api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

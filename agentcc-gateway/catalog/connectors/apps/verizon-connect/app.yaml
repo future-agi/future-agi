@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "verizon-connect"
+version: "1.0.0"
+name: "Verizon Connect"
+description: "Sync Reveal GPS fleet locations, work orders, geofences, and driver safety in Verizon Connect."
+vendor:
+  name: "Verizon Connect"
+  domains:
+    - "verizonconnect.com"
+    - "fleetmatics.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fleet"
+  - "field-service"
+  - "telematics"
+tags:
+  - "verizon-connect"
+  - "reveal"
+  - "gps"
+  - "work-orders"
+docsUrl: "https://developer.verizonconnect.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.verizonconnect.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

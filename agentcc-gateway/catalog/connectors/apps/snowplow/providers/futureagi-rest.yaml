@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "snowplow"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/snowplow/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Snowplow API key"
+      help: "API credential from your Snowplow developer settings."
+      helpUrl: "https://docs.snowplow.io"
+  verify:
+    tool: "list_iglu_schemas"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.snowplow.io"
+    format: "openapi-3"
+    sha256: "9e8c830af1044b24a99f5d6629cedd8d1f7dd262e67a32778ca0f69c0bdbcd66"
+    licence: "Vendor API specification at snowplow.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.snowplow.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "celery-mcp"
+version: "1.0.0"
+name: "Celery Task Queue MCP"
+description: "Local stdio MCP server monitoring Python Celery workers, queues, and task results."
+vendor:
+  name: "Celery Project"
+  domains:
+    - "docs.celeryq.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "task-queues"
+  - "distributed-jobs"
+  - "python"
+tags:
+  - "celery"
+  - "workers"
+  - "tasks"
+  - "python"
+docsUrl: "https://docs.celeryq.dev"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.celeryq.dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

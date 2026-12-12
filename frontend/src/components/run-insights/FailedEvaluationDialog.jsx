@@ -1,3 +1,4 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import React, { useState } from "react";
 import PricingDialog from "../rate-limit-modal/UpgradeNowModal";
 import { useNavigate, useParams } from "react-router";
@@ -7,7 +8,6 @@ import { enqueueSnackbar } from "notistack";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -20,13 +20,7 @@ import { ShowComponent } from "../show";
 import PropTypes from "prop-types";
 import { LoadingButton } from "@mui/lab";
 
-const ERROR_MESSAGES = {
-  RATE_LIMIT_MESSAGE:
-    "Rate limit reached. Please try again later or upgrade your plan.",
-  CREDIT_LIMIT_MESSAGE: "Insufficient credits. Please recharge your account.",
-  SUPPORT_MESSAGE:
-    "Required action could not be performed, please validate the input data. In case of query, please reach out to us at support@futureagi.com",
-};
+import { ERROR_MESSAGES, OPEN_BILLING_LABEL } from "src/constants/usageCopy";
 
 const FailedEvaluationsDialog = ({ open, onClose, data }) => {
   const theme = useTheme();
@@ -65,7 +59,7 @@ const FailedEvaluationsDialog = ({ open, onClose, data }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -184,7 +178,7 @@ const FailedEvaluationsDialog = ({ open, onClose, data }) => {
               fontWeight="fontWeightRegular"
               size="small"
             >
-              Add Credits
+              {OPEN_BILLING_LABEL}
             </Button>
           </ShowComponent>
           <ShowComponent condition={data?.showReRunButton}>
@@ -211,7 +205,7 @@ const FailedEvaluationsDialog = ({ open, onClose, data }) => {
           "Upgrade your plan or contact sales to increase your API limits"
         }
       />
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

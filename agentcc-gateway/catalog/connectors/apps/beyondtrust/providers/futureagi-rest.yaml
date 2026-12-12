@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "beyondtrust"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/beyondtrust/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "PS-Auth "
+      secret: true
+      label: "BeyondTrust Password Safe API key"
+      help: "API credential from your BeyondTrust Password Safe developer settings."
+      helpUrl: "https://docs.beyondtrust.com/bips/docs/password-safe-api-guide"
+  verify:
+    tool: "list_bt_managed_systems"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.beyondtrust.com/bips/docs/password-safe-api-guide"
+    format: "openapi-3"
+    sha256: "bcf4ab7049404090cbc278a60a852b032b55f575affffd5897e31e141453a32e"
+    licence: "Vendor API specification at beyondtrust.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.beyondtrust.com/bips/docs/password-safe-api-guide"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

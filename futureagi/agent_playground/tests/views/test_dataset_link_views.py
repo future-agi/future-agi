@@ -7,10 +7,16 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from agent_playground.models.choices import GraphVersionStatus
+from agent_playground.models.choices import (
+    GraphVersionStatus,
+    NodeType,
+    PortDirection,
+)
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
-from model_hub.models.develop_dataset import Cell, Dataset, Row
+from agent_playground.models.node import Node
+from agent_playground.models.port import Port
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
 # =============================================================================
 # Dataset retrieve
@@ -492,6 +498,85 @@ class TestDatasetUpdateCell:
         )
         response = authenticated_client.put(url, data={"value": "x"}, format="json")
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+# =============================================================================
+# Dataset columns named after ports a graph may not describe
+# =============================================================================
+
+
+@pytest.mark.unit
+class TestDatasetReferenceScope:
+    """A column named after a port that mirrors a graph the graph may not use
+    is not shown."""
+
+    @pytest.fixture
+    def scoped_cells(
+        self,
+        graph_version,
+        dataset,
+        dynamic_node,
+        other_org_active_graph_version,
+        store_reference,
+    ):
+        """An exposed input on the graph's own node and one on a subgraph node
+        whose link may not be used, each with a column and a cell."""
+        hidden = Node(
+            graph_version=graph_version,
+            type=NodeType.SUBGRAPH,
+            name="Hidden Link",
+            config={},
+        )
+        hidden.save(skip_validation=True)
+        hidden = store_reference(hidden, other_org_active_graph_version)
+        row = Row.no_workspace_objects.create(dataset=dataset, order=1)
+        cells = {}
+        for node, name in ((dynamic_node, "own_input"), (hidden, "other_question")):
+            Port.no_workspace_objects.create(
+                node=node,
+                key="custom",
+                display_name=name,
+                direction=PortDirection.INPUT,
+                data_schema={"type": "string"},
+            )
+            column = Column.no_workspace_objects.create(
+                name=name, data_type="text", dataset=dataset, source="run_prompt"
+            )
+            cells[name] = Cell.no_workspace_objects.create(
+                dataset=dataset, column=column, row=row, value=f"{name} value"
+            )
+        return cells
+
+    def test_retrieve_leaves_out_mirrored_columns(
+        self, authenticated_client, graph, graph_dataset, scoped_cells
+    ):
+        url = reverse("graph-dataset-detail", kwargs={"graph_id": graph.id})
+
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert [c["name"] for c in result["columns"]] == ["own_input"]
+        [row] = result["rows"]
+        assert [c["value"] for c in row["cells"]] == ["own_input value"]
+        assert "other_question" not in response.content.decode()
+
+    def test_update_cell_leaves_out_mirrored_column_name(
+        self, authenticated_client, graph, graph_dataset, scoped_cells
+    ):
+        names = {}
+        for name, cell in scoped_cells.items():
+            url = reverse(
+                "graph-dataset-cell-update",
+                kwargs={"graph_id": graph.id, "cell_id": cell.id},
+            )
+            response = authenticated_client.put(
+                url, data={"value": "updated"}, format="json"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            names[name] = response.data["result"]["column_name"]
+
+        assert names == {"own_input": "own_input", "other_question": None}
 
 
 # =============================================================================

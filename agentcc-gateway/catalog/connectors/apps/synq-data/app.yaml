@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "synq-data"
+version: "1.0.0"
+name: "SYNQ"
+description: "Data reliability platform mapping data products, SLAs, and incident ownership."
+vendor:
+  name: "SYNQ"
+  domains:
+    - "synq.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-observability"
+  - "data-products"
+  - "incidents"
+tags:
+  - "synq"
+  - "data-products"
+  - "lineage"
+  - "incidents"
+docsUrl: "https://docs.synq.io"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.synq.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

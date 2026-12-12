@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "threads-meta"
+version: "1.0.0"
+name: "Threads"
+description: "Meta Threads Publishing API for text/media containers, reply moderation, and post insights."
+vendor:
+  name: "Meta"
+  domains:
+    - "threads.net"
+    - "facebook.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-network"
+  - "microblogging"
+  - "publishing"
+tags:
+  - "meta"
+  - "threads"
+  - "publishing"
+  - "replies"
+docsUrl: "https://developers.facebook.com/docs/threads"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.facebook.com/docs/threads"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

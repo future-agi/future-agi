@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "meistertask"
+version: "1.0.0"
+name: "MeisterTask"
+description: "Visual Kanban project boards, sections, tasks, and checklist automations."
+vendor:
+  name: "MeisterLabs"
+  domains:
+    - "meistertask.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "kanban"
+  - "task-management"
+  - "project-management"
+tags:
+  - "meistertask"
+  - "kanban"
+  - "checklists"
+  - "tasks"
+docsUrl: "https://developers.meistertask.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.meistertask.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

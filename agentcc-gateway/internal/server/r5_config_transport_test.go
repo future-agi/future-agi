@@ -21,6 +21,7 @@ import (
 // entire document, not just a hand-built GuardrailCheck. Cloud qualification can
 // additionally supply the exact HTTPX request bytes via GUARDRAIL_R5_PAYLOAD_PATH.
 const r5ProjectedOrgJSON = `{
+  "metadata_schema": {"properties": []},
   "providers": {},
   "guardrails": {
     "pipeline_mode": "parallel",
@@ -111,7 +112,7 @@ func r5AssertTransport(t *testing.T, body []byte) {
 	t.Helper()
 	for _, bulk := range []bool{false, true} {
 		store := tenant.NewStore()
-		h := NewOrgConfigHandlers(store, testAdminBearerCheck("synthetic-admin"), nil)
+		h := NewOrgConfigHandlers(store, "synthetic-admin", nil)
 		w := r5SubmitOrgConfig(h, body, bulk)
 		if w.Code != http.StatusOK {
 			t.Fatalf("bulk=%t status=%d body=%s", bulk, w.Code, w.Body.String())
@@ -200,7 +201,7 @@ func r5AssertOpaqueDepthTransport(t *testing.T, body []byte, depth int, kind str
 	}
 	for _, bulk := range []bool{false, true} {
 		store := tenant.NewStore()
-		h := NewOrgConfigHandlers(store, testAdminBearerCheck("synthetic-admin"), nil)
+		h := NewOrgConfigHandlers(store, "synthetic-admin", nil)
 		w := r5SubmitOrgConfig(h, body, bulk)
 		if w.Code != http.StatusOK {
 			t.Fatalf("depth=%d kind=%s bulk=%t status=%d body=%s", depth, kind, bulk, w.Code, w.Body.String())
@@ -279,7 +280,7 @@ func TestR5ConfigTransportOpaqueShapesAndOwnership(t *testing.T) {
 	}}
 	for _, bulk := range []bool{false, true} {
 		store := tenant.NewStore()
-		h := NewOrgConfigHandlers(store, testAdminBearerCheck("synthetic-admin"), nil)
+		h := NewOrgConfigHandlers(store, "synthetic-admin", nil)
 		w := r5SubmitOrgConfig(h, body, bulk)
 		if w.Code != http.StatusOK {
 			t.Fatalf("bulk=%t status=%d body=%s", bulk, w.Code, w.Body.String())
@@ -355,7 +356,7 @@ func TestR5ConfigTransportRejectsJSONNestingOverflow(t *testing.T) {
 		store := tenant.NewStore()
 		old := &tenant.OrgConfig{}
 		store.Set("synthetic-org", old)
-		h := NewOrgConfigHandlers(store, testAdminBearerCheck("synthetic-admin"), nil)
+		h := NewOrgConfigHandlers(store, "synthetic-admin", nil)
 		w := r5SubmitOrgConfig(h, body, bulk)
 		if w.Code != http.StatusBadRequest || store.Get("synthetic-org") != old {
 			t.Fatalf("bulk=%t nesting overflow was not atomic: status=%d", bulk, w.Code)
@@ -389,7 +390,7 @@ func TestR5ConfigTransportRejectsOriginalNestedInteger(t *testing.T) {
 				store := tenant.NewStore()
 				old := &tenant.OrgConfig{}
 				store.Set("synthetic-org", old)
-				h := NewOrgConfigHandlers(store, testAdminBearerCheck("synthetic-admin"), nil)
+				h := NewOrgConfigHandlers(store, "synthetic-admin", nil)
 				w := r5SubmitOrgConfig(h, body, bulk)
 				if w.Code != http.StatusBadRequest || store.Get("synthetic-org") != old {
 					t.Fatalf("bulk=%t original numeric failure was not atomic: status=%d", bulk, w.Code)
@@ -404,7 +405,7 @@ func TestR5ConfigTransportFiniteOpaqueNumbers(t *testing.T) {
 	// limit or treat otherwise finite JSON numbers as unavailable.
 	body := `{"guardrails":{"key_policies":[{"id":"finite","key_ids":["key"],"checks":{"custom-static":{"enabled":true,"action":"block","config":{"opaque":[1.7976931348623157e308,5e-324,-0.0,9007199254740993,9223372036854775808,null,true,false]}}}}]}}`
 	store := tenant.NewStore()
-	h := NewOrgConfigHandlers(store, testAdminBearerCheck("synthetic-admin"), nil)
+	h := NewOrgConfigHandlers(store, "synthetic-admin", nil)
 	w := r5SubmitOrgConfig(h, []byte(body), false)
 	if w.Code != http.StatusOK {
 		t.Fatalf("finite opaque config rejected: %d %s", w.Code, w.Body.String())

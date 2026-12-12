@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/",
+    "sha256": "38a0de8a98b29963c63e36fcded73a1319de4bd719b9a2b66838a18af12dd055"
+  },
+  "tools": [
+    {
+      "name": "list_aurora_clusters",
+      "title": "List Amazon Aurora aurora clusters",
+      "description": "Retrieve a paginated list of aurora clusters from Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aurora clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aurora_cluster",
+      "title": "Get Amazon Aurora aurora cluster",
+      "description": "Fetch full details for one Amazon Aurora aurora cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Amazon Aurora aurora cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aurora_cluster",
+      "title": "Create Amazon Aurora aurora cluster",
+      "description": "Create a new aurora cluster record in Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/db-clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Aurora cluster ID"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "aurora-postgresql or aurora-mysql"
+          },
+          "ServerlessV2ScalingConfiguration": {
+            "type": "object",
+            "description": "Min/max ACU bounds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBClusterIdentifier",
+          "Engine"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aurora_cluster",
+      "title": "Update Amazon Aurora aurora cluster",
+      "description": "Update fields on an existing Amazon Aurora aurora cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/db-clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Amazon Aurora aurora cluster identifier"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Aurora cluster ID"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "aurora-postgresql or aurora-mysql"
+          },
+          "ServerlessV2ScalingConfiguration": {
+            "type": "object",
+            "description": "Min/max ACU bounds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aurora_cluster",
+      "title": "Delete Amazon Aurora aurora cluster",
+      "description": "Permanently delete a aurora cluster from Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/db-clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Amazon Aurora aurora cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aurora_global_dbs",
+      "title": "List Amazon Aurora aurora global dbs",
+      "description": "Retrieve a paginated list of aurora global dbs from Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/global-clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aurora global dbs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aurora_global_db",
+      "title": "Get Amazon Aurora aurora global db",
+      "description": "Fetch full details for one Amazon Aurora aurora global db by global_cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/global-clusters/{global_cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "global_cluster_id": {
+            "type": "string",
+            "description": "Amazon Aurora aurora global db identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "global_cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aurora_global_db",
+      "title": "Create Amazon Aurora aurora global db",
+      "description": "Create a new aurora global db record in Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/global-clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "GlobalClusterIdentifier": {
+            "type": "string",
+            "description": "Global cluster ID"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "Aurora engine"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "GlobalClusterIdentifier",
+          "Engine"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aurora_global_db",
+      "title": "Delete Amazon Aurora aurora global db",
+      "description": "Permanently delete a aurora global db from Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/global-clusters/{global_cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "global_cluster_id": {
+            "type": "string",
+            "description": "Amazon Aurora aurora global db identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "global_cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aurora_endpoints",
+      "title": "List Amazon Aurora aurora endpoints",
+      "description": "Retrieve a paginated list of aurora endpoints from Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-cluster-endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aurora endpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aurora_endpoint",
+      "title": "Get Amazon Aurora aurora endpoint",
+      "description": "Fetch full details for one Amazon Aurora aurora endpoint by endpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-cluster-endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Amazon Aurora aurora endpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aurora_endpoint",
+      "title": "Create Amazon Aurora aurora endpoint",
+      "description": "Create a new aurora endpoint record in Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/db-cluster-endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBClusterEndpointIdentifier": {
+            "type": "string",
+            "description": "Custom endpoint ID"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Parent cluster ID"
+          },
+          "EndpointType": {
+            "type": "string",
+            "description": "READER or ANY"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBClusterEndpointIdentifier",
+          "DBClusterIdentifier",
+          "EndpointType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aurora_endpoint",
+      "title": "Delete Amazon Aurora aurora endpoint",
+      "description": "Permanently delete a aurora endpoint from Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/db-cluster-endpoints/{endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Amazon Aurora aurora endpoint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aurora_snapshots",
+      "title": "List Amazon Aurora aurora snapshots",
+      "description": "Retrieve a paginated list of aurora snapshots from Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-cluster-snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aurora snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aurora_snapshot",
+      "title": "Get Amazon Aurora aurora snapshot",
+      "description": "Fetch full details for one Amazon Aurora aurora snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-cluster-snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Amazon Aurora aurora snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aurora_snapshot",
+      "title": "Create Amazon Aurora aurora snapshot",
+      "description": "Create a new aurora snapshot record in Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/db-cluster-snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBClusterSnapshotIdentifier": {
+            "type": "string",
+            "description": "Snapshot ID"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Source cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBClusterSnapshotIdentifier",
+          "DBClusterIdentifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aurora_snapshot",
+      "title": "Delete Amazon Aurora aurora snapshot",
+      "description": "Permanently delete a aurora snapshot from Amazon Aurora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/db-cluster-snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Amazon Aurora aurora snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "failover_aurora_cluster",
+      "title": "Failover Aurora DB cluster",
+      "description": "Promote a reader instance to writer in an Amazon Aurora cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/db-clusters/{cluster_id}/failover"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Aurora cluster ID"
+          },
+          "TargetDBInstanceIdentifier": {
+            "type": "string",
+            "description": "Preferred new writer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clone_aurora_cluster",
+      "title": "Fast-clone Aurora cluster",
+      "description": "Create a copy-on-write storage clone of an Amazon Aurora DB cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/db-clusters/{cluster_id}/clone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Source cluster ID"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Cloned cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id",
+          "DBClusterIdentifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { useWorkspaceChat } from "../workspaceChat";
+import { answerBuildQuestionSecret, useWorkspaceChat } from "../workspaceChat";
 import {
   clearScenarioSelection,
   publishScenarioSelection,
@@ -798,6 +798,7 @@ describe("useWorkspaceChat (real)", () => {
       conversationWith({ runtime: { available: false } }),
     );
     expect(result.current.frozen).toBe(true);
+    expect(result.current.unavailable).toBe(true);
     expect(result.current.frozenReason).toMatch(/no saved workspace/i);
   });
 
@@ -807,11 +808,13 @@ describe("useWorkspaceChat (real)", () => {
       { wrapper: wrapper().Wrapper },
     );
     expect(nonHarness.result.current.frozen).toBe(true);
+    expect(nonHarness.result.current.unavailable).toBe(false);
 
     const { result } = renderChat(
       conversationWith({ runtime: { available: false } }),
     );
     expect(result.current.frozen).toBe(true);
+    expect(result.current.unavailable).toBe(true);
   });
 
   it("ignores blank sends", async () => {
@@ -1350,5 +1353,238 @@ describe("useWorkspaceChat nudges", () => {
     expect(axios.get).not.toHaveBeenCalled();
     expect(off.result.current.turns[0].nudge).toBeUndefined();
     expect(off.result.current.nudgePending).toBe(false);
+  });
+});
+
+describe("build question secret answers, options_only, and 409 build_in_progress", () => {
+  beforeEach(() => {
+    axios.post.mockReset();
+    sendHarnessConversationMessage.mockReset();
+    getHarnessJob.mockReset();
+  });
+
+  it("posts the secret value to the build-question secret endpoint and never keeps it after resolve", async () => {
+    const secretVal = "sk-live-never-persist-9876543210";
+    axios.post.mockResolvedValue({ data: { status: "accepted" } });
+
+    const direct = await answerBuildQuestionSecret(
+      "job-1",
+      "q_0123456789abcdef",
+      secretVal,
+    );
+    expect(axios.post).toHaveBeenCalledWith(
+      "/simulate/api/harness-jobs/job-1/build-questions/q_0123456789abcdef/secret/",
+      { value: secretVal },
+    );
+    expect(direct).toEqual({ status: "accepted" });
+
+    // Through useWorkspaceChat with the real PLAT-3 wire shape (message.kind = "question"):
+    // secret must never land in turns, query cache, or mutation cache.
+    axios.post.mockClear();
+    const blocking = {
+      schema_version: 2,
+      source: "build",
+      message_id: "m-secret",
+      kind: "build_question",
+      question_id: "q_0123456789abcdef",
+      type: "supply_missing_env_var",
+      subject: "AMAP_API_KEY",
+      secret: true,
+      multi: false,
+      options: [],
+      options_only: false,
+      evidence: [{ path: "trip_planner/tools.py", line: 18 }],
+      title: "AMAP_API_KEY is needed to run your agent",
+      body: "Your code reads AMAP_API_KEY at trip_planner/tools.py:18, but it isn't set.",
+      helper_text:
+        "Stored encrypted. Never shown to the build agent or in logs.",
+      primary_label: "Add and continue",
+      warm_until: "2026-12-11T10:10:00Z",
+      parked: false,
+      expires_at: null,
+    };
+    const questionMsg = {
+      message_id: "m-secret",
+      role: "assistant",
+      kind: "question",
+      state: "completed",
+      content: blocking.title,
+      payload: blocking,
+      created_at: "2026-12-11T10:00:00Z",
+      sequence: 1,
+    };
+    const { result, client } = renderChat(
+      conversationWith({
+        state: "waiting_for_user",
+        blocking_input: blocking,
+        messages: [questionMsg],
+      }),
+    );
+
+    // send() must refuse secret build questions so secrets never enter message rows.
+    await act(async () => {
+      result.current.send(secretVal);
+    });
+    expect(sendHarnessConversationMessage).not.toHaveBeenCalled();
+
+    const askStep = result.current.turns
+      .flatMap((t) => t.steps || [])
+      .find((s) => s.kind === "ask");
+    expect(askStep).toBeDefined();
+
+    await act(async () => {
+      await askStep.onAnswerSecret(secretVal);
+    });
+
+    expect(axios.post).toHaveBeenCalledWith(
+      "/simulate/api/harness-jobs/job-1/build-questions/q_0123456789abcdef/secret/",
+      { value: secretVal },
+    );
+    expect(JSON.stringify(result.current.turns)).not.toContain(secretVal);
+    expect(
+      JSON.stringify(
+        client
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.state.data),
+      ),
+    ).not.toContain(secretVal);
+    expect(
+      JSON.stringify(
+        client
+          .getMutationCache()
+          .getAll()
+          .map((m) => m.state.variables),
+      ),
+    ).not.toContain(secretVal);
+  });
+
+  it("enforces options_only by refusing free text and sending only offered option labels", async () => {
+    sendHarnessConversationMessage.mockResolvedValue(conversationWith());
+    const questionMsg = {
+      message_id: "q-opt",
+      role: "assistant",
+      kind: "question",
+      state: "completed",
+      content: "Pick one",
+      payload: {
+        options: ["agent/main.py", "agent/server.py"],
+        options_only: true,
+      },
+      created_at: "2026-12-11T10:00:00Z",
+      sequence: 1,
+    };
+    const { result } = renderChat(
+      conversationWith({
+        state: "waiting_for_user",
+        blocking_input: {
+          message_id: "q-opt",
+          kind: "question_requested",
+          options: ["agent/main.py", "agent/server.py"],
+          options_only: true,
+        },
+        messages: [questionMsg],
+      }),
+    );
+
+    expect(result.current.answerWithOptions).toBe(true);
+
+    // Free text not in options must be refused.
+    await act(async () => {
+      result.current.send("custom/unoffered.py");
+    });
+    expect(sendHarnessConversationMessage).not.toHaveBeenCalled();
+
+    // Valid option label is accepted.
+    await act(async () => {
+      result.current.send("agent/server.py");
+    });
+    expect(sendHarnessConversationMessage).toHaveBeenCalledWith(
+      "job-1",
+      expect.objectContaining({
+        kind: "user_response",
+        reply_to: "q-opt",
+        content: "agent/server.py",
+      }),
+    );
+  });
+
+  it("allows multi-select options_only labels that contain commas without dropping the answer", async () => {
+    sendHarnessConversationMessage.mockResolvedValue(conversationWith());
+    const questionMsg = {
+      message_id: "q-comma",
+      role: "assistant",
+      kind: "question",
+      state: "completed",
+      content: "Pick options",
+      payload: {
+        options: ["Yes, keep it", "Also, notify team"],
+        options_only: true,
+        multi_select: true,
+      },
+      created_at: "2026-12-11T10:00:00Z",
+      sequence: 1,
+    };
+    const { result } = renderChat(
+      conversationWith({
+        state: "waiting_for_user",
+        blocking_input: {
+          message_id: "q-comma",
+          kind: "question_requested",
+          options: ["Yes, keep it", "Also, notify team"],
+          options_only: true,
+          multi_select: true,
+        },
+        messages: [questionMsg],
+      }),
+    );
+
+    const askStep = result.current.turns
+      .flatMap((t) => t.steps || [])
+      .find((s) => s.kind === "ask");
+    await act(async () => {
+      askStep.onSubmit(["Yes, keep it", "Also, notify team"]);
+    });
+
+    expect(sendHarnessConversationMessage).toHaveBeenCalledWith(
+      "job-1",
+      expect.objectContaining({
+        kind: "user_response",
+        reply_to: "q-comma",
+        content: "Yes, keep it, Also, notify team",
+        payload: expect.objectContaining({
+          values: ["Yes, keep it", "Also, notify team"],
+          selected: ["Yes, keep it", "Also, notify team"],
+        }),
+      }),
+    );
+  });
+
+  it("surfaces 409 build_in_progress as an inline notice while keeping the user turn retryable", async () => {
+    const notice =
+      "You can chat again once the build finishes. Answer the question above or stop the build.";
+    sendHarnessConversationMessage.mockRejectedValue({
+      status: 409,
+      error: "build_in_progress",
+      message: notice,
+    });
+    const { result } = renderChat(conversationWith());
+
+    await act(async () => {
+      result.current.send("hello during build");
+    });
+
+    await waitFor(() =>
+      expect(result.current.buildInProgressNotice).toBe(notice),
+    );
+    const userTurn = result.current.turns.find(
+      (t) => t.role === "user" && t.text === "hello during build",
+    );
+    expect(userTurn).toBeDefined();
+    const errorStep = result.current.turns
+      .flatMap((t) => t.steps || [])
+      .find((s) => s.kind === "error" && s.text === notice);
+    expect(errorStep).toBeDefined();
+    expect(typeof errorStep.onRetry).toBe("function");
   });
 });

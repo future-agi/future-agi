@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "quix-streams"
+version: "1.0.0"
+name: "Quix"
+description: "Python-native real-time stream processing platform for ML and event pipelines."
+vendor:
+  name: "Quix Analytics"
+  domains:
+    - "quix.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "stream-processing"
+  - "python"
+  - "data-pipelines"
+tags:
+  - "quix"
+  - "streaming"
+  - "python"
+  - "kafka"
+docsUrl: "https://quix.io/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://quix.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

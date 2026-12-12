@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "cherry-servers"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/cherry-servers/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Cherry Servers API key"
+      help: "API credential from your Cherry Servers developer settings."
+      helpUrl: "https://api.cherryservers.com/doc/"
+  verify:
+    tool: "list_cherry_servers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.cherryservers.com/doc/"
+    format: "openapi-3"
+    sha256: "1a1f8fdcf269e7f083baefcbe64a9e7f1be7abf4192ff041f5529aeef5153441"
+    licence: "Vendor API specification at cherryservers.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.cherryservers.com/doc/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

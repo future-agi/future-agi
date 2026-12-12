@@ -1,0 +1,822 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.porter.run/api/overview",
+    "sha256": "652a251ac5105dd26d2cfa1aa34916a2fca385cf68517028ee25f0a0cacc7e69"
+  },
+  "tools": [
+    {
+      "name": "list_porter_apps",
+      "title": "List Porter porter apps",
+      "description": "Retrieve a paginated list of porter apps from Porter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Porter project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Target cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum porter apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_porter_app",
+      "title": "Get Porter porter app",
+      "description": "Fetch full details for one Porter porter app by app_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/apps/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Porter project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Target cluster ID"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "Porter porter app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_porter_app",
+      "title": "Create Porter porter app",
+      "description": "Create a new porter app record in Porter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Porter project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Target cluster ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "image": {
+            "type": "object",
+            "description": "Container image spec"
+          },
+          "services": {
+            "type": "array",
+            "description": "Web/worker service list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "name",
+          "image",
+          "services"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_porter_app",
+      "title": "Update Porter porter app",
+      "description": "Update fields on an existing Porter porter app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/apps/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Porter project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Target cluster ID"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "Porter porter app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "image": {
+            "type": "object",
+            "description": "Container image spec"
+          },
+          "services": {
+            "type": "array",
+            "description": "Web/worker service list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_porter_app",
+      "title": "Delete Porter porter app",
+      "description": "Permanently delete a porter app from Porter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/apps/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Porter project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Target cluster ID"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "Porter porter app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_porter_clusters",
+      "title": "List Porter porter clusters",
+      "description": "Retrieve a paginated list of porter clusters from Porter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Porter project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum porter clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_porter_cluster",
+      "title": "Get Porter porter cluster",
+      "description": "Fetch full details for one Porter porter cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Porter project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Porter porter cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_porter_cluster",
+      "title": "Delete Porter porter cluster",
+      "description": "Permanently delete a porter cluster from Porter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Porter project ID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Porter porter cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_porter_env_groups",
+      "title": "List Porter porter env groups",
+      "description": "Retrieve a paginated list of porter env groups from Porter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/environment-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum porter env groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_porter_env_group",
+      "title": "Get Porter porter env group",
+      "description": "Fetch full details for one Porter porter env group by env_group_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/environment-groups/{env_group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "env_group_name": {
+            "type": "string",
+            "description": "Porter porter env group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "env_group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_porter_env_group",
+      "title": "Create Porter porter env group",
+      "description": "Create a new porter env group record in Porter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/environment-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Env group name"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Plaintext env vars"
+          },
+          "secret_variables": {
+            "type": "object",
+            "description": "Encrypted secrets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_porter_env_group",
+      "title": "Delete Porter porter env group",
+      "description": "Permanently delete a porter env group from Porter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/environment-groups/{env_group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "env_group_name": {
+            "type": "string",
+            "description": "Porter porter env group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "env_group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_porter_addons",
+      "title": "List Porter porter addons",
+      "description": "Retrieve a paginated list of porter addons from Porter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/addons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum porter addons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_porter_addon",
+      "title": "Get Porter porter addon",
+      "description": "Fetch full details for one Porter porter addon by addon_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/addons/{addon_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "addon_name": {
+            "type": "string",
+            "description": "Porter porter addon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "addon_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_porter_addon",
+      "title": "Create Porter porter addon",
+      "description": "Create a new porter addon record in Porter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/addons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Add-on release name"
+          },
+          "type": {
+            "type": "string",
+            "description": "postgres, redis, or datadog"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_porter_addon",
+      "title": "Delete Porter porter addon",
+      "description": "Permanently delete a porter addon from Porter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/addons/{addon_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "addon_name": {
+            "type": "string",
+            "description": "Porter porter addon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "addon_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rollback_porter_app",
+      "title": "Rollback Porter app revision",
+      "description": "Revert a Porter Kubernetes application to a previous deployment revision.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/apps/{app_name}/rollback"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "App name"
+          },
+          "revision_number": {
+            "type": "integer",
+            "description": "Target revision"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "app_name",
+          "revision_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_porter_app_logs",
+      "title": "Fetch Porter app logs",
+      "description": "Query live container logs for a running Porter Kubernetes application.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/clusters/{cluster_id}/apps/{app_name}/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "cluster_id": {
+            "type": "integer",
+            "description": "Cluster ID"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "App name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Service filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dashboard.getporter.dev",
+        "required": [
+          "project_id",
+          "cluster_id",
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

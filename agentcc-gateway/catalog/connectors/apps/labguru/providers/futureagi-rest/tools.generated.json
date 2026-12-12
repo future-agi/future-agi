@@ -1,0 +1,713 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.labguru.com/en/articles/2246041",
+    "sha256": "5a33d3cf880c59c2cec9b3c58fbd444ba5292462d595a04941e8e0b5583420af"
+  },
+  "tools": [
+    {
+      "name": "list_lab_experiments",
+      "title": "List Labguru lab experiments",
+      "description": "Retrieve a paginated list of lab experiments from Labguru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lab experiments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lab_experiment",
+      "title": "Get Labguru lab experiment",
+      "description": "Fetch full details for one Labguru lab experiment by experiment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/experiments/{experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experiment_id": {
+            "type": "string",
+            "description": "Labguru lab experiment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lab_experiment",
+      "title": "Create Labguru lab experiment",
+      "description": "Create a new lab experiment record in Labguru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Experiment title"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Research project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "title",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lab_experiment",
+      "title": "Update Labguru lab experiment",
+      "description": "Update fields on an existing Labguru lab experiment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/experiments/{experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experiment_id": {
+            "type": "string",
+            "description": "Labguru lab experiment identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Experiment title"
+          },
+          "project_id": {
+            "type": "integer",
+            "description": "Research project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lab_experiment",
+      "title": "Delete Labguru lab experiment",
+      "description": "Permanently delete a lab experiment from Labguru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/experiments/{experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experiment_id": {
+            "type": "string",
+            "description": "Labguru lab experiment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cell_lines",
+      "title": "List Labguru cell lines",
+      "description": "Retrieve a paginated list of cell lines from Labguru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/biocollections/cell_lines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cell lines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cell_line",
+      "title": "Get Labguru cell line",
+      "description": "Fetch full details for one Labguru cell line by cell_line_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/biocollections/cell_lines/{cell_line_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cell_line_id": {
+            "type": "string",
+            "description": "Labguru cell line identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "cell_line_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cell_line",
+      "title": "Create Labguru cell line",
+      "description": "Create a new cell line record in Labguru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/biocollections/cell_lines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cell line designation such as HEK293T"
+          },
+          "organism": {
+            "type": "string",
+            "description": "Source species"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "name",
+          "organism"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cell_line",
+      "title": "Update Labguru cell line",
+      "description": "Update fields on an existing Labguru cell line.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/biocollections/cell_lines/{cell_line_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cell_line_id": {
+            "type": "string",
+            "description": "Labguru cell line identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cell line designation such as HEK293T"
+          },
+          "organism": {
+            "type": "string",
+            "description": "Source species"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "cell_line_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cell_line",
+      "title": "Delete Labguru cell line",
+      "description": "Permanently delete a cell line from Labguru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/biocollections/cell_lines/{cell_line_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cell_line_id": {
+            "type": "string",
+            "description": "Labguru cell line identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "cell_line_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lab_protocols",
+      "title": "List Labguru lab protocols",
+      "description": "Retrieve a paginated list of lab protocols from Labguru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/protocols"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lab protocols per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lab_protocol",
+      "title": "Get Labguru lab protocol",
+      "description": "Fetch full details for one Labguru lab protocol by protocol_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/protocols/{protocol_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "protocol_id": {
+            "type": "string",
+            "description": "Labguru lab protocol identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "protocol_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lab_protocols",
+      "title": "Search Labguru lab protocols",
+      "description": "Search and filter Labguru lab protocols by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/protocols/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for lab protocols"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lab_protocol",
+      "title": "Create Labguru lab protocol",
+      "description": "Create a new lab protocol record in Labguru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/protocols"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Standard operating protocol title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cryo_boxes",
+      "title": "List Labguru cryo boxes",
+      "description": "Retrieve a paginated list of cryo boxes from Labguru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/boxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cryo boxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cryo_box",
+      "title": "Get Labguru cryo box",
+      "description": "Fetch full details for one Labguru cryo box by box_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/boxes/{box_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "box_id": {
+            "type": "string",
+            "description": "Labguru cryo box identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "box_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cryo_box",
+      "title": "Create Labguru cryo box",
+      "description": "Create a new cryo box record in Labguru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/boxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Liquid nitrogen cryobox name"
+          },
+          "rows": {
+            "type": "integer",
+            "description": "Grid rows"
+          },
+          "cols": {
+            "type": "integer",
+            "description": "Grid columns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "name",
+          "rows",
+          "cols"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cryo_box",
+      "title": "Update Labguru cryo box",
+      "description": "Update fields on an existing Labguru cryo box.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/boxes/{box_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "box_id": {
+            "type": "string",
+            "description": "Labguru cryo box identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Liquid nitrogen cryobox name"
+          },
+          "rows": {
+            "type": "integer",
+            "description": "Grid rows"
+          },
+          "cols": {
+            "type": "integer",
+            "description": "Grid columns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "box_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "witness_lab_experiment",
+      "title": "Sign Labguru ELN experiment",
+      "description": "Lock and submit a completed wet-lab experiment for witness signature.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/experiments/{experiment_id}/sign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experiment_id": {
+            "type": "string",
+            "description": "Experiment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_cryo_stock",
+      "title": "Locate Labguru freezer stock",
+      "description": "Retrieve exact freezer, rack, box, and well coordinates for a sample.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stocks/{stock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stock_id": {
+            "type": "string",
+            "description": "Biobank stock ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.labguru.com",
+        "required": [
+          "stock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

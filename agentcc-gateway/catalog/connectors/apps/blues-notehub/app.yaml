@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "blues-notehub"
+version: "1.0.0"
+name: "Blues Notehub"
+description: "Route cellular Notecard telemetry, JSON Notefiles, and cloud integration routes in Blues Notehub."
+vendor:
+  name: "Blues Wireless"
+  domains:
+    - "blues.com"
+    - "notefile.net"
+    - "blues.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "cellular-iot"
+  - "edge"
+tags:
+  - "blues"
+  - "notecard"
+  - "notefiles"
+  - "telemetry"
+docsUrl: "https://dev.blues.io/api-reference/notehub-api/api-introduction/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.blues.io/api-reference/notehub-api/api-introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

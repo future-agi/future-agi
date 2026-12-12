@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "up42-earth"
+version: "1.0.0"
+name: "UP42"
+description: "Task Airbus Pleiades Neo satellites, order archive imagery, and query STAC assets via UP42."
+vendor:
+  name: "Airbus UP42"
+  domains:
+    - "up42.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "satellite"
+  - "earth-observation"
+  - "geospatial"
+tags:
+  - "up42"
+  - "pleiades"
+  - "airbus"
+  - "stac"
+docsUrl: "https://docs.up42.com/developers/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.up42.com/developers/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

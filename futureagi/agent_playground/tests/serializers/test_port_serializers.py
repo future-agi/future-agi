@@ -441,6 +441,95 @@ class TestPortReadSerializerRefPort:
         serializer = PortReadSerializer(subgraph_port)
         assert serializer.data["ref_port_id"] == str(child_port.id)
 
+    @pytest.mark.parametrize(
+        "owner_fixture,ref_fixture",
+        [
+            ("graph_version", "other_org_active_graph_version"),
+            ("graph_version", "sibling_workspace_active_graph_version"),
+            ("graph_version_no_ws", "active_referenced_graph_version"),
+        ],
+        ids=["other-org", "sibling-workspace", "owner-without-workspace"],
+    )
+    def test_port_of_unusable_link_keeps_only_its_own_fields(
+        self,
+        request,
+        graph_version,
+        active_referenced_graph_version,
+        active_template_graph_version,
+        node_template,
+        store_reference,
+        owner_fixture,
+        ref_fixture,
+    ):
+        """A port mirroring a graph its node's graph may not use keeps its id,
+        key, direction and required flag only. Ports of same-scope and
+        template links are shown in full."""
+        owner_version = request.getfixturevalue(owner_fixture)
+        other_version = request.getfixturevalue(ref_fixture)
+
+        def mirror(owner, ref_version, prefix):
+            inner = Node.no_workspace_objects.create(
+                graph_version=ref_version,
+                node_template=node_template,
+                type=NodeType.ATOMIC,
+                name=f"{prefix} inner",
+                config={},
+            )
+            inner_port = Port.no_workspace_objects.create(
+                node=inner,
+                key="input1",
+                display_name="input1",
+                direction=PortDirection.INPUT,
+            )
+            node = Node(
+                graph_version=owner,
+                type=NodeType.SUBGRAPH,
+                name=f"{prefix} linked",
+                config={},
+            )
+            node.save(skip_validation=True)
+            node = store_reference(node, ref_version)
+            port = Port.no_workspace_objects.create(
+                node=node,
+                key="custom",
+                display_name=f"{prefix}_question",
+                direction=PortDirection.INPUT,
+                data_schema={"type": "string", "title": f"{prefix}_question"},
+                required=False,
+                default_value=f"{prefix} default",
+                metadata={"hint": f"{prefix} hint"},
+                ref_port=inner_port,
+            )
+            return port, inner_port
+
+        referenced = active_referenced_graph_version
+        template = active_template_graph_version
+        shown = {
+            "own": mirror(graph_version, referenced, "own"),
+            "shared": mirror(graph_version, template, "shared"),
+        }
+        hidden_port, hidden_inner = mirror(owner_version, other_version, "other")
+
+        for prefix, (port, inner_port) in shown.items():
+            data = PortReadSerializer(port).data
+            assert data["display_name"] == f"{prefix}_question"
+            assert data["data_schema"]["title"] == f"{prefix}_question"
+            assert data["default_value"] == f"{prefix} default"
+            assert data["metadata"] == {"hint": f"{prefix} hint"}
+            assert data["ref_port_id"] == str(inner_port.id)
+
+        data = PortReadSerializer(hidden_port).data
+        assert data["id"] == str(hidden_port.id)
+        assert data["key"] == "custom"
+        assert data["direction"] == PortDirection.INPUT
+        assert data["required"] is False
+        assert data["display_name"] == ""
+        assert data["data_schema"] == {}
+        assert data["default_value"] is None
+        assert data["metadata"] == {}
+        assert data["ref_port_id"] is None
+        assert str(hidden_inner.id) not in str(data)
+
     def test_ref_port_id_in_fields(self):
         """ref_port_id is listed in serializer fields."""
         serializer = PortReadSerializer()
