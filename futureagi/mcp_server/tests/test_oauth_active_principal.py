@@ -18,6 +18,7 @@ from structlog.testing import capture_logs
 
 from accounts.models.organization_membership import OrganizationMembership
 from mcp_server import oauth_provider, oauth_registration_limit
+from mcp_server.models.connection import MCPConnection
 from mcp_server.oauth_provider import (
     ACCESS_PREFIX,
     CLIENT_META_PREFIX,
@@ -31,6 +32,7 @@ from mcp_server.oauth_provider import (
     FutureAGIRefreshToken,
     _record_client_owner,
 )
+from mcp_server.oauth_revocation import ensure_connection_generation
 from mcp_server.oauth_utils import generate_oauth_token
 
 
@@ -105,13 +107,30 @@ def _cached_token(user, token="cached-access"):
     return token
 
 
-def _cached_refresh(user, token="refresh-1"):
+def _cached_refresh(user, token="refresh-1", *, workspace=None):
+    connection_id = None
+    connection_generation = None
+    if workspace is not None:
+        connection, _ = MCPConnection.no_workspace_objects.get_or_create(
+            user=user,
+            workspace=workspace,
+            deleted=False,
+            defaults={
+                "organization": user.organization,
+                "is_active": True,
+            },
+        )
+        connection_id = str(connection.id)
+        connection_generation = ensure_connection_generation(connection.pk)
     refresh = FutureAGIRefreshToken(
         token=token,
         client_id="client-1",
         scopes=["evaluations"],
         user_id=str(user.id),
         organization_id=str(user.organization_id),
+        workspace_id=str(workspace.id) if workspace is not None else None,
+        connection_id=connection_id,
+        connection_generation=connection_generation,
     )
     cache.set(f"{REFRESH_PREFIX}{token}", refresh.model_dump(mode="json"), 600)
     return token
@@ -143,8 +162,8 @@ class TestTokensFollowTheAccount:
 
         assert _authenticate_via_oauth(token) is None
 
-    def test_active_user_and_membership_can_refresh(self, provider, user):
-        token = _cached_refresh(user)
+    def test_active_user_and_membership_can_refresh(self, provider, user, workspace):
+        token = _cached_refresh(user, workspace=workspace)
         refresh = async_to_sync(provider.load_refresh_token)(CLIENT, token)
 
         issued = async_to_sync(provider.exchange_refresh_token)(
@@ -154,8 +173,10 @@ class TestTokensFollowTheAccount:
         assert issued.refresh_token != token
 
     @pytest.mark.parametrize("change", [_deactivate_user, _revoke_membership])
-    def test_inactive_user_or_membership_cannot_refresh(self, provider, user, change):
-        token = _cached_refresh(user)
+    def test_inactive_user_or_membership_cannot_refresh(
+        self, provider, user, workspace, change
+    ):
+        token = _cached_refresh(user, workspace=workspace)
         change(user)
         refresh = async_to_sync(provider.load_refresh_token)(CLIENT, token)
 
@@ -235,6 +256,9 @@ class TestAccountCheckConnections:
             return True
 
         monkeypatch.setattr(oauth_provider, "_principal_is_active", check)
+        monkeypatch.setattr(
+            oauth_provider, "_workspace_and_connection_is_active", lambda *args: True
+        )
 
         async_to_sync(provider.exchange_refresh_token)(
             CLIENT, _synthetic_refresh(), ["evaluations"]
@@ -275,6 +299,16 @@ class TestAccountCheckConnections:
 
 
 class TestClientOwner:
+    @pytest.fixture(autouse=True)
+    def _synthetic_grant_connection(self, monkeypatch):
+        # These tests use synthetic user/org ids with no database to pin
+        # cache-level client-ownership atomicity.
+        monkeypatch.setattr(
+            oauth_provider,
+            "_grant_connection",
+            lambda *args, **kwargs: ("connection-1", "gen-1", None),
+        )
+
     def test_first_account_is_recorded_and_others_are_logged(self):
         _record_client_owner("client-9", "user-a", "org-a")
         with capture_logs() as logs:
