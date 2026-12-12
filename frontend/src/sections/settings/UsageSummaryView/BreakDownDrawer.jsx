@@ -22,6 +22,7 @@ import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { ShowComponent } from "src/components/show";
 import axiosInstance, { endpoints } from "../../../utils/axios";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { rightDrawerLayer } from "src/utils/drawerLayer";
 
 const BREAKDOWN_DRAWER_THEME_PARAMS = {
   headerColumnBorder: {
@@ -106,7 +107,9 @@ export default function BreakDownDrawer({
       PaperProps={{
         sx: {
           height: "100vh",
-          minWidth: "640px",
+          // Below md the drawer fits the screen, so its title is in view.
+          width: { xs: "100%", md: "auto" },
+          minWidth: { xs: 0, md: "640px" },
           position: "fixed",
           zIndex: 2,
           borderRadius: "8px",
@@ -121,7 +124,8 @@ export default function BreakDownDrawer({
         },
       }}
       sx={{
-        zIndex: 1099,
+        // Below md above the app's top bar, so the title and Close show.
+        zIndex: (theme) => rightDrawerLayer(theme, 1099),
         ...coveredDrawerSx(covered),
       }}
     >
