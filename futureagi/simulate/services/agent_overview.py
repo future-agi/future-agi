@@ -311,6 +311,46 @@ def filter_agent_queryset(
     return queryset
 
 
+def public_benchmark_placeholder_ids(
+    organization: Any,
+    *,
+    workspace: Any,
+) -> list[UUID]:
+    """Return AgentDefinition IDs of synthetic runner stubs created when locking a public benchmark.
+
+    Evaluated in a single narrow query so the paginated AgentDefinition query stays free of
+    ``simulate_hosted_harness_job`` subplans and keeps constant query count across page sizes.
+    """
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        organization=organization,
+        payload__source__kind="public_benchmark",
+        run_test__agent_definition__isnull=False,
+    ).filter(
+        Q(run_test__agent_definition__provider__isnull=True)
+        | Q(run_test__agent_definition__provider="")
+    )
+    if workspace is not None:
+        jobs = jobs.filter(workspace=workspace)
+    candidate_ids = list(
+        jobs.values_list("run_test__agent_definition_id", flat=True).distinct()
+    )
+    if not candidate_ids:
+        return []
+    real_runtime_ids = set(
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id__in=candidate_ids,
+            agent_version__deleted=False,
+            source_kind__in=[
+                HarnessAgentVersionRuntime.SourceKind.GITHUB,
+                HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+                HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+                HarnessAgentVersionRuntime.SourceKind.PHONE,
+            ],
+        ).values_list("agent_definition_id", flat=True)
+    )
+    return [agent_id for agent_id in candidate_ids if agent_id not in real_runtime_ids]
+
+
 def _owned_environment_rows(
     agent_ids: list[UUID],
 ) -> tuple[
@@ -521,7 +561,8 @@ def hydrate_agent_rows(
 
 
 def agent_runtime_flags(agent: AgentDefinition) -> tuple[bool, bool, bool]:
-    """Read ``(environment_owned, connected_agent, found_check_required)`` in one narrow query."""
+    """Read ``(environment_owned, connected_agent, found_check_required)``."""
+    from simulate.services.agent_connect import has_bound_environment
     from simulate.services.harness_agent_versions import CONNECTED_OWNER
 
     code_sources = (
@@ -548,6 +589,8 @@ def agent_runtime_flags(agent: AgentDefinition) -> tuple[bool, bool, bool]:
             and source_kind in code_sources
         ):
             found_req = True
+    if found_req and has_bound_environment(agent.id):
+        found_req = False
     return managed, connected, found_req
 
 

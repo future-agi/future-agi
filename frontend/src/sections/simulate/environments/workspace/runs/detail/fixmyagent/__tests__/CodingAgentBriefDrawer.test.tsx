@@ -52,6 +52,19 @@ vi.mock("src/utils/axios", async (importOriginal) => {
   return { ...actual, default: { ...actual.default, get: api.get } };
 });
 
+const epochSocket = vi.hoisted(() => ({
+  onEvent: null as ((msg: unknown) => void) | null,
+}));
+vi.mock("src/hooks/useEpochSocket", () => ({
+  useEpochSocket: (opts: {
+    enabled?: boolean;
+    onEvent?: (msg: unknown) => void;
+  }) => {
+    epochSocket.onEvent = opts.enabled ? (opts.onEvent ?? null) : null;
+    return { connected: Boolean(opts.enabled) };
+  },
+}));
+
 const clipboard = vi.hoisted(() => ({
   copy: vi.fn(async (_text: unknown) => true),
 }));
@@ -65,6 +78,12 @@ const { default: CodingAgentBriefDrawer } = await import(
 const { attemptsLine } = await import("../codingAgentBrief");
 const { codingAgentPrompt } = await import(
   "src/api/simulate-environments/codingAgent"
+);
+const { invalidateCodingAgentBrief } = await import(
+  "src/api/simulate-environments/codingAgentBriefKey"
+);
+const { refreshFixRuns } = await import(
+  "src/api/simulate-environments/fixRuns"
 );
 
 const SETUP_URL = `${window.location.origin}/dashboard/settings/mcp-server`;
@@ -87,7 +106,11 @@ function renderDrawer(open = true) {
     </MemoryRouter>
   );
   const view = render(tree(open));
-  return { ...view, setOpen: (isOpen: boolean) => view.rerender(tree(isOpen)) };
+  return {
+    ...view,
+    client,
+    setOpen: (isOpen: boolean) => view.rerender(tree(isOpen)),
+  };
 }
 
 const briefCalls = () =>
@@ -105,18 +128,73 @@ beforeEach(() => {
   ];
   api.get.mockClear();
   clipboard.copy.mockClear();
+  epochSocket.onEvent = null;
 });
 
 describe("Fix with your coding agent: the brief drawer", () => {
-  it("reads nothing while closed, and reads the brief afresh on each open", async () => {
-    const { setOpen } = renderDrawer(false);
+  it("shows cached brief immediately on reopen, revalidates before enabling Copy, and avoids open-drawer refetch storms on refreshFixRuns", async () => {
+    const { setOpen, client } = renderDrawer(false);
     expect(briefCalls()).toHaveLength(0);
     setOpen(true);
     await screen.findByTestId("coding-agent-brief");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Copy brief" })).toBeEnabled(),
+    );
     expect(briefCalls()).toHaveLength(1);
+
+    // Close and reopen WITHOUT any prior invalidation (e.g. CLI/MCP attempt
+    // submitted while drawer was closed): cached brief renders immediately with
+    // no loading skeleton, refetchOnMount: "always" revalidates in the
+    // background, Copy stays disabled until fresh, then enables with new count.
     setOpen(false);
+    let resolveReopen!: (val: { data: unknown }) => void;
+    api.get.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveReopen = resolve; }),
+    );
     setOpen(true);
-    await waitFor(() => expect(briefCalls()).toHaveLength(2));
+    expect(screen.getByTestId("coding-agent-brief")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-brief-loading")).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy brief" })).toBeDisabled();
+    expect(briefCalls()).toHaveLength(2);
+
+    resolveReopen({ data: fixtureBrief({ attempts: { used: 2, max: 4 } }) });
+    expect(
+      await screen.findByText(/this one has 2 left\./),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Copy brief" })).toBeEnabled(),
+    );
+
+    // While open, refreshFixRuns marks cache stale with refetchType: "none"
+    // so progress ticks do not refetch-storm the open drawer.
+    refreshFixRuns(client, api.brief!.environment.id);
+    await new Promise((r) => setTimeout(r, 25));
+    expect(briefCalls()).toHaveLength(2);
+
+    // Direct invalidation while open refreshes the brief immediately.
+    api.brief = fixtureBrief({ attempts: { used: 3, max: 4 } });
+    await invalidateCodingAgentBrief(client, { sourceRunId: SOURCE_RUN_ID });
+    await waitFor(() => expect(briefCalls()).toHaveLength(3));
+    expect(
+      await screen.findByText(/this one has 1 left\./),
+    ).toBeInTheDocument();
+  });
+
+  it("hides stale brief and disables Copy when a background refetch fails", async () => {
+    const { setOpen } = renderDrawer(true);
+    await screen.findByTestId("coding-agent-brief");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Copy brief" })).toBeEnabled(),
+    );
+
+    setOpen(false);
+    api.briefStatus = 404;
+    setOpen(true);
+    expect(
+      await screen.findByText("Couldn't read the brief"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-brief")).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy brief" })).toBeDisabled();
   });
 
   it("shows the brief, then copies exactly what it shows, and says so", async () => {
@@ -150,9 +228,13 @@ describe("Fix with your coding agent: the brief drawer", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps Copy brief off until the brief has arrived", () => {
+  it("shows a loading skeleton with Preparing brief… and keeps Copy brief off until the brief arrives", () => {
     api.get.mockImplementationOnce(() => new Promise(() => {}));
     renderDrawer();
+    expect(
+      screen.getByTestId("coding-agent-brief-loading"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Preparing brief…")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy brief" })).toBeDisabled();
     expect(
       screen.getByText(attemptsLine(undefined), { exact: true }),
@@ -317,5 +399,90 @@ describe("Fix with your coding agent: the brief drawer", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy brief" })).toBeDisabled();
     expect(clipboard.copy).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the open brief on epoch and issue state transitions while ignoring repeated heartbeats", async () => {
+    const base = fixtureBrief({ attempts: { used: 1, max: 4 } });
+    api.brief = base;
+    renderDrawer();
+    await screen.findByTestId("coding-agent-brief");
+    expect(briefCalls()).toHaveLength(1);
+    expect(epochSocket.onEvent).not.toBeNull();
+
+    // Unrelated environment events are ignored.
+    epochSocket.onEvent?.({
+      type: "epoch_update",
+      data: {
+        environment_id: "00000000-0000-4000-8000-000000000099",
+        fix_run_id: "fix-other",
+        state: "running",
+      },
+    });
+    epochSocket.onEvent?.({
+      type: "issue_epoch_update",
+      data: {
+        job_id: "issue-other",
+        environment_id: "00000000-0000-4000-8000-000000000099",
+        workspace_id: null,
+        fix_run_id: null,
+      },
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(briefCalls()).toHaveLength(1);
+
+    // First sighting of a running epoch in this environment refreshes once.
+    api.brief = fixtureBrief({ attempts: { used: 2, max: 4 } });
+    epochSocket.onEvent?.({
+      type: "epoch_update",
+      data: {
+        environment_id: base.environment.id,
+        fix_run_id: "fix-1",
+        state: "running",
+      },
+    });
+    await waitFor(() => expect(briefCalls()).toHaveLength(2));
+
+    // Repeated heartbeat with the same (fix_run_id, state) does not spam refetches.
+    epochSocket.onEvent?.({
+      type: "epoch_update",
+      data: {
+        environment_id: base.environment.id,
+        fix_run_id: "fix-1",
+        state: "running",
+      },
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(briefCalls()).toHaveLength(2);
+
+    // Transition to a terminal state refreshes so attempts left and blocker update.
+    api.brief = fixtureBrief({ attempts: { used: 3, max: 4 } });
+    epochSocket.onEvent?.({
+      type: "epoch_update",
+      data: {
+        environment_id: base.environment.id,
+        fix_run_id: "fix-1",
+        state: "completed",
+      },
+    });
+    await waitFor(() => expect(briefCalls()).toHaveLength(3));
+    expect(
+      await screen.findByText(/this one has 1 left\./),
+    ).toBeInTheDocument();
+
+    // issue_epoch_update for this environment refreshes (e.g. measuring ended).
+    epochSocket.onEvent?.({
+      type: "issue_epoch_update",
+      data: {
+        job_id: "issue-job-1",
+        environment_id: base.environment.id,
+        workspace_id: null,
+        fix_run_id: null,
+      },
+    });
+    await waitFor(() => expect(briefCalls()).toHaveLength(4));
+
+    // Socket reconnect invalidates to recover missed transitions.
+    epochSocket.onEvent?.({ type: "reconnected" });
+    await waitFor(() => expect(briefCalls()).toHaveLength(5));
   });
 });

@@ -1038,12 +1038,15 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Apply middleware: outermost wraps first.
 	var handler http.Handler = router
+	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
 	handler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(handler)
 	handler = requireKeyForServedPaths(router, middleware.KeyAuth(authKeyStore, authEnabled), handler)
 	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient), authEnabled)(handler)
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
 		handler = middleware.CORS(cfg.CORS)(handler)
+	} else {
+		handler = rejectDisabledCORSPreflight(handler)
 	}
 	handler = middleware.Recovery(handler)
 	// Outermost, so every response carries them, including the ones the
@@ -1380,9 +1383,7 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) reloadConfig(w http.ResponseWriter, r *http.Request, load func(string) (*config.Config, error)) {
-	s.adminMu.RLock()
-	base := s.cfg
-	s.adminMu.RUnlock()
+	base := s.currentConfig()
 	if !s.checkAdminAuth(w, r) {
 		return
 	}
@@ -1446,6 +1447,14 @@ func (s *Server) reloadConfig(w http.ResponseWriter, r *http.Request, load func(
 	})
 }
 
+// currentConfig returns the active config pointer under adminMu. Handlers read
+// the config only through it, so a reload cannot race with them.
+func (s *Server) currentConfig() *config.Config {
+	s.adminMu.RLock()
+	defer s.adminMu.RUnlock()
+	return s.cfg
+}
+
 var errStaleReload = errors.New("configuration changed during reload; retry")
 
 func (s *Server) applyReload(base, next *config.Config) error {
@@ -1468,12 +1477,13 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cfg := s.currentConfig()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"server":          servingInfo(s.cfg),
+		"server":          servingInfo(cfg),
 		"providers_count": s.registry.ProviderCount(),
-		"models_count":    len(s.cfg.ModelMap),
+		"models_count":    len(cfg.ModelMap),
 		"plugins_count":   s.engine.PluginCount(),
 	})
 }
@@ -1892,9 +1902,7 @@ func ConvertModelOverrides(cfgOverrides map[string]config.ModelOverrideConfig) m
 type adminBearerCheck func(header string) (configured, authorized bool)
 
 func (s *Server) matchAdminBearer(header string) (configured, authorized bool) {
-	s.adminMu.RLock()
-	admin := s.cfg.Admin
-	s.adminMu.RUnlock()
+	admin := s.currentConfig().Admin
 
 	return compareAdminBearer(header, admin, subtle.ConstantTimeCompare)
 }

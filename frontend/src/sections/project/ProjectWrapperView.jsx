@@ -239,15 +239,20 @@ const ProjectWrapperView = () => {
           <Box
             sx={{
               display: "flex",
+              flexWrap: "wrap",
               justifyContent: hideListControls ? "flex-end" : "space-between",
               alignItems: "center",
+              gap: 1,
             }}
           >
             <Box
               sx={{
                 display: hideListControls ? "none" : "flex",
+                flexWrap: "wrap",
                 alignItems: "center",
                 gap: 1,
+                minWidth: 0,
+                maxWidth: "100%",
               }}
             >
               <FormSearchField
@@ -256,7 +261,9 @@ const ProjectWrapperView = () => {
                 searchQuery={searchQuery}
                 onChange={handleSearchChange}
                 sx={{
-                  minWidth: "250px",
+                  minWidth: { xs: 0, sm: "250px" },
+                  flex: { xs: "1 1 160px", sm: "0 0 auto" },
+                  maxWidth: "100%",
                   "& .MuiOutlinedInput-root": { height: "30px" },
                 }}
               />

@@ -73,6 +73,7 @@ from simulate.pydantic_schemas.agent_fix import (
     MAX_MINUTES_MAX,
     SCENARIOS_MAX,
     VARIATIONS_PER_CASE,
+    VARIATIONS_PER_CASE_MAX,
     AgentIdentity,
     CheckFailure,
     CheckRecord,
@@ -101,6 +102,7 @@ from simulate.pydantic_schemas.agent_fix import (
     VariationsProgress,
     VerdictTier,
     VerdictTierPart,
+    variations_per_case_for,
 )
 from simulate.pydantic_schemas.agent_fix import (
     model_key as model_key,
@@ -143,10 +145,14 @@ from simulate.services.hosted_harness import (
     run_max_duration_seconds,
 )
 from simulate.services.hosted_harness_ingestion import (
+    PROOF_EXCUSED_KEY,
     SUB_GOAL_PASSED,
     UNVERIFIED_KEY,
+    UNVERIFIED_REASON,
     graded_call_receipt,
     sub_goal_result,
+    unverified_checks_for_run,
+    unverified_checks_for_versions,
 )
 from simulate.services.hosted_sandbox import sandbox_runtime_policy
 from simulate.services.run_compare import REGRESSED, verdict
@@ -207,48 +213,199 @@ def written_variations(suite_version: HarnessSuiteVersion | None) -> dict[str, s
     return dict((suite_version.documents or {}).get("variations") or {})
 
 
+def _excused_for_key(
+    frozen_excused: Mapping[str, Sequence[str]] | None,
+    key: str,
+    variation_parents: Mapping[str, str] | None = None,
+) -> Sequence[str] | None:
+    """Frozen proof-excused sub-goals for ``key``, inheriting its parent case's excused
+    checks when ``key`` is a variation (private variation suites copy their parent's
+    sub-goals and carry no suite-proof rows of their own); ``None`` when no frozen map
+    was recorded on the request."""
+    if frozen_excused is None:
+        return None
+    if key in frozen_excused:
+        return frozen_excused[key]
+    if variation_parents and (parent := variation_parents.get(key)):
+        return frozen_excused.get(parent, ())
+    return ()
+
+
+def suite_excused_sub_goals(
+    source_run: HostedHarnessJob,
+    *,
+    base_agent_version_id: Any = None,
+    scan: "SourceRunScan | None" = None,
+) -> dict[str, list[str]]:
+    """Proof-excused sub-goals per scenario to freeze on a fix run at launch: union of
+    ``UNVERIFIED_KEY`` stored on ``source_run``'s calls and the current suite proof on
+    ``source_run``'s pinned suite and environment versions for the base agent version."""
+    merged: dict[str, set[str]] = {}
+    scanned_keys: set[str] = set()
+    if scan is not None:
+        scanned_keys.update(one.key for one in scan.scenarios)
+        for key, scanned_names in scan.excused_by_key.items():
+            if scanned_names:
+                merged.setdefault(key, set()).update(scanned_names)
+    else:
+        for key, unverified in (
+            HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
+            .annotate(
+                _unverified=KeyTransform(
+                    UNVERIFIED_KEY, F("call_execution__call_metadata")
+                )
+            )
+            .values_list("source_scenario__scenario_key", "_unverified")
+        ):
+            if key:
+                scanned_keys.add(key)
+            if key and isinstance(unverified, list):
+                stored_names = [str(one) for one in unverified if one]
+                if stored_names:
+                    merged.setdefault(key, set()).update(stored_names)
+    keys_to_query: set[str] = set() if scan is not None else set(scanned_keys)
+    if source_run.suite_version_id:
+        suite_keys = set(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id=source_run.suite_version_id
+            ).values_list("scenario_key", flat=True)
+        )
+        keys_to_query.update(
+            suite_keys - scanned_keys if scan is not None else suite_keys
+        )
+    if (
+        keys_to_query
+        and source_run.suite_version_id
+        and source_run.environment_version_id
+    ):
+        agent_version_id = base_agent_version_id or source_run.agent_version_id
+        for key, live_names in unverified_checks_for_versions(
+            source_run.suite_version_id,
+            source_run.environment_version_id,
+            keys_to_query,
+            agent_version_id=agent_version_id,
+        ).items():
+            merged.setdefault(key, set()).update(live_names)
+    return {key: sorted(names) for key, names in sorted(merged.items()) if names}
+
+
+def _fix_run_excused_sub_goals(
+    fix_run: AgentFixRun,
+    scenario_keys: Collection[str],
+    *,
+    request: FixRequest | None = None,
+) -> dict[str, frozenset[str]]:
+    """Proof-excused sub-goals per scenario for ``fix_run``: uses the map frozen on the
+    fix's request (inheriting parent excusals for variations) when present, else falls
+    back to the live proof on ``source_run``'s versions."""
+    req = request if request is not None else FixRequest.model_validate(fix_run.request)
+    keys = list(dict.fromkeys(scenario_keys))
+    if not keys:
+        return {}
+    if req.excused_sub_goals is not None:
+        out: dict[str, frozenset[str]] = {}
+        for key in keys:
+            excused = _excused_for_key(
+                req.excused_sub_goals, key, req.variation_parents
+            )
+            if excused:
+                out[key] = frozenset(excused)
+        return out
+    source_run = fix_run.source_run
+    if source_run is None or not (
+        source_run.suite_version_id and source_run.environment_version_id
+    ):
+        return {}
+    lookup_keys = list(dict.fromkeys([*keys, *req.variation_parents.values()]))
+    live = unverified_checks_for_versions(
+        source_run.suite_version_id,
+        source_run.environment_version_id,
+        lookup_keys,
+        agent_version_id=fix_run.base_agent_version_id,
+    )
+    out = {}
+    for key in keys:
+        excused = _excused_for_key(live, key, req.variation_parents)
+        if excused:
+            out[key] = frozenset(excused)
+    return out
+
+
 def inventory(fix_run: AgentFixRun) -> list[InventoryScenario]:
     """Every scenario a check run may select: the fix's suite (the source run's pinned
     suite, or the fix's own when it wrote variations), or the environment's own
     scenarios when the source run was not pinned. A variation the base version passed is
-    not a case of the fix, so it is left out."""
+    not a case of the fix, so it is left out. Sub-goals excused by the suite proof are
+    omitted so the engine scores each scenario only on its verified checks (and leaves
+    all-excused scenarios unscorable instead of running them into guaranteed errors)."""
+    request = FixRequest.model_validate(fix_run.request)
     suite_version_id = fix_run.suite_version_id or (
         fix_run.source_run.suite_version_id if fix_run.source_run else None
     )
     if suite_version_id:
-        kept = FixRequest.model_validate(fix_run.request).variation_parents
+        kept = request.variation_parents
         dropped = set(written_variations(fix_run.suite_version)) - set(kept)
-        members = (
+        members = list(
             HarnessSuiteMember.no_workspace_objects.filter(
                 suite_version_id=suite_version_id
             )
             .exclude(scenario_key__in=dropped)
             .select_related("scenario")
+            .order_by("number")
+        )
+        excused_by_key = _fix_run_excused_sub_goals(
+            fix_run,
+            [member.scenario_key for member in members],
+            request=request,
         )
         return [
-            _scenario(member.scenario_key, member.content or {}, member.scenario)
-            for member in members.order_by("number")
+            _scenario(
+                member.scenario_key,
+                member.content or {},
+                member.scenario,
+                excused=excused_by_key.get(member.scenario_key, ()),
+            )
+            for member in members
         ]
-    rows = HostedHarnessScenario.no_workspace_objects.filter(
-        job_id=fix_run.environment_id
-    ).order_by("number", "created_at")
-    return [_scenario(row.scenario_key, {}, row) for row in rows]
+    rows = list(
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job_id=fix_run.environment_id
+        ).order_by("number", "created_at")
+    )
+    return [
+        _scenario(
+            row.scenario_key,
+            {},
+            row,
+            excused=_excused_for_key(
+                request.excused_sub_goals, row.scenario_key, request.variation_parents
+            )
+            or (),
+        )
+        for row in rows
+    ]
 
 
 def _scenario(
-    key: str, content: Mapping[str, Any], row: HostedHarnessScenario | None
+    key: str,
+    content: Mapping[str, Any],
+    row: HostedHarnessScenario | None,
+    *,
+    excused: Collection[str] = (),
 ) -> InventoryScenario:
     def field(name: str) -> Any:
         return content.get(name) or (getattr(row, name, None) if row else None) or ""
 
+    names = sub_goal_names(content.get("sub_goals") or getattr(row, "sub_goals", None))
+    if excused:
+        excused_set = set(excused)
+        names = [name for name in names if name not in excused_set]
     return InventoryScenario(
         key=key,
         name=str(field("name")),
         tests=str(field("tests")),
         use_case=str(field("use_case")),
-        sub_goals=sub_goal_names(
-            content.get("sub_goals") or getattr(row, "sub_goals", None)
-        ),
+        sub_goals=names,
     )
 
 
@@ -316,10 +473,11 @@ def variations_minutes(fix_run: AgentFixRun) -> int:
     if run is not None:
         seconds = int(run.payload["runtime"]["max_duration_seconds"])
     else:
-        targets = len(FixRequest.model_validate(fix_run.request).target_scenario_keys)
+        request = FixRequest.model_validate(fix_run.request)
+        targets = len(request.target_scenario_keys)
         seconds = run_max_duration_seconds(
             int(fix_run.environment.payload["runtime"]["max_duration_seconds"]),
-            targets * (1 + VARIATIONS_PER_CASE),
+            targets * (1 + request.variations_per_case),
         )
     return (
         AGENT_FIX_VARIATIONS_WRITE_MINUTES
@@ -442,17 +600,49 @@ def source_failures(
     runs = Q(job=source_run, source_scenario__scenario_key__in=searched - variations)
     if variations_run is not None:
         runs |= Q(job=variations_run, source_scenario__scenario_key__in=variations)
-    found: dict[str, tuple[Any, CheckRecord]] = {}
-    for execution in (
+    executions = list(
         HostedHarnessExecution.no_workspace_objects.filter(runs)
         .select_related("source_scenario", "call_execution")
         .order_by("trial_index", "execution_key")
-    ):
+    )
+    frozen_excused = request.excused_sub_goals
+    live_source_excused: dict[str, list[str]] = (
+        {}
+        if frozen_excused is not None
+        else unverified_checks_for_run(
+            source_run,
+            (
+                request.variation_parents.get(
+                    execution.source_scenario.scenario_key,
+                    execution.source_scenario.scenario_key,
+                )
+                for execution in executions
+            ),
+        )
+    )
+    found: dict[str, tuple[Any, CheckRecord]] = {}
+    for execution in executions:
         key = execution.source_scenario.scenario_key
-        receipt = graded_call_receipt(execution.call_execution.call_metadata)
+        if frozen_excused is not None:
+            allowed = _excused_for_key(frozen_excused, key, request.variation_parents)
+            extra: Sequence[str] = allowed or ()
+        else:
+            allowed = None
+            extra = (
+                _excused_for_key(live_source_excused, key, request.variation_parents)
+                or ()
+            )
+        receipt = _effective_receipt(execution.call_execution.call_metadata, extra)
         if key in found or not isinstance(receipt, Mapping):
             continue
-        record = _record(key, execution.trial_index, receipt, "")
+        record = _record(
+            key,
+            execution.trial_index,
+            receipt,
+            "",
+            allowed_excused=allowed,
+            required_sub_goals=request.failing_sub_goals,
+        )
         if record.status == "ok" and False in record.sub_goals.values():
             found[key] = (execution.call_execution_id, record)
     transcripts = _transcripts(call_id for call_id, _ in found.values())
@@ -497,19 +687,26 @@ def check_run_status(
             logger.warning("agent_fix_span_read_failed", run=str(run.id), exc_info=True)
             unreadable = True
     latencies = _reply_latencies(calls) if finished else {}
+    frozen_excused = request.excused_sub_goals
     records = []
     for execution in executions:
-        receipt = graded_call_receipt(execution.call_execution.call_metadata)
+        key = execution.source_scenario.scenario_key
+        allowed = _excused_for_key(frozen_excused, key, request.variation_parents)
+        receipt = _effective_receipt(
+            execution.call_execution.call_metadata, allowed or ()
+        )
         if not isinstance(receipt, Mapping):
             continue
         records.append(
             _record(
-                execution.source_scenario.scenario_key,
+                key,
                 execution.trial_index,
                 receipt,
                 transcripts.get(execution.call_execution_id, ""),
                 usage=usage.get(str(execution.call_execution_id)),
                 reply_latency_ms=latencies.get(execution.call_execution_id),
+                allowed_excused=allowed,
+                required_sub_goals=request.failing_sub_goals,
             )
         )
     return CheckRunStatus(
@@ -627,14 +824,114 @@ def judged_sub_goals(receipt: Mapping[str, Any]) -> dict[str, bool | None]:
     }
 
 
-def _record_error(receipt: Mapping[str, Any], judged: Mapping[str, bool | None]) -> str:
-    """Why a trial's receipt is unusable as a judged check record, else ``""``."""
-    undecided = [name for name, held in judged.items() if not isinstance(held, bool)]
+_SYNTHETIC_JUDGED_KEYS = frozenset({REPEATED_WRITE, FAILED_BEYOND_CHECKS})
+
+UNVERIFIED_SOURCE_MESSAGE = (
+    "Scenario checks in this run were not verified by the suite proof, so there are no"
+    " verified failing checks for an epoch to fix. Validate the suite's checks and run"
+    " it again."
+)
+
+
+def _has_verified_sub_goal(judged: Mapping[str, bool | None]) -> bool:
+    """Whether ``judged`` contains at least one decided authored sub-goal (excluding
+    synthetic failure markers that cannot produce a passing verdict on a fixed agent)."""
+    return any(
+        isinstance(held, bool) and name not in _SYNTHETIC_JUDGED_KEYS
+        for name, held in judged.items()
+    )
+
+
+def _proof_excused_sub_goals(receipt: Mapping[str, Any]) -> set[str]:
+    """Task sub-goals structurally marked ``proof_excused`` by ``graded_sub_goals`` from
+    the suite proof's ``excused`` list."""
+    by_name = {
+        str(one["name"]): one
+        for one in receipt.get("sub_goals") or []
+        if isinstance(one, Mapping)
+        and one.get("name")
+        and not is_worker_subject(one.get("subject"))
+    }
+    return {
+        name
+        for name, goal in by_name.items()
+        if sub_goal_result(dict(goal)) == "unmeasured"
+        and goal.get(PROOF_EXCUSED_KEY) is True
+    }
+
+
+def _all_checks_proof_excused(
+    receipt: Mapping[str, Any], judged: Mapping[str, bool | None]
+) -> bool:
+    """Whether every authored judged check on ``receipt`` was masked by the suite proof's
+    ``excused`` list, leaving zero verified authored checks to grade."""
+    authored = {
+        name: held
+        for name, held in judged.items()
+        if name not in _SYNTHETIC_JUDGED_KEYS
+    }
+    if not authored or any(isinstance(held, bool) for held in authored.values()):
+        return False
+    excused = _proof_excused_sub_goals(receipt)
+    return bool(excused) and all(name in excused for name in authored)
+
+
+def _record_error(
+    receipt: Mapping[str, Any],
+    judged: Mapping[str, bool | None],
+    *,
+    allowed_excused: Collection[str] | None = None,
+    required_sub_goals: Collection[str] = (),
+) -> str:
+    """Why a trial's receipt is unusable as a judged check record, else ``""``.
+
+    Sub-goals masked by the suite proof's ``excused`` list are dropped when at least one
+    verified authored check decided the trial, so Epoch can grade scenarios whose remaining
+    checks are verified (while run-level scoring still reads them ``no_score``). Any
+    non-proof undecided check, any check newly excused beyond the epoch's frozen set (or
+    named in ``required_sub_goals``), any non-agent failure, or an agent failure with no
+    failing verified check fails closed.
+    """
     if not judged:
         return f"the trial ended {receipt.get('status') or 'without a result'}"
-    if undecided:
-        return f"the judge decided nothing on {', '.join(undecided)}"
-    return ""
+    undecided = [name for name, held in judged.items() if not isinstance(held, bool)]
+    if not undecided:
+        return ""
+    excused = _proof_excused_sub_goals(receipt)
+    unexcused = [name for name in undecided if name not in excused]
+    if unexcused:
+        return f"the judge decided nothing on {', '.join(unexcused)}"
+    if allowed_excused is not None:
+        allowed_set = set(allowed_excused)
+        unexpected = [name for name in undecided if name not in allowed_set]
+        if unexpected:
+            return (
+                "checks required by this epoch are unverified by the suite proof: "
+                f"{', '.join(unexpected)}"
+            )
+    elif required_sub_goals:
+        required_set = set(required_sub_goals)
+        unexpected = [name for name in undecided if name in required_set]
+        if unexpected:
+            return (
+                "checks required by this epoch are unverified by the suite proof: "
+                f"{', '.join(unexpected)}"
+            )
+    failure = receipt.get("failure")
+    if isinstance(failure, Mapping) and failure:
+        if failure.get("domain") != "agent":
+            return f"the trial ended {receipt.get('status') or 'without a result'}"
+        if False not in judged.values():
+            return (
+                "the trial ended on an agent failure with unverified checks: "
+                f"{', '.join(undecided)}"
+            )
+    if _has_verified_sub_goal(judged):
+        return ""
+    return (
+        "all checks on this scenario are unverified by the suite proof: "
+        f"{', '.join(undecided)}"
+    )
 
 
 def _record(
@@ -645,10 +942,17 @@ def _record(
     *,
     usage: CallUsage | None = None,
     reply_latency_ms: float | None = None,
+    allowed_excused: Collection[str] | None = None,
+    required_sub_goals: Collection[str] = (),
 ) -> CheckRecord:
     checks = [one for one in receipt.get("sub_goals") or [] if isinstance(one, Mapping)]
     judged = judged_sub_goals(receipt)
-    error = _record_error(receipt, judged)
+    error = _record_error(
+        receipt,
+        judged,
+        allowed_excused=allowed_excused,
+        required_sub_goals=required_sub_goals,
+    )
     failure = receipt.get("failure")
     # An agent that broke the conversation is judged, not excused.
     agent_broke_it = isinstance(failure, Mapping) and failure.get("domain") == "agent"
@@ -938,31 +1242,98 @@ def _execution_errored(execution: HostedHarnessExecution, receipt: Any) -> bool:
     return receipt_status in HARNESS_ERROR and not agent_failed
 
 
-def _run_has_errored_executions(source_run: HostedHarnessJob) -> bool:
-    """Whether any trial of ``source_run`` ended on a non-agent error before grading."""
-    executions = HostedHarnessExecution.no_workspace_objects.filter(
-        job=source_run
-    ).select_related("call_execution")
-    return any(
-        _execution_errored(
-            execution,
-            graded_call_receipt(execution.call_execution.call_metadata),
-        )
-        for execution in executions
+@dataclass(frozen=True)
+class SourceRunScan:
+    """Single-pass summary of a finished source run's scenario results, execution errors,
+    and suite-proof excusal state."""
+
+    scenarios: list[LaunchScenario]
+    has_errored: bool
+    all_excused_keys: frozenset[str]
+    proof_unjudged_keys: frozenset[str]
+    excused_by_key: dict[str, tuple[str, ...]]
+
+
+def _unverified_check_names(metadata: Any) -> Collection[str]:
+    if not isinstance(metadata, Mapping):
+        return ()
+    raw = metadata.get(UNVERIFIED_KEY)
+    return raw if isinstance(raw, (list, tuple, set, frozenset)) else ()
+
+
+def _trial_passed_with_excused_checks(
+    receipt: Mapping[str, Any] | None,
+    judged: Mapping[str, bool | None],
+    receipt_status: str,
+    unverified_names: Collection[str],
+) -> bool:
+    """Whether a trial whose graded receipt read ``no_score`` solely because the
+    suite proof excused some checks still passed on every verified check."""
+    if (
+        receipt is None
+        or receipt_status != "no_score"
+        or receipt.get("failure")
+        or not any(held is True for held in judged.values())
+    ):
+        return False
+    if not all(
+        isinstance(ev, Mapping)
+        and ev.get("passed") is True
+        and not ev.get("grading_error")
+        for ev in receipt.get("evaluations") or ()
+    ):
+        return False
+    unverified_set = {str(name) for name in unverified_names if name}
+    excused = {
+        str(one["name"])
+        for one in receipt.get("sub_goals") or ()
+        if isinstance(one, Mapping)
+        and one.get("name")
+        and str(one["name"]) in unverified_set
+        and not is_worker_subject(one.get("subject"))
+        and sub_goal_result(dict(one)) == "unmeasured"
+        and one.get("reason") == UNVERIFIED_REASON
+    }
+    return bool(excused) and all(
+        name in excused for name, held in judged.items() if held is None
     )
 
 
-def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
-    """Each scenario of a finished run with its failing sub-goals and overall verdict
-    (incorporating governing platform evals and unmeasured/errored trials), in the
-    suite's order. ``passed`` is the scenario's result over its trials
-    (``scenario_result``): None when nothing of it was judged."""
+def _effective_receipt(
+    metadata: Any,
+    extra_unverified: Sequence[str] = (),
+) -> Any:
+    """A call's receipt graded with both its stored unverified checks and any additional
+    proof-excused checks (from a live suite proof or the epoch's frozen excused set)."""
+    if not extra_unverified or not isinstance(metadata, dict):
+        return graded_call_receipt(metadata)
+    stored = metadata.get(UNVERIFIED_KEY)
+    stored_list = list(stored) if isinstance(stored, (list, tuple)) else []
+    merged = list(dict.fromkeys([*stored_list, *extra_unverified]))
+    return graded_call_receipt({**metadata, UNVERIFIED_KEY: merged})
+
+
+def source_run_scan(
+    source_run: HostedHarnessJob,
+    *,
+    agent_version_id: Any = None,
+) -> SourceRunScan:
+    """Scan ``source_run``'s executions once to derive per-scenario launch verdicts,
+    error presence, all-excused scenarios, proof-only unjudged scenarios, and effective
+    excused checks per scenario."""
     from simulate.services.run_reliability_v3 import scenario_result
 
-    executions = (
+    executions = list(
         HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
         .select_related("call_execution", "source_scenario")
         .order_by("source_scenario__number", "source_scenario__scenario_key")
+    )
+    current_unverified = unverified_checks_for_versions(
+        source_run.suite_version_id,
+        source_run.environment_version_id,
+        (execution.source_scenario.scenario_key for execution in executions),
+        agent_version_id=agent_version_id
+        or getattr(source_run, "agent_version_id", None),
     )
     live_evals = (
         live_eval_specs(source_run.run_test_id)
@@ -973,29 +1344,68 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
     use_required_evals = judged_by_required_evals(required_eval_ids)
     results: dict[str, LaunchScenario] = {}
     outcomes: dict[str, list[str | None]] = defaultdict(list)
+    excused_sets: dict[str, set[str]] = {}
+    has_errored = False
+    saw_decided: set[str] = set()
+    saw_all_excused: set[str] = set()
+    saw_unexcused_undecided: set[str] = set()
+    saw_proof_excused: set[str] = set()
+    disqualified_proof_unjudged: set[str] = set()
     for execution in executions:
         scenario = execution.source_scenario
+        key = scenario.scenario_key
         result = results.setdefault(
-            scenario.scenario_key,
+            key,
             LaunchScenario(
-                key=scenario.scenario_key,
-                name=scenario.name or scenario.scenario_key,
+                key=key,
+                name=scenario.name or key,
                 passed=None,
                 failing_sub_goals=[],
             ),
         )
-        receipt = graded_call_receipt(execution.call_execution.call_metadata)
-        judged = judged_sub_goals(receipt) if isinstance(receipt, Mapping) else {}
+        metadata = execution.call_execution.call_metadata
+        current_for_key = current_unverified.get(key, ())
+        if current_for_key:
+            excused_sets.setdefault(key, set()).update(current_for_key)
+        if isinstance(metadata, Mapping):
+            stored_unverified = metadata.get(UNVERIFIED_KEY)
+            if isinstance(stored_unverified, (list, tuple)):
+                stored_names = [str(one) for one in stored_unverified if one]
+                if stored_names:
+                    excused_sets.setdefault(key, set()).update(stored_names)
+        receipt = _effective_receipt(metadata, current_for_key)
+        receipt_map: Mapping[str, Any] | None = (
+            receipt if isinstance(receipt, Mapping) else None
+        )
+        judged = judged_sub_goals(receipt_map) if receipt_map is not None else {}
         for name, held in judged.items():
             if held is False and name not in result.failing_sub_goals:
                 result.failing_sub_goals.append(name)
         errored = _execution_errored(execution, receipt)
+        has_errored = has_errored or errored
         eval_outcome = _eval_outcome(
             execution.call_execution.eval_outputs,
             live_evals,
             required_ids=required_eval_ids,
             use_required=use_required_evals,
         )
+        if not isinstance(receipt, Mapping) or not judged:
+            disqualified_proof_unjudged.add(key)
+        else:
+            undecided = [
+                name for name, held in judged.items() if not isinstance(held, bool)
+            ]
+            excused = _proof_excused_sub_goals(receipt) if undecided else set()
+            has_unexcused = any(name not in excused for name in undecided)
+            if has_unexcused:
+                saw_unexcused_undecided.add(key)
+                disqualified_proof_unjudged.add(key)
+            elif undecided:
+                saw_proof_excused.add(key)
+            if _has_verified_sub_goal(judged):
+                saw_decided.add(key)
+            elif _all_checks_proof_excused(receipt, judged):
+                saw_all_excused.add(key)
         receipt_status = (
             str(receipt.get("status") or "").strip().lower()
             if isinstance(receipt, Mapping)
@@ -1006,23 +1416,74 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
         elif (
             errored
             or not judged
-            or None in judged.values()
-            or receipt_status in HARNESS_NO_SCORE
             or receipt_status in HARNESS_INCONCLUSIVE
             or eval_outcome == "error"
         ):
             trial_outcome = None
+        elif (None in judged.values() or receipt_status in HARNESS_NO_SCORE) and (
+            use_required_evals
+            or not _trial_passed_with_excused_checks(
+                receipt_map,
+                judged,
+                receipt_status,
+                (*_unverified_check_names(metadata), *current_for_key),
+            )
+        ):
+            trial_outcome = None
         else:
             trial_outcome = "passed"
-        outcomes[scenario.scenario_key].append(trial_outcome)
+        outcomes[key].append(trial_outcome)
+    all_excused_keys = frozenset(
+        saw_all_excused - saw_decided - saw_unexcused_undecided
+    )
     for key, result in results.items():
         verdict = scenario_result(outcomes[key])
         result.passed = None if verdict == "not_scored" else verdict == "passed"
-    return list(results.values())
+        if key in all_excused_keys:
+            # All authored checks are proof-excused; synthetic markers like
+            # duplicate_commits cannot be verified on a fixed agent, so never suggest
+            # this scenario as a target.
+            result.failing_sub_goals = []
+    return SourceRunScan(
+        scenarios=list(results.values()),
+        has_errored=has_errored,
+        all_excused_keys=all_excused_keys,
+        proof_unjudged_keys=frozenset(saw_proof_excused - disqualified_proof_unjudged),
+        excused_by_key={
+            key: tuple(sorted(names))
+            for key, names in sorted(excused_sets.items())
+            if names
+        },
+    )
+
+
+def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
+    """Each scenario of a finished run with its failing sub-goals and overall verdict
+    (incorporating governing platform evals and unmeasured/errored trials), in the
+    suite's order. ``passed`` is the scenario's result over its trials
+    (``scenario_result``): None when nothing of it was judged."""
+    return source_run_scan(source_run).scenarios
+
+
+def unverified_only_scenario_keys(
+    source_run: HostedHarnessJob,
+    scenario_keys: Collection[str] | None = None,
+) -> set[str]:
+    """Scenarios in ``source_run`` whose graded checks are all masked by the suite
+    proof's ``excused`` list, leaving zero verified checks for an Epoch check run."""
+    if scenario_keys is not None and not scenario_keys:
+        return set()
+    all_excused = source_run_scan(source_run).all_excused_keys
+    if scenario_keys is None:
+        return set(all_excused)
+    wanted = set(scenario_keys)
+    return {key for key in all_excused if key in wanted}
 
 
 def _source_run_result_blocker(
-    scenarios: Sequence[LaunchScenario], *, source_run: HostedHarnessJob
+    scenarios: Sequence[LaunchScenario],
+    *,
+    source_run: HostedHarnessJob,
 ) -> HostedHarnessError | None:
     """When a finished run has no failing scenario checks to target, explain why if
     scenarios failed only on platform evals, errored, or went unjudged; None when every
@@ -1031,7 +1492,14 @@ def _source_run_result_blocker(
         return None
     if all(one.passed is True for one in scenarios):
         return None
-    has_errored = _run_has_errored_executions(source_run)
+    scan = source_run_scan(source_run)
+    has_errored = scan.has_errored
+    if all(one.key in scan.all_excused_keys for one in scenarios):
+        return HostedHarnessError(
+            "fix_source_unverified_checks",
+            UNVERIFIED_SOURCE_MESSAGE,
+            status_code=422,
+        )
     if any(one.passed is False for one in scenarios):
         message = (
             "Scenarios in this run failed only on platform evals (and some errored"
@@ -1056,6 +1524,13 @@ def _source_run_result_blocker(
             " be graded. Check the run's errors and run it again."
         )
         return HostedHarnessError("fix_source_errored", message, status_code=422)
+    unjudged_keys = {one.key for one in scenarios if one.passed is None}
+    if unjudged_keys and unjudged_keys <= scan.proof_unjudged_keys:
+        return HostedHarnessError(
+            "fix_source_unverified_checks",
+            UNVERIFIED_SOURCE_MESSAGE,
+            status_code=422,
+        )
     return HostedHarnessError(
         "fix_source_unjudged",
         "No scenarios in this run were graded with a pass or fail, so there are no"
@@ -1078,6 +1553,17 @@ def _worst_case(evals: Any) -> Any:
     winner's grading may run on it. ``evals`` is a count or an expression of one."""
     return Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION) + evals * Decimal(
         settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL
+    )
+
+
+def is_baseline_label(label: str) -> bool:
+    """Whether ``label`` names a baseline or variations check run."""
+    normalized = label.strip().lower()
+    return (
+        normalized == VARIATIONS_LABEL
+        or normalized == "baseline"
+        or normalized.startswith("baseline-")
+        or bool(_BASELINE_LABEL.match(label))
     )
 
 
@@ -1308,12 +1794,23 @@ def outside_attempt_hold_usd(
     searched = len(set(request.target_scenario_keys) - held_back)
     reused = [] if attempt_of is None else _reused_baselines(attempt_of)
     lacking = runs_lacking_verdicts(reused, config_ids)
-    to_grade = sum(1 for run in reused if run.graded_at is None or run.id in lacking)
+    reused_trials = sum(
+        len(span)
+        for run in reused
+        if (span := _covered_repeats(run, _BASELINE_LABEL)) is not None
+    )
+    to_grade_trials = sum(
+        len(span)
+        for run in reused
+        if (run.graded_at is None or run.id in lacking)
+        and (span := _covered_repeats(run, _BASELINE_LABEL)) is not None
+    )
     screen = (2 * searched + len(held_back)) * ungraded
     final = every * OUTSIDE_REPEATS * graded
     confirm = every * OUTSIDE_REPEATS * ungraded
     baseline = every * (
-        (OUTSIDE_REPEATS - len(reused)) * graded + to_grade * (graded - ungraded)
+        (OUTSIDE_REPEATS - reused_trials) * graded
+        + to_grade_trials * (graded - ungraded)
     )
     return screen + final + confirm + baseline
 
@@ -1922,20 +2419,30 @@ def estimated_seconds_remaining(fix_run: AgentFixRun) -> int | None:
         plan = fix_run.plan or {}
         max_candidates = int(plan.get("max_candidates") or 4)
         repeats = int(plan.get("repeats") or 2)
-        completed_baselines = sum(
-            1
+        completed_runs = [
+            r
             for r in check_runs
             if r.state == HostedHarnessJob.State.COMPLETED
-            and _BASELINE_LABEL.match(r.fix_label or "")
+            and r.terminal_at is not None
+            and r.created_at is not None
+        ]
+        completed_baselines = sum(
+            len(span)
+            for r in check_runs
+            if r.state == HostedHarnessJob.State.COMPLETED
+            and (span := _covered_repeats(r, _BASELINE_LABEL)) is not None
         )
         completed_finalists = sum(
-            1
+            len(span)
             for r in check_runs
             if r.state == HostedHarnessJob.State.COMPLETED
-            and _FINALIST_LABEL.match(r.fix_label or "")
+            and (span := _covered_repeats(r, _FINALIST_LABEL)) is not None
         )
-        completed_screens = max(
-            0, len(durations) - completed_baselines - completed_finalists
+        completed_screens = sum(
+            1
+            for r in completed_runs
+            if not _BASELINE_LABEL.match(r.fix_label or "")
+            and not _FINALIST_LABEL.match(r.fix_label or "")
         )
         step = fix_run.step or ""
         if step == FixStep.VERIFY.value:
@@ -1948,7 +2455,11 @@ def estimated_seconds_remaining(fix_run: AgentFixRun) -> int | None:
             )
         else:
             remaining_steps = max(
-                1, repeats + max_candidates + repeats - len(durations)
+                1,
+                repeats
+                + max_candidates
+                + repeats
+                - (completed_baselines + completed_screens + completed_finalists),
             )
     active_credit = 0.0
     for run in check_runs:
@@ -2184,7 +2695,15 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
     if not ids:
         return set()
     counts: dict[Any, list[int]] = {}
-    for job_id, raw_receipt, unverified in (
+    for (
+        job_id,
+        scenario_key,
+        raw_receipt,
+        unverified,
+        raw_excused,
+        raw_failing,
+        raw_variation_parents,
+    ) in (
         HostedHarnessExecution.no_workspace_objects.filter(job_id__in=ids)
         .annotate(
             _receipt=KeyTransform(
@@ -2193,16 +2712,49 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
             _unverified=KeyTransform(
                 UNVERIFIED_KEY, F("call_execution__call_metadata")
             ),
+            _excused=KeyTransform("excused_sub_goals", F("job__fix_run__request")),
+            _failing=KeyTransform("failing_sub_goals", F("job__fix_run__request")),
+            _variation_parents=KeyTransform(
+                "variation_parents", F("job__fix_run__request")
+            ),
         )
-        .values_list("job_id", "_receipt", "_unverified")
+        .values_list(
+            "job_id",
+            "source_scenario__scenario_key",
+            "_receipt",
+            "_unverified",
+            "_excused",
+            "_failing",
+            "_variation_parents",
+        )
     ):
         pair = counts.setdefault(job_id, [0, 0])
         pair[0] += 1
-        receipt = graded_call_receipt(
-            {"hosted_harness_receipt": raw_receipt, UNVERIFIED_KEY: unverified}
+        frozen_excused = raw_excused if isinstance(raw_excused, Mapping) else None
+        variation_parents = (
+            raw_variation_parents
+            if isinstance(raw_variation_parents, Mapping)
+            else None
+        )
+        required_sub_goals = (
+            [str(one) for one in raw_failing if one]
+            if isinstance(raw_failing, list)
+            else ()
+        )
+        allowed = (
+            _excused_for_key(frozen_excused, scenario_key, variation_parents)
+            if scenario_key
+            else None
+        )
+        receipt = _effective_receipt(
+            {"hosted_harness_receipt": raw_receipt, UNVERIFIED_KEY: unverified},
+            allowed or (),
         )
         if not isinstance(receipt, Mapping) or _record_error(
-            receipt, judged_sub_goals(receipt)
+            receipt,
+            judged_sub_goals(receipt),
+            allowed_excused=allowed,
+            required_sub_goals=required_sub_goals,
         ):
             pair[1] += 1
     return {
@@ -2346,12 +2898,17 @@ def answers_request(
     return check_run_reusable(run) if usable is None else usable
 
 
+def _expected_packed_baseline_trials() -> dict[int, int]:
+    """Start repeat -> trials that `all`-mode packing requests for OUTSIDE_REPEATS."""
+    if OUTSIDE_REPEATS >= 3:
+        return {1: OUTSIDE_REPEATS - 1, OUTSIDE_REPEATS: 1}
+    return {1: OUTSIDE_REPEATS}
+
+
 def _reused_baselines(attempt_of: AgentFixRun) -> list[HostedHarnessJob]:
     """The baseline repeats the next outside attempt after ``attempt_of`` reads again.
-    The next attempt asks what the last asked, so each finished baseline is matched to
-    the newest one's scenarios and trials, at the parallelism the next one runs at. This
-    mirrors _finished_earlier's criteria (answers_request), so the hold never counts a
-    run start_check_run runs again."""
+    Mirrors _finished_earlier's exact criteria (label shape, scenarios, trials,
+    parallelism, and usability) for the active pack mode so the hold never under-reserves."""
     finished = list(
         HostedHarnessJob.no_workspace_objects.filter(
             fix_run_id__in=fix_lineage(attempt_of),
@@ -2363,15 +2920,43 @@ def _reused_baselines(attempt_of: AgentFixRun) -> list[HostedHarnessJob]:
     if not finished:
         return []
     newest = (finished[-1].payload or {}).get("metadata") or {}
+    newest_keys = requested_scenario_keys(newest)
     parallelism = check_run_parallelism(attempt_of, for_next_attempt=True)
     usable = reusable_check_run_ids([run.id for run in finished])
-    matching = [
+    if settings.AGENT_FIX_PACK_REPEATS.strip().lower() == "all":
+        expected = _expected_packed_baseline_trials()
+        matching = [
+            run
+            for run in finished
+            if (span := _covered_repeats(run, _BASELINE_LABEL)) is not None
+            and expected.get(span.start) == len(span)
+            and answers_request(
+                run,
+                scenario_keys=newest_keys,
+                trials=len(span),
+                parallelism=parallelism,
+                usable=run.id in usable,
+            )
+        ]
+        return _each_repeat(reversed(matching), _BASELINE_LABEL, first_wins=True)
+    unpacked = [
         run
         for run in finished
+        if (m := _BASELINE_LABEL.match(run.fix_label or "")) is not None
+        and m.group(2) is None
+    ]
+    if not unpacked:
+        return []
+    newest_unpacked_trials = ((unpacked[-1].payload or {}).get("metadata") or {}).get(
+        "trials"
+    )
+    matching = [
+        run
+        for run in unpacked
         if answers_request(
             run,
-            scenario_keys=requested_scenario_keys(newest),
-            trials=newest.get("trials"),
+            scenario_keys=newest_keys,
+            trials=newest_unpacked_trials,
             parallelism=parallelism,
             usable=run.id in usable,
         )
@@ -2438,8 +3023,8 @@ def _pooled(
 
 # The base version's repeats and a candidate's final check, the runs a winner's evals compare.
 # A repeat that failed on our side is asked for once more as ``<label>-again``.
-_BASELINE_LABEL = re.compile(r"^baseline-r(\d+)(?:-again)?$")
-_FINALIST_LABEL = re.compile(r"^c\d+-finalist-r(\d+)(?:-again)?$")
+_BASELINE_LABEL = re.compile(r"^baseline-r(\d+)(?:x(\d+))?(?:-again)?$")
+_FINALIST_LABEL = re.compile(r"^c\d+-finalist-r(\d+)(?:x(\d+))?(?:-again)?$")
 
 
 _UNGRADED_STATES = (
@@ -2449,21 +3034,62 @@ _UNGRADED_STATES = (
 )
 
 
+def _covered_repeats(run: HostedHarnessJob, label: re.Pattern[str]) -> range | None:
+    """Logical repeat range covered by ``run`` (e.g. baseline-r1x2 covers 1..2; unpacked covers 1)."""
+    found = label.match(run.fix_label or "")
+    if found is None:
+        return None
+    start = int(found.group(1))
+    packed = int(found.group(2)) if found.group(2) is not None else 1
+    return range(start, start + max(1, packed))
+
+
+def _repeat_start(run: HostedHarnessJob, label: re.Pattern[str]) -> int:
+    span = _covered_repeats(run, label)
+    return span.start if span is not None else 0
+
+
 def _each_repeat(
-    runs: Iterable[HostedHarnessJob], label: re.Pattern[str]
+    runs: Iterable[HostedHarnessJob],
+    label: re.Pattern[str],
+    *,
+    first_wins: bool = False,
 ) -> list[HostedHarnessJob]:
     """Each repeat's run: its replacement when the first failed and the engine asked for it
-    again, else the first. A run that failed or was cancelled is never one, so a repeat
-    with no other is left out."""
-    chosen: dict[str, HostedHarnessJob] = {}
+    again, else the first. Packed runs (e.g. baseline-r1x2) claim their full logical repeat
+    span without overlapping unpacked runs. When ``first_wins`` is true, the first valid run
+    seen for a repeat span wins (for newest-first streams)."""
+    if first_wins:
+        selected: list[HostedHarnessJob] = []
+        covered: set[int] = set()
+        for run in runs:
+            if run.state in _UNGRADED_STATES:
+                continue
+            span = _covered_repeats(run, label)
+            if span is None or any(r in covered for r in span):
+                continue
+            covered.update(span)
+            selected.append(run)
+        return sorted(selected, key=lambda run: _repeat_start(run, label))
+    chosen: dict[range, HostedHarnessJob] = {}
     for run in runs:
-        found = label.match(run.fix_label)
-        if found is None or run.state in _UNGRADED_STATES:
+        if run.state in _UNGRADED_STATES:
             continue
-        repeat = found.group(1)
-        if repeat not in chosen or run.fix_label.endswith("-again"):
-            chosen[repeat] = run
-    return [chosen[repeat] for repeat in sorted(chosen, key=int)]
+        span = _covered_repeats(run, label)
+        if span is None:
+            continue
+        if span not in chosen or (run.fix_label or "").endswith("-again"):
+            chosen[span] = run
+    selected = []
+    covered = set()
+    for span, run in sorted(
+        chosen.items(), key=lambda item: (item[0].start, -len(item[0]))
+    ):
+        if any(r in covered for r in span):
+            continue
+        covered.update(span)
+        selected.append(run)
+    return selected
 
 
 def fix_winner(fix_run: AgentFixRun) -> AgentFixCandidate | None:
@@ -2581,7 +3207,23 @@ def graded_check_runs(
         .order_by("-created_at")
         if _BASELINE_LABEL.match(run.fix_label)
     ]
-    base = _each_repeat([*own, *adopted, *graded_earlier], _BASELINE_LABEL)
+    local_base = _each_repeat([*own, *adopted], _BASELINE_LABEL)
+    covered: set[int] = set()
+    for run in local_base:
+        span = _covered_repeats(run, _BASELINE_LABEL)
+        if span is not None:
+            covered.update(span)
+    earlier_base: list[HostedHarnessJob] = []
+    for run in _each_repeat(graded_earlier, _BASELINE_LABEL, first_wins=True):
+        span = _covered_repeats(run, _BASELINE_LABEL)
+        if span is None or any(r in covered for r in span):
+            continue
+        covered.update(span)
+        earlier_base.append(run)
+    base = sorted(
+        [*local_base, *earlier_base],
+        key=lambda run: _repeat_start(run, _BASELINE_LABEL),
+    )
     final = _each_repeat(
         (run for run in check_runs if run.agent_version_id == winner.agent_version_id),
         _FINALIST_LABEL,
@@ -3538,8 +4180,9 @@ def ship_readiness(
 
 
 def fewest_failing_cases() -> int:
-    """The fewest failing cases a fix starts from: below the floor it writes variations of
-    each, and with every variation failing these just reach it."""
+    """The fewest failing cases a fix starts from: kept at the base variation ratio
+    (3 at the default floor of 12) so oversampling does not lower the starting
+    failing-case minimum."""
     floor = settings.AGENT_FIX_MIN_FAILING_CASES
     return -(-floor // (1 + VARIATIONS_PER_CASE))
 
@@ -3547,11 +4190,11 @@ def fewest_failing_cases() -> int:
 def verified_cases_min() -> int:
     """The fewest failing cases a fix that writes variations can end verified from. Its
     held-back cases must come from HELD_BACK_VERIFIED_MIN cases, held back each with its
-    variations, within one in HELD_BACK_SHARE of all its cases; every case brings at most
-    VARIATIONS_PER_CASE variations, so the cases kept to search on hold at least
-    (HELD_BACK_SHARE - 1) times what is held back."""
+    variations, within one in HELD_BACK_SHARE of all its cases; each searched case brings
+    at most VARIATIONS_PER_CASE_MAX variations, so the cases kept to search on must hold
+    at least (HELD_BACK_SHARE - 1) times what is held back."""
     held = HELD_BACK_VERIFIED_MIN
-    return held + -(-(HELD_BACK_SHARE - 1) * held // (1 + VARIATIONS_PER_CASE))
+    return held + -(-(HELD_BACK_SHARE - 1) * held // (1 + VARIATIONS_PER_CASE_MAX))
 
 
 _UNSAVED_WORDS = {"suite": "scenario", "environment": "setup"}
@@ -3776,10 +4419,8 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
     )
     failing = len(targets)
     # Below the floor a fix's suite also holds the variations it writes.
-    variations = (
-        VARIATIONS_PER_CASE * failing
-        if failing < settings.AGENT_FIX_MIN_FAILING_CASES
-        else 0
+    variations = failing * variations_per_case_for(
+        failing, settings.AGENT_FIX_MIN_FAILING_CASES
     )
     constraints = read_epoch_constraints(
         version.agent_definition if version is not None else None
@@ -3865,6 +4506,7 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
             scenarios_min=fewest_failing_cases(),
             cases_min=settings.AGENT_FIX_MIN_FAILING_CASES,
             variations_per_case=VARIATIONS_PER_CASE,
+            variations_per_case_max=VARIATIONS_PER_CASE_MAX,
             verified_cases_min=verified_cases_min(),
             scenarios_max=SCENARIOS_MAX,
         ),
@@ -4127,7 +4769,7 @@ def preload_variations_progress(
             failing_count = sum(1 for key in orig_keys if key in failing_keys)
         else:
             failing_count = len(orig_keys)
-        target_count = failing_count * VARIATIONS_PER_CASE
+        target_count = failing_count * req.variations_per_case
 
         if run.suite_version_id is None:
             turn = turn_by_run.get(run.id)

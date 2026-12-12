@@ -420,7 +420,7 @@ Each of these is off until you set it.
     keys = ["COMPOSE_PROFILES"]
     default = "empty"
     setups = ["S", "D"]
-    text = "Read by Docker Compose, comma-separated. Standalone: `sandbox` runs code evals in the privileged nsjail `code-executor` container instead of the app container (use it when people who write code evals must not trust one another; set it in `.env`, not only with `--profile`, because the app reads it to route evals); `ml` adds the `serving` embedding-model container (a few GB of RAM) for embedding-based evals and knowledge bases. Distributed: `all` adds the per-queue workers, the Temporal UI and the PeerDB UI; `workers`, `observability` and `peerdb` add one group each."
+    text = "Read by Docker Compose, comma-separated. Standalone: `sandbox` starts the privileged nsjail `code-executor` container for multi-tenant isolation or JavaScript code evals instead of the built-in Python sandbox (set it in `.env` or export it in your shell; `docker-compose.yml` forwards `COMPOSE_PROFILES` to the app); `ml` adds the `serving` embedding-model container (a few GB of RAM) for embedding-based evals and knowledge bases. Distributed: `all` adds the per-queue workers, the Temporal UI and the PeerDB UI; `workers`, `observability` and `peerdb` add one group each."
 
   [[part.section]]
   heading = "Google Cloud and Vertex AI"
@@ -713,10 +713,10 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Sandbox snapshot names, comma-separated, whose hook measures the model calls of an agent that traces nothing itself. A name counts only when `ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS` lists it too. Empty means an untraced agent's runs export nothing. List a snapshot only once it carries agent-learning-kit's `simulation_measure` module: an older hook puts the agent's ingest key on any exporter the agent aims at its own traces endpoint."
 
     [[part.section.row]]
-    keys = ["HARNESS_OBSERVABILITY", "FI_HARNESS_PROJECT"]
+    keys = ["HARNESS_OBSERVABILITY", "HARNESS_OBSERVABILITY_PROJECT", "HARNESS_OBSERVABILITY_URL", "FI_HARNESS_PROJECT"]
     default = "empty (off)"
     setups = ["S", "D", "H"]
-    text = "Not applied to hosted sandboxes. Whatever `HARNESS_OBSERVABILITY` is set to, the harness in a hosted sandbox never traces itself into Observe: it always runs with that tracing off, and the backend's `FI_API_KEY` and `FI_SECRET_KEY` are never sent to a sandbox. `FI_HARNESS_PROJECT` (the project that tracing would write to) therefore has no effect there either."
+    text = "Not applied to hosted sandboxes. Whatever `HARNESS_OBSERVABILITY` is set to, the harness in a hosted sandbox never traces itself into Observe: it always runs with that tracing off, and neither `HARNESS_OBSERVABILITY_API_KEY` / `HARNESS_OBSERVABILITY_SECRET_KEY` nor the backend's `FI_API_KEY` / `FI_SECRET_KEY` are ever sent to a sandbox. `HARNESS_OBSERVABILITY_PROJECT`, `HARNESS_OBSERVABILITY_URL`, and legacy `FI_HARNESS_PROJECT` therefore have no effect on hosted self-tracing."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_WEBRTC_EGRESS_CIDRS"]
@@ -1065,6 +1065,18 @@ Distributed's `backend` read them too.
     text = "Send eligible simulation runs to the runner."
 
     [[part.section.row]]
+    keys = ["SIMULATION_RUNNER_LAUNCH_TASK_QUEUE"]
+    default = "`simulation_runner`"
+    setups = ["D", "H"]
+    text = "Task queue for hosted harness sandbox launches (`simulation_runner` or `simulation_runner_launch`). Keep default until dedicated launch workers are running."
+
+    [[part.section.row]]
+    keys = ["SIMULATION_RUNNER_POLL_TASK_QUEUE"]
+    default = "`simulation_runner`"
+    setups = ["D", "H"]
+    text = "Task queue for hosted harness gateway workflows and attempt polls (`simulation_runner` or `simulation_runner_poll`). Keep default until dedicated poll workers are running."
+
+    [[part.section.row]]
     keys = ["HOSTED_RUNNER_VOICE_ENABLED"]
     default = "`false`"
     setups = ["D", "H"]
@@ -1169,18 +1181,18 @@ Distributed's `backend` read them too.
   [[part.section]]
   heading = "Deployment telemetry"
   body = '''
-Deployment telemetry is **on** by default, so Future AGI knows how many
-installs run which version. It never sends traces, prompts, completions,
-datasets or any other content. What it sends and when, what the opt-out still
-sends, and how to see what your install sent:
+Deployment telemetry is **off** by default (opt-in via `FUTURE_AGI_ANALYTICS=true`).
+When enabled, it sends only version and usage counts—never traces, prompts,
+completions, datasets or any other content, and org/workspace identifiers are
+pseudonymized. What it sends and how to control it:
 [Telemetry and outbound connections](/docs/self-hosting/configuration/telemetry).
 '''
 
     [[part.section.row]]
     keys = ["FUTURE_AGI_TELEMETRY_DISABLED"]
-    default = "`false`"
+    default = "`true`"
     setups = ["S", "D", "H"]
-    text = '`true` opts out (`1`, `yes` and `on` also work): no email addresses, heartbeats or journey events are sent, and buffered telemetry is deleted; one minimal registration remains ([what it contains](/docs/self-hosting/configuration/telemetry#turn-it-off)). `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes it before anything starts. Helm: `config.telemetry=false`.'
+    text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a minimal registration ping. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`.'
     tag = "telemetry"
 
     [[part.section.row]]
@@ -1519,6 +1531,18 @@ values for these settings at startup. Deploy the backend and frontend together.
     default = "empty: the community Discord"
     setups = ["S", "D", "H"]
     text = "Where the sidebar's Help entry points."
+
+    [[part.section.row]]
+    keys = ["VITE_AG_GRID_LICENSE_KEY"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = "Optional AG Grid Enterprise license key injected into runtime config.js at container start."
+
+    [[part.section.row]]
+    keys = ["VITE_OMEGA_CONSOLE_URL"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = "Optional URL for the embedded Console iframe (for example `https://console.example.com/?embed=1` or `/omega/console/?embed=1` behind a reverse proxy)."
 
   [[part.section]]
   heading = "SQL workbench"
@@ -1885,6 +1909,12 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     text = "Slots of the all-queues `worker`. Standalone ignores these (see `FI_APP_TEMPORAL_*`)."
 
     [[part.section.row]]
+    keys = ["TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS"]
+    default = "empty (disabled)"
+    setups = ["D", "H"]
+    text = "Host and port (for example `0.0.0.0:9091`) for Temporal SDK worker Prometheus `/metrics` scraping, including per-queue schedule-to-start latency histograms."
+
+    [[part.section.row]]
     keys = ["TEMPORAL_DEFAULT_MAX_ACTIVITIES", "TEMPORAL_DEFAULT_MAX_WORKFLOWS"]
     default = "`100`, `100`"
     setups = ["D"]
@@ -2150,6 +2180,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`*`"
     setups = ["S", "D", "H"]
     text = "Host names the API answers to, comma-separated. Standalone adds `127.0.0.1,localhost` to a list without `*`, because the container's own health checks call the API on loopback. Distributed adds nothing: include `backend,localhost,127.0.0.1` yourself, since the workers call the API as `backend` (live updates, harness callbacks) and `./bin/install` checks it on `localhost`. Helm: `config.allowedHosts`, to which the chart adds localhost, its service names, the API host and the pod's own IP (`$(POD_IP)`, the Host of load balancer health checks that probe pods directly); empty (the default) means the API host once the API has a public URL, else `*`."
+
+    [[part.section.row]]
+    keys = ["RL_API_HOSTS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Dedicated host names for the RL API, comma-separated bare hostnames (e.g. `rl.example.com`; wildcards, leading dots, and ports are rejected at startup). Requests on these hosts route only to the root RL endpoints (`/health`, `/list_environments`, `/create_session`, etc.), with the rest of the platform returning 404. Generated `base_url` values take their scheme from `BASE_URL` and preserve any non-default port from the incoming `Host` header (so behind a reverse proxy on standard ports the URL has no port, while local stacks preserve `:8000`). Non-empty entries are appended to `ALLOWED_HOSTS` (when not `*`) and `CSRF_TRUSTED_ORIGINS`. Helm: `config.extraEnv`. Empty (the default) keeps all RL endpoints under `/simulate/api/rl/v1/` only."
 
     [[part.section.row]]
     keys = ["CORS_ALLOWED_ORIGINS"]
@@ -2423,9 +2459,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_LOCAL_FALLBACK"]
-    default = "`false` (Standalone: fixed `false`)"
+    default = "`false` (Standalone: always `false`)"
     setups = ["D", "H"]
-    text = "`true` runs code evals inside the worker when `code-executor` cannot be reached, next to the platform's secrets. Off, they fail with `Code executor unavailable`. Only for installs that cannot run the privileged `code-executor` and where everyone who can write code evals is trusted; ignored on Future AGI Cloud. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-fail-with-code-executor-unavailable). Helm: `codeExecutor.localFallback`."
+    text = "`true` allows Distributed/Helm workers to run code evals in-process when `code-executor` cannot be reached (next to the platform's secrets). Off by default, failing closed with `Code executor unavailable`. Standalone always uses the built-in sandbox or the `sandbox` profile nsjail executor and never falls back in-process. Ignored on Future AGI Cloud. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-fail-with-code-executor-unavailable). Helm: `codeExecutor.localFallback`."
 
     [[part.section.row]]
     keys = ["MODEL_SERVING_URL"]
@@ -2706,7 +2742,7 @@ collected them can be indexed later with `fi-observed-catalog-backfill`
     keys = ["PROPERTY_CATALOG_KAFKA_RETENTION_MS", "PROPERTY_CATALOG_KAFKA_RETENTION_HOURS"]
     default = "`259200000`, `72`"
     setups = ["D"]
-    text = "Topic retention and the broker's log retention."
+    text = "Topic retention and the broker's log retention. The catalog consumer reads the milliseconds value as `FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS` to log its lag as a share of retention (`0` or unset: unknown)."
 
     [[part.section.row]]
     keys = ["PROPERTY_CATALOG_KAFKA_CPUS", "PROPERTY_CATALOG_KAFKA_MEMORY", "PROPERTY_CATALOG_KAFKA_HEAP_OPTS"]
@@ -2962,6 +2998,18 @@ nothing. Change what they are derived from instead, or use a
     default = "fixed"
     setups = ["S", "D"]
     text = "Only the bootstrap jobs change the database schema."
+
+    [[part.section.row]]
+    keys = ["STARTUP_DB_MUTATION_MODE"]
+    default = "fixed (`operator` on the bootstrap process only)"
+    setups = ["S", "D"]
+    text = "Set only on the Standalone `[program:bootstrap]` process (never service-wide on `app`, API, workers, or `docker compose exec`) so bootstrap migrations run when `ENV_TYPE=production`."
+
+    [[part.section.row]]
+    keys = ["FI_BOOTSTRAP_MAX_RETRIES"]
+    default = "`5`"
+    setups = ["S"]
+    text = "Maximum consecutive Standalone bootstrap attempts before `[program:bootstrap]` logs `[bootstrap] FAILED:` and stops retrying."
 
     [[part.section.row]]
     keys = ["FI_EMBEDDED_TEMPORAL_WORKER", "TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT"]

@@ -36,6 +36,10 @@ const (
 	// CostSourceCatalogue marks a cost priced from the model database.
 	CostSourceCatalogue = "catalogue"
 
+	// CostSourceCacheHit marks a response served from the gateway cache with
+	// no upstream call and zero incurred cost.
+	CostSourceCacheHit = "cache_hit"
+
 	// maxUnpricedWarnings bounds the warn-once set so a caller cycling through
 	// model names cannot grow it without limit.
 	maxUnpricedWarnings = 1024
@@ -131,6 +135,14 @@ func (p *Plugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pip
 // ProcessResponse calculates request cost from usage data and stores it in metadata.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if !p.enabled {
+		return pipeline.ResultContinue()
+	}
+
+	// Gateway cache hits make no upstream provider call, so incurred cost is
+	// always zero even when the cached response carries token usage.
+	if rc.Flags.CacheHit {
+		rc.Metadata["cost"] = "0.000000"
+		rc.Metadata["cost_source"] = CostSourceCacheHit
 		return pipeline.ResultContinue()
 	}
 
