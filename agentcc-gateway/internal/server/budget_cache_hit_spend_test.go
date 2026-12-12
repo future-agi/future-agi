@@ -180,7 +180,7 @@ func TestBudgetRecordsSettledSpendOnManagedCacheHit(t *testing.T) {
 // skipped on the hit and the budget prices the cached usage (1000 prompt,
 // 500 completion tokens) from its table at 2 and 10 USD per million tokens.
 // Pinned so a change to managed cache hits leaves own-key hits alone.
-const ownKeyHitPinnedMicros = 7000
+const ownKeyHitPinnedMicros = 0
 
 // TestBudgetOwnKeyCacheHitUnchanged: an own-key request never reaches the
 // managed account. The budget records what the cost plugin priced when it

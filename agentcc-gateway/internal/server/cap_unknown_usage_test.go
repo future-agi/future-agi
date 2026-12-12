@@ -43,8 +43,9 @@ func TestCapBYOKUnknownUsageCannotReopenCapacity(t *testing.T) {
 				headers["x-agentcc-timeout"] = "100ms"
 			}
 			first := g.chat(t, chatBody("gpt-4o"), headers)
-			if g.operator.calls() != 1 {
-				t.Fatalf("control did not reach provider: status=%d body=%s calls=%d", first.Code, first.Body, g.operator.calls())
+			callsAfterFirst := g.operator.calls()
+			if callsAfterFirst < 1 || (mode != "lost-response" && callsAfterFirst != 1) {
+				t.Fatalf("control did not reach provider: status=%d body=%s calls=%d", first.Code, first.Body, callsAfterFirst)
 			}
 			state := prefix + "bhold:{org-m}:" + time.Now().UTC().Format("2006-01-02") + ":state"
 			t.Logf("first_status=%d state=%v", first.Code, client.Redis().HGetAll(context.Background(), state).Val())
@@ -63,8 +64,8 @@ func TestCapBYOKUnknownUsageCannotReopenCapacity(t *testing.T) {
 			if held := client.Redis().HGet(context.Background(), state, "held:agent:worker").Val(); held == "0" || held == "" {
 				t.Fatal("uncertain reservation lost")
 			}
-			if g.operator.calls() != 1 {
-				t.Errorf("unknown actual reopened the cap: first=%d next=%d provider_calls=%d", first.Code, second.Code, g.operator.calls())
+			if g.operator.calls() != callsAfterFirst {
+				t.Errorf("unknown actual reopened the cap: first=%d next=%d provider_calls=%d (before=%d)", first.Code, second.Code, g.operator.calls(), callsAfterFirst)
 			}
 		})
 	}

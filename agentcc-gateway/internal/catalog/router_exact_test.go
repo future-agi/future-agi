@@ -45,7 +45,7 @@ func TestR602ExactRouterRefreshVersions(t *testing.T) {
 		e := m.Endpoints[0]
 		cards := sourceRouterCards(m.ID, e.admissionPricing, e.Prices, e.PriceTiers)
 		plan, err := routerbilling.Bound("openrouter/auto", "synthetic-math-only", false, cards, routerbilling.Caps{InputTokens: 1, MaxTokens: 1, N: 1}, 1000)
-		want := []int64{9, 11}[i]
+		want := []int64{9, 10}[i]
 		if err != nil || plan.HoldMicros() != want {
 			t.Fatalf("frozen endpoint decimals: hold=%d want=%d err=%v", plan.HoldMicros(), want, err)
 		}

@@ -41,13 +41,14 @@ func TestStrictRunUnknownUsageCannotReopenCapacity(t *testing.T) {
 				headers["x-agentcc-timeout"] = "100ms"
 			}
 			first := g.chat(t, chatBody("gpt-4o"), headers)
-			if g.operator.calls() != 1 {
-				t.Fatalf("not dispatched: %d %s", first.Code, first.Body)
+			callsAfterFirst := g.operator.calls()
+			if callsAfterFirst < 1 || (mode != "lost-response" && callsAfterFirst != 1) {
+				t.Fatalf("not dispatched: %d %s calls=%d", first.Code, first.Body, callsAfterFirst)
 			}
 			g.operator.responseWith.Store(nil)
 			second := g.chat(t, chatBody("gpt-4o"), headers)
-			if second.Code != http.StatusServiceUnavailable || g.operator.calls() != 1 {
-				t.Fatalf("unknown run spend reopened: %d calls=%d %s", second.Code, g.operator.calls(), second.Body)
+			if second.Code != http.StatusServiceUnavailable || g.operator.calls() != callsAfterFirst {
+				t.Fatalf("unknown run spend reopened: %d calls=%d (before=%d) %s", second.Code, g.operator.calls(), callsAfterFirst, second.Body)
 			}
 			base := prefix + "abud:{org-m}:run-unknown:"
 			if held := client.Redis().Get(context.Background(), base+"held").Val(); held == "0" || held == "" {

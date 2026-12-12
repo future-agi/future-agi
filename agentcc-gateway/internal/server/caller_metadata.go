@@ -322,7 +322,7 @@ var reservedMetadataKeys = setOf(
 	metaModelAliasRequested,                        // the gateway's record of an omega alias (applyAgentContext)
 	metaRoutingOptions, metaUpstreamProviderObject, // Gateway-written routing evidence
 	metaSourceChoice, // The auto pool's managed source choice
-	"routing_strategy", "routing_strategy_applied", "routing_rule",
+	"routing_strategy", "routing_strategy_applied", "routing_rule", "routing_variant", "outcome",
 	"provider_locked", "provider_lock_target", "race_winner",
 	"complexity_tier", "complexity_score", "complexity_source", "complexity_provider",
 	"complexity_override", "complexity_original_model",

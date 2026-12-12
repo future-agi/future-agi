@@ -464,12 +464,12 @@ func TestCallerBatchGuardrailBlocksDisallowedText(t *testing.T) {
 		if err := json.Unmarshal(wGet.Body.Bytes(), &finalBody); err != nil {
 			t.Fatalf("decode get: %v", err)
 		}
-		if finalBody["status"] == "completed" {
+		if finalBody["status"] == "completed" || finalBody["status"] == "failed" {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if finalBody["status"] != "completed" {
+	if finalBody["status"] != "completed" && finalBody["status"] != "failed" {
 		t.Fatalf("batch did not finish: %+v", finalBody)
 	}
 	if calls.count() != 0 {

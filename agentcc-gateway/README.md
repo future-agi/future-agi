@@ -17,7 +17,7 @@ Route · cache · govern · guard · observe. Single Go binary. Drop-in OpenAI A
 
 <p>
   <a href="https://github.com/future-agi/future-agi/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square" alt="Apache 2.0"></a>
-  <a href="./go.mod"><img src="https://img.shields.io/badge/built%20with-Go%201.26.10-00ADD8?style=flat-square&logo=go" alt="Go 1.26.10"></a>
+  <a href="./go.mod"><img src="https://img.shields.io/badge/built%20with-Go%201.26.12-00ADD8?style=flat-square&logo=go" alt="Go 1.26.12"></a>
   <a href="./go.mod"><img src="https://img.shields.io/badge/requires-Go%201.26%2B-00ADD8?style=flat-square&logo=go" alt="Go 1.26"></a>
   <a href="https://docs.futureagi.com/docs/prism"><img src="https://img.shields.io/badge/docs-docs.futureagi.com-fafafa?style=flat-square" alt="Docs"></a>
   <a href="https://discord.com/invite/n2tCUKBkAw"><img src="https://img.shields.io/badge/community-Discord-5865F2?style=flat-square" alt="Discord"></a>
@@ -108,7 +108,7 @@ curl http://localhost:8080/v1/chat/completions \
   }'
 ```
 
-<details><summary><b>Run from source (Go 1.26.10 or newer)</b></summary>
+<details><summary><b>Run from source (Go 1.26.12 or newer)</b></summary>
 
 ```bash
 git clone https://github.com/future-agi/future-agi.git
@@ -118,7 +118,7 @@ cp config.example.yaml config.yaml
 go run ./cmd/agentcc --config config.yaml
 ```
 
-`go.mod` needs Go 1.26+ (its `go 1.26.10` line), matching the pinned go1.26.10 toolchain this release is built and tested with. With the default `GOTOOLCHAIN=auto`, an older Go downloads go1.26.10 from the module proxy and builds with it; a newer Go builds with itself.
+`go.mod` needs Go 1.26+ (its `go 1.26.12` line), matching the pinned go1.26.12 toolchain this release is built and tested with. With the default `GOTOOLCHAIN=auto`, an older Go downloads go1.26.12 from the module proxy and builds with it; a newer Go builds with itself.
 
 The `--config` flag explicitly loads the file you just copied. Alternatively,
 set `AGENTCC_CONFIG_FILE` to its path. The example binds to `0.0.0.0:8080`

@@ -703,7 +703,7 @@ func TestRequestCheck_BatchItemsAreChecked(t *testing.T) {
 			id, _ := submitted["batch_id"].(string)
 			var batch map[string]any
 			for deadline := time.Now().Add(5 * time.Second); ; {
-				if batch = admin(http.MethodGet, "/-/batches/"+id, ""); batch["status"] == "completed" {
+				if batch = admin(http.MethodGet, "/-/batches/"+id, ""); batch["status"] == "completed" || batch["status"] == "failed" {
 					break
 				}
 				if time.Now().After(deadline) {

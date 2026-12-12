@@ -193,7 +193,26 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 		// Chat's routed model is already on rc.Request.
 		provider, _, err = h.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, rc.Request.Model)
 		if err != nil {
-			return nil, RouteResult{}, err
+			var apiErr *models.APIError
+			if (errors.As(err, &apiErr) && apiErr.Status >= http.StatusInternalServerError) || len(rc.CallerFallbacks) > 0 {
+				origModel := rc.Request.Model
+				for _, fbModel := range h.effectiveFallbackPlan(rc, fallbackRouteFor(rc, origModel, origModel)) {
+					excluded := make(map[string]bool)
+					if fbP, fbProviderID, resolvedModel, ok := h.admitModelFallbackExcluding(ctx, orgID, orgCfg, rc, fbModel, excluded); ok {
+						rc.Flags.FallbackUsed = true
+						rc.SetMetadata("original_model", origModel)
+						rc.SetMetadata("fallback_model", fbModel)
+						rc.Provider = fbProviderID
+						rc.Request.Model = resolvedModel
+						provider = fbP
+						err = nil
+						break
+					}
+				}
+			}
+			if err != nil {
+				return nil, RouteResult{}, err
+			}
 		}
 	}
 	// Nor may resolution substitute another model for a Console run's

@@ -71,9 +71,11 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		activeProvider := provider
 		err := h.retryRoutedCall(ctx, orgCfg, false, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
 			return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, activeProvider, func() error {
+				attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, originalModel)
+				defer attemptCancel()
 				var err error
-				resp, err = h.callChat(ctx, rc, activeProvider, rc.Provider, kind, previous)
-				return err
+				resp, err = h.callChat(attemptCtx, rc, activeProvider, rc.Provider, kind, previous)
+				return wrapAttemptTimeout(ctx, attemptCtx, err)
 			})
 		})
 		// Automatic in-request 429/529/503 failover across remaining Connected Accounts (Truth F3).

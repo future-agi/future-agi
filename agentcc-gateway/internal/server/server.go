@@ -1378,7 +1378,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"status":"not_ready"}`))
 		return
 	}
-	if s.redisClient != nil && !s.hosted {
+	if s.redisClient != nil && !s.hosted && !s.hasCapBudgetPlugin() {
 		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
 		err := s.redisClient.Ping(ctx)
 		cancel()

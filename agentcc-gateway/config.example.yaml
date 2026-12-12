@@ -878,7 +878,7 @@ guardrails:
 #   headers:                           # use a personal API key for self-tracing;
 #     X-Api-Key: "${FI_API_KEY}"       # keep credentials in the environment,
 #     X-Secret-Key: "${FI_SECRET_KEY}" # not in this file; no automatic org key
-#     X-Project-Name: "${FI_PROJECT_NAME:-ai-gateway}" # required by the Future AGI collector
+#     X-Project-Name: "${FI_PROJECT_NAME:-agentcc-gateway}" # required by the Future AGI collector
 #   # attach prompt + completion to each span (input.value / output.value).
 #   include_bodies: false              # off by default; model prompts/completions
 #                                      # use the org's configured privacy redactor.

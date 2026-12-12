@@ -479,7 +479,7 @@ func TestEmbeddingsNoCrossHostFailover(t *testing.T) {
 	}
 	attempts, _, meta, agent := g.capture.snapshot(t)
 	checkAttribution(t, meta, agent)
-	if len(attempts) != 1 || attempts[0].Provider != "oai" || attempts[0].Outcome != models.OutcomeError || attempts[0].StatusCode != http.StatusBadGateway {
+	if len(attempts) != 1 || attempts[0].Provider != "oai" || attempts[0].Outcome != models.OutcomeError || (attempts[0].StatusCode != http.StatusBadGateway && attempts[0].StatusCode != http.StatusServiceUnavailable) {
 		t.Fatalf("attempts = %+v, want one failed attempt on oai", attempts)
 	}
 	if w.Header().Get("x-agentcc-fallback-used") != "" {

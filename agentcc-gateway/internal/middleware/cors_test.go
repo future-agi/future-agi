@@ -172,7 +172,7 @@ func TestCORS_BrowserEvidenceExposure(t *testing.T) {
 	exposed := strings.Join([]string{
 		"X-Agentcc-Request-Id", "X-Agentcc-Trace-Id", "X-Agentcc-Provider",
 		"X-Agentcc-Model-Used", "X-Agentcc-Latency-Ms", "X-Agentcc-Cost",
-		"X-Agentcc-Cache", "X-Agentcc-Timeout-Ms", "X-RateLimit-Limit",
+		"X-Agentcc-Metadata-Error", "X-Agentcc-Cache", "X-Agentcc-Timeout-Ms", "X-RateLimit-Limit",
 		"X-RateLimit-Remaining", "X-RateLimit-Reset", "X-Agentcc-Client-Request-Id",
 		"X-Agentcc-Config-Ignored", "X-Agentcc-Guardrail-Triggered",
 		"X-Agentcc-Guardrail-Action", "X-Agentcc-Guardrails-Triggered",

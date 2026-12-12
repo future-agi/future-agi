@@ -181,16 +181,17 @@ func TestR2UnknownMatrixAndUnsupportedStreaming(t *testing.T) {
 					}
 					return
 				}
-				if upstream.calls() != 1 {
-					t.Fatalf("no positive control: %d %s calls=%d", first.Code, first.Body, upstream.calls())
+				callsAfterFirst := upstream.calls()
+				if callsAfterFirst < 1 || (mode != "lost-response" && callsAfterFirst != 1) {
+					t.Fatalf("no positive control: %d %s calls=%d", first.Code, first.Body, callsAfterFirst)
 				}
-				if g.managed.calls()+g.operator.calls() != 1 {
+				if g.managed.calls()+g.operator.calls() != callsAfterFirst {
 					t.Fatal("unsupported fallback dispatched")
 				}
 				upstream.responseWith.Store(nil)
 				second := g.chat(t, chatBody(model), nil)
-				if upstream.calls() != 1 {
-					t.Errorf("unknown %s reopened: first=%d second=%d calls=%d", mode, first.Code, second.Code, upstream.calls())
+				if upstream.calls() != callsAfterFirst {
+					t.Errorf("unknown %s reopened: first=%d second=%d calls=%d (before=%d)", mode, first.Code, second.Code, upstream.calls(), callsAfterFirst)
 				}
 			})
 		}

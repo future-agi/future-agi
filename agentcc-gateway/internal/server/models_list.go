@@ -157,27 +157,43 @@ func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig
 				continue
 			}
 			for _, m := range orgCfg.Providers[providerID].Models {
-				if m == "" || seen[m] || (key != nil && !key.CanAccessModel(m)) {
+				if m == "" {
 					continue
 				}
-				seen[m] = true
+				displayID := m
+				if key != nil && !key.CanAccessModel(m) {
+					qualified := ""
+					if !strings.HasPrefix(m, providerID+"/") {
+						qualified = providerID + "/" + m
+					}
+					if qualified == "" || !key.CanAccessModel(qualified) {
+						continue
+					}
+					displayID = qualified
+				}
+				if seen[displayID] {
+					continue
+				}
+				seen[displayID] = true
 				owner := providerID
 				// A prefixed model like "anthropic/claude-sonnet-5-5" routes to
 				// the servable org provider whose prefix matches and lists it.
-				if prefix, bare, ok := strings.Cut(m, "/"); ok && prefix != "" && bare != "" {
-					for _, sid := range allowedServable {
-						if sid == prefix {
-							for _, sm := range orgCfg.Providers[sid].Models {
-								if orgModelMatches(sm, m, sid) {
-									owner = sid
-									break
+				if displayID == m {
+					if prefix, bare, ok := strings.Cut(m, "/"); ok && prefix != "" && bare != "" {
+						for _, sid := range allowedServable {
+							if sid == prefix {
+								for _, sm := range orgCfg.Providers[sid].Models {
+									if orgModelMatches(sm, m, sid) {
+										owner = sid
+										break
+									}
 								}
+								break
 							}
-							break
 						}
 					}
 				}
-				em := models.EnrichedModelObject{ID: m, Object: "model", OwnedBy: owner}
+				em := models.EnrichedModelObject{ID: displayID, Object: "model", OwnedBy: owner}
 				var base *modeldb.ModelInfo
 				if db != nil {
 					orgID := ""

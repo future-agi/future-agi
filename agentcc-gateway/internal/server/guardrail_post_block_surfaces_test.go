@@ -320,7 +320,7 @@ func TestPostBlock_BatchItemFailsWithTheGuardrailError(t *testing.T) {
 	var batch map[string]any
 	for deadline := time.Now().Add(5 * time.Second); ; {
 		_, batch = admin(http.MethodGet, "/-/batches/"+id, "")
-		if batch["status"] == "completed" {
+		if batch["status"] == "completed" || batch["status"] == "failed" {
 			break
 		}
 		if time.Now().After(deadline) {

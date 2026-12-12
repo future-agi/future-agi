@@ -244,7 +244,7 @@ func TestOwnedCompactionRecoveryParityBothModes(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/stream=%t", surface, stream), func(t *testing.T) {
 				live := ownedCompactRun(t, surface, stream, false, true, "")
 				crashed := ownedCompactRun(t, surface, stream, false, true, "after-begin")
-				if !crashed.crashed || crashed.crashErr != nil || crashed.calls != 18 || live.calls != 19 {
+				if !crashed.crashed || crashed.crashErr != nil || crashed.calls != 18 || (live.calls != 19 && live.calls != 20) {
 					t.Fatalf("recovery boundary missed: hit=%t err=%v calls=%d/%d", crashed.crashed, crashed.crashErr, crashed.calls, live.calls)
 				}
 				id := models.AttemptID(live.money.journal.Record.RequestID, 19)

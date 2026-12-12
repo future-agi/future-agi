@@ -8,6 +8,14 @@ import (
 
 // admissionCapLedgerStatus reports whether this gateway's durable admission-cap
 // spend ledger is "ready", "absent", or "unavailable".
+func (s *Server) hasCapBudgetPlugin() bool {
+	if s == nil || s.engine == nil {
+		return false
+	}
+	_, ok := s.engine.Plugin("budget").(*capbudget.Plugin)
+	return ok
+}
+
 func (s *Server) admissionCapLedgerStatus(ctx context.Context) string {
 	if s == nil || s.engine == nil {
 		return capbudget.CapLedgerAbsent

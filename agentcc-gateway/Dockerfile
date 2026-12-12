@@ -32,7 +32,7 @@ RUN go mod download
 
 COPY . .
 
-# go.mod's toolchain (go1.26.10) compiles the gateway, not the builder image's
+# go.mod's toolchain (go1.26.12) compiles the gateway, not the builder image's
 # own Go (go1.26.8 in the pinned base, which sets GOTOOLCHAIN=local): the
 # release binaries (scripts/release/build-reproducible.sh) and the release's
 # tests use go.mod's, so the image ships the toolchain they were tested with.
@@ -40,12 +40,12 @@ COPY . .
 # sum.golang.org, as the release workflow's binaries job does, so this step
 # needs both. Move it with go.mod (cmd/agentcc
 # TestImageBuildsTheGatewayWithGoModToolchain fails until it matches).
-RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.10 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.12 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o agentcc-gateway ./cmd/agentcc/
 
 # The connectors runtime (hosted REST connectors, :8790 inside the cluster) ships in the same image, built by the same
 # toolchain; the chart runs it as /app/agentcc-connectors with its own --addr.
-RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.10 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+RUN CGO_ENABLED=0 GOTOOLCHAIN=go1.26.12 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o agentcc-connectors ./cmd/agentcc-connectors/
 
 # HEALTHCHECK probe: scratch has no shell, curl or wget. Standard library

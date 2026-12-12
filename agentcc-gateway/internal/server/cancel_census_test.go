@@ -126,6 +126,8 @@ var cancelCensus = map[string]int{
 	"server/key_scope.go keyScopeState.start cancel":                       1,
 	"server/redis_eviction_warning.go warnIfRedisEvicts time limit":        1,
 	"server/scheduled_auth.go Server.executeScheduled time limit":          1,
+	"server/server.go Server.readyHandler time limit":                      1,
+	"server/openrouter_routing.go Handlers.withModelAttemptTimeout time limit": 1,
 	// Responses streaming: cancels the upstream stream only on client write error
 	// or function exit after open, never before failover/breaker recording.
 	"server/handlers_responses.go Handlers.handleResponseStream cancel": 1,

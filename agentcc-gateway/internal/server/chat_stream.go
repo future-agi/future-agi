@@ -610,6 +610,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			// A server-side timeout counts against the provider; a client that
 			// left does not (recordProviderOutcome).
 			upstreamErr = ctx.Err()
+			if errors.Is(ctx.Err(), context.Canceled) {
+				rc.SetMetadata("outcome", "cancelled")
+			}
 			// The request's context ended before the upstream's stream did:
 			// the client disconnected, or a server-side timeout fired while
 			// it may still be reading (x-agentcc-request-timeout,

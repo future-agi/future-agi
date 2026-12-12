@@ -535,7 +535,7 @@ func main() {
 		orgInvalidators = append(orgInvalidators, budgetPlugin.InvalidateOrg)
 		if cfg.ControlPlane.URL != "" {
 			orgInvalidators = append(orgInvalidators, func(orgID string) {
-				budgetPlugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
+				go budgetPlugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
 					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 					defer cancel()
 					summary, err := tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)

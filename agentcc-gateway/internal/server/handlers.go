@@ -317,15 +317,20 @@ func (h *Handlers) resolveProviderOrgFirst(ctx context.Context, rc *models.Reque
 	} else {
 		// Retry with the base model when the caller supplied a routing variant
 		// suffix such as `:nitro` or `:floor` and no provider registered the
-		// suffixed ID verbatim.
+		// suffixed ID verbatim. Managed catalog listings never strip variants:
+		// managed variants are served only when listed verbatim.
 		if base, variant, hasVariant := stripModelVariantSuffix(model); hasVariant {
+			prevProvider := rc.Provider
 			if p, upstreamModel, baseErr := h.resolveProviderOrgFirstExact(ctx, rc, orgID, orgCfg, base); baseErr == nil {
-				rc.Metadata["routing_variant"] = variant
-				rc.ResolvedModel = upstreamModel
-				if rc.Request != nil {
-					rc.Request.Model = upstreamModel
+				if !h.registry.IsManaged(rc.Provider) {
+					rc.Metadata["routing_variant"] = variant
+					rc.ResolvedModel = upstreamModel
+					if rc.Request != nil {
+						rc.Request.Model = upstreamModel
+					}
+					return p, upstreamModel, nil
 				}
-				return p, upstreamModel, nil
+				rc.Provider = prevProvider
 			}
 		}
 		return nil, "", err
@@ -1446,7 +1451,13 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	retryOverrides = mergeConfigRetryOverrides(r.Context(), retryOverrides, orgCfg)
-	ctx, cancel := context.WithTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), timeout)
+	outerTimeout := timeout
+	if len(h.effectiveFallbackPlan(rc, fallbackRouteFor(rc, rc.Model, rc.Model))) > 0 || len(rc.CallerFallbacks) > 0 {
+		if ot, _ := h.resolveOuterRequestTimeout(rc, r); ot > outerTimeout {
+			outerTimeout = ot
+		}
+	}
+	ctx, cancel := context.WithTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), outerTimeout)
 	defer cancel()
 
 	// --- Phase 12A: Advanced routing pipeline ---

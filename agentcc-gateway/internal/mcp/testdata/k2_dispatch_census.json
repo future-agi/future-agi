@@ -47,6 +47,10 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
+  "internal/accountpool/codex_oauth.go|ApplyCodexUpstreamHeadersWithOriginator|AuthorizationSet": {
+    "count": 1,
+    "reason": "Account pool Codex OAuth upstream request header builder; not an MCP personal-grant sender."
+  },
   "internal/accountpool/codex_upstream.go|*CodexUpstreamProvider.doRequest|AuthorizationSet": {
     "count": 1,
     "reason": "Codex upstream provider request uses account pool OAuth credential"
@@ -258,6 +262,14 @@
   "internal/catalog/refresh.go|*Refresher.get|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+  },
+  "internal/connectorcatalog/liveness/liveness.go|VerifySpecDocument|Do": {
+    "count": 1,
+    "reason": "Connector catalog OpenAPI spec liveness probe without caller or personal-grant credentials."
+  },
+  "internal/connectorcatalog/liveness/liveness.go|doProbeRequest|Do": {
+    "count": 1,
+    "reason": "Connector catalog endpoint liveness probe without caller or personal-grant credentials."
   },
   "internal/connectorcatalog/restmcp/credential.go|*basicSpec.assemble|AuthorizationSet": {
     "count": 1,
@@ -592,7 +604,7 @@
     "reason": "c2.6 existing OpenAI Decisions HTTP send with provider-owned key and no redirects, separate from MCP connector dispatch; exact function/count only."
   },
   "internal/providers/openai/headers.go|*Provider.do|Do": {
-    "count": 1,
+    "count": 2,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
   "internal/providers/openai/openai.go|*Provider.ChatCompletion|AuthorizationSet": {
@@ -763,9 +775,17 @@
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
   },
+  "internal/redisstate/client.go|*Client.Ping|Do": {
+    "count": 1,
+    "reason": "Redis client health ping via Client.Do wrapper; not an HTTP or MCP sender."
+  },
   "internal/redisstate/client.go|NewClient|NewClient": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/client.go|NewResilientClient|NewClient": {
+    "count": 1,
+    "reason": "Redis resilient client constructor; not an HTTP or MCP sender."
   },
   "internal/redisstate/cluster.go|*ClusterStore.Deregister|Do": {
     "count": 1,
