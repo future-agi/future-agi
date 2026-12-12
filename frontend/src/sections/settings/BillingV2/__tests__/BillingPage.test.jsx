@@ -477,13 +477,7 @@ describe("BillingPageV2", () => {
       return Promise.reject({ response: { status: 404 } });
     });
 
-    const { default: BillingPageV2, formatInvoicePlans } = await import(
-      "../BillingPage"
-    );
-    expect(formatInvoicePlans({ plan: null, plans: [] })).toBe("—");
-    expect(formatInvoicePlans({ plan: "business", plans: ["team", "business"] })).toBe(
-      "Team → Business",
-    );
+    const { default: BillingPageV2 } = await import("../BillingPage");
 
     renderWithQuery(<BillingPageV2 />);
 

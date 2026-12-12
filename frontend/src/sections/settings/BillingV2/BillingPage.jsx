@@ -210,7 +210,7 @@ function formatPlanLabel(planKey) {
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
-export function formatInvoicePlans(inv, detail = null) {
+function formatInvoicePlans(inv, detail = null) {
   const rawPlans =
     Array.isArray(detail?.plans) && detail.plans.length > 0
       ? detail.plans

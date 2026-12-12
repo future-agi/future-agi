@@ -170,7 +170,9 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     action=AuditAction.GATEWAY_KEY_UPDATED,
                     scope=AuditScope.ORGANIZATION,
                     target_id=api_key.id,
-                    changes={"updated_fields": sorted(serializer.validated_data.keys())},
+                    changes={
+                        "updated_fields": sorted(serializer.validated_data.keys())
+                    },
                     metadata={
                         "key_prefix": api_key.key_prefix,
                         "gateway_key_id": api_key.gateway_key_id,
