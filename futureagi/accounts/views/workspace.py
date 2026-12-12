@@ -11,11 +11,16 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.invite_tokens import invite_token_generator
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.permissions import RefuseOrgApiKeyChanges, refuse_org_api_key_change
+from accounts.permissions import (
+    MemberWorkspaceScope,
+    RefuseOrgApiKeyChanges,
+    refuse_org_api_key_change,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     WorkspaceCreateRequestSerializer,
@@ -53,7 +58,7 @@ from tfc.permissions.rbac import (
     _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
-from tfc.permissions.utils import can_invite_at_level
+from tfc.permissions.utils import can_invite_at_level, get_org_membership
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
@@ -763,7 +768,8 @@ class WorkspaceManagementView(APIView):
 
 
 class WorkspaceMembershipView(APIView):
-    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -788,12 +794,18 @@ class WorkspaceMembershipView(APIView):
         except Workspace.DoesNotExist:
             return self._gm.not_found("Workspace not found")
 
-        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN
-        org_role = resolve_org_role(user, organization)
-        has_org_permission = org_role and org_role in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]
+        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN,
+        # by the caller's stored levels; role text only where no membership
+        # row exists.
+        caller_membership = get_org_membership(user, organization=organization)
+        if caller_membership is not None:
+            has_org_permission = caller_membership.level_or_legacy >= Level.ADMIN
+        else:
+            org_role = resolve_org_role(user, organization)
+            has_org_permission = bool(
+                org_role
+                and org_role in [OrganizationRoles.OWNER, OrganizationRoles.ADMIN]
+            )
 
         has_workspace_permission = False
         if not has_org_permission:
@@ -802,7 +814,7 @@ class WorkspaceMembershipView(APIView):
                     workspace=workspace, user=user, is_active=True
                 )
                 has_workspace_permission = (
-                    workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+                    workspace_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
                 )
             except WorkspaceMembership.DoesNotExist:
                 pass

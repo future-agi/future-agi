@@ -138,9 +138,10 @@ class UserListSerializer(serializers.ModelSerializer):
         ]
 
     def get_role(self, obj):
-        """Return the effective workspace role if available, otherwise organization role."""
-        # Check if computed_workspace_role annotation is available (from UserListAPIView)
-        # Fallback to organization role (may be None for workspace-only users)
+        """Return the organization role, or a workspace role for workspace members."""
+        if self.context.get("use_list_org_role"):
+            return obj.list_org_role or obj.ws_role
+
         role = obj.organization_role if obj.organization_role else None
         if not role:
             role = (
