@@ -974,6 +974,7 @@ services:
       PGSSLCERT: ${PGSSLCERT:-}
       PGSSLKEY: ${PGSSLKEY:-}
       FI_AUTH_REDIS_ADDR: redis:6379
+      FI_AUTH_REDIS_DB: "0"
       # Billing usage events: only Future AGI Cloud drains usage:events.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
       FI_GRPC_ADDR: ":4317"
@@ -1113,13 +1114,14 @@ services:
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: http://localhost:3000,http://localhost:8000
+      TEMPORAL_DISABLE_WRITE_ACTIONS: "${TEMPORAL_DISABLE_WRITE_ACTIONS:-true}"
     depends_on:
       temporal:
         condition: service_healthy
     restart: unless-stopped
 
   temporal-admin-tools:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7
     profiles: ["observability", "all", "full"]
     environment:
       TEMPORAL_CLI_ADDRESS: temporal:7233

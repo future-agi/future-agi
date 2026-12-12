@@ -1837,6 +1837,12 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     text = "Temporal UI, `127.0.0.1` (`all` or `observability` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
+    keys = ["TEMPORAL_DISABLE_WRITE_ACTIONS"]
+    default = "`true`"
+    setups = ["D"]
+    text = "Disables destructive workflow write actions (terminate, cancel, reset, signal) in the unauthenticated Temporal UI. Set `false` only on a trusted local network."
+
+    [[part.section.row]]
     keys = ["PEERDB_PORT"]
     default = "`9900`"
     setups = ["D"]
@@ -1880,6 +1886,18 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     default = "`128mb`"
     setups = ["S"]
     text = "Memory cap of the app container's Redis (cache and locks; nothing in it must survive a restart). At the cap it evicts the least recently used keys (`allkeys-lru`)."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_GOMEMLIMIT"]
+    default = "`768MiB`"
+    setups = ["S"]
+    text = "Soft Go memory limit (`GOMEMLIMIT`) for the embedded AI Gateway in Standalone. Raise on larger hosts (for example `1GiB` or `2GiB`) to avoid GC pressure during startup or high concurrency."
+
+    [[part.section.row]]
+    keys = ["FI_COLLECTOR_GOMEMLIMIT"]
+    default = "`512MiB`"
+    setups = ["S"]
+    text = "Soft Go memory limit (`GOMEMLIMIT`) for the embedded trace collector in Standalone. The ingest memory budget derives from this value; raise on larger hosts (for example `2GiB`) alongside `FI_INGEST_BUDGET_MIB` and `FI_INSERT_CONCURRENCY` to increase burst throughput."
 
     [[part.section.row]]
     keys = ["SPAN_LIST_PAGE_WALL_MS", "TRACE_LIST_PAGE_WALL_MS", "SESSION_LIST_PAGE_WALL_MS"]
@@ -2987,8 +3005,8 @@ nothing. Change what they are derived from instead, or use a
     text = "`MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`."
 
     [[part.section.row]]
-    keys = ["FI_PG_WRITE", "FI_PG_READ", "FI_CH_URL", "FI_CH_USERNAME", "FI_CH_PASSWORD", "FI_AUTH_REDIS_ADDR", "FI_AUTH_REDIS_PASSWORD", "FI_GRPC_ADDR", "FI_HTTP_ADDR", "FI_ADMIN_ADDR", "FI_DEAD_LETTER_FILE", "FI_ERROR_FEED_KAFKA_BROKERS"]
-    label = "`FI_PG_WRITE`, `FI_PG_READ`, `FI_CH_URL`, `FI_CH_USERNAME`, `FI_CH_PASSWORD`, `FI_AUTH_REDIS_ADDR`, `FI_AUTH_REDIS_PASSWORD`, `FI_GRPC_ADDR`, `FI_HTTP_ADDR`, `FI_ADMIN_ADDR`, `FI_DEAD_LETTER_FILE`, `FI_ERROR_FEED_KAFKA_BROKERS` and the other `FI_*` collector settings"
+    keys = ["FI_PG_WRITE", "FI_PG_READ", "FI_CH_URL", "FI_CH_USERNAME", "FI_CH_PASSWORD", "FI_AUTH_REDIS_ADDR", "FI_AUTH_REDIS_DB", "FI_AUTH_REDIS_PASSWORD", "FI_GRPC_ADDR", "FI_HTTP_ADDR", "FI_ADMIN_ADDR", "FI_DEAD_LETTER_FILE", "FI_ERROR_FEED_KAFKA_BROKERS"]
+    label = "`FI_PG_WRITE`, `FI_PG_READ`, `FI_CH_URL`, `FI_CH_USERNAME`, `FI_CH_PASSWORD`, `FI_AUTH_REDIS_ADDR`, `FI_AUTH_REDIS_DB`, `FI_AUTH_REDIS_PASSWORD`, `FI_GRPC_ADDR`, `FI_HTTP_ADDR`, `FI_ADMIN_ADDR`, `FI_DEAD_LETTER_FILE`, `FI_ERROR_FEED_KAFKA_BROKERS` and the other `FI_*` collector settings"
     default = "the collector's addresses and credentials"
     setups = ["S", "D"]
     text = "`PG_*`, `REDIS_PASSWORD`, `CH_DATABASE`, `CH_USERNAME`, `CH_PASSWORD`, the catalog keys above."

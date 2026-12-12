@@ -1,5 +1,6 @@
 import structlog
 from django.apps import AppConfig
+from django.db import DatabaseError
 from django.db.models.signals import post_migrate
 
 logger = structlog.get_logger(__name__)
@@ -38,6 +39,18 @@ class UsageConfig(AppConfig):
         except Exception as e:
             logger.exception(
                 f"Failed to create usage entries after migration: {str(e)}"
+            )
+
+        try:
+            from ee.usage.services.saml_grandfather import (
+                grandfather_saml_sso_organizations,
+            )
+
+            grandfather_saml_sso_organizations()
+        except (DatabaseError, RuntimeError, ValueError) as e:
+            logger.exception(
+                "saml_grandfather_after_migrate_failed",
+                error=str(e),
             )
 
     # def update_stripe_keys(self):

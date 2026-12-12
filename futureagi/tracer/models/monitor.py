@@ -40,6 +40,56 @@ def encrypt_delivery_value(value: str) -> str:
     return f"{ENCRYPTED_DELIVERY_PREFIX}{token}"
 
 
+def backfill_encrypted_monitor_webhooks(using: str | None = None) -> int:
+    """Idempotently encrypt any plaintext monitor webhook URLs in place.
+
+    Preserves existing ``enc:v1:`` ciphertext byte-for-byte and skips empty or
+    NULL columns. Safe to invoke repeatedly during ``migrate`` or via the
+    ``encrypt_monitor_webhooks`` management command.
+    """
+    from django.db import DEFAULT_DB_ALIAS, connections
+
+    if _delivery_fernet() is None:
+        return 0
+
+    conn = connections[using or DEFAULT_DB_ALIAS]
+    table_name = UserAlertMonitor._meta.db_table
+    if table_name not in conn.introspection.table_names():
+        return 0
+
+    updated = 0
+    with conn.cursor() as cursor:
+        cursor.execute(
+            f"SELECT id, slack_webhook_url, webhook_url FROM {table_name} "
+            "WHERE slack_webhook_url IS NOT NULL OR webhook_url IS NOT NULL"
+        )
+        rows = cursor.fetchall()
+
+        for pk, raw_slack, raw_hook in rows:
+            set_clauses: list[str] = []
+            params: list[str | uuid.UUID] = []
+            for column, raw_value in (
+                ("slack_webhook_url", raw_slack),
+                ("webhook_url", raw_hook),
+            ):
+                if raw_value and not str(raw_value).startswith(
+                    ENCRYPTED_DELIVERY_PREFIX
+                ):
+                    encrypted = encrypt_delivery_value(str(raw_value))
+                    if encrypted != raw_value:
+                        set_clauses.append(f"{column} = %s")
+                        params.append(encrypted)
+            if set_clauses:
+                params.append(pk)
+                cursor.execute(
+                    f"UPDATE {table_name} SET {', '.join(set_clauses)} WHERE id = %s",
+                    params,
+                )
+                updated += 1
+
+    return updated
+
+
 def decrypt_delivery_value(value: str) -> str:
     if not value or not value.startswith(ENCRYPTED_DELIVERY_PREFIX):
         return value

@@ -98,7 +98,6 @@ import {
   isNativeJevModel,
 } from "../utils/decisionModels";
 import { buildDataInjection } from "src/sections/common/EvalPicker/evalPickerConfigUtils";
-import { useEvalDrawerDirty } from "src/pages/dashboard/evals/evalDrawerContext";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";

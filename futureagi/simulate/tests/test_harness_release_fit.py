@@ -2205,7 +2205,7 @@ def test_fit_requires_review_only_for_schema_required_fields(
     monkeypatch.setattr(
         harness_fit,
         "agent_of",
-        lambda version: {
+        lambda version, *, allow_empty_tools=False: {
             "tools": [agent],
             "platform_actions": [],
             "digest": "field-fit",

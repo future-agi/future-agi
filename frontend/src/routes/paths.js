@@ -162,6 +162,7 @@ export const paths = {
       overview: `${ROOTS.DASHBOARD}/gateway`,
       keys: `${ROOTS.DASHBOARD}/gateway/keys`,
       providers: `${ROOTS.DASHBOARD}/gateway/providers`,
+      accounts: `${ROOTS.DASHBOARD}/gateway/accounts`,
       guardrails: {
         root: `${ROOTS.DASHBOARD}/gateway/guardrails`,
         overview: `${ROOTS.DASHBOARD}/gateway/guardrails`,
