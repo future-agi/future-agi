@@ -17,8 +17,9 @@ import json
 import logging
 import math
 import re
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from django.conf import settings
@@ -71,6 +72,14 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
     resolved_id_expr,
 )
+from tracer.services.clickhouse.value_recording_gate import (
+    decide_url_values,
+    value_holds_a_url,
+)
+
+if TYPE_CHECKING:
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.simulation_recordings import EvidenceExecute
 
 logger = logging.getLogger(__name__)
 
@@ -3232,10 +3241,232 @@ class DashboardQueryBuilder:
     # Result formatting
     # ------------------------------------------------------------------
 
+    def _metric_type_for_info(self, metric_info: Mapping[str, Any]) -> str:
+        metric_type = metric_info.get("type")
+        if isinstance(metric_type, str) and metric_type:
+            return metric_type
+        metric_id = metric_info.get("id")
+        metric_name = metric_info.get("name")
+        for metric in self.metrics:
+            if (metric_id and metric.get("id") == metric_id) or (
+                metric_name and metric.get("name") == metric_name
+            ):
+                return str(metric.get("type", "system_metric"))
+        if len(self.metrics) == 1:
+            return str(self.metrics[0].get("type", "system_metric"))
+        return "system_metric"
+
+    def _breakdown_slots_for_metric(
+        self, metric_info: Mapping[str, Any]
+    ) -> list[tuple[str, str]]:
+        """Describe the breakdown slots emitted in ``breakdown_value``."""
+        if not self.breakdowns:
+            return []
+        metric_type = self._metric_type_for_info(metric_info)
+        if metric_type == "annotation_metric":
+            return [("other", "annotation")]
+
+        from tracer.services.clickhouse.filter_value_reads import (
+            system_metric_url_source_spec,
+        )
+
+        slots: list[tuple[str, str]] = []
+        if metric_type == "eval_metric":
+            for bd in self.breakdowns:
+                raw_name = bd.get("name") or bd.get("id") or ""
+                bd_name = str(raw_name).lower()
+                bd_type = bd.get("type", "system_metric")
+                if bd_type == "custom_attribute":
+                    slots.append(
+                        ("custom_attribute", _validate_attribute_key(str(raw_name)))
+                    )
+                elif (
+                    bd_name in EVAL_SOURCE_DIMENSIONS
+                    or bd_name == EVAL_DATASET_DIMENSION
+                    or bd_name == "project"
+                    or bd_type == "eval_metric"
+                ):
+                    slots.append(("other", bd_name))
+                elif bd_name == "tag":
+                    slots.append(("eval_tag", "tag"))
+                elif system_metric_url_source_spec(bd_name) is not None:
+                    slots.append(("system_metric", bd_name))
+                else:
+                    slots.append(("other", bd_name))
+            return slots
+
+        for bd in self.breakdowns:
+            if bd.get("source", "traces") in ("datasets", "simulation"):
+                continue
+            bd_type = bd.get("type", "system_metric")
+            bd_name = str(bd.get("name", ""))
+            if bd_type == "custom_attribute":
+                attr_type = bd.get("attribute_type", "string")
+                if attr_type in ("string", "text"):
+                    slots.append(("custom_attribute", _validate_attribute_key(bd_name)))
+                else:
+                    slots.append(("other", bd_name))
+            elif bd_type == "system_metric":
+                if bd_name in {"skill", "skill_version", "skill_agent", "project"}:
+                    slots.append(("other", bd_name))
+                elif bd_name in {"user", "user_id", "user_id_type"}:
+                    slots.append(("end_user", bd_name))
+                elif system_metric_url_source_spec(bd_name) is not None:
+                    slots.append(("system_metric", bd_name))
+                else:
+                    slots.append(("other", bd_name))
+            else:
+                slots.append(("other", bd_name))
+        if metric_type == "custom_attribute" and slots:
+            return slots[:1]
+        return slots
+
+    def gate_breakdown_results(
+        self,
+        metric_results: list[tuple[dict, list[dict]]],
+        *,
+        organization: Any = None,
+        deadline: "ReadDeadline | None" = None,
+        trace_execute: "EvidenceExecute | None" = None,
+        memo: dict[Any, Any] | None = None,
+    ) -> list[tuple[dict, list[dict]]]:
+        """Gate URL-bearing dashboard breakdown labels by trace recording verdicts."""
+        if not self.breakdowns or not metric_results:
+            return metric_results
+        has_url_row = any(
+            isinstance(row.get("breakdown_value"), str)
+            and value_holds_a_url(row.get("breakdown_value"))
+            for _metric_info, rows in metric_results
+            for row in rows
+        )
+        if not has_url_row:
+            return metric_results
+
+        start_date, end_date = self.parse_time_range()
+        project_ids = [str(project) for project in self.project_ids if project]
+        active_memo: dict[Any, Any] = memo if memo is not None else {}
+        gated_results: list[tuple[dict, list[dict]]] = []
+
+        for metric_info, rows in metric_results:
+            if not any(
+                isinstance(row.get("breakdown_value"), str)
+                and value_holds_a_url(row.get("breakdown_value"))
+                for row in rows
+            ):
+                gated_results.append((metric_info, rows))
+                continue
+
+            metric_type = self._metric_type_for_info(metric_info)
+            slots = self._breakdown_slots_for_metric(metric_info)
+            widen_on_miss = metric_type == "eval_metric"
+            needed: dict[tuple[int, str, str], list[str]] = {}
+            parsed_rows: list[tuple[dict, bool, list[str] | None]] = []
+            metric_incomplete = False
+
+            for row in rows:
+                raw_label = row.get("breakdown_value")
+                if not isinstance(raw_label, str) or not value_holds_a_url(raw_label):
+                    parsed_rows.append((row, False, None))
+                    continue
+                if not slots:
+                    metric_incomplete = True
+                    parsed_rows.append((row, True, None))
+                    continue
+                parts = [raw_label] if len(slots) == 1 else raw_label.split(" / ")
+                if len(parts) != len(slots):
+                    metric_incomplete = True
+                    parsed_rows.append((row, True, None))
+                    continue
+                row_checkable = True
+                for slot_idx, part in enumerate(parts):
+                    if not value_holds_a_url(part):
+                        continue
+                    slot_kind, slot_key = slots[slot_idx]
+                    if slot_kind in {"custom_attribute", "system_metric", "eval_tag"}:
+                        needed.setdefault((slot_idx, slot_kind, slot_key), []).append(
+                            part
+                        )
+                    else:
+                        row_checkable = False
+                        metric_incomplete = True
+                parsed_rows.append((row, True, parts if row_checkable else None))
+
+            served_by_slot: dict[int, frozenset[str]] = {}
+            for (slot_idx, slot_kind, slot_key), candidates in needed.items():
+                attribute_key: str | None = None
+                use_tag_array = False
+                if slot_kind == "custom_attribute":
+                    value_sql = "attrs_string[%(sv_key)s]"
+                    held_sql = "mapContains(attrs_string, %(sv_key)s)"
+                    attribute_key = slot_key
+                elif slot_kind == "eval_tag":
+                    value_sql = "toString(tags)"
+                    held_sql = "tags != '' AND tags != '[]'"
+                else:
+                    from tracer.services.clickhouse.filter_value_reads import (
+                        system_metric_url_source_spec,
+                    )
+
+                    spec = system_metric_url_source_spec(slot_key)
+                    if spec is None:
+                        metric_incomplete = True
+                        continue
+                    value_sql, held_sql, use_tag_array = spec
+
+                verdicts = decide_url_values(
+                    candidates,
+                    project_ids=project_ids,
+                    value_sql=value_sql,
+                    held_sql=held_sql,
+                    attribute_key=attribute_key,
+                    window_start=start_date,
+                    window_end=end_date,
+                    widen_on_miss=widen_on_miss,
+                    use_tag_array=use_tag_array,
+                    organization=organization,
+                    deadline=deadline,
+                    trace_execute=trace_execute,
+                    memo=active_memo,
+                )
+                served_by_slot[slot_idx] = verdicts.served
+                if not verdicts.complete:
+                    metric_incomplete = True
+
+            filtered_rows: list[dict] = []
+            for row, is_url_row, row_parts in parsed_rows:
+                if not is_url_row:
+                    filtered_rows.append(row)
+                    continue
+                if row_parts is None:
+                    continue
+                if all(
+                    (not value_holds_a_url(part))
+                    or part in served_by_slot.get(slot_idx, frozenset())
+                    for slot_idx, part in enumerate(row_parts)
+                ):
+                    filtered_rows.append(row)
+
+            if metric_incomplete:
+                updated_info = dict(metric_info)
+                updated_info["query_complete"] = False
+                updated_info["query_status"] = "degraded"
+                updated_info["query_error_code"] = "query_failed"
+                gated_results.append((updated_info, filtered_rows))
+            else:
+                gated_results.append((metric_info, filtered_rows))
+
+        return gated_results
+
     def format_results(
         self,
         metric_results: list[tuple[dict, list[dict]]],
         project_name_map: dict[str, str] | None = None,
+        *,
+        organization: Any = None,
+        deadline: "ReadDeadline | None" = None,
+        trace_execute: "EvidenceExecute | None" = None,
+        memo: dict[Any, Any] | None = None,
+        gate_breakdowns: bool = True,
     ) -> dict:
         """Format raw ClickHouse results into the response format.
 
@@ -3249,6 +3480,14 @@ class DashboardQueryBuilder:
         Returns:
             Response dict with ``metrics``, ``time_range``, and ``granularity``.
         """
+        if gate_breakdowns:
+            metric_results = self.gate_breakdown_results(
+                metric_results,
+                organization=organization,
+                deadline=deadline,
+                trace_execute=trace_execute,
+                memo=memo,
+            )
         start_date, end_date = self.parse_time_range()
         all_buckets = _generate_time_buckets(start_date, end_date, self.granularity)
         formatted_metrics = []

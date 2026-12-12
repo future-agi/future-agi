@@ -8,12 +8,13 @@ explicit degraded API response instead of a falsely exact empty picker.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import blake2b
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
+import structlog
 from django.conf import settings
 
 from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
@@ -37,6 +38,16 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
 from tracer.services.clickhouse.v2.query_builders.filters import (
     rewrite_v1_sql_to_v2,
 )
+from tracer.services.clickhouse.value_recording_gate import (
+    DEFAULT_URL_SOURCE_TRACES,
+    decide_url_values,
+    value_holds_a_url,
+)
+
+if TYPE_CHECKING:
+    from tracer.services.simulation_recordings import EvidenceExecute
+
+logger = structlog.get_logger(__name__)
 
 # Keep two seconds of the product's ten-second SLA for HTTP serialization and
 # transport. Adjacent exact slices share this selector-owned wall.
@@ -157,8 +168,17 @@ class FilterValueCursorPageRead:
     browse_status: Literal["continuation", "exhausted"]
     appended_value_digests: tuple[str, ...] = ()
     seen_value_count: int = 0
+    complete: bool = True
 
     def metadata(self) -> FilterValueMetadata:
+        if not self.complete:
+            return {
+                "query_complete": False,
+                "query_status": "degraded",
+                "query_error_code": "recording_gate_unavailable",
+                "query_window_start": self.query_window_start.isoformat(),
+                "query_window_end": self.query_window_end.isoformat(),
+            }
         return {
             "query_complete": True,
             "query_status": "complete",
@@ -175,6 +195,7 @@ class EndUserFilterValueCursorPageRead:
     has_more: bool
     next_value_after: str | None
     browse_status: Literal["continuation", "exhausted"]
+    complete: bool = True
 
 
 @dataclass(frozen=True)
@@ -281,6 +302,291 @@ def _system_value_expression(metric_name: str) -> tuple[str, str]:
     return "latest_spans.raw_value", ""
 
 
+def system_metric_url_source_spec(
+    metric_name: str,
+) -> tuple[str, str, bool] | None:
+    """Return ``(value_sql, held_sql, use_tag_array)`` for span source lookup."""
+
+    if metric_name == "tag":
+        return "", "", True
+    voice_expression = _VOICE_SYSTEM_VALUE_EXPRESSIONS.get(metric_name)
+    if voice_expression is not None:
+        return (
+            f"ifNull(toString({voice_expression}), '')",
+            "(parent_span_id IS NULL OR parent_span_id = '') "
+            "AND observation_type = 'conversation'",
+            False,
+        )
+    if metric_name in {"name", "trace_name"}:
+        return (
+            "toString(name)",
+            "name != '' AND (parent_span_id IS NULL OR parent_span_id = '')",
+            False,
+        )
+    if metric_name == "span_name":
+        return "toString(name)", "name != ''", False
+    if metric_name == "prompt_name":
+        return (
+            "dictGet('prompt_dict', 'prompt_name', prompt_version_id)",
+            "prompt_version_id IS NOT NULL "
+            f"AND prompt_version_id != toUUID('{NIL_UUID}')",
+            False,
+        )
+    if metric_name == "prompt_version":
+        return (
+            "dictGet('prompt_dict', 'template_version', prompt_version_id)",
+            "prompt_version_id IS NOT NULL "
+            f"AND prompt_version_id != toUUID('{NIL_UUID}')",
+            False,
+        )
+    if metric_name == "prompt_label":
+        return (
+            "dictGet('prompt_label_dict', 'name', prompt_label_id)",
+            f"prompt_label_id IS NOT NULL AND prompt_label_id != toUUID('{NIL_UUID}')",
+            False,
+        )
+    if metric_name == "project":
+        return (
+            "toString(project_id)",
+            f"project_id != toUUID('{NIL_UUID}')",
+            False,
+        )
+    if metric_name == "session":
+        return (
+            "toString(trace_session_id)",
+            "trace_session_id IS NOT NULL "
+            f"AND trace_session_id != toUUID('{NIL_UUID}')",
+            False,
+        )
+    if metric_name in {"user", "user_id"}:
+        return (
+            "toString(end_user_id)",
+            f"end_user_id IS NOT NULL AND end_user_id != toUUID('{NIL_UUID}')",
+            False,
+        )
+    source_column = _SYSTEM_VALUE_SOURCE_COLUMNS.get(metric_name)
+    if source_column is None:
+        return None
+    return f"toString({source_column})", f"{source_column} != ''", False
+
+
+def _gate_system_filter_values(
+    values: Sequence[str],
+    *,
+    project_ids: Sequence[str],
+    metric_name: str,
+    window_start: datetime | None,
+    window_end: datetime | None,
+    organization: Any = None,
+    deadline: ReadDeadline | None = None,
+    trace_execute: EvidenceExecute | None = None,
+    memo: dict[Any, Any] | None = None,
+) -> tuple[tuple[str, ...], frozenset[str], bool]:
+    """Gate URL-bearing system filter values by source-trace recording verdicts."""
+
+    url_values = tuple(dict.fromkeys(v for v in values if value_holds_a_url(v)))
+    if not url_values:
+        return tuple(values), frozenset(), True
+
+    spec = system_metric_url_source_spec(metric_name)
+    if spec is None:
+        dropped = frozenset(url_values)
+        return tuple(v for v in values if v not in dropped), dropped, False
+
+    value_sql, held_sql, use_tag_array = spec
+    verdicts = decide_url_values(
+        url_values,
+        project_ids=project_ids,
+        value_sql=value_sql,
+        held_sql=held_sql,
+        window_start=window_start,
+        window_end=window_end,
+        use_tag_array=use_tag_array,
+        organization=organization,
+        deadline=deadline,
+        trace_execute=trace_execute,
+        memo=memo,
+    )
+    dropped = frozenset(v for v in url_values if v not in verdicts.served)
+    kept = tuple(v for v in values if v not in dropped)
+    return kept, dropped, verdicts.complete
+
+
+def gate_end_user_filter_values(
+    analytics: QueryExecutor,
+    values: Sequence[str],
+    *,
+    project_ids: Sequence[str],
+    source_column: str,
+    organization: Any = None,
+    deadline: ReadDeadline | None = None,
+    trace_execute: EvidenceExecute | None = None,
+    memo: dict[Any, Any] | None = None,
+) -> tuple[tuple[str, ...], bool]:
+    """Gate URL-bearing end-user filter values via ``end_users`` -> ``spans``."""
+
+    if source_column not in {"user_id", "user_id_type", "user_id_hash"}:
+        raise ValueError("unsupported end-user filter-value column")
+    url_values = tuple(dict.fromkeys(v for v in values if value_holds_a_url(v)))
+    if not url_values:
+        return tuple(values), True
+
+    non_url = tuple(v for v in values if not value_holds_a_url(v))
+    project_scope = tuple(dict.fromkeys(str(p) for p in project_ids if p))
+    if not project_scope:
+        return non_url, False
+
+    result_limit = max(256, len(url_values) * DEFAULT_URL_SOURCE_TRACES)
+    lookup_sql = f"""
+        WITH latest_end_users AS (
+            SELECT
+                project_id,
+                end_user_id,
+                argMax(is_deleted, version) AS latest_is_deleted,
+                argMax(tuple({source_column}), version).1 AS raw_value
+            FROM end_users
+            PREWHERE project_id IN %(project_ids)s
+            GROUP BY project_id, end_user_id
+        )
+        SELECT DISTINCT
+            toString(raw_value) AS val,
+            toString(end_user_id) AS end_user_id
+        FROM latest_end_users
+        WHERE latest_is_deleted = 0
+          AND raw_value IS NOT NULL
+          AND toString(raw_value) IN %(url_values)s
+        LIMIT %(result_limit)s
+    """
+    try:
+        query_timeout_ms = (
+            deadline.remaining_ms(FILTER_VALUE_READ_TIMEOUT_MS)
+            if deadline is not None
+            else FILTER_VALUE_READ_TIMEOUT_MS
+        )
+        result = analytics.execute_ch_query(
+            lookup_sql,
+            {
+                "project_ids": project_scope,
+                "url_values": url_values,
+                "result_limit": result_limit,
+            },
+            timeout_ms=query_timeout_ms,
+            settings={
+                **FILTER_VALUE_READ_SETTINGS,
+                "max_result_rows": result_limit,
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - fail closed when lookup fails
+        logger.warning(
+            "end_user_url_value_unverified",
+            values=len(url_values),
+            error_type=type(exc).__name__,
+        )
+        return non_url, False
+
+    rows = list(result.data or [])
+    lookup_truncated = len(rows) >= result_limit
+    ids_by_value: dict[str, list[str]] = {}
+    all_ids: list[str] = []
+    seen_ids: set[str] = set()
+    for row in rows:
+        raw_val = row.get("val")
+        end_user_id = row.get("end_user_id")
+        if not isinstance(raw_val, str) or not end_user_id:
+            continue
+        uid = str(end_user_id)
+        ids_by_value.setdefault(raw_val, []).append(uid)
+        if uid not in seen_ids:
+            seen_ids.add(uid)
+            all_ids.append(uid)
+
+    if not all_ids:
+        return non_url, False
+
+    verdicts = decide_url_values(
+        all_ids,
+        project_ids=project_scope,
+        value_sql="toString(end_user_id)",
+        held_sql=f"end_user_id IS NOT NULL AND end_user_id != toUUID('{NIL_UUID}')",
+        organization=organization,
+        deadline=deadline,
+        trace_execute=trace_execute,
+        memo=memo,
+    )
+    served_values: set[str] = set()
+    complete = True
+    for url_value in url_values:
+        uids = ids_by_value.get(url_value, [])
+        if any(uid in verdicts.served for uid in uids):
+            served_values.add(url_value)
+        elif (
+            not uids or lookup_truncated or any(uid in verdicts.omitted for uid in uids)
+        ):
+            complete = False
+    kept = tuple(v for v in values if not value_holds_a_url(v) or v in served_values)
+    return kept, complete
+
+
+def gate_session_filter_options(
+    options: Sequence[dict[str, Any]],
+    *,
+    project_ids: Sequence[str],
+    organization: Any = None,
+    deadline: ReadDeadline | None = None,
+    trace_execute: EvidenceExecute | None = None,
+    memo: dict[Any, Any] | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Gate hydrated session filter options whose labels or ids hold a URL."""
+
+    url_flags: list[bool] = []
+    session_ids: list[str] = []
+    complete = True
+    for option in options:
+        holds_url = any(
+            value_holds_a_url(option.get(field))
+            for field in ("value", "label", "description")
+        )
+        url_flags.append(holds_url)
+        if not holds_url:
+            continue
+        session_id = option.get("value")
+        if isinstance(session_id, str) and session_id:
+            session_ids.append(session_id)
+        else:
+            complete = False
+
+    if not any(url_flags):
+        return list(options), True
+
+    project_scope = tuple(dict.fromkeys(str(p) for p in project_ids if p))
+    if not project_scope or not session_ids:
+        return [
+            option
+            for option, holds_url in zip(options, url_flags, strict=True)
+            if not holds_url
+        ], False
+
+    verdicts = decide_url_values(
+        session_ids,
+        project_ids=project_scope,
+        value_sql="toString(trace_session_id)",
+        held_sql=(
+            f"trace_session_id IS NOT NULL AND trace_session_id != toUUID('{NIL_UUID}')"
+        ),
+        organization=organization,
+        deadline=deadline,
+        trace_execute=trace_execute,
+        memo=memo,
+    )
+    kept = [
+        option
+        for option, holds_url in zip(options, url_flags, strict=True)
+        if not holds_url
+        or (isinstance(option.get("value"), str) and option["value"] in verdicts.served)
+    ]
+    return kept, complete and verdicts.complete
+
+
 def read_span_system_filter_values(
     analytics: QueryExecutor,
     *,
@@ -291,6 +597,8 @@ def read_span_system_filter_values(
     lookback_days: int = 7,
     now: datetime | None = None,
     deadline: ReadDeadline | None = None,
+    organization: Any = None,
+    trace_execute: EvidenceExecute | None = None,
 ) -> FilterValueRead:
     """Return exact latest-state values within one finite partition window.
 
@@ -380,8 +688,27 @@ def read_span_system_filter_values(
     )
     rows = tuple(str(row["val"]) for row in (result.data or []))
     truncated = len(rows) > int(limit)
-    return FilterValueRead(
+    gated_values, _dropped, complete = _gate_system_filter_values(
         rows[: int(limit)],
+        project_ids=project_scope,
+        metric_name=metric_name,
+        window_start=window_start,
+        window_end=window_end,
+        organization=organization,
+        deadline=deadline,
+        trace_execute=trace_execute,
+    )
+    if not complete:
+        return FilterValueRead(
+            gated_values,
+            False,
+            "recording_gate_unavailable",
+            window_start,
+            window_end,
+            has_more=truncated,
+        )
+    return FilterValueRead(
+        gated_values,
         not truncated,
         "sample_limit" if truncated else None,
         window_start,
@@ -399,6 +726,8 @@ def read_end_user_filter_value_cursor_page(
     search: str = "",
     value_after: str | None = None,
     deadline: ReadDeadline | None = None,
+    organization: Any = None,
+    trace_execute: EvidenceExecute | None = None,
 ) -> EndUserFilterValueCursorPageRead:
     """Read an exact keyset page from the latest curated end-user state.
 
@@ -424,58 +753,102 @@ def read_end_user_filter_value_cursor_page(
         if search
         else ""
     )
-    after_clause = "AND val > %(value_after)s" if value_after is not None else ""
-    query = f"""
-        WITH latest_end_users AS (
-            SELECT
-                project_id,
-                end_user_id,
-                argMax(is_deleted, version) AS latest_is_deleted,
-                argMax(tuple({source_column}), version).1 AS raw_value
-            FROM end_users
-            PREWHERE project_id IN %(project_ids)s
-            GROUP BY project_id, end_user_id
+    scan_after = value_after
+    emitted: list[str] = []
+    memo: dict[Any, Any] = {}
+    for _ in range(FILTER_VALUE_CURSOR_MAX_QUERIES):
+        after_clause = "AND val > %(value_after)s" if scan_after is not None else ""
+        query = f"""
+            WITH latest_end_users AS (
+                SELECT
+                    project_id,
+                    end_user_id,
+                    argMax(is_deleted, version) AS latest_is_deleted,
+                    argMax(tuple({source_column}), version).1 AS raw_value
+                FROM end_users
+                PREWHERE project_id IN %(project_ids)s
+                GROUP BY project_id, end_user_id
+            )
+            SELECT DISTINCT toString(raw_value) AS val
+            FROM latest_end_users
+            WHERE latest_is_deleted = 0
+              AND raw_value IS NOT NULL
+              AND toString(raw_value) != ''
+              {search_clause}
+              {after_clause}
+            ORDER BY val
+            LIMIT %(result_limit)s
+        """
+        params: dict[str, Any] = {
+            "project_ids": project_scope,
+            "result_limit": int(page_size) + 1,
+        }
+        if search:
+            params["filter_value_search"] = search
+        if scan_after is not None:
+            params["value_after"] = scan_after
+        query_timeout_ms = (
+            deadline.remaining_ms(FILTER_VALUE_READ_TIMEOUT_MS)
+            if deadline is not None
+            else FILTER_VALUE_READ_TIMEOUT_MS
         )
-        SELECT DISTINCT toString(raw_value) AS val
-        FROM latest_end_users
-        WHERE latest_is_deleted = 0
-          AND raw_value IS NOT NULL
-          AND toString(raw_value) != ''
-          {search_clause}
-          {after_clause}
-        ORDER BY val
-        LIMIT %(result_limit)s
-    """
-    params: dict[str, Any] = {
-        "project_ids": project_scope,
-        "result_limit": int(page_size) + 1,
-    }
-    if search:
-        params["filter_value_search"] = search
-    if value_after is not None:
-        params["value_after"] = value_after
-    query_timeout_ms = (
-        deadline.remaining_ms(FILTER_VALUE_READ_TIMEOUT_MS)
-        if deadline is not None
-        else FILTER_VALUE_READ_TIMEOUT_MS
-    )
-    result = analytics.execute_ch_query(
-        query,
-        params,
-        timeout_ms=query_timeout_ms,
-        settings={
-            **FILTER_VALUE_READ_SETTINGS,
-            "max_result_rows": int(page_size) + 1,
-        },
-    )
-    rows = tuple(str(row["val"]) for row in (result.data or []))
-    has_more = len(rows) > int(page_size)
-    values = rows[: int(page_size)]
+        result = analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=query_timeout_ms,
+            settings={
+                **FILTER_VALUE_READ_SETTINGS,
+                "max_result_rows": int(page_size) + 1,
+            },
+        )
+        rows = tuple(str(row["val"]) for row in (result.data or []))
+        batch_has_more = len(rows) > int(page_size)
+        batch = rows[: int(page_size)]
+        if not emitted and not any(value_holds_a_url(value) for value in batch):
+            return EndUserFilterValueCursorPageRead(
+                batch,
+                batch_has_more,
+                batch[-1] if batch_has_more and batch else None,
+                "continuation" if batch_has_more else "exhausted",
+            )
+        kept_batch, complete = gate_end_user_filter_values(
+            analytics,
+            batch,
+            project_ids=project_scope,
+            source_column=source_column,
+            organization=organization,
+            deadline=deadline,
+            trace_execute=trace_execute,
+            memo=memo,
+        )
+        if not complete:
+            return EndUserFilterValueCursorPageRead(
+                (), False, None, "exhausted", complete=False
+            )
+        room = int(page_size) - len(emitted)
+        added = kept_batch[:room]
+        emitted.extend(added)
+        remaining_kept = len(kept_batch) > len(added)
+        if len(emitted) >= int(page_size):
+            has_more = remaining_kept or batch_has_more
+            return EndUserFilterValueCursorPageRead(
+                tuple(emitted),
+                has_more,
+                emitted[-1] if has_more else None,
+                "continuation" if has_more else "exhausted",
+            )
+        if not batch_has_more or not batch:
+            return EndUserFilterValueCursorPageRead(
+                tuple(emitted), False, None, "exhausted"
+            )
+        scan_after = batch[-1]
+
+    if emitted:
+        return EndUserFilterValueCursorPageRead(
+            tuple(emitted), True, emitted[-1], "continuation"
+        )
     return EndUserFilterValueCursorPageRead(
-        values,
-        has_more,
-        values[-1] if has_more and values else None,
-        "continuation" if has_more else "exhausted",
+        (), False, None, "exhausted", complete=False
     )
 
 
@@ -632,6 +1005,8 @@ def read_span_system_filter_value_cursor_page(
     seen_value_contains: Callable[[str], bool] | None = None,
     seen_value_count: int | None = None,
     deadline: ReadDeadline | None = None,
+    organization: Any = None,
+    trace_execute: EvidenceExecute | None = None,
 ) -> FilterValueCursorPageRead:
     """Walk exact system values over a frozen retained-data window.
 
@@ -719,6 +1094,9 @@ def read_span_system_filter_value_cursor_page(
     emitted: list[str] = []
     emitted_digests: list[str] = []
     after = value_after
+    last_safe_after = value_after
+    slice_dropped: frozenset[str] = frozenset()
+    memo: dict[Any, Any] = {}
     query_count = 0
 
     while current_end > start and len(emitted) < int(page_size):
@@ -809,6 +1187,8 @@ def read_span_system_filter_value_cursor_page(
             width = narrowed_width
             active_start = max(start, current_end - width)
             after = None
+            last_safe_after = None
+            slice_dropped = frozenset()
             query_count += 1
             if query_count < FILTER_VALUE_CURSOR_MAX_QUERIES:
                 continue
@@ -816,10 +1196,42 @@ def read_span_system_filter_value_cursor_page(
 
         query_count += 1
         rows = tuple(str(row["val"]) for row in (result.data or []))
+        if any(value_holds_a_url(value) for value in rows):
+            _kept, slice_dropped, complete = _gate_system_filter_values(
+                rows,
+                project_ids=project_scope,
+                metric_name=metric_name,
+                window_start=current_start,
+                window_end=current_end,
+                organization=organization,
+                deadline=deadline,
+                trace_execute=trace_execute,
+                memo=memo,
+            )
+            if not complete:
+                return FilterValueCursorPageRead(
+                    (),
+                    start,
+                    end,
+                    False,
+                    current_end,
+                    None,
+                    None,
+                    seen,
+                    "exhausted",
+                    (),
+                    resolved_seen_count,
+                    complete=False,
+                )
+        else:
+            slice_dropped = frozenset()
         emitted_before_query = len(emitted)
         for value in rows:
-            digest = _value_digest(value)
             after = value
+            if value in slice_dropped:
+                continue
+            last_safe_after = value
+            digest = _value_digest(value)
             if value_was_seen(digest) or digest in emitted_digests:
                 continue
             emitted.append(value)
@@ -840,10 +1252,35 @@ def read_span_system_filter_value_cursor_page(
         current_end = current_start
         active_start = None
         after = None
+        last_safe_after = None
+        slice_dropped = frozenset()
         if not rows or len(emitted) == emitted_before_query:
             width = min(width * 2, FILTER_VALUE_CURSOR_MAX_SEGMENT)
         if query_count >= FILTER_VALUE_CURSOR_MAX_QUERIES:
             break
+
+    if after is not None and after in slice_dropped:
+        after = last_safe_after
+        candidate_start = (
+            active_start
+            if active_start is not None
+            else max(start, current_end - width)
+        )
+        if (current_end, candidate_start, after) == initial_state:
+            return FilterValueCursorPageRead(
+                (),
+                start,
+                end,
+                False,
+                current_end,
+                None,
+                None,
+                seen,
+                "exhausted",
+                (),
+                resolved_seen_count,
+                complete=False,
+            )
 
     exhausted = current_end <= start and active_start is None and after is None
     has_more = not exhausted
@@ -887,6 +1324,9 @@ def read_session_message_filter_values(
     page_size: int = FILTER_VALUE_MAX_PAGE_SIZE,
     lookback_days: int = 30,
     now: datetime | None = None,
+    organization: Any = None,
+    deadline: ReadDeadline | None = None,
+    trace_execute: EvidenceExecute | None = None,
 ) -> FilterValueRead:
     """Return a finite page of first/last messages from latest live root spans."""
 
@@ -959,10 +1399,15 @@ def read_session_message_filter_values(
     }
     if search:
         params["filter_value_search"] = search
+    query_timeout_ms = (
+        deadline.remaining_ms(FILTER_VALUE_READ_TIMEOUT_MS)
+        if deadline is not None
+        else FILTER_VALUE_READ_TIMEOUT_MS
+    )
     result = analytics.execute_ch_query(
         query,
         params,
-        timeout_ms=FILTER_VALUE_READ_TIMEOUT_MS,
+        timeout_ms=query_timeout_ms,
         settings={
             **FILTER_VALUE_READ_SETTINGS,
             "max_result_rows": int(page_size) + 1,
@@ -970,10 +1415,53 @@ def read_session_message_filter_values(
     )
     rows = tuple(str(row["val"]) for row in (result.data or []))
     has_more = len(rows) > int(page_size)
+    candidate_values = rows[: int(page_size)]
+    url_values = tuple(
+        dict.fromkeys(v for v in candidate_values if value_holds_a_url(v))
+    )
+    if url_values:
+        verdicts = decide_url_values(
+            url_values,
+            project_ids=[str(project_id)],
+            value_sql="toString(input)",
+            held_sql=(
+                "input != '' "
+                "AND (parent_span_id IS NULL OR parent_span_id = '') "
+                "AND trace_session_id IS NOT NULL "
+                f"AND trace_session_id != toUUID('{NIL_UUID}')"
+            ),
+            window_start=window_start,
+            window_end=window_end,
+            organization=organization,
+            deadline=deadline,
+            trace_execute=trace_execute,
+        )
+        served = tuple(
+            v
+            for v in candidate_values
+            if not value_holds_a_url(v) or v in verdicts.served
+        )
+        if not verdicts.complete:
+            return FilterValueRead(
+                served,
+                False,
+                "recording_gate_unavailable",
+                window_start,
+                window_end,
+                has_more=has_more,
+            )
+        return FilterValueRead(
+            served,
+            True,
+            None,
+            window_start,
+            window_end,
+            has_more=has_more,
+        )
     # This is a genuine numbered page, not a cardinality sample. A has-more
     # sentinel does not make the returned page inexact.
     return FilterValueRead(
-        rows[: int(page_size)],
+        candidate_values,
         True,
         None,
         window_start,
@@ -997,9 +1485,12 @@ __all__ = [
     "FilterValueCursorPageRead",
     "FilterValueRead",
     "SessionFilterValueCursorPageRead",
+    "gate_end_user_filter_values",
+    "gate_session_filter_options",
     "read_end_user_filter_value_cursor_page",
     "read_session_filter_value_cursor_page",
     "read_session_message_filter_values",
     "read_span_system_filter_value_cursor_page",
     "read_span_system_filter_values",
+    "system_metric_url_source_spec",
 ]
