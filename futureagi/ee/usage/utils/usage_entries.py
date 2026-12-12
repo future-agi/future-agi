@@ -1077,11 +1077,24 @@ def create_organization_subscription_if_not_exists(organization):
     ).first()
     if organization_subscription is None:
         # This is a new organization
-        wallet_refill_amount = SubscriptionTier.objects.get(
-            name=SubscriptionTierChoices.FREE.value
-        ).wallet_refill_amount
-        subscription_tier = SubscriptionTier.objects.get(
-            name=SubscriptionTierChoices.FREE.value
+        subscription_tier, _ = SubscriptionTier.objects.get_or_create(
+            name=SubscriptionTierChoices.FREE.value,
+            defaults={
+                "description": "Free Tier",
+                "wallet_refill_amount": 5,
+                "stripe_price_id": "",
+                "stripe_price_ids_all": [],
+            },
+        )
+        wallet_refill_amount = subscription_tier.wallet_refill_amount
+        # Additional organizations created by an existing user skip one-time
+        # signup promo credits (anti-farming), while still receiving a valid
+        # default Free/Developer OrganizationSubscription so billing/upgrade
+        # and payment-method flows work.
+        initial_wallet_balance = (
+            0
+            if getattr(organization, "_skip_signup_credit", False)
+            else wallet_refill_amount
         )
         (
             organization_subscription,
@@ -1091,7 +1104,7 @@ def create_organization_subscription_if_not_exists(organization):
             defaults={
                 "subscription_tier": subscription_tier,
                 "wallet_refill_amount": wallet_refill_amount,
-                "wallet_balance": wallet_refill_amount,
+                "wallet_balance": initial_wallet_balance,
                 "deleted": False,
             },
         )

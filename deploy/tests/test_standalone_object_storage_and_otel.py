@@ -22,7 +22,7 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
             encoding="utf-8"
         )
         match = re.search(
-            r"\[program:objects\](.*?)(?:\n\[|\Z)", supervisord, flags=re.S
+            r"\[program:objects\](.*?)(?:\n\[|\Z)", supervisord, flags=re.DOTALL
         )
         self.assertIsNotNone(match, "[program:objects] section missing")
         section = match.group(1)

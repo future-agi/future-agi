@@ -21,6 +21,11 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { BUILD_STOPPED_COPY } from "../workspace.constants";
 
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, enqueueSnackbar: vi.fn() };
+});
+
 // getHarnessJob resolves the harness-backed environment; listHarnessJobs is
 // exported for parity with the other consumers of this module.
 vi.mock("src/api/harness/harness", () => ({
@@ -35,6 +40,7 @@ vi.mock("src/utils/axios", async (importOriginal) => {
   return { ...actual, default: { get: vi.fn(), post: vi.fn() } };
 });
 
+const { enqueueSnackbar } = await import("notistack");
 const { getHarnessJob } = await import("src/api/harness/harness");
 const axiosMod = await import("src/utils/axios");
 const axios = axiosMod.default;
@@ -1392,6 +1398,29 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(
       screen.getAllByText("Build stopped. Retry the build to continue.").length,
     ).toBeGreaterThan(0);
+  });
+
+  it("holds composer submission with 'Chat opens when the build finishes.' during a running build", async () => {
+    const user = userEvent.setup();
+    axios.post.mockClear();
+    enqueueSnackbar.mockClear();
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      status: { stage: "generating_environment", created_at: NOW },
+    });
+
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+
+    const composer = await screen.findByPlaceholderText(
+      "Chat opens when the build finishes.",
+    );
+    await user.type(composer, "change the prompt{Enter}");
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Chat opens when the build finishes.",
+      { variant: "info" },
+    );
+    expect(composer).toHaveValue("change the prompt");
   });
 
   it("keeps the build strip through the release checks", async () => {

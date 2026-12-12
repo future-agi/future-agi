@@ -32,7 +32,10 @@ class TestExternalEvalConfigCredentialSecurity:
 
     def test_secret_key_is_encrypted_at_rest_and_decrypts_cleanly(self):
         key = Fernet.generate_key().decode()
-        with override_settings(INTEGRATION_ENCRYPTION_KEY=key):
+        with override_settings(
+            INTEGRATION_ENCRYPTION_KEY=key,
+            INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+        ):
             raw = {
                 "langfuse_secret_key": "sk-lf-super-secret",
                 "langfuse_public_key": "pk-lf-public",
