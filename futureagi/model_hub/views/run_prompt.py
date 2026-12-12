@@ -3069,23 +3069,38 @@ class RetrieveRunPromptOptionsView(APIView):
     )
     def get(self, request, *args, **kwargs):
         try:
-            # Get available models from LiteLLM model manager
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            organization_id = getattr(organization, "id", organization)
+            workspace = getattr(request, "workspace", None)
+            workspace_id = getattr(workspace, "id", None)
+
+            # Get available models from LiteLLM model manager (including live discovered models)
             model_manager = LiteLLMModelManager(
                 model_name="",
-                organization_id=getattr(self.request, "organization", None)
-                or self.request.user.organization.id,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             available_models = []
             for model in model_manager.models:
                 assert isinstance(model, dict)
                 available_models.append(model.copy())
 
-            # Get provider status
+            # Get provider status across native ApiKeys and AI Gateway BYOK credentials
+            from model_hub.services.gateway_provider_keys import (
+                get_gateway_provider_names,
+            )
+
             providers = LiteLlmModelProvider.get_choices()
-            existing_keys = ApiKey.objects.filter(
-                organization=getattr(request, "organization", None)
-                or request.user.organization
-            ).values_list("provider", flat=True)
+            existing_keys = set(
+                ApiKey.objects.filter(organization=organization).values_list(
+                    "provider", flat=True
+                )
+            )
+            existing_keys.update(
+                get_gateway_provider_names(organization_id, workspace_id=workspace_id)
+            )
 
             # Create provider lookup dictionary directly
             provider_has_key = {
@@ -3292,6 +3307,17 @@ class LiteLLMModelListView(APIView):
             )
         )
 
+        workspace = getattr(request, "workspace", None)
+        workspace_id = getattr(workspace, "id", None)
+
+        from model_hub.services.gateway_provider_keys import (
+            get_gateway_provider_names,
+        )
+
+        valid_providers.update(
+            get_gateway_provider_names(organization.id, workspace_id=workspace_id)
+        )
+
         # Single Model Details - if requesting a specific model, skip fetching all models
         model_name = query.get("name")
         if model_name:
@@ -3299,17 +3325,33 @@ class LiteLLMModelListView(APIView):
                 model_name=model_name,
                 organization_id=organization.id,
                 exclude_providers=exclude_providers,
+                workspace_id=workspace_id,
             )
-            available_models = [
-                next(
-                    (
-                        model
-                        for model in model_manager.models
-                        if model_name.lower() == model["model_name"].lower()
-                    ),
-                    None,
+            matched_model = next(
+                (
+                    model
+                    for model in model_manager.models
+                    if model_name.lower() == model["model_name"].lower()
+                ),
+                None,
+            )
+            if matched_model is None:
+                alias = model_manager.resolve_model_alias(
+                    model_name,
+                    organization_id=organization.id,
+                    workspace_id=workspace_id,
                 )
-            ]
+                if alias is not None:
+                    _, canonical_name = alias
+                    matched_model = next(
+                        (
+                            model
+                            for model in model_manager.models
+                            if canonical_name.lower() == model["model_name"].lower()
+                        ),
+                        None,
+                    )
+            available_models = [matched_model]
         else:
             # Search functionality - only fetch all models if needed
             search_query = query.get("search")
@@ -3318,6 +3360,7 @@ class LiteLLMModelListView(APIView):
                 model_name="",
                 organization_id=organization.id,
                 exclude_providers=exclude_providers,
+                workspace_id=workspace_id,
             )
 
             models_to_filter = iter(model_manager.models)
