@@ -80,7 +80,13 @@ def hosted_result(
         return "running", None, False, False, None
     if status == "cancelled":
         return "cancelled", None, False, False, reason or "cancelled"
-    return "not_scored", None, False, False, reason or "grading_error"
+    return (
+        "not_scored",
+        None,
+        False,
+        False,
+        reason or rl_runs.receipt_failure_reason(execution) or "grading_error",
+    )
 
 
 @dataclass(frozen=True)
