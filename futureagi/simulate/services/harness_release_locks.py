@@ -102,7 +102,9 @@ def _verified_tasks(suite, files):
             _refuse(
                 f"Scenario {key} has no complete passing reference and negative-control proof."
             )
-        scenario = json.loads(files[f"{entry['path']}/scenario.json"])
+        from simulate.services.harness_releases import scenario_document_path
+
+        scenario = json.loads(files[scenario_document_path(entry)])
         tasks.append(
             Task(
                 scenario_id=uuid.uuid5(uuid.NAMESPACE_URL, key),

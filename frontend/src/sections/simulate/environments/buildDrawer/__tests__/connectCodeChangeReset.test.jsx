@@ -68,6 +68,11 @@ vi.mock("src/api/agents/agentConnect", () => ({
     refetch: vi.fn(),
   }),
   useConnectAgent: () => ({ mutate: vi.fn(), isPending: false }),
+  useStopReplacedScan: () => vi.fn(),
+  useStopScan: () => vi.fn(),
+}));
+vi.mock("src/sections/agent-playground/connect/GitHubConnectFlow", () => ({
+  default: () => <div data-testid="github-flow" />,
 }));
 vi.mock("src/api/project/observe-project-list", () => ({
   fetchAllObserveProjects: () => Promise.resolve([]),
@@ -139,14 +144,18 @@ describe("ConnectCodeForm source change", () => {
       .mockResolvedValueOnce({ job: { job_id: "job-stale" } });
 
     sessionStorage.setItem(
-      "environments.build.upload.form",
+      "environments.build.github.form",
       JSON.stringify({
         picked: {
-          source: { kind: "archive", archive_artifact_id: "src-1" },
-          folderName: "support-agent",
+          source: {
+            kind: "github",
+            repository: "acme/support",
+            visibility: "public",
+          },
           entry: "agent.py",
           envNames: ["OPENAI_API_KEY"],
           requiredEnvNames: [],
+          connectedAgentId: "agent-1",
           name: "Support",
         },
         form: {
@@ -163,7 +172,7 @@ describe("ConnectCodeForm source change", () => {
     });
     render(
       <QueryClientProvider client={client}>
-        <ConnectCodeForm kind="upload" item={{ id: "upload" }} />
+        <ConnectCodeForm kind="github" item={{ id: "github" }} />
       </QueryClientProvider>,
     );
 
@@ -191,6 +200,7 @@ describe("ConnectCodeForm source change", () => {
 
     fireEvent.click(screen.getByText("Change"));
     expect(screen.queryByTestId("form-card")).toBeNull();
+    expect(screen.getByTestId("github-flow")).toBeInTheDocument();
 
     await act(async () => {
       resolveSecondPreflight(PASS_PREFLIGHT);
