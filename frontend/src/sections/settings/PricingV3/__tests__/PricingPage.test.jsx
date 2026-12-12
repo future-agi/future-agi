@@ -317,20 +317,25 @@ describe("PricingPage", () => {
     expect(screen.queryByText("Choose your tier")).not.toBeInTheDocument();
   });
 
-  it("renders RL Environments (1.2x model usage) line in rate card and All usage rates drawer", async () => {
+  it("renders RL Environments & Simulate pricing without markup multipliers and keeps 0.0% markup scoped to AI Gateway", async () => {
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 
     const rateTable = await screen.findByTestId("platform-rate-card-table");
-    expect(rateTable).toHaveTextContent("RL Environments (1.2× model usage)");
-    expect(rateTable).toHaveTextContent("1.2× model usage + active compute");
+    expect(rateTable).toHaveTextContent("RL Environments & Simulate");
+    expect(rateTable).toHaveTextContent(
+      "Active sandbox compute + model credits + Evals",
+    );
     expect(rateTable).toHaveTextContent("AI Gateway (Direct Model Usage)");
     expect(rateTable).toHaveTextContent("0.0% markup (1.0×)");
+    expect(rateTable.textContent).not.toMatch(/1\.2[×x]/i);
+    expect(document.body.textContent).not.toMatch(/1\.2[×x]/i);
 
     fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
     await waitFor(() => {
       expect(screen.getByLabelText("Close usage rates")).toBeInTheDocument();
     });
+    expect(document.body.textContent).not.toMatch(/1\.2[×x]/i);
   });
 
   it("discloses exact prorated amount charged today and next renewal date before confirming upgrade (OME-1622)", async () => {

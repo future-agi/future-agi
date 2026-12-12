@@ -747,6 +747,9 @@ export const DRAFTS_COPY = {
   busy: "Chat is working; save when it finishes",
   refreshingGeneratedScenarios: "Refreshing the generated scenarios…",
   saveError: "Couldn't save the changes. Try again in a moment.",
+  decideError: "Couldn't record your decisions. Try again.",
+  decideNetworkError:
+    "Couldn't reach the server, so your decisions may not have been recorded. Try again.",
   validateError: "Couldn't start validating. Try again in a moment.",
   validation: {
     validating: "Validating the changes. Save opens when it's done.",
@@ -769,6 +772,10 @@ export const DRAFTS_COPY = {
   errors: {
     draft_changed:
       "Someone changed these edits a moment ago; review them and save again",
+    draft_busy:
+      "These changes are being edited right now. Try again in a moment.",
+    review_stale:
+      "The changes moved since you reviewed them. Review them again.",
     chat_working:
       "Chat is still saving its last changes; try again in a moment",
     rebuild_running: "An update is running; try again when it finishes",
@@ -981,6 +988,9 @@ export const REVIEW_COPY = {
   emptyBody: "Every edit is saved.",
   loadError: "Couldn't load the changes",
   loadErrorBody: "Your edits are still there. Try again in a moment.",
+  refreshError:
+    "Couldn't refresh the changes. What's shown may be out of date.",
+  retry: "Try again",
   announced: {
     accepted: (summary) => `Accepted: ${summary}`,
     rejected: (summary) => `Rejected: ${summary}`,
@@ -1013,6 +1023,7 @@ export const REVIEW_COPY = {
     `This needs "${title}", which is rejected. Restore that one first.`,
   acceptAll: "Accept all",
   acceptRemaining: "Accept all remaining",
+  accepting: "Accepting…",
   progress: ({ total, accepted, rejected, undecided }) =>
     [
       `${total - undecided} of ${total} decided`,

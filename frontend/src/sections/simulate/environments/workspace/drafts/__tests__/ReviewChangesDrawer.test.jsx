@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
 const { enqueueSnackbar } = vi.hoisted(() => ({ enqueueSnackbar: vi.fn() }));
@@ -9,9 +9,18 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 
 const decide = vi.fn();
+const decideReset = vi.fn();
+const decideState = {
+  mutate: decide,
+  isPending: false,
+  isError: false,
+  error: null,
+  variables: undefined,
+  reset: decideReset,
+};
 vi.mock("src/api/simulate-environments/versions", async (importOriginal) => ({
   ...(await importOriginal()),
-  useDecideChanges: vi.fn(() => ({ mutate: decide, isPending: false })),
+  useDecideChanges: vi.fn(() => decideState),
   useEnvironmentVersions: vi.fn(() => ({
     data: {
       defaults: { environment: { label: "v1" }, suite: { label: "v2" } },
@@ -84,6 +93,15 @@ const renderDrawer = (props = {}) => {
 
 beforeEach(() => {
   decide.mockReset();
+  decideReset.mockReset();
+  Object.assign(decideState, {
+    mutate: decide,
+    isPending: false,
+    isError: false,
+    error: null,
+    variables: undefined,
+    reset: decideReset,
+  });
   enqueueSnackbar.mockReset();
   focusBuilderChat.mockReset();
 });
@@ -475,5 +493,228 @@ describe("ReviewChangesDrawer", () => {
     const alert = screen.getByTestId("validation-warnings");
     expect(alert).toHaveTextContent("Dropped during validation: refund_dup");
     expect(alert).toHaveTextContent("cancel_late: Kept as written");
+  });
+
+  // T-F1
+  it("disables Accept all and per-item buttons while a decision request is in flight", () => {
+    decideState.isPending = true;
+    setFlow([change()]);
+    renderDrawer();
+
+    const accepting = screen.getByRole("button", { name: "Accepting…" });
+    expect(accepting).toBeDisabled();
+    expect(accepting).toHaveAttribute("aria-busy", "true");
+    const acceptRow = screen.getByRole("button", { name: "Accept" });
+    const rejectRow = screen.getByRole("button", { name: "Reject" });
+    expect(acceptRow).toBeDisabled();
+    expect(rejectRow).toBeDisabled();
+
+    fireEvent.click(accepting);
+    fireEvent.click(acceptRow);
+    expect(decide).not.toHaveBeenCalled();
+  });
+
+  // T-F2
+  it("shows an inline network alert with Try again when deciding fails to reach the server", () => {
+    decideState.isError = true;
+    decideState.error = {
+      transportCode: "ERR_NETWORK",
+      message: "Network Error",
+    };
+    decideState.variables = {
+      decisions: [{ remaining: true, decision: "accepted" }],
+    };
+    setFlow([change()]);
+    renderDrawer();
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't reach the server, so your decisions may not have been recorded. Try again.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Try again" }),
+    ).toBeInTheDocument();
+  });
+
+  // T-F3
+  it("resets without re-submitting on Retry when the server already recorded all decisions", async () => {
+    const user = userEvent.setup();
+    decideState.isError = true;
+    decideState.error = {
+      transportCode: "ERR_NETWORK",
+      message: "Network Error",
+    };
+    decideState.variables = {
+      decisions: [{ remaining: true, decision: "accepted" }],
+    };
+    const refetch = vi.fn().mockResolvedValue({
+      data: {
+        drafts: { environment: { id: "d1", revision: 3 } },
+        changes: [change({ decision: "accepted" })],
+        counts: { total: 1, accepted: 1, rejected: 0, undecided: 0 },
+      },
+    });
+    setFlow([change()], {
+      reviewQuery: { isLoading: false, isError: false, refetch },
+    });
+    renderDrawer();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(decideReset).toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
+  });
+
+  // T-F4
+  it("resends decisions with refetched revisions on Retry when changes remain undecided", async () => {
+    const user = userEvent.setup();
+    decideState.isError = true;
+    decideState.error = {
+      transportCode: "ERR_NETWORK",
+      message: "Network Error",
+    };
+    decideState.variables = {
+      decisions: [{ remaining: true, decision: "accepted" }],
+    };
+    const refetch = vi.fn().mockResolvedValue({
+      data: {
+        drafts: {
+          suite: { id: "s1", revision: 3 },
+          environment: { id: "e1", revision: 2 },
+        },
+        changes: [change({ decision: null })],
+        counts: { total: 1, accepted: 0, rejected: 0, undecided: 1 },
+      },
+    });
+    setFlow([change()], {
+      reviewQuery: { isLoading: false, isError: false, refetch },
+    });
+    renderDrawer();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(decide).toHaveBeenCalledWith({
+      expectedRevisions: { suite: 3, environment: 2 },
+      decisions: [{ remaining: true, decision: "accepted" }],
+    });
+  });
+
+  // T-F5
+  it.each([
+    [
+      "draft_changed",
+      "Someone changed these edits a moment ago; review them and save again",
+    ],
+    [
+      "draft_busy",
+      "These changes are being edited right now. Try again in a moment.",
+    ],
+    [
+      "review_stale",
+      "The changes moved since you reviewed them. Review them again.",
+    ],
+  ])(
+    "renders readable copy for %s refusals instead of the raw error code",
+    (code, expectedCopy) => {
+      decideState.isError = true;
+      decideState.error = { error: code, statusCode: 409 };
+      setFlow([change()]);
+      renderDrawer();
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(expectedCopy);
+      expect(alert).not.toHaveTextContent(code);
+    },
+  );
+
+  // T-F6
+  it("shows an inline refresh error with Try again when refetch fails with cached review data", async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn();
+    setFlow([change()], {
+      reviewQuery: { isLoading: false, isError: true, refetch },
+    });
+    renderDrawer();
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't refresh the changes. What's shown may be out of date.",
+    );
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  // T-F7
+  it("unlocks Validate once every change is decided", () => {
+    setFlow([change({ decision: null })]);
+    const { rerender } = renderDrawer();
+    expect(
+      screen.getByRole("button", { name: /^Validate/ }),
+    ).toHaveAttribute("aria-disabled", "true");
+
+    setFlow([change({ decision: "accepted" })]);
+    rerender();
+    expect(
+      screen.getByRole("button", { name: "Validate" }),
+    ).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("shows the server message rather than network copy for HTTP refusals that carry axios transportCode", () => {
+    decideState.isError = true;
+    decideState.error = {
+      statusCode: 503,
+      transportCode: "ERR_BAD_RESPONSE",
+      error: "version_storage_unavailable",
+      message: "Couldn't read this version from storage. Try again in a moment.",
+    };
+    setFlow([change()]);
+    renderDrawer();
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Couldn't read this version from storage. Try again in a moment.",
+    );
+    expect(alert).not.toHaveTextContent("Couldn't reach the server");
+  });
+
+  it("disables decision and retry controls while Retry is refetching the review", async () => {
+    const user = userEvent.setup();
+    decideState.isError = true;
+    decideState.error = {
+      transportCode: "ERR_NETWORK",
+      message: "Network Error",
+    };
+    decideState.variables = {
+      decisions: [{ remaining: true, decision: "accepted" }],
+    };
+    let resolveRefetch;
+    const refetch = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveRefetch = resolve;
+        }),
+    );
+    setFlow([change()], {
+      reviewQuery: { isLoading: false, isError: false, refetch },
+    });
+    renderDrawer();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(screen.getByRole("button", { name: "Accepting…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Accepting…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(decide).not.toHaveBeenCalled();
+
+    resolveRefetch({
+      data: {
+        drafts: { environment: { id: "d1", revision: 3 } },
+        changes: [change({ decision: "accepted" })],
+        counts: { total: 1, accepted: 1, rejected: 0, undecided: 0 },
+      },
+    });
+    await vi.waitFor(() => expect(decideReset).toHaveBeenCalled());
   });
 });

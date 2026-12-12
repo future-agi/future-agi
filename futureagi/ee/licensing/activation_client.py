@@ -232,10 +232,12 @@ def _activate() -> ServiceToken | None:
         return _unexpired_cached_token(config)
 
     try:
+        from ee.licensing.validator import derive_activation_proof
         from tfc.deployment_telemetry.config import get_version
         from tfc.deployment_telemetry.state import get_or_create_telemetry_state
 
         state = get_or_create_telemetry_state()
+        instance_id = str(state.instance_id)
         version = get_version()
     except Exception as exc:  # noqa: BLE001 - best-effort: activation is retried later
         # No remote attempt: a worker may retry now with the same refusal history.
@@ -249,10 +251,17 @@ def _activate() -> ServiceToken | None:
     key_hash = hash_key(license_key)
     config = (url, key_hash)
     payload = {
-        "instance_id": str(state.instance_id),
+        "instance_id": instance_id,
         "version": version,
         "license_key_hash": key_hash,
     }
+    headers: dict[str, str] = {}
+    if key_hash and license_key:
+        ts = str(int(time.time()))
+        headers["X-FutureAGI-Activation-Timestamp"] = ts
+        headers["X-FutureAGI-Activation-Proof"] = derive_activation_proof(
+            license_key, instance_id, ts
+        )
 
     retry_after = None
     status = None
@@ -264,7 +273,7 @@ def _activate() -> ServiceToken | None:
 
             httpx_post = httpx.post
 
-        response = httpx_post(url, json=payload, timeout=10.0)
+        response = httpx_post(url, json=payload, headers=headers or None, timeout=10.0)
         status = response.status_code
         if status == 200:
             token = _parse_service_token(response.json(), config)

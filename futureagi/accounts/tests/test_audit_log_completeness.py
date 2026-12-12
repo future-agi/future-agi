@@ -396,3 +396,319 @@ def test_render_template_spaced_variable_renders_jinja_syntax_literally():
         template_format="jinja2",
     )
     assert rendered == "Result: {{ 7 * 7 }}{% for i in range(3) %}x{% endfor %}"
+
+
+def test_two_factor_views_emit_audit_logs():
+    """TOTP enable/disable, recovery code regeneration, and org 2FA policy changes emit AuditLog entries."""
+    from accounts.views.two_factor_views import (
+        OrgTwoFactorPolicyView,
+        RecoveryCodesRegenerateView,
+        TOTPConfirmView,
+        TOTPDisableView,
+    )
+    from tfc.constants.levels import Level
+
+    factory = APIRequestFactory()
+    owner = _fake_user()
+    owner.organization.require_2fa = False
+    owner.organization.require_2fa_grace_period_days = 7
+    owner.organization.require_2fa_enforced_at = None
+    owner.organization.save = MagicMock()
+    owner.get_membership_level = MagicMock(return_value=Level.OWNER)
+    owner.totp_device = SimpleNamespace(confirmed=True)
+    owner.webauthn_credentials = MagicMock()
+    owner.webauthn_credentials.exists.return_value = False
+
+    # 1. TOTP confirm
+    req = factory.post("/accounts/2fa/totp/confirm/", {"code": "123456"}, format="json")
+    force_authenticate(req, user=owner)
+    req.organization = owner.organization
+    with (
+        patch.object(TOTPConfirmView, "permission_classes", []),
+        patch.object(TOTPConfirmView, "throttle_classes", []),
+        patch("accounts.views.two_factor_views.confirm_totp_device", return_value=True),
+        patch(
+            "accounts.views.two_factor_views.generate_recovery_codes",
+            return_value=["CODE-1"],
+        ),
+        patch("tfc.utils.audit.log_audit") as mock_log,
+    ):
+        resp = TOTPConfirmView.as_view()(req)
+    assert resp.status_code == 200
+    assert mock_log.call_args.kwargs["action"] == AuditAction.TOTP_ENABLED
+    assert mock_log.call_args.kwargs["actor"] is owner
+
+    # 2. TOTP disable
+    req = factory.delete("/accounts/2fa/totp/", {"code": "123456"}, format="json")
+    force_authenticate(req, user=owner)
+    req.organization = owner.organization
+    with (
+        patch.object(TOTPDisableView, "permission_classes", []),
+        patch("accounts.views.two_factor_views.verify_totp_code", return_value=True),
+        patch("accounts.views.two_factor_views.disable_totp"),
+        patch("tfc.utils.audit.log_audit") as mock_log,
+    ):
+        resp = TOTPDisableView.as_view()(req)
+    assert resp.status_code == 200
+    assert mock_log.call_args.kwargs["action"] == AuditAction.TOTP_DISABLED
+
+    # 3. Recovery codes regenerate
+    req = factory.post(
+        "/accounts/2fa/recovery-codes/regenerate/", {"code": "123456"}, format="json"
+    )
+    force_authenticate(req, user=owner)
+    req.organization = owner.organization
+    with (
+        patch.object(RecoveryCodesRegenerateView, "permission_classes", []),
+        patch("accounts.views.two_factor_views.verify_totp_code", return_value=True),
+        patch(
+            "accounts.views.two_factor_views.generate_recovery_codes",
+            return_value=["NEW-1"],
+        ),
+        patch("tfc.utils.audit.log_audit") as mock_log,
+    ):
+        resp = RecoveryCodesRegenerateView.as_view()(req)
+    assert resp.status_code == 200
+    assert mock_log.call_args.kwargs["action"] == AuditAction.RECOVERY_CODES_REGENERATED
+
+    # 4. Org 2FA policy update
+    req = factory.put(
+        "/accounts/organization/2fa-policy/",
+        {"require_2fa": True, "require_2fa_grace_period_days": 14},
+        format="json",
+    )
+    force_authenticate(req, user=owner)
+    req.organization = owner.organization
+    with (
+        patch.object(OrgTwoFactorPolicyView, "get_permissions", return_value=[]),
+        patch("tfc.utils.audit.log_audit") as mock_log,
+    ):
+        resp = OrgTwoFactorPolicyView.as_view()(req)
+    assert resp.status_code == 200
+    assert mock_log.call_args.kwargs["action"] == AuditAction.ORG_2FA_POLICY_UPDATED
+    assert mock_log.call_args.kwargs["changes"]["require_2fa"] == {
+        "old": False,
+        "new": True,
+    }
+
+
+def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
+    """Gateway API key create, update, and revoke emit AuditLog entries without raw secret values."""
+    from agentcc.views.api_key import AgentccAPIKeyViewSet
+
+    factory = APIRequestFactory()
+    owner = _fake_user()
+    key_id = uuid.uuid4()
+    fake_key = SimpleNamespace(
+        id=key_id,
+        pk=key_id,
+        organization=owner.organization,
+        organization_id=owner.organization.id,
+        name="prod-gateway-key",
+        key_prefix="fagi_gw_abc",
+        gateway_key_id="gw_123",
+        status="active",
+    )
+
+    # Create
+    create_req = factory.post(
+        "/agentcc/api-keys/",
+        {"name": "prod-gateway-key", "metadata_enforcement": "off"},
+        format="json",
+    )
+    force_authenticate(create_req, user=owner)
+    create_req.organization = owner.organization
+    with (
+        patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),
+        patch(
+            "agentcc.views.api_key.auth_bridge.provision_key",
+            return_value=(fake_key, "fagi_gw_secret_never_log_me"),
+        ),
+        patch("agentcc.views.api_key.AgentccAPIKeySerializer") as mock_ser,
+        patch("tfc.utils.audit.log_audit") as mock_log,
+    ):
+        mock_ser.return_value.data = {"id": str(key_id), "name": fake_key.name}
+        resp = AgentccAPIKeyViewSet.as_view({"post": "create"})(create_req)
+    assert resp.status_code == 201
+    assert mock_log.call_args.kwargs["action"] == AuditAction.GATEWAY_KEY_CREATED
+    assert "fagi_gw_secret_never_log_me" not in str(mock_log.call_args.kwargs)
+
+    # Update
+    patch_req = factory.patch(
+        f"/agentcc/api-keys/{key_id}/", {"name": "renamed-key"}, format="json"
+    )
+    force_authenticate(patch_req, user=owner)
+    patch_req.organization = owner.organization
+    with (
+        patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),
+        patch.object(AgentccAPIKeyViewSet, "get_object", return_value=fake_key),
+        patch("agentcc.views.api_key.auth_bridge.update_key", return_value=fake_key),
+        patch("agentcc.views.api_key.AgentccAPIKeySerializer") as mock_ser,
+        patch("tfc.utils.audit.log_audit") as mock_log,
+    ):
+        mock_ser.return_value.data = {"id": str(key_id), "name": "renamed-key"}
+        resp = AgentccAPIKeyViewSet.as_view({"patch": "partial_update"})(
+            patch_req, pk=str(key_id)
+        )
+    assert resp.status_code == 200
+    assert mock_log.call_args.kwargs["action"] == AuditAction.GATEWAY_KEY_UPDATED
+
+    # Revoke
+    revoke_req = factory.post(f"/agentcc/api-keys/{key_id}/revoke/", {}, format="json")
+    force_authenticate(revoke_req, user=owner)
+    revoke_req.organization = owner.organization
+    fake_key.status = "revoked"
+    with (
+        patch.object(AgentccAPIKeyViewSet, "get_permissions", return_value=[]),
+        patch.object(AgentccAPIKeyViewSet, "get_object", return_value=fake_key),
+        patch(
+            "agentcc.views.api_key.auth_bridge.revoke_key",
+            return_value=(fake_key, False),
+        ),
+        patch("agentcc.views.api_key.AgentccAPIKeySerializer") as mock_ser,
+        patch("tfc.utils.audit.log_audit") as mock_log,
+    ):
+        mock_ser.return_value.data = {"id": str(key_id), "status": "revoked"}
+        resp = AgentccAPIKeyViewSet.as_view({"post": "revoke"})(
+            revoke_req, pk=str(key_id)
+        )
+    assert resp.status_code == 200
+    assert mock_log.call_args.kwargs["action"] == AuditAction.GATEWAY_KEY_REVOKED
+
+
+def test_workspace_member_add_and_reactivate_emit_audit_logs():
+    """ManageTeamView._add_user_to_workspace emits WS_MEMBER_REACTIVATED and WS_MEMBER_ADDED."""
+    from accounts.views.workspace_management import ManageTeamView
+
+    owner = _fake_user()
+    target = _fake_user("member@example.com")
+    ws = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization=owner.organization,
+        organization_id=owner.organization.id,
+    )
+    view = ManageTeamView()
+
+    # Reactivate soft-deleted membership
+    deleted_mem = SimpleNamespace(
+        deleted=True, is_active=False, role="member", invited_by=None, save=MagicMock()
+    )
+    with (
+        patch(
+            "accounts.views.workspace_management.WorkspaceMembership.no_workspace_objects.filter"
+        ) as mock_active,
+        patch(
+            "accounts.views.workspace_management.WorkspaceMembership.all_objects.filter"
+        ) as mock_deleted,
+        patch("tfc.utils.audit.log_audit") as mock_log,
+    ):
+        mock_active.return_value.first.return_value = None
+        mock_deleted.return_value.first.return_value = deleted_mem
+        view._add_user_to_workspace(target, ws, "member", owner)
+
+    assert mock_log.call_args.kwargs["action"] == AuditAction.WS_MEMBER_REACTIVATED
+    assert mock_log.call_args.kwargs["target_id"] == target.id
+
+    # Create new membership
+    with (
+        patch(
+            "accounts.views.workspace_management.WorkspaceMembership.no_workspace_objects.filter"
+        ) as mock_active,
+        patch(
+            "accounts.views.workspace_management.WorkspaceMembership.all_objects.filter"
+        ) as mock_deleted,
+        patch("accounts.views.workspace_management.create_workspace_membership"),
+        patch("tfc.utils.audit.log_audit") as mock_log,
+    ):
+        mock_active.return_value.first.return_value = None
+        mock_deleted.return_value.first.return_value = None
+        view._add_user_to_workspace(target, ws, "member", owner)
+
+    assert mock_log.call_args.kwargs["action"] == AuditAction.WS_MEMBER_ADDED
+    assert mock_log.call_args.kwargs["target_id"] == target.id
+
+
+def test_organization_audit_log_reader_enforces_admin_and_returns_new_actions():
+    """OrganizationAuditLogListAPIView forbids non-admins and returns newly added audit actions without dropping rows."""
+    from datetime import UTC, datetime
+
+    from accounts.views.audit_log_views import OrganizationAuditLogListAPIView
+    from tfc.constants.levels import Level
+
+    factory = APIRequestFactory()
+    member = _fake_user("member@example.com")
+    member.get_membership_level = MagicMock(return_value=Level.MEMBER)
+
+    req_forbidden = factory.get("/accounts/organization/audit-logs/")
+    force_authenticate(req_forbidden, user=member)
+    req_forbidden.organization = member.organization
+    resp_forbidden = OrganizationAuditLogListAPIView.as_view()(req_forbidden)
+    assert resp_forbidden.status_code == 403
+
+    admin = _fake_user("admin@example.com")
+    admin.get_membership_level = MagicMock(return_value=Level.ADMIN)
+    now = datetime.now(UTC)
+    rows = [
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            organization_id=admin.organization.id,
+            actor_id=admin.id,
+            actor=admin,
+            action=AuditAction.TOTP_ENABLED,
+            scope=AuditScope.ORGANIZATION,
+            target_id=admin.id,
+            changes={},
+            metadata={},
+            created_at=now,
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            organization_id=admin.organization.id,
+            actor_id=admin.id,
+            actor=admin,
+            action=AuditAction.GATEWAY_KEY_CREATED,
+            scope=AuditScope.ORGANIZATION,
+            target_id=uuid.uuid4(),
+            changes={"name": "gw-key"},
+            metadata={"key_prefix": "fagi_gw"},
+            created_at=now,
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            organization_id=admin.organization.id,
+            actor_id=admin.id,
+            actor=admin,
+            action=AuditAction.WS_MEMBER_REACTIVATED,
+            scope=AuditScope.WORKSPACE,
+            target_id=uuid.uuid4(),
+            changes={"role": "member"},
+            metadata={},
+            created_at=now,
+        ),
+    ]
+
+    mock_qs = MagicMock()
+    mock_qs.select_related.return_value = mock_qs
+    mock_qs.order_by.return_value = mock_qs
+    mock_qs.count.return_value = len(rows)
+    mock_qs.__getitem__.return_value = rows
+
+    req_ok = factory.get("/accounts/organization/audit-logs/?limit=20")
+    force_authenticate(req_ok, user=admin)
+    req_ok.organization = admin.organization
+    with patch(
+        "accounts.views.audit_log_views.AuditLog.no_workspace_objects.filter",
+        return_value=mock_qs,
+    ) as mock_filter:
+        resp_ok = OrganizationAuditLogListAPIView.as_view()(req_ok)
+
+    assert resp_ok.status_code == 200
+    mock_filter.assert_called_once_with(organization=admin.organization)
+    payload = resp_ok.data["result"]
+    assert payload["total"] == 3
+    actions = [item["action"] for item in payload["results"]]
+    assert actions == [
+        AuditAction.TOTP_ENABLED,
+        AuditAction.GATEWAY_KEY_CREATED,
+        AuditAction.WS_MEMBER_REACTIVATED,
+    ]
