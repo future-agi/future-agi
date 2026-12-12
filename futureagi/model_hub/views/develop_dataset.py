@@ -3518,11 +3518,10 @@ class GetDatasetTableView(APIView):
                     if task_error and task_error not in error_messages:
                         error_messages.append(task_error)
                 else:
-                    response_data["synthetic_dataset_percentage"] = (
-                        task_manager.get_progress(
-                            dataset_id=str(dataset.id), request_uuid=None
-                        )
+                    synthetic_progress = task_manager.get_progress(
+                        dataset_id=str(dataset.id), request_uuid=None
                     )
+                    response_data["synthetic_dataset_percentage"] = synthetic_progress
                 response_data["synthetic_regenerate"] = (
                     task_manager.operation_regenerate_key(
                         op="get", dataset_id=str(dataset.id)
