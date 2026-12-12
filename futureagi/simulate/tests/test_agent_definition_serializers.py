@@ -817,6 +817,28 @@ class TestAgentConnectRequestSerializer:
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["files"] == [ref]
 
+    def test_required_env_names_drop_reserved_and_invalid_names_and_repeats(self):
+        serializer = self._connect(
+            required_env_names=[
+                "B_KEY",
+                "SIMULATOR_TOKEN",
+                "1BAD",
+                "A_KEY",
+                "ALK_RUN_ID",
+                "a-b",
+                "B_KEY",
+            ]
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["required_env_names"] == ["B_KEY", "A_KEY"]
+
+    def test_required_env_names_are_optional(self):
+        serializer = self._connect()
+
+        assert serializer.is_valid(), serializer.errors
+        assert "required_env_names" not in serializer.validated_data
+
     def test_too_many_credential_files_are_refused(self):
         ref = {
             "manager": "platform-vault",

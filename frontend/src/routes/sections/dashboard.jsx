@@ -1142,24 +1142,29 @@ export const dashboardRoutes = (
       path: "evaluations",
       children: [
         {
-          index: true,
           element: <Evals />,
+          children: [
+            {
+              index: true,
+              element: null,
+            },
+            {
+              path: "create",
+              element: <EvalCreate />,
+            },
+            {
+              path: "create/:draftId",
+              element: <EvalCreate />,
+            },
+            {
+              path: ":evalId",
+              element: <EvalDetail />,
+            },
+          ],
         },
         {
           path: "usage",
           element: <EvalsUsage />,
-        },
-        {
-          path: "create",
-          element: <EvalCreate />,
-        },
-        {
-          path: "create/:draftId",
-          element: <EvalCreate />,
-        },
-        {
-          path: ":evalId",
-          element: <EvalDetail />,
         },
         {
           path: "groups",
@@ -1694,7 +1699,14 @@ export const dashboardRoutes = (
           children: [
             {
               path: "improvements/:fixId",
-              element: <WorkspaceImprovementDetail />,
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Epochs"
+                >
+                  <WorkspaceImprovementDetail />
+                </CapabilityGate>
+              ),
             },
             { path: "compare", element: <WorkspaceRunCompare /> },
             {

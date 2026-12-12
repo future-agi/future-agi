@@ -110,6 +110,7 @@ export const SOURCE_LABEL = {
   archive: "Uploaded folder",
   provider: "Hosted platform",
   remote: "Endpoint",
+  public_benchmark: "Public benchmark",
 };
 export const sourceLabel = (source) => {
   if (!source?.kind) return null;
