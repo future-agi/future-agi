@@ -12,9 +12,8 @@ export function getGatewayAuthenticationErrorMessage(error) {
   if (
     error?.response?.status !== 401 ||
     error?.response?.data?.code !== "gateway_request_rejected"
-  ) {
+  )
     return null;
-  }
 
   const message = error.response.data.message;
   return message === GATEWAY_AUTHENTICATION_REMEDY
@@ -61,8 +60,6 @@ const SQL_QUERY_MARKER = /\bSELECT\s|\bselect\s+\*/;
  * fallback, which usually invites an immediate retry.
  */
 export function getSafeActionErrorMessage(error, fallback) {
-  const gatewayRemedy = getGatewayAuthenticationErrorMessage(error);
-  if (gatewayRemedy) return gatewayRemedy;
   const responseData = error?.response?.data || {};
   const statusCode = Number(
     error?.response?.status ||
@@ -203,5 +200,9 @@ export function getThrottledMessage(error) {
 }
 
 export function getInlineLoadErrorMessage(error, fallback) {
+  return getSafeActionErrorMessage(error, fallback);
+}
+
+export function getInlineActionErrorMessage(error, fallback) {
   return getSafeActionErrorMessage(error, fallback);
 }

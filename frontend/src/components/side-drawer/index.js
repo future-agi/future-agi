@@ -1,1 +1,1 @@
-export { default } from "./SideDrawer";
+export { default, SIDE_DRAWER_WIDTHS } from "./SideDrawer";

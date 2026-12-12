@@ -537,16 +537,23 @@ def add_columns(*, dataset_id, columns_data, organization):
         new_columns = []
         for col_def in columns_data:
             source = col_def.get("source")
+            resolved_source = None
+            if isinstance(source, str) and source.strip():
+                s_lower = source.strip().lower()
+                s_upper = source.strip().upper()
+                for choice in SourceChoices:
+                    if (
+                        choice.value.lower() == s_lower
+                        or choice.name.upper() == s_upper
+                    ):
+                        resolved_source = choice.value
+                        break
             new_columns.append(
                 Column(
                     id=uuid.uuid4(),
                     name=col_def["name"],
                     data_type=col_def.get("data_type", "text"),
-                    source=(
-                        source
-                        if source and getattr(SourceChoices, source, None)
-                        else SourceChoices.OTHERS.value
-                    ),
+                    source=resolved_source or SourceChoices.OTHERS.value,
                     dataset=dataset,
                 )
             )

@@ -215,10 +215,12 @@ describe("GuardrailConfigTab -> dialog Base URL", () => {
       checks: existing ? { "futureagi-eval": existing } : {},
     });
 
-    expect(screen.getByRole("textbox", { name: "Base URL" })).toHaveValue("");
-    expect(
-      screen.getByPlaceholderText("https://api.futureagi.com"),
-    ).toBeInTheDocument();
+    const baseUrlInput = screen.getByRole("textbox", { name: "Base URL" });
+    expect(baseUrlInput).toHaveValue("");
+    expect(baseUrlInput).not.toHaveAttribute(
+      "placeholder",
+      "https://api.futureagi.com",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 

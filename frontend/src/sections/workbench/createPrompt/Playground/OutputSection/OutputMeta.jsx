@@ -3,21 +3,11 @@ import React from "react";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show";
-import { fmtCost } from "src/sections/common/format/fmt";
-
-// New runs send response_time in milliseconds with response_time_unit "ms"
-// (responseTimeUnit here). Runs saved before that marker have no unit and
-// keep showing their value as seconds, as before.
-const formatSeconds = (responseTime, unit) => {
-  const seconds =
-    unit === "ms" ? Number(responseTime) / 1000 : Number(responseTime);
-  return `${seconds.toFixed(2)}s`;
-};
 
 const OutputMetaItem = ({ icon, value }) => {
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: "2px" }}>
-      <Iconify icon={icon} width="12px" height="12px" color="text.tertiary" />
+      <Iconify icon={icon} width="12px" height="12px" color="text.disabled" />
       <Typography
         fontWeight={"fontWeightRegular"}
         color={"text.primary"}
@@ -32,6 +22,21 @@ const OutputMetaItem = ({ icon, value }) => {
 OutputMetaItem.propTypes = {
   icon: PropTypes.string,
   value: PropTypes.string,
+};
+
+const formatOutputCost = (metadata) => {
+  if (
+    metadata?.pricingSource === "unknown" ||
+    metadata?.cost === null ||
+    metadata?.cost === undefined
+  ) {
+    return "Price unknown";
+  }
+  const numericCost = Number(metadata.cost);
+  if (Number.isNaN(numericCost)) {
+    return "Price unknown";
+  }
+  return numericCost < 0.1 ? `<0.1` : `${metadata.cost}`;
 };
 
 const OutputMeta = ({ metadata }) => {
@@ -49,10 +54,7 @@ const OutputMeta = ({ metadata }) => {
       >
         <OutputMetaItem
           icon="solar:clock-circle-linear"
-          value={formatSeconds(
-            metadata?.responseTime,
-            metadata?.responseTimeUnit,
-          )}
+          value={`${metadata?.responseTime?.toFixed(2)}s`}
         />
       </ShowComponent>
       <ShowComponent
@@ -63,7 +65,7 @@ const OutputMeta = ({ metadata }) => {
       >
         <OutputMetaItem
           icon="solar:dollar-minimalistic-linear"
-          value={fmtCost(metadata?.cost)}
+          value={formatOutputCost(metadata)}
         />
       </ShowComponent>
       <ShowComponent

@@ -14,12 +14,10 @@ import { useParams } from "react-router";
 import { useDebounce } from "../../../hooks/use-debounce";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "../../../utils/axios";
-import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
-import ErrorState from "src/components/error-state";
+import EmptyState from "src/components/empty-state";
 import { EMPTY_MESSAGE } from "../common";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
 
 export default function FolderListView({ sortConfig }) {
   const { folder } = useParams();
@@ -31,15 +29,7 @@ export default function FolderListView({ sortConfig }) {
   const sdkUrls = useSdkUrls();
 
   //search is always in prompt folders
-  const {
-    data,
-    isLoading,
-    isFetching,
-    isError,
-    isPaused,
-    error: promptsError,
-    refetch: refetchPrompts,
-  } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: [
       "folder-items",
       folder,
@@ -80,15 +70,7 @@ export default function FolderListView({ sortConfig }) {
     enabled: folder !== "my-templates",
   });
 
-  const {
-    data: promptTemplates,
-    isLoading: loadingTemplates,
-    isFetching: fetchingTemplates,
-    isError: templatesIsError,
-    isPaused: templatesIsPaused,
-    error: templatesError,
-    refetch: refetchTemplates,
-  } = useQuery({
+  const { data: promptTemplates, isLoading: loadingTemplates } = useQuery({
     queryKey: [
       "prompt-templates",
       debouncedSearchQuery,
@@ -118,55 +100,23 @@ export default function FolderListView({ sortConfig }) {
     enabled: folder === "my-templates",
   });
 
-  // Until a response arrives the list has no rows to show: a failed or offline
-  // (paused) load is reported as such, never as an empty workspace, and a
-  // Retry after it shows the loading rows.
   const combinedData = useMemo(() => {
     if (folder === "my-templates") {
-      const hasResponse = promptTemplates !== undefined;
       return {
         data: promptTemplates?.result ?? [],
         totalCount: promptTemplates?.totalCount ?? 0,
         totalPages: promptTemplates?.totalPages ?? 1,
-        isLoading: loadingTemplates || (fetchingTemplates && !hasResponse),
-        hasResponse,
-        loadFailed:
-          !hasResponse &&
-          !fetchingTemplates &&
-          (templatesIsError || templatesIsPaused),
-        error: templatesError,
-        refetch: refetchTemplates,
+        isLoading: loadingTemplates,
       };
     }
 
-    const hasResponse = data !== undefined;
     return {
       data: data?.prompts ?? [],
       totalCount: data?.totalCount ?? 0,
       totalPages: data?.totalPages ?? 1,
-      isLoading: isLoading || (isFetching && !hasResponse),
-      hasResponse,
-      loadFailed: !hasResponse && !isFetching && (isError || isPaused),
-      error: promptsError,
-      refetch: refetchPrompts,
+      isLoading,
     };
-  }, [
-    folder,
-    data,
-    isLoading,
-    isFetching,
-    isError,
-    isPaused,
-    promptsError,
-    refetchPrompts,
-    promptTemplates,
-    loadingTemplates,
-    fetchingTemplates,
-    templatesIsError,
-    templatesIsPaused,
-    templatesError,
-    refetchTemplates,
-  ]);
+  }, [folder, data, isLoading, promptTemplates, loadingTemplates]);
 
   // The count renders beside the list heading (ActionBar), not on its own row.
   const setTotalCount = usePromptStore((s) => s.setTotalCount);
@@ -187,7 +137,6 @@ export default function FolderListView({ sortConfig }) {
 
   const isEmpty =
     !combinedData.isLoading &&
-    combinedData.hasResponse &&
     !debouncedSearchQuery &&
     page === 1 &&
     (!combinedData?.data || combinedData?.data?.length === 0);
@@ -198,34 +147,19 @@ export default function FolderListView({ sortConfig }) {
     };
   }, []);
 
-  if (combinedData.loadFailed) {
-    return (
-      <ErrorState
-        role="alert"
-        title={
-          folder === "my-templates"
-            ? "Couldn't load your templates"
-            : "Couldn't load your prompts"
-        }
-        detail={getInlineLoadErrorMessage(
-          combinedData.error,
-          "Check your connection and try again.",
-        )}
-        onRetry={() => combinedData.refetch()}
-        sx={{ height: "auto", flexGrow: 0 }}
-      />
-    );
-  }
-
   if (isEmpty) {
-    const canCreate = RolePermission.PROMPTS[PERMISSIONS.CREATE][role];
     return (
-      <EmptyLayout
+      <EmptyState
         {...(folder === "my-templates"
           ? EMPTY_MESSAGE.template
           : EMPTY_MESSAGE.prompt)}
-        linkText="Read the docs"
-        link="https://docs.futureagi.com/docs/prompt"
+        icon={
+          folder === "my-templates"
+            ? "solar:document-text-linear"
+            : "solar:code-square-linear"
+        }
+        docsLabel="Read the docs"
+        docsHref="https://docs.futureagi.com/docs/prompt"
         quickstart={
           folder === "my-templates" ? undefined : quickstartPrompt(sdkUrls)
         }
@@ -235,15 +169,10 @@ export default function FolderListView({ sortConfig }) {
             variant="contained"
             color="primary"
             size="small"
-            disabled={!canCreate}
+            disabled={!RolePermission.PROMPTS[PERMISSIONS.CREATE][role]}
           >
             Create prompt
           </Button>
-        }
-        actionDisabledReason={
-          canCreate
-            ? undefined
-            : "Viewers can't create prompts. Ask a workspace admin for Member access."
         }
       />
     );

@@ -7,13 +7,40 @@ Django signals for membership lifecycle events.
 Registered in accounts/apps.py ready().
 """
 
+from typing import Any
+
 import structlog
-from django.db.models.signals import post_delete, pre_delete
+from django.db.models import Model, Q
+from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
 from tfc.utils.audit import get_current_actor, is_audit_muted, log_audit
 
 logger = structlog.get_logger(__name__)
+
+
+@receiver(pre_delete, sender="accounts.User")
+def cancel_recipient_offers(
+    sender: type[Model], instance: Model, using: str, **kwargs: Any
+) -> None:
+    """Close the offers named for a deleted account.
+
+    A pending offer bound to the account, or an unbound one for its exact
+    address, ends with the account. It never becomes available to another
+    account whose address differs only in letter case.
+    """
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.user import User
+
+    # Hold the account row so an accept in flight finishes before the offer closes.
+    User.objects.using(using).select_for_update().filter(pk=instance.pk).first()
+    named = Q(accepted_by_id=instance.pk)
+    address = getattr(instance, "email", "")
+    if address:
+        named |= Q(accepted_by__isnull=True, target_email=address)
+    OrganizationInvite._base_manager.using(using).filter(
+        named, status=InviteStatus.PENDING
+    ).update(status=InviteStatus.CANCELLED)
 
 
 @receiver(pre_delete, sender="accounts.OrganizationMembership")
@@ -91,3 +118,82 @@ def ws_membership_post_delete(sender, instance, **kwargs):
             )
         except Exception:
             logger.exception("Error creating audit log in ws_membership_post_delete")
+
+
+@receiver(pre_save, sender="accounts.Workspace")
+def workspace_pre_save_audit(sender, instance, **kwargs):
+    """Capture prior Workspace name/display_name/is_active before save for audit."""
+    if is_audit_muted() or instance._state.adding or not instance.pk:
+        return
+    try:
+        prev = (
+            sender._base_manager.filter(pk=instance.pk)
+            .values("name", "display_name", "is_active")
+            .first()
+        )
+        instance._audit_prev_workspace_state = prev
+    except Exception:
+        logger.exception("Error capturing prior workspace state for audit log")
+
+
+@receiver(post_save, sender="accounts.Workspace")
+def workspace_post_save_audit(sender, instance, created, **kwargs):
+    """Record workspace creation, rename/update, and soft-deletion audit entries."""
+    if is_audit_muted():
+        return
+    try:
+        from accounts.models.audit_log import AuditAction, AuditScope
+
+        actor = get_current_actor() or getattr(instance, "created_by", None)
+        if created:
+            log_audit(
+                organization=instance.organization,
+                action=AuditAction.WORKSPACE_CREATED,
+                scope=AuditScope.WORKSPACE,
+                target_id=instance.id,
+                changes={
+                    "name": instance.name,
+                    "display_name": instance.display_name,
+                },
+                actor=actor,
+            )
+            return
+
+        prev = getattr(instance, "_audit_prev_workspace_state", None)
+        if not prev:
+            return
+
+        if prev["is_active"] and not instance.is_active:
+            log_audit(
+                organization=instance.organization,
+                action=AuditAction.WORKSPACE_DELETED,
+                scope=AuditScope.WORKSPACE,
+                target_id=instance.id,
+                changes={
+                    "name": instance.name,
+                    "display_name": instance.display_name,
+                },
+                actor=get_current_actor(),
+            )
+        elif (
+            prev["name"] != instance.name
+            or prev["display_name"] != instance.display_name
+        ):
+            changes = {}
+            if prev["name"] != instance.name:
+                changes["name"] = {"old": prev["name"], "new": instance.name}
+            if prev["display_name"] != instance.display_name:
+                changes["display_name"] = {
+                    "old": prev["display_name"],
+                    "new": instance.display_name,
+                }
+            log_audit(
+                organization=instance.organization,
+                action=AuditAction.WORKSPACE_UPDATED,
+                scope=AuditScope.WORKSPACE,
+                target_id=instance.id,
+                changes=changes,
+                actor=get_current_actor(),
+            )
+    except Exception:
+        logger.exception("Error creating audit log in workspace_post_save_audit")

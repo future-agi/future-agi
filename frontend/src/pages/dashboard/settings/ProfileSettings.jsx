@@ -2,10 +2,19 @@ import React, { useEffect, useState } from "react";
 import PageHeader from "src/components/page-header";
 import { Helmet } from "react-helmet-async";
 import Typography from "@mui/material/Typography";
-import { Box, useTheme, Skeleton } from "@mui/material";
+import {
+  Box,
+  Button,
+  DialogContent,
+  DialogTitle,
+  useTheme,
+  Skeleton,
+} from "@mui/material";
 import axios, { endpoints } from "src/utils/axios";
 import Tooltip from "@mui/material/Tooltip";
 import ProfileInfoModal from "./ProfileInfoModal";
+import { ClosableDialog } from "src/components/custom-dialog";
+import AccountChangePassword from "src/sections/account/account-change-password";
 import { trackEvent, Events } from "src/utils/Mixpanel";
 import { enqueueSnackbar } from "notistack";
 import { useAuthContext } from "src/auth/hooks";
@@ -16,21 +25,7 @@ import { LoadingButton } from "@mui/lab";
 import TotpSection from "src/sections/settings/Security/TotpSection";
 import PasskeySection from "src/sections/settings/Security/PasskeySection";
 import RecoveryCodesSection from "src/sections/settings/Security/RecoveryCodesSection";
-import ChangePasswordSection from "src/sections/settings/Security/ChangePasswordSection";
 import ContentSkeleton from "src/components/content-skeleton";
-import { isPrototypeMode } from "src/utils/prototype";
-
-// L7b absent-sweep (settings:pages): a prototype build shows the profile
-// read-only (name and email from the mocked user); editing the name,
-// resetting the password, 2FA and passkeys are not mocked, so absent there.
-const READ_ONLY = isPrototypeMode();
-
-// Below md (the compact Settings shell) the cards fill the screen instead of a
-// fixed 670 px, and each row stacks its label above its value.
-const CARD_WIDTH = { width: "100%", maxWidth: "670px" };
-const ROW_WRAP = { flexWrap: { xs: "wrap", md: "nowrap" }, rowGap: 1 };
-const LABEL_WIDTH = { xs: "100%", md: "200px" };
-const VALUE_WIDTH = { xs: "100%", md: "70%" };
 
 const ProfileSettings = () => {
   const theme = useTheme();
@@ -46,12 +41,12 @@ const ProfileSettings = () => {
       const res = await axios.get(endpoints.twoFactor.status);
       return res.data;
     },
-    enabled: !READ_ONLY,
   });
   const [userName, setUserName] = useState("");
   const [userEmail, setUserEmail] = useState("");
 
   const [openProfileInfoModal, setOpenProfileInfoModal] = useState(false);
+  const [openChangePasswordModal, setOpenChangePasswordModal] = useState(false);
   const [refreshData, setRefreshData] = useState(false);
   const [resetPasswordDisabled, setResetPasswordDisabled] = useState(false);
   const twoFactorEnabled =
@@ -155,7 +150,7 @@ const ProfileSettings = () => {
 
         <Box
           sx={{
-            ...CARD_WIDTH,
+            width: "670px",
             border: "1px solid",
             borderColor: "divider",
             borderRadius: theme.spacing(1),
@@ -167,7 +162,6 @@ const ProfileSettings = () => {
             sx={{
               display: "flex",
               justifyContent: "flex-start",
-              ...ROW_WRAP,
               borderBottom: "1px solid",
               borderColor: "divider",
               paddingBottom: theme.spacing(2.5),
@@ -176,7 +170,7 @@ const ProfileSettings = () => {
             <Typography
               variant="s1"
               sx={{
-                width: LABEL_WIDTH,
+                width: "200px",
                 color: "text.primary",
                 fontWeight: "fontWeightRegular",
               }}
@@ -187,9 +181,7 @@ const ProfileSettings = () => {
               sx={{
                 display: "flex",
                 justifyContent: "space-between",
-                width: VALUE_WIDTH,
-                minWidth: 0,
-                overflowWrap: "anywhere",
+                width: "70%",
               }}
             >
               <Typography
@@ -210,30 +202,27 @@ const ProfileSettings = () => {
                   userName
                 )}
               </Typography>
-              {!READ_ONLY && (
-                <Tooltip title="Edit Name">
-                  <Iconify
-                    icon="solar:pen-linear"
-                    color="text.primary"
-                    onClick={() => {
-                      trackEvent(Events.editNameClicked);
-                      setOpenProfileInfoModal(true);
-                    }}
-                    sx={{
-                      cursor: "pointer",
-                      width: "20px",
-                      height: "20px",
-                    }}
-                  />
-                </Tooltip>
-              )}
+              <Tooltip title="Edit Name">
+                <Iconify
+                  icon="solar:pen-linear"
+                  color="text.primary"
+                  onClick={() => {
+                    trackEvent(Events.editNameClicked);
+                    setOpenProfileInfoModal(true);
+                  }}
+                  sx={{
+                    cursor: "pointer",
+                    width: "20px",
+                    height: "20px",
+                  }}
+                />
+              </Tooltip>
             </Box>
           </Box>
           <Box
             sx={{
               display: "flex",
               justifyContent: "flex-start",
-              ...ROW_WRAP,
               borderBottom: "1px solid",
               borderColor: "background.neutral",
               marginTop: theme.spacing(2.5),
@@ -243,7 +232,7 @@ const ProfileSettings = () => {
             <Typography
               variant="s1"
               sx={{
-                width: LABEL_WIDTH,
+                width: "200px",
                 color: "text.primary",
                 fontWeight: "fontWeightRegular",
               }}
@@ -254,9 +243,7 @@ const ProfileSettings = () => {
               sx={{
                 display: "flex",
                 justifyContent: "space-between",
-                width: VALUE_WIDTH,
-                minWidth: 0,
-                overflowWrap: "anywhere",
+                width: "70%",
               }}
             >
               <Typography
@@ -284,14 +271,13 @@ const ProfileSettings = () => {
             sx={{
               display: "flex",
               justifyContent: "flex-start",
-              ...ROW_WRAP,
               marginTop: theme.spacing(2.5),
             }}
           >
             <Typography
               variant="s1"
               sx={{
-                width: LABEL_WIDTH,
+                width: "200px",
                 color: "text.primary",
                 fontWeight: "fontWeightRegular",
               }}
@@ -302,9 +288,7 @@ const ProfileSettings = () => {
               sx={{
                 display: "flex",
                 justifyContent: "space-between",
-                width: VALUE_WIDTH,
-                minWidth: 0,
-                overflowWrap: "anywhere",
+                width: "70%",
               }}
             >
               <Typography
@@ -317,7 +301,15 @@ const ProfileSettings = () => {
                 **********
               </Typography>
 
-              {!READ_ONLY && (
+              <Box sx={{ display: "flex", gap: theme.spacing(1) }}>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  size="small"
+                  onClick={() => setOpenChangePasswordModal(true)}
+                >
+                  Change Password
+                </Button>
                 <LoadingButton
                   variant="outlined"
                   color="primary"
@@ -339,7 +331,7 @@ const ProfileSettings = () => {
                     Reset Password
                   </Typography>
                 </LoadingButton>
-              )}
+              </Box>
             </Box>
           </Box>
         </Box>
@@ -349,7 +341,7 @@ const ProfileSettings = () => {
             sx={{
               display: "flex",
               alignItems: "center",
-              ...CARD_WIDTH,
+              width: "670px",
               marginTop: theme.spacing(2),
               backgroundColor: "background.neutral",
               paddingX: theme.spacing(1.5),
@@ -378,68 +370,65 @@ const ProfileSettings = () => {
         )}
 
         {/* Security Section */}
-        {!READ_ONLY && (
-          <Box sx={{ marginTop: theme.spacing(2) }}>
-            <Typography
-              sx={{
-                typography: "m2",
-                fontWeight: "fontWeightSemiBold",
-                color: "text.primary",
-              }}
-            >
-              Security
-            </Typography>
-            <Typography
-              sx={{
-                typography: "s1",
-                fontWeight: "fontWeightRegular",
-                color: "text.secondary",
-                marginTop: theme.spacing(0.5),
-                marginBottom: theme.spacing(2),
-              }}
-            >
-              Manage two-factor authentication and passkeys
-            </Typography>
+        <Box sx={{ marginTop: theme.spacing(2) }}>
+          <Typography
+            sx={{
+              typography: "m2",
+              fontWeight: "fontWeightSemiBold",
+              color: "text.primary",
+            }}
+          >
+            Security
+          </Typography>
+          <Typography
+            sx={{
+              typography: "s1",
+              fontWeight: "fontWeightRegular",
+              color: "text.secondary",
+              marginTop: theme.spacing(0.5),
+              marginBottom: theme.spacing(2),
+            }}
+          >
+            Manage two-factor authentication and passkeys
+          </Typography>
 
-            {is2faLoading ? (
-              <Box
-                sx={{
-                  display: "flex",
-                  justifyContent: "center",
-                  alignItems: "center",
-                  height: "100px",
-                }}
-              >
-                <ContentSkeleton variant="panel" />
-              </Box>
-            ) : (
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: theme.spacing(2),
-                }}
-              >
-                <ChangePasswordSection />
-                <TotpSection
-                  totp={twoFaStatus?.methods?.totp}
+          {is2faLoading ? (
+            <Box
+              sx={{
+                display: "flex",
+                justifyContent: "center",
+                alignItems: "center",
+                height: "100px",
+              }}
+            >
+              <ContentSkeleton variant="panel" />
+            </Box>
+          ) : (
+            <Box
+              sx={{
+                display: "flex",
+                flexDirection: "column",
+                gap: theme.spacing(2),
+              }}
+            >
+              <TotpSection
+                totp={twoFaStatus?.methods?.totp}
+                onStatusChange={refetch2fa}
+              />
+              <PasskeySection
+                passkey={twoFaStatus?.methods?.passkey}
+                onStatusChange={refetch2fa}
+              />
+              {twoFactorEnabled && (
+                <RecoveryCodesSection
+                  remaining={recoveryCodesRemaining}
+                  hasTotp={twoFaStatus?.methods?.totp?.enabled}
                   onStatusChange={refetch2fa}
                 />
-                <PasskeySection
-                  passkey={twoFaStatus?.methods?.passkey}
-                  onStatusChange={refetch2fa}
-                />
-                {twoFactorEnabled && (
-                  <RecoveryCodesSection
-                    remaining={recoveryCodesRemaining}
-                    hasTotp={twoFaStatus?.methods?.totp?.enabled}
-                    onStatusChange={refetch2fa}
-                  />
-                )}
-              </Box>
-            )}
-          </Box>
-        )}
+              )}
+            </Box>
+          )}
+        </Box>
 
         <ProfileInfoModal
           open={openProfileInfoModal}
@@ -447,6 +436,22 @@ const ProfileSettings = () => {
           fullName={userName}
           setRefreshData={setRefreshData}
         />
+
+        <ClosableDialog
+          open={openChangePasswordModal}
+          onClose={() => setOpenChangePasswordModal(false)}
+          closeLabel="Close change password dialog"
+          maxWidth="sm"
+          fullWidth
+        >
+          <DialogTitle>Change Password</DialogTitle>
+          <DialogContent>
+            <AccountChangePassword
+              embedded
+              onSuccess={() => setOpenChangePasswordModal(false)}
+            />
+          </DialogContent>
+        </ClosableDialog>
       </Box>
     </>
   );

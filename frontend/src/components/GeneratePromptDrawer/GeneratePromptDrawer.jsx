@@ -44,7 +44,7 @@ export default function GeneratePromptDrawer({
 }) {
   const theme = useTheme();
   const [isConfirmDialogOpen, setIsConfirmDialogOpen] = useState(false);
-  const getPromptStreamUrl = usePromptStreamUrl();
+  const promptStreamUrl = usePromptStreamUrl();
   const [activeSocketRef, closeActiveSocket] = useActiveSocket();
   const [streamedText, setStreamedText] = useState("");
 
@@ -74,21 +74,29 @@ export default function GeneratePromptDrawer({
 
   const { mutate: generatePrompt } = useMutation({
     mutationFn: async (prompt) => {
-      const resetGenerationState = () => {
+      let resolvedUrl;
+      try {
+        resolvedUrl =
+          typeof promptStreamUrl === "function"
+            ? await promptStreamUrl()
+            : promptStreamUrl;
+      } catch (err) {
         setIsGeneratingPrompt(false);
         setLoadingStage("");
         setGeneratedPrompt("");
-      };
-      let url;
-      try {
-        url = await getPromptStreamUrl();
-      } catch (err) {
-        resetGenerationState();
-        if (err?.name !== "AbortError") {
-          enqueueSnackbar("Failed to connect. Please try again.", {
-            variant: "error",
-          });
-        }
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+      if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+        setIsGeneratingPrompt(false);
+        setLoadingStage("");
+        setGeneratedPrompt("");
+        const err = new Error("Prompt stream WebSocket URL is unavailable");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
         throw err;
       }
 
@@ -101,6 +109,11 @@ export default function GeneratePromptDrawer({
         const markSettled = () => {
           settled = true;
         };
+        const resetGenerationState = () => {
+          setIsGeneratingPrompt(false);
+          setLoadingStage("");
+          setGeneratedPrompt("");
+        };
         const completeGeneration = (message, promptText) => {
           if (settled || !promptText) return;
           settled = true;
@@ -112,7 +125,7 @@ export default function GeneratePromptDrawer({
 
         // @ts-ignore
         const socket = runPromptOverSocket({
-          url,
+          url: resolvedUrl,
           payload: {
             statement: prompt,
             type: "generate_prompt",
@@ -138,16 +151,15 @@ export default function GeneratePromptDrawer({
             }
             const status = generatePromptData?.status;
             if (status === "error") {
-              const errorMessage =
-                generatePromptData?.error || "Failed to generate prompt";
-              enqueueSnackbar(errorMessage, {
-                variant: "error",
-              });
-              resetGenerationState();
-              if (!settled) {
-                settled = true;
-                reject(new Error(errorMessage));
-              }
+              enqueueSnackbar(
+                generatePromptData?.error || "Failed to generate prompt",
+                {
+                  variant: "error",
+                },
+              );
+              setIsGeneratingPrompt(false);
+              setLoadingStage("");
+              setGeneratedPrompt("");
               return;
             }
             if (
@@ -248,8 +260,6 @@ export default function GeneratePromptDrawer({
           sx: {
             height: "100vh",
             width: "640px",
-            // Never wider than the screen.
-            maxWidth: "100vw",
             position: "fixed",
             zIndex: 2,
             backgroundColor: "background.paper",
@@ -298,7 +308,6 @@ export default function GeneratePromptDrawer({
             </Stack>
             <IconButton
               onClick={handleClose}
-              aria-label="Close"
               sx={{
                 margin: 0,
               }}
@@ -366,9 +375,7 @@ export default function GeneratePromptDrawer({
                     sx={{
                       height: theme.spacing(20 / 8),
                       width: theme.spacing(20 / 8),
-                      // An enabled button's icon, not a
-                      // disabled one.
-                      color: "text.secondary",
+                      color: "text.disabled",
                     }}
                     src={src}
                   />
@@ -404,7 +411,7 @@ export default function GeneratePromptDrawer({
           >
             <Typography
               variant="s1"
-              color={"text.secondary"}
+              color={"text.disabled"}
               fontWeight={"fontWeightMedium"}
             >
               Cancel
