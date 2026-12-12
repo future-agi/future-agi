@@ -560,7 +560,7 @@ func TestAsyncAndSyncUseRequestedModelAsPolicyKey(t *testing.T) {
 				DefaultPeriod: "monthly",
 				Org:           &config.BudgetLevelConfig{Limit: 1000, PerModel: map[string]float64{alias: 1}},
 			})
-			tracker.RecordSpend("", "", "", alias, nil, 5)
+			tracker.RecordSpend("", "", "", budgettracker.CanonicalModel(alias), nil, 5)
 			withBudgetCheck(srv, tracker, budgetplugin.NewPricingLookup(nil))
 
 			status, body := probeRequest(t, gateway, alias, fallbackAdmissionKey, false)
