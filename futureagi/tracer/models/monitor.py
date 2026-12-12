@@ -66,16 +66,36 @@ def mask_delivery_credential(value: str | None) -> str | None:
     return f"****{plain[-4:]}" if len(plain) >= 4 else "****"
 
 
+def _is_ephemeral_delivery_key() -> bool:
+    import os
+
+    explicit = getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", None)
+    if explicit is not None:
+        return bool(explicit)
+    if getattr(settings, "TESTING", False):
+        return False
+    env_type = (
+        str(getattr(settings, "ENV_TYPE", os.environ.get("ENV_TYPE", "local")))
+        .strip()
+        .lower()
+    )
+    has_persistent_key = bool(
+        os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+        or os.environ.get("INTEGRATION_ENCRYPTION_KEYS", "").strip()
+    )
+    return env_type == "local" and not has_persistent_key
+
+
 def backfill_encrypted_monitor_webhooks(using: str | None = None) -> int:
     """Idempotently encrypt any plaintext monitor webhook URLs in place.
 
     Preserves existing ``enc:v1:`` ciphertext byte-for-byte and skips empty or
-    NULL columns. Safe to invoke repeatedly during ``migrate`` or via the
-    ``encrypt_monitor_webhooks`` management command.
+    NULL columns. Never encrypts with an ephemeral per-process local key so
+    unconfigured local installations remain readable across restarts.
     """
     from django.db import DEFAULT_DB_ALIAS, connections
 
-    if _delivery_fernet() is None:
+    if _is_ephemeral_delivery_key() or _delivery_fernet() is None:
         return 0
 
     conn = connections[using or DEFAULT_DB_ALIAS]
