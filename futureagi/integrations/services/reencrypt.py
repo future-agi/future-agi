@@ -255,7 +255,7 @@ def run(
                     if not rows:
                         break
                     for row in rows:
-                        fields = {}
+                        fields: dict[str, bytes | str] = {}
                         for col in cols:
                             value = getattr(row, col)
                             kind, raw = _inspect_value(value)
