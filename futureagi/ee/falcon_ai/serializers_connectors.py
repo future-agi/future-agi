@@ -1,6 +1,15 @@
 from rest_framework import serializers
 
+from agentcc.services.credential_manager import ENCRYPTED_PREFIX
 from ee.falcon_ai.models import MCPConnector
+
+# Fixed text: the refused value is never echoed back.
+STORED_FORM_REFUSED = "The header value is not in a form that can be accepted."
+
+
+def is_stored_form(value) -> bool:
+    """True for a value that starts with the stored-ciphertext prefix."""
+    return isinstance(value, str) and value.startswith(ENCRYPTED_PREFIX)
 
 
 class MCPConnectorListSerializer(serializers.ModelSerializer):
@@ -70,6 +79,11 @@ class MCPConnectorCreateSerializer(serializers.Serializer):
             check_connector_url(value)
         except ValueError as exc:
             raise serializers.ValidationError(str(exc)) from None
+        return value
+
+    def validate_auth_header_value(self, value):
+        if is_stored_form(value):
+            raise serializers.ValidationError(STORED_FORM_REFUSED)
         return value
 
     def validate_auth_header_name(self, value):

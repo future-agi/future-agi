@@ -18,10 +18,12 @@ from agentcc.services.credential_manager import encrypt_token
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged, MCPConnector
 from ee.falcon_ai.serializers_connectors import (
+    STORED_FORM_REFUSED,
     MCPConnectorCreateSerializer,
     MCPConnectorDetailSerializer,
     MCPConnectorListSerializer,
     MCPConnectorToolsSerializer,
+    is_stored_form,
 )
 from ee.falcon_ai.serializers_contracts import (
     FalconEmptyRequestSerializer,
@@ -283,6 +285,8 @@ class MCPConnectorDetailView(APIView):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
         data = request.validated_data
+        if is_stored_form(data.get("auth_header_value")):
+            return _gm.bad_request(STORED_FORM_REFUSED)
         new_name = data.get("name")
         if new_name is not None and new_name != connector.name:
             taken = MCPConnector.objects.filter(
