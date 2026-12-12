@@ -63,6 +63,9 @@ def user_runs(path: str = "") -> Q:
         ordinary_simulation_jobs,
     )
 
+    # A bare/SDK TestExecution has no HostedHarnessJob (LEFT OUTER JOIN -> NULL
+    # payload), so SQL ``NOT (NULL @> ...)`` evaluates to NULL (falsy) and drops it.
+    no_payload = Q(**{f"{path}payload__isnull": True})
     return (
         Q(
             **{
@@ -75,8 +78,7 @@ def user_runs(path: str = "") -> Q:
             }
         )
         & ordinary_simulation_jobs(path)
-        & ~validation_jobs(path)
-        & ~benchmark_worker_jobs(path)
+        & (no_payload | (~validation_jobs(path) & ~benchmark_worker_jobs(path)))
     )
 
 

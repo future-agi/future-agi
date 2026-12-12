@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "github-remote-mcp"
+version: "1.0.0"
+name: "GitHub Remote MCP"
+description: "Official GitHub hosted remote MCP server for repos, PRs, code search, and GitHub Actions."
+vendor:
+  name: "GitHub"
+  domains:
+    - "github.com"
+    - "githubcopilot.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "git-hosting"
+  - "scm"
+  - "mcp"
+tags:
+  - "github"
+  - "pull-requests"
+  - "actions"
+  - "mcp"
+docsUrl: "https://github.com/github/github-mcp-server"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/github/github-mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

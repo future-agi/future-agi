@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "textmagic"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/textmagic/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-TM-Key"
+      secret: true
+      label: "TextMagic API key"
+      help: "API credential from your TextMagic developer settings."
+      helpUrl: "https://docs.textmagic.com/"
+  verify:
+    tool: "list_tm_messages"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.textmagic.com/"
+    format: "openapi-3"
+    sha256: "db2568ac5a18e955e02bb94aad2aadc259748b3306731488191951be90ad4aea"
+    licence: "Vendor API specification at textmagic.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.textmagic.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

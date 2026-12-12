@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "livekit"
+version: "1.0.0"
+name: "LiveKit"
+description: "Open-source WebRTC and realtime AI voice infrastructure managing rooms, egress, and SIP trunks."
+vendor:
+  name: "LiveKit"
+  domains:
+    - "livekit.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "webrtc"
+  - "realtime-voice-ai"
+  - "video-infra"
+tags:
+  - "webrtc"
+  - "rooms"
+  - "egress"
+  - "sip-trunks"
+docsUrl: "https://docs.livekit.io/reference/server/server-apis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.livekit.io/reference/server/server-apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

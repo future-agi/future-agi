@@ -201,7 +201,8 @@ describe("resolveBindings content_unavailable", () => {
     const [count, filtered, control] = resolveBindings(
       [
         metric("outputs", "count(spans.output)"),
-        // The marked child's preview equals the filter: it must not match.
+        // The marked child's preview equals the filter: it must not match,
+        // so the aggregate has no matching spans and no value.
         metric("filtered", `sum(spans.latency_ms, output=${CHILD_OUTPUT})`),
         metric("latency", "max(spans.latency_ms)"),
       ],
@@ -209,7 +210,7 @@ describe("resolveBindings content_unavailable", () => {
     );
 
     expect(count.contentUnavailable).toEqual(["output"]);
-    expect(filtered.config.value).toBe("0");
+    expect(filtered.config.value).toBe("—");
     expect(filtered.contentUnavailable).toEqual(["output"]);
     expect(control.config.value).toBe("1200");
     expect(control.contentUnavailable).toBeUndefined();

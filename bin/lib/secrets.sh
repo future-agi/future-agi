@@ -124,4 +124,10 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
   fill_secret INTEGRATION_ENCRYPTION_KEY gen_fernet_key
   fill_secret AGENTCC_WEBHOOK_SECRET gen_secret
   if (( distributed == 0 )); then fill_secret REDIS_PASSWORD gen_secret; fi
+  # SQL Workbench service principal credentials (idempotent: keep existing values).
+  if [[ -z "$(env_value SQL_WORKBENCH_CH_USER "")" ]]; then
+    set_env_var SQL_WORKBENCH_CH_USER "futureagi_sql_service"
+    ok "Set SQL_WORKBENCH_CH_USER=futureagi_sql_service"
+  fi
+  fill_secret SQL_WORKBENCH_CH_PASSWORD gen_secret
 }

@@ -1,0 +1,714 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://secure.nmi.com/merchants/resources/integration/integration_portal.php",
+    "sha256": "2b90621dc6374dd761b412caf359fb47ff135b46e4c546e0974594338f7f2097"
+  },
+  "tools": [
+    {
+      "name": "list_nmi_vault_records",
+      "title": "List NMI Payment Gateway nmi vault records",
+      "description": "Retrieve a paginated list of nmi vault records from NMI Payment Gateway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/vault"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Filter by email"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nmi vault records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nmi_vault_record",
+      "title": "Get NMI Payment Gateway nmi vault record",
+      "description": "Fetch full details for one NMI Payment Gateway nmi vault record by nmi_vault_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/vault/{nmi_vault_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Filter by email"
+          },
+          "nmi_vault_record_id": {
+            "type": "string",
+            "description": "NMI Payment Gateway nmi vault record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "nmi_vault_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nmi_vault_record",
+      "title": "Create NMI Payment Gateway nmi vault record",
+      "description": "Create a new nmi vault record record in NMI Payment Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/vault"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Filter by email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Cardholder first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Cardholder last name"
+          },
+          "payment_token": {
+            "type": "string",
+            "description": "Collect.js token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "payment_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nmi_vault_record",
+      "title": "Delete NMI Payment Gateway nmi vault record",
+      "description": "Permanently delete a nmi vault record from NMI Payment Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/vault/{nmi_vault_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Filter by email"
+          },
+          "nmi_vault_record_id": {
+            "type": "string",
+            "description": "NMI Payment Gateway nmi vault record identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "nmi_vault_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nmi_sales",
+      "title": "List NMI Payment Gateway nmi sales",
+      "description": "Retrieve a paginated list of nmi sales from NMI Payment Gateway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/transact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "condition": {
+            "type": "string",
+            "description": "complete/pendingsettlement/failed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nmi sales per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nmi_sale",
+      "title": "Get NMI Payment Gateway nmi sale",
+      "description": "Fetch full details for one NMI Payment Gateway nmi sale by nmi_sale_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/transact/{nmi_sale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "condition": {
+            "type": "string",
+            "description": "complete/pendingsettlement/failed"
+          },
+          "nmi_sale_id": {
+            "type": "string",
+            "description": "NMI Payment Gateway nmi sale identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "nmi_sale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nmi_sale",
+      "title": "Create NMI Payment Gateway nmi sale",
+      "description": "Create a new nmi sale record in NMI Payment Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/transact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "condition": {
+            "type": "string",
+            "description": "complete/pendingsettlement/failed"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Sale dollar amount"
+          },
+          "customer_vault_id": {
+            "type": "string",
+            "description": "Vaulted customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "amount",
+          "customer_vault_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nmi_sale",
+      "title": "Update NMI Payment Gateway nmi sale",
+      "description": "Update fields on an existing NMI Payment Gateway nmi sale.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/transact/{nmi_sale_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "condition": {
+            "type": "string",
+            "description": "complete/pendingsettlement/failed"
+          },
+          "nmi_sale_id": {
+            "type": "string",
+            "description": "NMI Payment Gateway nmi sale identifier"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Sale dollar amount"
+          },
+          "customer_vault_id": {
+            "type": "string",
+            "description": "Vaulted customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "nmi_sale_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nmi_recurring_plans",
+      "title": "List NMI Payment Gateway nmi recurring plans",
+      "description": "Retrieve a paginated list of nmi recurring plans from NMI Payment Gateway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/recurring/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Filter by plan ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nmi recurring plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nmi_recurring_plan",
+      "title": "Get NMI Payment Gateway nmi recurring plan",
+      "description": "Fetch full details for one NMI Payment Gateway nmi recurring plan by nmi_recurring_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/recurring/plans/{nmi_recurring_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Filter by plan ID"
+          },
+          "nmi_recurring_plan_id": {
+            "type": "string",
+            "description": "NMI Payment Gateway nmi recurring plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "nmi_recurring_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nmi_recurring_plan",
+      "title": "Create NMI Payment Gateway nmi recurring plan",
+      "description": "Create a new nmi recurring plan record in NMI Payment Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/recurring/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Filter by plan ID"
+          },
+          "plan_name": {
+            "type": "string",
+            "description": "Billing plan name"
+          },
+          "plan_amount": {
+            "type": "number",
+            "description": "Cycle charge amount"
+          },
+          "day_frequency": {
+            "type": "integer",
+            "description": "Days between bills"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "plan_name",
+          "plan_amount",
+          "day_frequency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nmi_recurring_plan",
+      "title": "Delete NMI Payment Gateway nmi recurring plan",
+      "description": "Permanently delete a nmi recurring plan from NMI Payment Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/recurring/plans/{nmi_recurring_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Filter by plan ID"
+          },
+          "nmi_recurring_plan_id": {
+            "type": "string",
+            "description": "NMI Payment Gateway nmi recurring plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "nmi_recurring_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nmi_invoices",
+      "title": "List NMI Payment Gateway nmi invoices",
+      "description": "Retrieve a paginated list of nmi invoices from NMI Payment Gateway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/invoicing"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nmi invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nmi_invoice",
+      "title": "Get NMI Payment Gateway nmi invoice",
+      "description": "Fetch full details for one NMI Payment Gateway nmi invoice by nmi_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/invoicing/{nmi_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/closed"
+          },
+          "nmi_invoice_id": {
+            "type": "string",
+            "description": "NMI Payment Gateway nmi invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "nmi_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nmi_invoice",
+      "title": "Create NMI Payment Gateway nmi invoice",
+      "description": "Create a new nmi invoice record in NMI Payment Gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/invoicing"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/closed"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Invoice total"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Recipient email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "amount",
+          "customer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nmi_invoice",
+      "title": "Update NMI Payment Gateway nmi invoice",
+      "description": "Update fields on an existing NMI Payment Gateway nmi invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/invoicing/{nmi_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/paid/closed"
+          },
+          "nmi_invoice_id": {
+            "type": "string",
+            "description": "NMI Payment Gateway nmi invoice identifier"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Invoice total"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Recipient email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "nmi_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_nmi_sale",
+      "title": "Void NMI Gateway Sale",
+      "description": "Void an unsettled NMI gateway sale before batch close.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/transact/void"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "description": "NMI transaction ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_nmi_ledger",
+      "title": "Query NMI Transaction History",
+      "description": "Search settled and pending NMI transactions by date window.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "YYYYMMDDhhmmss start"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYYMMDDhhmmss end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.nmi.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "reflect-run"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/reflect-run/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-KEY"
+      secret: true
+      label: "Reflect API key"
+      help: "API credential from your Reflect developer settings."
+      helpUrl: "https://reflect.run/docs/api/"
+  verify:
+    tool: "list_refl_tests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://reflect.run/docs/api/"
+    format: "openapi-3"
+    sha256: "edf71868d6e91d73ed5b418e826d76cfc71a2e9cc72e4f7dd96bf2c9f51ceb26"
+    licence: "Vendor API specification at reflect.run"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://reflect.run/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

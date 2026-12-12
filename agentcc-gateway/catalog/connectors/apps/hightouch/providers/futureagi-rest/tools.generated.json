@@ -1,0 +1,677 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://hightouch.com/docs",
+    "sha256": "959ae70f309772df1828d641fffa5c417fea0050cd3c4dfab9414c48ada34eed"
+  },
+  "tools": [
+    {
+      "name": "list_activation_syncs",
+      "title": "List Hightouch activation syncs",
+      "description": "Retrieve a paginated list of activation syncs from Hightouch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/syncs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum activation syncs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_activation_sync",
+      "title": "Get Hightouch activation sync",
+      "description": "Fetch full details for one Hightouch activation sync by activation_sync_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/syncs/{activation_sync_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activation_sync_id": {
+            "type": "string",
+            "description": "Hightouch activation sync identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "activation_sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_activation_sync",
+      "title": "Create Hightouch activation sync",
+      "description": "Create a new activation sync record in Hightouch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/syncs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Sync slug"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Source model ID"
+          },
+          "destination_id": {
+            "type": "string",
+            "description": "Target app destination ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "slug",
+          "model_id",
+          "destination_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_activation_sync",
+      "title": "Update Hightouch activation sync",
+      "description": "Update fields on an existing Hightouch activation sync.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/syncs/{activation_sync_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activation_sync_id": {
+            "type": "string",
+            "description": "Hightouch activation sync identifier"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Sync slug"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Source model ID"
+          },
+          "destination_id": {
+            "type": "string",
+            "description": "Target app destination ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "activation_sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_activation_sync",
+      "title": "Delete Hightouch activation sync",
+      "description": "Permanently delete a activation sync from Hightouch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/syncs/{activation_sync_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activation_sync_id": {
+            "type": "string",
+            "description": "Hightouch activation sync identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "activation_sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_warehouse_models",
+      "title": "List Hightouch warehouse models",
+      "description": "Retrieve a paginated list of warehouse models from Hightouch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum warehouse models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_warehouse_model",
+      "title": "Get Hightouch warehouse model",
+      "description": "Fetch full details for one Hightouch warehouse model by warehouse_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/models/{warehouse_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_model_id": {
+            "type": "string",
+            "description": "Hightouch warehouse model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "warehouse_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_warehouse_model",
+      "title": "Create Hightouch warehouse model",
+      "description": "Create a new warehouse model record in Hightouch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Model name"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Warehouse source ID"
+          },
+          "query_sql": {
+            "type": "string",
+            "description": "Model SQL query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "name",
+          "source_id",
+          "query_sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_warehouse_model",
+      "title": "Update Hightouch warehouse model",
+      "description": "Update fields on an existing Hightouch warehouse model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/models/{warehouse_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_model_id": {
+            "type": "string",
+            "description": "Hightouch warehouse model identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Model name"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Warehouse source ID"
+          },
+          "query_sql": {
+            "type": "string",
+            "description": "Model SQL query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "warehouse_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_customer_audiences",
+      "title": "List Hightouch customer audiences",
+      "description": "Retrieve a paginated list of customer audiences from Hightouch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum customer audiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_customer_audience",
+      "title": "Get Hightouch customer audience",
+      "description": "Fetch full details for one Hightouch customer audience by customer_audience_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/audiences/{customer_audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_audience_id": {
+            "type": "string",
+            "description": "Hightouch customer audience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "customer_audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_customer_audience",
+      "title": "Create Hightouch customer audience",
+      "description": "Create a new customer audience record in Hightouch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Audience name"
+          },
+          "parent_model_id": {
+            "type": "string",
+            "description": "Parent user model ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "name",
+          "parent_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_customer_audience",
+      "title": "Update Hightouch customer audience",
+      "description": "Update fields on an existing Hightouch customer audience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/audiences/{customer_audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_audience_id": {
+            "type": "string",
+            "description": "Hightouch customer audience identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Audience name"
+          },
+          "parent_model_id": {
+            "type": "string",
+            "description": "Parent user model ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "customer_audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sync_executions",
+      "title": "List Hightouch sync executions",
+      "description": "Retrieve a paginated list of sync executions from Hightouch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/syncs/{sync_id}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_id": {
+            "type": "string",
+            "description": "Activation sync ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sync executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sync_execution",
+      "title": "Get Hightouch sync execution",
+      "description": "Fetch full details for one Hightouch sync execution by sync_execution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/syncs/{sync_id}/runs/{sync_execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_id": {
+            "type": "string",
+            "description": "Activation sync ID"
+          },
+          "sync_execution_id": {
+            "type": "string",
+            "description": "Hightouch sync execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "sync_id",
+          "sync_execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sync_executions",
+      "title": "Search Hightouch sync executions",
+      "description": "Search and filter Hightouch sync executions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/syncs/{sync_id}/runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_id": {
+            "type": "string",
+            "description": "Activation sync ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sync executions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "sync_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_hightouch_sync",
+      "title": "Trigger Hightouch sync",
+      "description": "Launch a Hightouch activation sync with optional full resync.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/syncs/{sync_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_id": {
+            "type": "string",
+            "description": "Sync ID"
+          },
+          "full_resync": {
+            "type": "boolean",
+            "description": "Perform full resync"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "preview_audience_size",
+      "title": "Preview Hightouch audience size",
+      "description": "Compute real-time member count for an audience definition.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/audiences/{audience_id}/preview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audience_id": {
+            "type": "string",
+            "description": "Audience ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hightouch.com",
+        "required": [
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

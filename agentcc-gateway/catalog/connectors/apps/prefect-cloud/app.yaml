@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "prefect-cloud"
+version: "1.0.0"
+name: "Prefect Cloud"
+description: "Python dataflow orchestration with managed work pools, deployments, and automations."
+vendor:
+  name: "Prefect Technologies"
+  domains:
+    - "prefect.io"
+    - "prefect.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-orchestration"
+  - "data-pipelines"
+  - "workflow"
+tags:
+  - "prefect"
+  - "flows"
+  - "orchestration"
+  - "python"
+docsUrl: "https://docs.prefect.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.prefect.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

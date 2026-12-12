@@ -48,7 +48,7 @@ def test_column_keeps_a_database_default_equal_to_its_default(model, name, value
 
 @pytest.mark.django_db
 def test_instant_eval_row_excerpt_unavailable_keeps_a_database_default():
-    """tracer 0153 adds InstantEvalRow.excerpt_unavailable; a previous build's
+    """tracer 0157 adds InstantEvalRow.excerpt_unavailable; a previous build's
     rows are written without it and read as available."""
     from django.db.migrations.loader import MigrationLoader
 
@@ -61,10 +61,10 @@ def test_instant_eval_row_excerpt_unavailable_keeps_a_database_default():
     # PostgreSQL reports a boolean literal default as false, unquoted.
     assert default == "false"
     migration = MigrationLoader(connection).graph.nodes[
-        ("tracer", "0153_instantevalrow_excerpt_unavailable")
+        ("tracer", "0157_instantevalrow_excerpt_unavailable")
     ]
     assert migration.dependencies == [
-        ("tracer", "0152_traceinvestigationfinding_omega_rca")
+        ("tracer", "0156_eval_logger_pending_due_index")
     ]
     (operation,) = migration.operations
     assert (operation.model_name, operation.name) == (

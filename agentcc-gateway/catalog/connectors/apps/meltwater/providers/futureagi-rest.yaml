@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "meltwater"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/meltwater/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "apikey"
+      secret: true
+      label: "Meltwater API key"
+      help: "API credential from your Meltwater developer settings."
+      helpUrl: "https://developer.meltwater.com/"
+  verify:
+    tool: "list_saved_monitoring_searches"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.meltwater.com/"
+    format: "openapi-3"
+    sha256: "c92e469d6b46413bf853ab05057a88a5d7ed2aabd9d66b5169407dcc2e45a9a4"
+    licence: "Vendor API specification at meltwater.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.meltwater.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

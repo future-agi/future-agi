@@ -10,6 +10,7 @@ import {
   Menu,
   MenuItem,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -48,12 +49,18 @@ export default function AgentSummarySection({
   policy,
   noWorld = false,
   onManageVersions,
+  onConnectAgent,
+  connectActionLabel = AGENT_SUMMARY_COPY.connect,
+  connectDisabled = false,
+  connectTooltip,
+  unconnectedBody,
   systemPrompt,
   systemPromptOrigin,
 }) {
   const [promptOpen, setPromptOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState(null);
   const line = agentLineOf({ subject, source, connector, policy, noWorld });
+  const facts = !subject && unconnectedBody ? unconnectedBody : line.facts;
   const hasMenu = Boolean(systemPrompt || onManageVersions);
 
   return (
@@ -82,7 +89,7 @@ export default function AgentSummarySection({
         )}
         <OverflowTooltip
           title={`${subject ? `${AGENT_SUMMARY_COPY.tests} ` : ""}${line.title}${
-            line.facts ? ` · ${line.facts}` : ""
+            facts ? ` · ${facts}` : ""
           }`}
         >
           <Typography noWrap sx={{ typography: "s1", flex: 1, minWidth: 0 }}>
@@ -94,14 +101,14 @@ export default function AgentSummarySection({
             <Box component="span" sx={{ fontWeight: 600 }}>
               {line.title}
             </Box>
-            {line.facts && (
+            {facts && (
               <Box component="span" sx={{ color: "text.tertiary" }}>
-                {` · ${line.facts}`}
+                {` · ${facts}`}
               </Box>
             )}
           </Typography>
         </OverflowTooltip>
-        {subject?.id && (
+        {subject?.id ? (
           <Button
             component={RouterLink}
             href={`${CONNECTED_AGENTS_PATH}/${subject.id}`}
@@ -112,7 +119,23 @@ export default function AgentSummarySection({
           >
             {AGENT_SUMMARY_COPY.viewAgent}
           </Button>
-        )}
+        ) : onConnectAgent ? (
+          <Tooltip title={connectDisabled ? connectTooltip || "" : ""} arrow>
+            <span>
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                disabled={connectDisabled}
+                onClick={onConnectAgent}
+                endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+                sx={{ flexShrink: 0 }}
+              >
+                {connectActionLabel}
+              </Button>
+            </span>
+          </Tooltip>
+        ) : null}
         {hasMenu && (
           <IconButton
             size="small"
@@ -188,6 +211,11 @@ AgentSummarySection.propTypes = {
   policy: PropTypes.string,
   noWorld: PropTypes.bool,
   onManageVersions: PropTypes.func,
+  onConnectAgent: PropTypes.func,
+  connectActionLabel: PropTypes.string,
+  connectDisabled: PropTypes.bool,
+  connectTooltip: PropTypes.string,
+  unconnectedBody: PropTypes.string,
   systemPrompt: PropTypes.string,
   systemPromptOrigin: PropTypes.object,
 };

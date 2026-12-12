@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "referralcandy"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/referralcandy/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-RC-Access-ID"
+      secret: true
+      label: "ReferralCandy API key"
+      help: "API credential from your ReferralCandy developer settings."
+      helpUrl: "https://www.referralcandy.com/api"
+  verify:
+    tool: "list_rc_advocates"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.referralcandy.com/api"
+    format: "openapi-3"
+    sha256: "e140480469b2b3dae84173bfc54bcd3a3a800d1f85c722dfe52294de3590ff2c"
+    licence: "Vendor API specification at referralcandy.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.referralcandy.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,730 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://success.vanillaforums.com/kb/articles/41-api-v2-overview",
+    "sha256": "3923273dd7bb3f433f0e47b2444eb99014e6556f12e2fb1e536107495c6ebbbc"
+  },
+  "tools": [
+    {
+      "name": "list_vf_discussions",
+      "title": "List Higher Logic Vanilla vf discussions",
+      "description": "Retrieve a paginated list of vf discussions from Higher Logic Vanilla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/discussions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vf discussions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vf_discussion",
+      "title": "Get Higher Logic Vanilla vf discussion",
+      "description": "Fetch full details for one Higher Logic Vanilla vf discussion by discussion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/discussions/{discussion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discussion_id": {
+            "type": "string",
+            "description": "Higher Logic Vanilla vf discussion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "discussion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vf_discussion",
+      "title": "Create Higher Logic Vanilla vf discussion",
+      "description": "Create a new vf discussion record in Higher Logic Vanilla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/discussions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Discussion title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Formatted body"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "name",
+          "body",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vf_discussion",
+      "title": "Update Higher Logic Vanilla vf discussion",
+      "description": "Update fields on an existing Higher Logic Vanilla vf discussion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/discussions/{discussion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discussion_id": {
+            "type": "string",
+            "description": "Higher Logic Vanilla vf discussion identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Discussion title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Formatted body"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "discussion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vf_discussion",
+      "title": "Delete Higher Logic Vanilla vf discussion",
+      "description": "Permanently delete a vf discussion from Higher Logic Vanilla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/discussions/{discussion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discussion_id": {
+            "type": "string",
+            "description": "Higher Logic Vanilla vf discussion identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "discussion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vf_comments",
+      "title": "List Higher Logic Vanilla vf comments",
+      "description": "Retrieve a paginated list of vf comments from Higher Logic Vanilla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vf comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vf_comment",
+      "title": "Get Higher Logic Vanilla vf comment",
+      "description": "Fetch full details for one Higher Logic Vanilla vf comment by comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "description": "Higher Logic Vanilla vf comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vf_comment",
+      "title": "Create Higher Logic Vanilla vf comment",
+      "description": "Create a new vf comment record in Higher Logic Vanilla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discussion_id": {
+            "type": "integer",
+            "description": "Discussion ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Comment text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "discussion_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vf_comment",
+      "title": "Update Higher Logic Vanilla vf comment",
+      "description": "Update fields on an existing Higher Logic Vanilla vf comment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "description": "Higher Logic Vanilla vf comment identifier"
+          },
+          "discussion_id": {
+            "type": "integer",
+            "description": "Discussion ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Comment text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vf_comment",
+      "title": "Delete Higher Logic Vanilla vf comment",
+      "description": "Permanently delete a vf comment from Higher Logic Vanilla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "description": "Higher Logic Vanilla vf comment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vf_categories",
+      "title": "List Higher Logic Vanilla vf categories",
+      "description": "Retrieve a paginated list of vf categories from Higher Logic Vanilla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vf categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vf_category",
+      "title": "Get Higher Logic Vanilla vf category",
+      "description": "Fetch full details for one Higher Logic Vanilla vf category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Higher Logic Vanilla vf category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vf_category",
+      "title": "Create Higher Logic Vanilla vf category",
+      "description": "Create a new vf category record in Higher Logic Vanilla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Forum category name"
+          },
+          "url_code": {
+            "type": "string",
+            "description": "Category URL slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "name",
+          "url_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vf_category",
+      "title": "Update Higher Logic Vanilla vf category",
+      "description": "Update fields on an existing Higher Logic Vanilla vf category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Higher Logic Vanilla vf category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Forum category name"
+          },
+          "url_code": {
+            "type": "string",
+            "description": "Category URL slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vf_events",
+      "title": "List Higher Logic Vanilla vf events",
+      "description": "Retrieve a paginated list of vf events from Higher Logic Vanilla.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vf events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vf_event",
+      "title": "Get Higher Logic Vanilla vf event",
+      "description": "Fetch full details for one Higher Logic Vanilla vf event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Higher Logic Vanilla vf event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vf_event",
+      "title": "Create Higher Logic Vanilla vf event",
+      "description": "Create a new vf event record in Higher Logic Vanilla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Community meetup title"
+          },
+          "date_starts": {
+            "type": "string",
+            "description": "Start ISO datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "name",
+          "date_starts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vf_event",
+      "title": "Delete Higher Logic Vanilla vf event",
+      "description": "Permanently delete a vf event from Higher Logic Vanilla.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Higher Logic Vanilla vf event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vanilla_community",
+      "title": "Search Higher Logic Vanilla",
+      "description": "Run unified search across forum discussions, comments, and knowledge articles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "types": {
+            "type": "array",
+            "description": "discussion, comment, or article",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_vanilla_discussion",
+      "title": "Close Vanilla forum discussion",
+      "description": "Lock a community discussion thread to prevent further replies.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/discussions/{discussion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discussion_id": {
+            "type": "integer",
+            "description": "Discussion ID"
+          },
+          "closed": {
+            "type": "boolean",
+            "description": "Locked flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vanillaforums.com",
+        "required": [
+          "discussion_id",
+          "closed"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "airbyte"
+version: "1.0.0"
+name: "Airbyte"
+description: "Inspect Airbyte ELT workspaces, sources, destinations, sync connections, and trigger sync jobs."
+vendor:
+  name: "Airbyte"
+  domains:
+    - "airbyte.com"
+    - "airbyte.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-pipelines"
+  - "data"
+tags:
+  - "data"
+  - "data-pipelines"
+docsUrl: "https://reference.airbyte.com/reference/start"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://reference.airbyte.com/reference/start"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://reference.airbyte.com/reference/start"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

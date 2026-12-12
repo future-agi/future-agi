@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "freshchat"
+version: "1.0.0"
+name: "Freshchat"
+description: "Modern customer messaging and live chat platform supporting web, mobile SDK, and WhatsApp."
+vendor:
+  name: "Freshworks"
+  domains:
+    - "freshworks.com"
+    - "freshchat.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "live-chat"
+  - "messaging"
+  - "customer-support"
+tags:
+  - "live-chat"
+  - "bots"
+  - "freshworks"
+  - "in-app"
+docsUrl: "https://developers.freshchat.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.freshchat.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

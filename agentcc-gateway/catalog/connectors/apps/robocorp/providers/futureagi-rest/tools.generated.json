@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://robocorp.com/docs",
+    "sha256": "93337fb5a1e8c5126fd4a3f2ddc78c57c0deb12302e0e4a564472c703552b88b"
+  },
+  "tools": [
+    {
+      "name": "list_rc_processes",
+      "title": "List Robocorp rc processes",
+      "description": "Retrieve a paginated list of rc processes from Robocorp.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/processes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc processes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_process",
+      "title": "Get Robocorp rc process",
+      "description": "Fetch full details for one Robocorp rc process by rc_process_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/processes/{rc_process_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "rc_process_id": {
+            "type": "string",
+            "description": "Robocorp rc process identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "rc_process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_process",
+      "title": "Create Robocorp rc process",
+      "description": "Create a new rc process record in Robocorp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspace_id}/processes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Process name"
+          },
+          "robot_id": {
+            "type": "string",
+            "description": "Robot package ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "name",
+          "robot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rc_process",
+      "title": "Update Robocorp rc process",
+      "description": "Update fields on an existing Robocorp rc process.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/{workspace_id}/processes/{rc_process_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "rc_process_id": {
+            "type": "string",
+            "description": "Robocorp rc process identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Process name"
+          },
+          "robot_id": {
+            "type": "string",
+            "description": "Robot package ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "rc_process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rc_process",
+      "title": "Delete Robocorp rc process",
+      "description": "Permanently delete a rc process from Robocorp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/workspaces/{workspace_id}/processes/{rc_process_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "rc_process_id": {
+            "type": "string",
+            "description": "Robocorp rc process identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "rc_process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_work_items",
+      "title": "List Robocorp rc work items",
+      "description": "Retrieve a paginated list of rc work items from Robocorp.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/processes/{process_id}/work-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc work items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_work_item",
+      "title": "Get Robocorp rc work item",
+      "description": "Fetch full details for one Robocorp rc work item by rc_work_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/processes/{process_id}/work-items/{rc_work_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process ID"
+          },
+          "rc_work_item_id": {
+            "type": "string",
+            "description": "Robocorp rc work item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "process_id",
+          "rc_work_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_work_item",
+      "title": "Create Robocorp rc work item",
+      "description": "Create a new rc work item record in Robocorp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspace_id}/processes/{process_id}/work-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process ID"
+          },
+          "payload": {
+            "type": "object",
+            "description": "JSON work item payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "process_id",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_vault_secrets",
+      "title": "List Robocorp rc vault secrets",
+      "description": "Retrieve a paginated list of rc vault secrets from Robocorp.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/vault/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc vault secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_vault_secret",
+      "title": "Get Robocorp rc vault secret",
+      "description": "Fetch full details for one Robocorp rc vault secret by rc_vault_secret_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/vault/secrets/{rc_vault_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "rc_vault_secret_id": {
+            "type": "string",
+            "description": "Robocorp rc vault secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "rc_vault_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_vault_secret",
+      "title": "Create Robocorp rc vault secret",
+      "description": "Create a new rc vault secret record in Robocorp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspace_id}/vault/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret container name"
+          },
+          "values": {
+            "type": "object",
+            "description": "Key-value secrets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "name",
+          "values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rc_vault_secret",
+      "title": "Update Robocorp rc vault secret",
+      "description": "Update fields on an existing Robocorp rc vault secret.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/{workspace_id}/vault/secrets/{rc_vault_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "rc_vault_secret_id": {
+            "type": "string",
+            "description": "Robocorp rc vault secret identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Secret container name"
+          },
+          "values": {
+            "type": "object",
+            "description": "Key-value secrets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "rc_vault_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_process_runs",
+      "title": "List Robocorp rc process runs",
+      "description": "Retrieve a paginated list of rc process runs from Robocorp.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/process-runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc process runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_process_run",
+      "title": "Get Robocorp rc process run",
+      "description": "Fetch full details for one Robocorp rc process run by rc_process_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/process-runs/{rc_process_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "rc_process_run_id": {
+            "type": "string",
+            "description": "Robocorp rc process run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "rc_process_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rc_process_runs",
+      "title": "Search Robocorp rc process runs",
+      "description": "Search and filter Robocorp rc process runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}/process-runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for rc process runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_rc_process",
+      "title": "Trigger Robocorp process run",
+      "description": "Start an unattended Python RPA process run with input work data.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspace_id}/processes/{process_id}/process-runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process ID"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Process input variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_rc_process_run",
+      "title": "Cancel Robocorp process run",
+      "description": "Stop an in-progress Robocorp Control Room execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspace_id}/process-runs/{run_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Process run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.robocorp.com",
+        "required": [
+          "workspace_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

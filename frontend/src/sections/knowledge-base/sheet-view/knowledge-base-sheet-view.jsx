@@ -220,7 +220,7 @@ export default function KnowledgeBaseSheetView() {
           </Tabs>
         </Box>
         {/* status */}
-        {(status?.status === "Processing" || status?.status === "Deleting") && (
+        {["Processing", "Deleting", "Failed"].includes(status?.status) && (
           <Status status={status} />
         )}
 

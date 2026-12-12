@@ -1,0 +1,696 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://coolify.io/docs/api-reference/api/operations",
+    "sha256": "0181da9e5cf8fe8b77b06802d064ddc244c74f83e07075edb065dab08768582a"
+  },
+  "tools": [
+    {
+      "name": "list_coolify_servers",
+      "title": "List Coolify coolify servers",
+      "description": "Retrieve a paginated list of coolify servers from Coolify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coolify servers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coolify_server",
+      "title": "Get Coolify coolify server",
+      "description": "Fetch full details for one Coolify coolify server by server_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/servers/{server_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_uuid": {
+            "type": "string",
+            "description": "Coolify coolify server identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "server_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coolify_server",
+      "title": "Create Coolify coolify server",
+      "description": "Create a new coolify server record in Coolify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/servers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Server label"
+          },
+          "ip": {
+            "type": "string",
+            "description": "Server IP or hostname"
+          },
+          "private_key_uuid": {
+            "type": "string",
+            "description": "SSH key UUID"
+          },
+          "port": {
+            "type": "integer",
+            "description": "SSH port"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "name",
+          "ip",
+          "private_key_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coolify_server",
+      "title": "Update Coolify coolify server",
+      "description": "Update fields on an existing Coolify coolify server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/servers/{server_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_uuid": {
+            "type": "string",
+            "description": "Coolify coolify server identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Server label"
+          },
+          "ip": {
+            "type": "string",
+            "description": "Server IP or hostname"
+          },
+          "private_key_uuid": {
+            "type": "string",
+            "description": "SSH key UUID"
+          },
+          "port": {
+            "type": "integer",
+            "description": "SSH port"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "server_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coolify_server",
+      "title": "Delete Coolify coolify server",
+      "description": "Permanently delete a coolify server from Coolify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/servers/{server_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_uuid": {
+            "type": "string",
+            "description": "Coolify coolify server identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "server_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coolify_apps",
+      "title": "List Coolify coolify apps",
+      "description": "Retrieve a paginated list of coolify apps from Coolify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coolify apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coolify_app",
+      "title": "Get Coolify coolify app",
+      "description": "Fetch full details for one Coolify coolify app by app_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications/{app_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_uuid": {
+            "type": "string",
+            "description": "Coolify coolify app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "app_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coolify_app",
+      "title": "Update Coolify coolify app",
+      "description": "Update fields on an existing Coolify coolify app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/applications/{app_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_uuid": {
+            "type": "string",
+            "description": "Coolify coolify app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "domains": {
+            "type": "string",
+            "description": "Comma-separated HTTPS domains"
+          },
+          "git_branch": {
+            "type": "string",
+            "description": "Tracked Git branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "app_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coolify_app",
+      "title": "Delete Coolify coolify app",
+      "description": "Permanently delete a coolify app from Coolify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/applications/{app_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_uuid": {
+            "type": "string",
+            "description": "Coolify coolify app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "app_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coolify_databases",
+      "title": "List Coolify coolify databases",
+      "description": "Retrieve a paginated list of coolify databases from Coolify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coolify databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coolify_database",
+      "title": "Get Coolify coolify database",
+      "description": "Fetch full details for one Coolify coolify database by db_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/databases/{db_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_uuid": {
+            "type": "string",
+            "description": "Coolify coolify database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "db_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coolify_database",
+      "title": "Update Coolify coolify database",
+      "description": "Update fields on an existing Coolify coolify database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/databases/{db_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_uuid": {
+            "type": "string",
+            "description": "Coolify coolify database identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Database label"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Expose public port"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "db_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coolify_database",
+      "title": "Delete Coolify coolify database",
+      "description": "Permanently delete a coolify database from Coolify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/databases/{db_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_uuid": {
+            "type": "string",
+            "description": "Coolify coolify database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "db_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coolify_services",
+      "title": "List Coolify coolify services",
+      "description": "Retrieve a paginated list of coolify services from Coolify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coolify services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coolify_service",
+      "title": "Get Coolify coolify service",
+      "description": "Fetch full details for one Coolify coolify service by service_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/services/{service_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_uuid": {
+            "type": "string",
+            "description": "Coolify coolify service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "service_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coolify_service",
+      "title": "Create Coolify coolify service",
+      "description": "Create a new coolify service record in Coolify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "One-click service template"
+          },
+          "server_uuid": {
+            "type": "string",
+            "description": "Target server UUID"
+          },
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "type",
+          "server_uuid",
+          "project_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coolify_service",
+      "title": "Delete Coolify coolify service",
+      "description": "Permanently delete a coolify service from Coolify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/services/{service_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_uuid": {
+            "type": "string",
+            "description": "Coolify coolify service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "service_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_coolify_resource",
+      "title": "Trigger Coolify deployment",
+      "description": "Start a new build and deploy pipeline for a Coolify app or tag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Force rebuild without Docker cache"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_coolify_server",
+      "title": "Validate Coolify host server",
+      "description": "Test SSH connectivity and Docker daemon readiness on a Coolify host.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/servers/{server_uuid}/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_uuid": {
+            "type": "string",
+            "description": "Server UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coolify.io",
+        "required": [
+          "server_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

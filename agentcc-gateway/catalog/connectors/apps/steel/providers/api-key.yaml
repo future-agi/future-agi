@@ -1,0 +1,49 @@
+# Steel's hosted MCP server with a Steel API key as a bearer token (OAuth
+# sign-in is also offered; this record is the key path). Sessions and scrapes
+# made through it are billed like any other Steel session.
+# Pages cited (saved bytes):
+#   https://steel.dev/docs/control/mcp-server.md  sha256 5f04319fcd9f26cbeead373e68923464db8696a6bb1a88bef7ca88b25f02ca17  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: steel
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.steel.dev/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Steel API key
+      help: "A project-scoped Steel API key. An organization key is not tied to a project, so session creation and scraping fail with one."
+      helpUrl: https://steel.dev/docs/control/mcp-server.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_metered
+  source: https://steel.dev/docs/control/mcp-server.md
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://steel.dev/docs/control/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://steel.dev/docs/control/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://steel.dev/docs/control/mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://steel.dev/docs/control/mcp-server.md
+    fetchedAt: 2026-11-21

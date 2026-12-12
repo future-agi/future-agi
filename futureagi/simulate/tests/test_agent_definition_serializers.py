@@ -614,6 +614,7 @@ class TestAgentVersionResponseSerializer:
             "check_step",
             "check_failure",
             "check_started_at",
+            "reading_environment",
             "environments_count",
             "api_key",
             "created_at",
@@ -805,6 +806,50 @@ class TestAgentConnectRequestSerializer:
             "only a github source names a commit"
         ]
 
+    def _upload(self, **fields):
+        from simulate.serializers.requests.agent_connect import (
+            AgentConnectRequestSerializer,
+        )
+
+        body = {
+            "kind": "archive",
+            "archive_artifact_id": str(uuid.uuid4()),
+            "name": "Support",
+        }
+        return AgentConnectRequestSerializer(data={**body, **fields})
+
+    @pytest.mark.parametrize("entry", ["src/server.ts", "server.py", "a/b-c/d_e.js"])
+    def test_an_upload_takes_the_entry_picked(self, entry):
+        serializer = self._upload(entry=entry)
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["entry"] == entry
+
+    def test_a_github_source_takes_the_entry_picked(self):
+        serializer = self._connect(subfolder="agents", entry="agents/server.py")
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["entry"] == "agents/server.py"
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            "../server.ts",
+            "src/../server.ts",
+            "/src/server.ts",
+            "src/",
+            "src//server.ts",
+            "./server.ts",
+            "src/my server.ts",
+            "a" * 513,
+        ],
+    )
+    def test_an_entry_that_is_not_a_relative_file_path_is_refused(self, entry):
+        serializer = self._upload(entry=entry)
+
+        assert not serializer.is_valid()
+        assert "entry" in serializer.errors
+
     def test_staged_credential_files_are_accepted(self):
         ref = {
             "manager": "platform-vault",
@@ -816,6 +861,28 @@ class TestAgentConnectRequestSerializer:
 
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["files"] == [ref]
+
+    def test_required_env_names_drop_reserved_and_invalid_names_and_repeats(self):
+        serializer = self._connect(
+            required_env_names=[
+                "B_KEY",
+                "SIMULATOR_TOKEN",
+                "1BAD",
+                "A_KEY",
+                "ALK_RUN_ID",
+                "a-b",
+                "B_KEY",
+            ]
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["required_env_names"] == ["B_KEY", "A_KEY"]
+
+    def test_required_env_names_are_optional(self):
+        serializer = self._connect()
+
+        assert serializer.is_valid(), serializer.errors
+        assert "required_env_names" not in serializer.validated_data
 
     def test_too_many_credential_files_are_refused(self):
         ref = {

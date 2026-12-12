@@ -66,12 +66,42 @@ def push_active_org_config(org, deliver) -> tuple[bool, int | None]:
 
 
 def _with_synced_checks(saved, checks):
-    """``checks`` plus the pipeline settings the saved section holds."""
+    """Merge policy-synced ``checks`` into ``saved`` without wiping org-wide rules.
+
+    Preserves:
+    - Pipeline settings (``_PIPELINE_SETTING_KEYS``).
+    - Org-wide rules stored in ``saved["rules"]`` (written by Add check /
+      ``update-guardrail``) so saving a key-scoped policy or syncing policies
+      never deletes org-wide rules.
+    - Direct (non-policy) org-wide entries stored in a ``saved["checks"]`` dict
+      (entries without ``_policy``) when no global policy checks exist.
+    """
     kept = saved if isinstance(saved, dict) else {}
     settings = {key: kept[key] for key in _PIPELINE_SETTING_KEYS if key in kept}
     if settings.get("timeout_ms") == "":
         del settings["timeout_ms"]
-    return {**settings, "checks": checks}
+
+    preserved: dict = {**settings}
+
+    # Always preserve org-wide rules added outside guardrail policies.
+    saved_rules = kept.get("rules")
+    if isinstance(saved_rules, list) and saved_rules:
+        preserved["rules"] = list(saved_rules)
+
+    # When global policies produce no checks (e.g. only key-scoped policies
+    # exist), keep any direct non-policy org-wide entries in a checks dict.
+    if not checks and isinstance(kept.get("checks"), dict):
+        direct_checks = {
+            name: entry
+            for name, entry in kept["checks"].items()
+            if not (isinstance(entry, dict) and entry.get("_policy"))
+        }
+        if direct_checks:
+            preserved["checks"] = direct_checks
+            return preserved
+
+    preserved["checks"] = checks
+    return preserved
 
 
 def sync_guardrail_policies(org, user=None, *, push=True):

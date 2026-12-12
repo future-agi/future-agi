@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.beyondtrust.com/bips/docs/password-safe-api-guide",
+    "sha256": "bcf4ab7049404090cbc278a60a852b032b55f575affffd5897e31e141453a32e"
+  },
+  "tools": [
+    {
+      "name": "list_bt_managed_systems",
+      "title": "List BeyondTrust Password Safe bt managed systems",
+      "description": "Retrieve a paginated list of bt managed systems from BeyondTrust Password Safe.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/BeyondTrust/api/public/v3/managedsystems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "description": "Filter by asset type"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt managed systems per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_managed_system",
+      "title": "Get BeyondTrust Password Safe bt managed system",
+      "description": "Fetch full details for one BeyondTrust Password Safe bt managed system by bt_managed_system_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/BeyondTrust/api/public/v3/managedsystems/{bt_managed_system_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "description": "Filter by asset type"
+          },
+          "bt_managed_system_id": {
+            "type": "string",
+            "description": "BeyondTrust Password Safe bt managed system identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "bt_managed_system_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bt_managed_system",
+      "title": "Create BeyondTrust Password Safe bt managed system",
+      "description": "Create a new bt managed system record in BeyondTrust Password Safe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/BeyondTrust/api/public/v3/managedsystems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "description": "Filter by asset type"
+          },
+          "host_name": {
+            "type": "string",
+            "description": "Managed asset hostname"
+          },
+          "platform_id": {
+            "type": "integer",
+            "description": "OS platform ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "host_name",
+          "platform_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bt_managed_system",
+      "title": "Delete BeyondTrust Password Safe bt managed system",
+      "description": "Permanently delete a bt managed system from BeyondTrust Password Safe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/BeyondTrust/api/public/v3/managedsystems/{bt_managed_system_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "description": "Filter by asset type"
+          },
+          "bt_managed_system_id": {
+            "type": "string",
+            "description": "BeyondTrust Password Safe bt managed system identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "bt_managed_system_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bt_managed_accounts",
+      "title": "List BeyondTrust Password Safe bt managed accounts",
+      "description": "Retrieve a paginated list of bt managed accounts from BeyondTrust Password Safe.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/BeyondTrust/api/public/v3/managedaccounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt managed accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_managed_account",
+      "title": "Get BeyondTrust Password Safe bt managed account",
+      "description": "Fetch full details for one BeyondTrust Password Safe bt managed account by bt_managed_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/BeyondTrust/api/public/v3/managedaccounts/{bt_managed_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bt_managed_account_id": {
+            "type": "string",
+            "description": "BeyondTrust Password Safe bt managed account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "bt_managed_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bt_managed_accounts",
+      "title": "Search BeyondTrust Password Safe bt managed accounts",
+      "description": "Search and filter BeyondTrust Password Safe bt managed accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/BeyondTrust/api/public/v3/managedaccounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for bt managed accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bt_managed_account",
+      "title": "Create BeyondTrust Password Safe bt managed account",
+      "description": "Create a new bt managed account record in BeyondTrust Password Safe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/BeyondTrust/api/public/v3/managedaccounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_name": {
+            "type": "string",
+            "description": "Privileged account name"
+          },
+          "system_id": {
+            "type": "integer",
+            "description": "Managed system ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "account_name",
+          "system_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bt_managed_account",
+      "title": "Update BeyondTrust Password Safe bt managed account",
+      "description": "Update fields on an existing BeyondTrust Password Safe bt managed account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/BeyondTrust/api/public/v3/managedaccounts/{bt_managed_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bt_managed_account_id": {
+            "type": "string",
+            "description": "BeyondTrust Password Safe bt managed account identifier"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Privileged account name"
+          },
+          "system_id": {
+            "type": "integer",
+            "description": "Managed system ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "bt_managed_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bt_access_requests",
+      "title": "List BeyondTrust Password Safe bt access requests",
+      "description": "Retrieve a paginated list of bt access requests from BeyondTrust Password Safe.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/BeyondTrust/api/public/v3/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter request status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt access requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_access_request",
+      "title": "Get BeyondTrust Password Safe bt access request",
+      "description": "Fetch full details for one BeyondTrust Password Safe bt access request by bt_access_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/BeyondTrust/api/public/v3/requests/{bt_access_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter request status"
+          },
+          "bt_access_request_id": {
+            "type": "string",
+            "description": "BeyondTrust Password Safe bt access request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "bt_access_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bt_access_request",
+      "title": "Create BeyondTrust Password Safe bt access request",
+      "description": "Create a new bt access request record in BeyondTrust Password Safe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/BeyondTrust/api/public/v3/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter request status"
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "Target managed account ID"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "description": "Checkout lease minutes"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Access reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "account_id",
+          "duration_minutes",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bt_access_request",
+      "title": "Update BeyondTrust Password Safe bt access request",
+      "description": "Update fields on an existing BeyondTrust Password Safe bt access request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/BeyondTrust/api/public/v3/requests/{bt_access_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter request status"
+          },
+          "bt_access_request_id": {
+            "type": "string",
+            "description": "BeyondTrust Password Safe bt access request identifier"
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "Target managed account ID"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "description": "Checkout lease minutes"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Access reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "bt_access_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bt_smart_rules",
+      "title": "List BeyondTrust Password Safe bt smart rules",
+      "description": "Retrieve a paginated list of bt smart rules from BeyondTrust Password Safe.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/BeyondTrust/api/public/v3/smartrules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Filter by rule category"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bt smart rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bt_smart_rule",
+      "title": "Get BeyondTrust Password Safe bt smart rule",
+      "description": "Fetch full details for one BeyondTrust Password Safe bt smart rule by bt_smart_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/BeyondTrust/api/public/v3/smartrules/{bt_smart_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Filter by rule category"
+          },
+          "bt_smart_rule_id": {
+            "type": "string",
+            "description": "BeyondTrust Password Safe bt smart rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "bt_smart_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bt_smart_rules",
+      "title": "Search BeyondTrust Password Safe bt smart rules",
+      "description": "Search and filter BeyondTrust Password Safe bt smart rules by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/BeyondTrust/api/public/v3/smartrules/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Filter by rule category"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bt smart rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_bt_request",
+      "title": "Approve BeyondTrust Request",
+      "description": "Approve a pending privileged credential checkout request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/BeyondTrust/api/public/v3/requests/{request_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Access request ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Approver note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "checkin_bt_credential",
+      "title": "Check In BeyondTrust Credential",
+      "description": "Release an active Password Safe credential lease early.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/BeyondTrust/api/public/v3/requests/{request_id}/checkin"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Active request ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Check-in comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.beyondtrustcloud.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

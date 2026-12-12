@@ -101,8 +101,13 @@ class StandaloneSeenStore(unittest.TestCase):
             for item in environment.removeprefix("environment=").split(",")
         )
         self.assertEqual(pairs.get("FI_TRAJECTORY_SEEN_REDIS"), '"off"')
-        # The ingest budget is derived from it: unchanged.
-        self.assertEqual(pairs.get("GOMEMLIMIT"), '"512MiB"')
+        # The ingest budget is derived from it: unchanged. Supervisord reads
+        # it from the environment; its 512MiB default lives in compose.
+        self.assertEqual(pairs.get("GOMEMLIMIT"), '"%(ENV_FI_COLLECTOR_GOMEMLIMIT)s"')
+        self.assertIn(
+            "FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}",
+            (ROOT / "docker-compose.yml").read_text(),
+        )
 
 
 class ComposeDefaults(unittest.TestCase):

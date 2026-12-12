@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "microsoft-ads"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/microsoft-ads/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Microsoft Advertising API key"
+      help: "API credential from your Microsoft Advertising developer settings."
+      helpUrl: "https://learn.microsoft.com/en-us/advertising/guides/"
+  verify:
+    tool: "list_msads_campaigns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://learn.microsoft.com/en-us/advertising/guides/"
+    format: "openapi-3"
+    sha256: "ad7d906fca9493d512b0d271846ab3f033eb4ce229e93f54482fec120d3553a1"
+    licence: "Vendor API specification at ads.microsoft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://learn.microsoft.com/en-us/advertising/guides/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,3 +1,5 @@
+import { announceDraftsChanged } from "src/sections/agent-playground/connect/connectDraft";
+
 const PREFIX = "environments.build.";
 
 export const BUILD_PARAM = "build";
@@ -40,6 +42,7 @@ export function clearBuildDrafts(way, keep = []) {
     Object.keys(sessionStorage)
       .filter((key) => key.startsWith(prefix) && !kept.has(key))
       .forEach((key) => sessionStorage.removeItem(key));
+    announceDraftsChanged();
     return true;
   } catch {
     return false;

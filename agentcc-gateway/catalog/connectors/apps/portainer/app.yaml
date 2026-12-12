@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "portainer"
+version: "1.0.0"
+name: "Portainer"
+description: "Administer Portainer Docker and Kubernetes endpoints, GitOps stacks, registries, and edge groups."
+vendor:
+  name: "Portainer.io"
+  domains:
+    - "portainer.io"
+    - "swaggerhub.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "containers"
+  - "kubernetes"
+  - "docker"
+tags:
+  - "portainer"
+  - "stacks"
+  - "endpoints"
+  - "edge-groups"
+docsUrl: "https://app.swaggerhub.com/apis/portainer/portainer-ce/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://app.swaggerhub.com/apis/portainer/portainer-ce/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

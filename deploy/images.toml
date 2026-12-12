@@ -98,8 +98,8 @@ architectures = ["amd64"]
 
 [[image]]
 name = "futureagi/code-executor"
-runs = "nsjail sandbox for untrusted code evals"
-setups = "Standalone (`COMPOSE_PROFILES=sandbox`), Distributed, Helm; needs `privileged`"
+runs = "nsjail sandbox for untrusted Python and JavaScript code evals"
+setups = "Standalone (optional `COMPOSE_PROFILES=sandbox`; otherwise Standalone uses its built-in Python sandbox), Distributed, Helm; needs `privileged`"
 ports = "8060"
 user = "root"
 health_check = "`GET /health` on :8060"

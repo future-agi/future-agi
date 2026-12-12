@@ -10,8 +10,8 @@ import { provisionActor } from '../../lib/provisioning';
 const RULES_ROUTE = '/dashboard/gateway/guardrails/configuration';
 // agentcc/urls.py and AgentccOrgConfigViewSet.active/create.
 const CONFIGS = '/agentcc/org-configs/';
-// docker-compose.distributed.yml default admin token, as in GW-E2E-002.
-const ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
+// The stack's generated gateway admin token (bin/e2e), as in GW-E2E-002.
+const ADMIN_TOKEN = E2E.gatewayAdminToken;
 // A Future AGI check with a template but no keys fails before it calls anything
 // (agentcc-gateway guardrails/futureagi/futureagi.go Check), so the gateway
 // reports it unavailable with no outbound address saved. Saving one without a
@@ -109,9 +109,9 @@ test('GW-E2E-004: an organization explicitly opts into continuing after a guardr
         const pushed = wire.data[actor.organizationId]?.guardrails;
         expect(pushed).toBeDefined();
         return pushed.fail_open;
-      // tenant.GuardrailConfig.FailOpen is a bool with json:",omitempty":
-      // the admin response omits false, rather than serializing false.
-      }, POLL.ASYNC_JOB).toBe(expected ? true : undefined);
+      // tenant.GuardrailConfig.FailOpen is *bool with json:"fail_open,omitempty":
+      // Django pushes an explicit boolean (false by default), so FailOpen is non-nil.
+      }, POLL.ASYNC_JOB).toBe(expected);
     };
     const send = () => gateway.post('/v1/chat/completions', {
       headers: { Authorization: `Bearer ${key.result.key}` },

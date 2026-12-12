@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "docling-mcp"
+version: "1.0.0"
+name: "IBM Docling MCP"
+description: "Local IBM Docling MCP server parsing complex PDFs, tables, and formulas for RAG."
+vendor:
+  name: "IBM Research"
+  domains:
+    - "docling-project.github.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "document-extraction"
+  - "pdf-parsing"
+  - "rag"
+tags:
+  - "docling"
+  - "pdf"
+  - "tables"
+  - "layout-ocr"
+docsUrl: "https://docling-project.github.io/docling"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docling-project.github.io/docling"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

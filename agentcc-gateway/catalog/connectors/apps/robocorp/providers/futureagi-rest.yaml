@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "robocorp"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/robocorp/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "RC-WSKEY "
+      secret: true
+      label: "Robocorp API key"
+      help: "API credential from your Robocorp developer settings."
+      helpUrl: "https://robocorp.com/docs"
+  verify:
+    tool: "list_rc_processes"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://robocorp.com/docs"
+    format: "openapi-3"
+    sha256: "93337fb5a1e8c5126fd4a3f2ddc78c57c0deb12302e0e4a564472c703552b88b"
+    licence: "Vendor API specification at robocorp.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://robocorp.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

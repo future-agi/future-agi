@@ -143,6 +143,55 @@ describe("AgentEnvValues", () => {
     expect(screen.queryByTestId("agent-env-missing-summary")).toBeNull();
   });
 
+  it("shows a missing one-of group with the missing required values", () => {
+    state.values.data.requiredChoices = [["AGENTCC_API_KEY", "OPENAI_API_KEY"]];
+    state.values.data.missingRequiredChoices = [
+      ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+    ];
+    show();
+
+    ["AGENTCC_API_KEY", "OPENAI_API_KEY"].forEach((name) => {
+      const row = screen.getByTestId(`agent-env-row-${name}`);
+      expect(within(row).queryByTestId("required-mark")).toBeNull();
+      expect(screen.getByTestId(`agent-env-choice-${name}`)).toHaveTextContent(
+        "One of AGENTCC_API_KEY or OPENAI_API_KEY is needed.",
+      );
+    });
+    expect(screen.getByTestId("agent-env-required-count")).toHaveTextContent(
+      "1 of 2 required set",
+    );
+    expect(screen.getByTestId("agent-env-missing-summary")).toHaveTextContent(
+      "Missing required: AGENTCC_API_KEY or OPENAI_API_KEY",
+    );
+
+    fireEvent.change(screen.getByTestId("agent-env-value-AGENTCC_API_KEY"), {
+      target: { value: "cc-key" },
+    });
+
+    expect(screen.getByTestId("agent-env-required-count")).toHaveTextContent(
+      "2 of 2 required set",
+    );
+    expect(screen.queryByTestId("agent-env-missing-summary")).toBeNull();
+  });
+
+  it("marks a held one-of group without calling it missing", () => {
+    state.values.data.names = [
+      { name: "OPENAI_API_KEY", required: false, madeByEnvironment: false },
+    ];
+    state.values.data.requiredChoices = [["AGENTCC_API_KEY", "OPENAI_API_KEY"]];
+    state.values.data.missingRequiredChoices = [];
+    show();
+
+    expect(
+      screen.getByTestId("agent-env-choice-OPENAI_API_KEY"),
+    ).toHaveTextContent("One of AGENTCC_API_KEY or OPENAI_API_KEY is needed.");
+    expect(screen.queryByTestId("agent-env-row-AGENTCC_API_KEY")).toBeNull();
+    expect(screen.getByTestId("agent-env-required-count")).toHaveTextContent(
+      "1 of 1 required set",
+    );
+    expect(screen.queryByTestId("agent-env-missing-summary")).toBeNull();
+  });
+
   it("shows a rejected key under its row, and clears it once the value changes", () => {
     show();
     typeKey("sk-dead");

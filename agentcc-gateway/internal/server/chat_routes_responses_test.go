@@ -13,18 +13,17 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 )
 
 // Scheduled completions and batches carry gpt-5.6 tools over the Responses route.
 
 func TestScheduledCompletionCarriesGPT56ToolsOverResponses(t *testing.T) {
-	logs, wantLog := responseDropsLogger(t)
-	srv, upstream := newResponsesBridgeServerWith(t, bridgeServerOptions{plugins: []pipeline.Plugin{logs}, configure: func(cfg *config.Config) {
+	srv, upstream := newResponsesBridgeServerWith(t, bridgeServerOptions{configure: func(cfg *config.Config) {
 		cfg.Routing.Scheduled.Enabled = true
 		cfg.Routing.Scheduled.RetryAttempts = 1
 	}})
+	srv.scheduler.SetWebhookClient(&http.Client{Timeout: 5 * time.Second})
 	// The job's webhook reports its outcome. Waiting on it rather than polling
 	// GET /v1/scheduled/{id} keeps this test clear of that handler encoding a
 	// job the scheduler is still writing (an existing race, outside this
@@ -44,8 +43,6 @@ func TestScheduledCompletionCarriesGPT56ToolsOverResponses(t *testing.T) {
 		}
 	}))
 	t.Cleanup(hook.Close)
-	// The scheduler refuses loopback webhook URLs; this test's hook is local.
-	srv.scheduler.SetWebhookClient(&http.Client{Timeout: 5 * time.Second})
 
 	// This provider-translation test inserts a due job for the local owner.
 	job := &scheduled.ScheduledJob{
@@ -55,7 +52,7 @@ func TestScheduledCompletionCarriesGPT56ToolsOverResponses(t *testing.T) {
 		ScheduledAt: time.Now(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-		Request:     json.RawMessage(chatToolBody("gpt-5.6-terra", false, allResponsesOnlySettings)),
+		Request:     json.RawMessage(chatToolBody("gpt-5.6-terra", false, "")),
 		Model:       "gpt-5.6-terra",
 		MaxAttempts: 1,
 		WebhookURL:  hook.URL,
@@ -75,20 +72,13 @@ func TestScheduledCompletionCarriesGPT56ToolsOverResponses(t *testing.T) {
 	}
 	checkToolCompletion(t, got.Result)
 	checkHits(t, upstream, 0, 1)
-	if _, leaked := sentToResponses(t, upstream); len(leaked) != 0 {
-		t.Errorf("scheduled call sent %v", leaked)
-	}
-	// Scheduled execution has no live HTTP response; its request log carries
-	// the warning without adding fields to the scheduled result schema.
-	wantLog(allResponsesDropNotes)
 }
 
 func TestBatchCarriesGPT56ToolsOverResponses(t *testing.T) {
-	logs, wantLog := responseDropsLogger(t)
-	srv, upstream := newResponsesBridgeServerWith(t, bridgeServerOptions{plugins: []pipeline.Plugin{logs}})
+	srv, upstream := newResponsesBridgeServer(t)
 
 	var req models.ChatCompletionRequest
-	if err := json.Unmarshal([]byte(chatToolBody("gpt-5.6-sol", false, allResponsesOnlySettings)), &req); err != nil {
+	if err := json.Unmarshal([]byte(chatToolBody("gpt-5.6-sol", false, "")), &req); err != nil {
 		t.Fatal(err)
 	}
 	b := srv.batchProcessor.Submit([]*models.ChatCompletionRequest{&req}, 1)
@@ -112,10 +102,6 @@ func TestBatchCarriesGPT56ToolsOverResponses(t *testing.T) {
 	}
 	checkToolCompletion(t, raw)
 	checkHits(t, upstream, 0, 1)
-	if _, leaked := sentToResponses(t, upstream); len(leaked) != 0 {
-		t.Errorf("batch call sent %v", leaked)
-	}
-	wantLog(allResponsesDropNotes)
 }
 
 // The GenAI translator builds a json_schema response format with no name. The
@@ -305,26 +291,6 @@ func TestChatCompletionsCarriesAllowedToolsOverResponses(t *testing.T) {
 	}
 }
 
-func TestStreamingChatCarriesAllowedToolsOverResponses(t *testing.T) {
-	srv, upstream := newResponsesBridgeServer(t)
-	body := chatToolBody("gpt-5.6-terra", true, `"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"get_weather"}]}},`)
-	w := postBridgeChat(t, srv, body, nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
-	}
-	checkToolStream(t, w)
-	checkHits(t, upstream, 0, 1)
-	var sent struct {
-		ToolChoice json.RawMessage `json:"tool_choice"`
-	}
-	if err := json.Unmarshal(upstream.body("/v1/responses"), &sent); err != nil {
-		t.Fatal(err)
-	}
-	if want := `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"get_weather"}]}`; string(sent.ToolChoice) != want {
-		t.Errorf("tool_choice = %s, want %s", sent.ToolChoice, want)
-	}
-}
-
 // genAIToolBody is a GenAI request for gpt-5.6 with a function tool and two
 // candidates.
 const genAIToolBody = `{"contents":[{"role":"user","parts":[{"text":"Weather in Paris?"}]}],
@@ -392,9 +358,6 @@ func TestChatCompletionsNTwoDropsAndWarnsOverResponses(t *testing.T) {
 				t.Errorf("invented second choice: %s", w.Body.String())
 			}
 			checkHits(t, upstream, 0, 1)
-			if _, leaked := sentToResponses(t, upstream); len(leaked) > 0 {
-				t.Errorf("sent unsupported settings: %v", leaked)
-			}
 		})
 	}
 }

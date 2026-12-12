@@ -153,6 +153,20 @@ READY_HANDLING: dict[str, str] = {
         "while the pointers are projected"
     ),
     "tracer/services/clickhouse/v2/trace_detail_reads.py": HYDRATED,
+    "tracer/services/clickhouse/v2/trace_root_reads.py": (
+        "the chosen root's attributes_extra is served as span_attributes with "
+        "no hydration, so read_trace_roots refuses before any statement "
+        "(TraceDetailReadUnavailable trajectory_content_unsupported) while "
+        "readable in a scope that can hold compacted rows; the kill switch "
+        "refuses there too; NOT_READY keeps both statements unchanged"
+    ),
+    "tracer/services/clickhouse/v2/trace_run_reads.py": (
+        "root attributes_extra is served as span_attributes with no hydration, "
+        "so read_project_root_spans refuses before the statement "
+        "(TraceDetailReadUnavailable trajectory_content_unsupported) while "
+        "readable in a project that can hold compacted rows; the kill switch "
+        "refuses there too; NOT_READY keeps the statement unchanged"
+    ),
     "tracer/services/clickhouse/v2/trajectory_sql.py": (
         "the logical-content helpers themselves"
     ),
@@ -351,6 +365,13 @@ CONTENT_READY_HANDLING: dict[str, str] = {
         "activity heads are cut from content refs (hydrate_ref_prefixes) and a "
         "missing side or the kill switch raises TrajectoryContentUnavailable"
     ),
+    "tracer/services/clickhouse/v2/trace_run_reads.py": (
+        "root input and output are served with no pointer columns and no "
+        "hydration, so read_project_root_spans refuses before the statement "
+        "(TraceDetailReadUnavailable trajectory_content_unsupported) while "
+        "readable in a project that can hold compacted rows; the kill switch "
+        "refuses there too; NOT_READY keeps the statement unchanged"
+    ),
     "tracer/services/clickhouse/v2/trajectory_canary.py": (
         "the operator canary report reads items_v1 rows' previews and "
         "envelopes only to hydrate them (hydrate_span_dicts, state READY) and "
@@ -454,6 +475,17 @@ CONTENT_NAMED_HANDLING: dict[str, str] = {
         "plus the pointer columns once readable; items_v1 rows are compared by "
         "their rebuilt content (hydrate_span_dicts) and a row whose content "
         "cannot be rebuilt fails as content_unavailable"
+    ),
+    "tracer/services/public_query/builder.py": (
+        "build_public_content selects input and output from a runtime "
+        "latest-state source with no pointer columns; the public runs and "
+        "traces reads (tracer/services/public_query/service.py _content_map) "
+        "refuse before that statement when inputs or outputs are selected "
+        "while readable in a project that can hold compacted rows (the kill "
+        "switch refuses there too), raising ReadDeadlineExceeded, which the "
+        "public views answer 503; an attributes-only select reads the typed "
+        "maps, which are never compacted; NOT_READY keeps the statement "
+        "unchanged"
     ),
 }
 

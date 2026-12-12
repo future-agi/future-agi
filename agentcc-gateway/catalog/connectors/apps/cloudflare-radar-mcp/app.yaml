@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudflare-radar-mcp"
+version: "1.0.0"
+name: "Cloudflare Radar MCP"
+description: "Remote MCP server exposing global internet traffic trends, ASN routing, and outage signals."
+vendor:
+  name: "Cloudflare"
+  domains:
+    - "cloudflare.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "networking"
+  - "internet-intelligence"
+  - "mcp"
+tags:
+  - "cloudflare"
+  - "radar"
+  - "bgp"
+  - "mcp"
+docsUrl: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

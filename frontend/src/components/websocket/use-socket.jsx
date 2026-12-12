@@ -1,3 +1,4 @@
+import { HOST_API } from "src/config-global";
 import PropTypes from "prop-types";
 import React, {
   createContext,
@@ -8,7 +9,6 @@ import React, {
   useMemo,
 } from "react";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
-import { openAuthenticatedSocket } from "./open-authenticated-socket";
 import logger from "src/utils/logger";
 import {
   AUTH_REJECTED_CLOSE_CODE,
@@ -16,6 +16,44 @@ import {
   getCurrentAccessToken,
   refreshRejectedSocketToken,
 } from "./socket-auth";
+import {
+  useSocketResume,
+  useSocketSessionToken,
+  withSocketTicketRetry,
+} from "./socket-recovery";
+
+export async function requestWebSocketUrl(token, path, query = {}) {
+  if (!token || !["/ws/connect/", "/ws/simulation-updates/", "/ws/prompt-stream/", "/ws/falcon-ai/"].includes(path)) {
+    throw new Error("Socket ticket refused");
+  }
+  return withSocketTicketRetry(token, async () => {
+    const base = HOST_API.replace(/\/+$/, "");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(`${base}/accounts/handoff/ws-ticket/`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ path, query }),
+        cache: "no-store",
+        // The site's own cookies only: an edge that authenticates by cookie (staging IAP) then passes this
+        // request on, and the ticket view still authenticates by the Authorization bearer alone.
+        credentials: "same-origin",
+        redirect: "error",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw Object.assign(new Error("Socket ticket refused"), { status: response.status });
+      const { ticket } = await response.json();
+      if (typeof ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) {
+        throw new Error("Socket ticket refused");
+      }
+      const socketBase = base.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
+      return `${socketBase}${path}?ticket=${encodeURIComponent(ticket)}`;
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+}
 
 export const WebSocketContext = createContext();
 
@@ -49,11 +87,13 @@ export const WebSocketProvider = ({ children }) => {
   const reconnectTimeoutRef = useRef(null);
   const heartbeatIntervalRef = useRef(null);
   const accessToken = useRef(null);
+  const sessionToken = useSocketSessionToken(user?.accessToken);
   const organizationId = user?.organization?.id;
   const requiresOrgSetup = Boolean(user?.requires_org_setup);
   const refusedCredentialRef = useRef(null);
   const authFailuresRef = useRef(0);
   const socketIdRef = useRef(0);
+  const pendingRef = useRef(false);
   const refreshingRef = useRef(null);
   const createWebSocketConnectionRef = useRef(null);
   const messageListenersRef = useRef(new Set());
@@ -216,8 +256,8 @@ export const WebSocketProvider = ({ children }) => {
     [attemptReconnect],
   );
 
-  const createWebSocketConnection = useCallback(() => {
-    if (!accessToken.current) return;
+  const createWebSocketConnection = useCallback(async () => {
+    if (!accessToken.current || pendingRef.current) return;
     const token = getCurrentAccessToken(accessToken.current);
     const refused = refusedCredentialRef.current;
     if (
@@ -235,11 +275,29 @@ export const WebSocketProvider = ({ children }) => {
     // Close any existing connection before creating a new one
     closeConnection();
 
-    const socket = openAuthenticatedSocket("/ws/connect/", token, {
-      organization_id: organizationId,
-    });
     socketIdRef.current += 1;
     const socketId = socketIdRef.current;
+    pendingRef.current = true;
+    let socket;
+    try {
+      const query = organizationId
+        ? { organization_id: String(organizationId) }
+        : {};
+      const url = await requestWebSocketUrl(token, "/ws/connect/", query);
+      if (socketIdRef.current !== socketId) return;
+      socket = new WebSocket(url);
+    } catch (err) {
+      if (socketIdRef.current === socketId) {
+        if (err?.retryable === false) {
+          refusedCredentialRef.current = { token, organizationId };
+          return;
+        }
+        attemptReconnect();
+      }
+      return;
+    } finally {
+      if (socketIdRef.current === socketId) pendingRef.current = false;
+    }
     socketRef.current = socket;
 
     // Create and store event handlers
@@ -429,10 +487,27 @@ export const WebSocketProvider = ({ children }) => {
     };
   }, []);
 
+  useSocketResume(() => {
+    if (
+      !authenticated ||
+      !accessToken.current ||
+      requiresOrgSetup ||
+      pendingRef.current ||
+      socketRef.current?.readyState === WebSocket.OPEN
+    ) {
+      return;
+    }
+    clearTimeout(reconnectTimeoutRef.current);
+    reconnectTimeoutRef.current = null;
+    refusedCredentialRef.current = null;
+    reconnectAttempts.current = 0;
+    createWebSocketConnection();
+  });
+
   // Consolidated authentication state handling
   useEffect(() => {
-    if (authenticated && user?.accessToken && !requiresOrgSetup) {
-      accessToken.current = user.accessToken;
+    if (authenticated && sessionToken && !requiresOrgSetup) {
+      accessToken.current = sessionToken;
       createWebSocketConnection();
     }
 
@@ -440,6 +515,7 @@ export const WebSocketProvider = ({ children }) => {
     return () => {
       accessToken.current = null;
       socketIdRef.current += 1;
+      pendingRef.current = false;
       refreshingRef.current = null;
       authFailuresRef.current = 0;
       reconnectAttempts.current = 0;
@@ -450,7 +526,7 @@ export const WebSocketProvider = ({ children }) => {
     };
   }, [
     authenticated,
-    user?.accessToken,
+    sessionToken,
     organizationId,
     requiresOrgSetup,
     createWebSocketConnection,

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "lacework"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/lacework/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Lacework FortiCNAPP API key"
+      help: "API credential from your Lacework FortiCNAPP developer settings."
+      helpUrl: "https://docs.lacework.net/api/v2/docs/"
+  verify:
+    tool: "list_lw_alerts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.lacework.net/api/v2/docs/"
+    format: "openapi-3"
+    sha256: "261e0ab03a2a10d0b361634fcef80c3574bc7374fe8eccd018a3c6f2bb877fcc"
+    licence: "Vendor API specification at lacework.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.lacework.net/api/v2/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

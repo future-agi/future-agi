@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "palo-alto-cortex"
+version: "1.0.0"
+name: "Palo Alto Cortex XDR"
+description: "Extended detection and response platform correlating endpoint, network, and cloud telemetry."
+vendor:
+  name: "Palo Alto Networks"
+  domains:
+    - "paloaltonetworks.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "xdr"
+  - "edr"
+  - "security"
+tags:
+  - "cortex-xdr"
+  - "palo-alto"
+  - "soc"
+  - "xql"
+docsUrl: "https://docs-cortex.paloaltonetworks.com/r/Cortex-XDR/Cortex-XDR-API-Reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs-cortex.paloaltonetworks.com/r/Cortex-XDR/Cortex-XDR-API-Reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

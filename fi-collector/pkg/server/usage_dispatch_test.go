@@ -515,8 +515,17 @@ func TestEventsModeEmittedBeforeDrain(t *testing.T) {
 	if len(before) != 1 || before[0].Values["event_type"] != "tracing_event" || before[0].Values["amount"] != "2" {
 		t.Fatalf("want one tracing_event of 2 units before the drain, got %v", before)
 	}
-	if before[0].Values["properties"] != `{"traces":2,"source":"fi-collector"}` {
+	// The tracing_event keeps its traces and source fields and carries the
+	// accepted body size as byte telemetry (payload_bytes == raw_bytes ==
+	// stored_bytes on the request-time path).
+	var props map[string]any
+	if s, _ := before[0].Values["properties"].(string); json.Unmarshal([]byte(s), &props) != nil ||
+		props["traces"] != float64(2) || props["source"] != "fi-collector" {
 		t.Fatalf("events properties changed: %v", before[0].Values["properties"])
+	}
+	if pb, _ := props["payload_bytes"].(float64); pb <= 0 ||
+		props["raw_bytes"] != props["payload_bytes"] || props["stored_bytes"] != props["payload_bytes"] {
+		t.Fatalf("events byte telemetry changed: %v", before[0].Values["properties"])
 	}
 	pod.drainNow(context.Background())
 	if after := e.stream(t); len(after) != 1 {

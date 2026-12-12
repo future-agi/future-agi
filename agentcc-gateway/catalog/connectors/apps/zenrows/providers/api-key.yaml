@@ -1,0 +1,51 @@
+# ZenRows' hosted MCP server with the account API key as a bearer token (OAuth is
+# also offered; this record is the key path). The server lists its tools without
+# a key and answers a tool call without one with 401. Tool calls spend credits
+# from the account's plan, and the vendor has a free plan.
+# Pages cited (saved bytes):
+#   https://docs.zenrows.com/mcp/overview.md  sha256 81704fff073a82f7802c1b971e1e9ba91f49dad3cab5b58c4145c8ce5c1e71b9  (2026-11-21)
+#   https://docs.zenrows.com/authentication.md  sha256 752c2786ca702f70b3bb9c42dd68acb63187412b2ada6ed6dafe4121c8f3be93  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: zenrows
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.zenrows.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: ZenRows API key
+      help: "A ZenRows API key from the API keys page of your ZenRows dashboard. Tool calls spend credits from your plan."
+      helpUrl: https://docs.zenrows.com/authentication.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_metered
+  source: https://docs.zenrows.com/mcp/overview.md
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.zenrows.com/mcp/overview.md
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://docs.zenrows.com/mcp/overview.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.zenrows.com/mcp/overview.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.zenrows.com/mcp/overview.md
+    fetchedAt: 2026-11-21

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "outbrain"
+version: "1.0.0"
+name: "Outbrain"
+description: "Native open-web discovery advertising platform managing Amplify budgets and promoted links."
+vendor:
+  name: "Outbrain"
+  domains:
+    - "outbrain.com"
+    - "apiary.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "native-advertising"
+  - "discovery-ads"
+  - "marketing"
+tags:
+  - "amplify"
+  - "native-ads"
+  - "budgets"
+  - "promoted-links"
+docsUrl: "https://amplifyv01.docs.apiary.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://amplifyv01.docs.apiary.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

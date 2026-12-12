@@ -90,4 +90,12 @@ describe("UserManagementV2 Organisation Role sorting", () => {
     );
     expect(success).toHaveBeenCalledWith({ rowData: [], rowCount: 0 });
   });
+
+  it("declares minWidth on every column so narrow viewports scroll instead of crushing cells", () => {
+    const grid = renderGrid(<UserManagementV2 />);
+    expect(grid.columnDefs.length).toBeGreaterThanOrEqual(6);
+    for (const col of grid.columnDefs) {
+      expect(col.minWidth).toBeGreaterThanOrEqual(56);
+    }
+  });
 });

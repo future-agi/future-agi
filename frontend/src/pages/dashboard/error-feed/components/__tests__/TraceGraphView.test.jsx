@@ -14,17 +14,29 @@ describe("Feed trace graph", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("shows a load error instead of claiming the trace has no spans", () => {
-    useGetTraceDetail.mockReturnValue({ data: undefined, isLoading: false, isError: true });
+    useGetTraceDetail.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+    });
     render(<TraceGraphView traceId="trace-1" mode="graph" />);
-    expect(screen.getByText("Could not load trace spans. Please retry.")).toBeInTheDocument();
-    expect(screen.queryByText("No span data available for this trace")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Could not load trace spans. Please retry."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("No span data available for this trace"),
+    ).not.toBeInTheDocument();
   });
 
   it("reserves the empty state for a successful response with no spans", () => {
     useGetTraceDetail.mockReturnValue({
-      data: { observation_spans: [] }, isLoading: false, isError: false,
+      data: { observation_spans: [] },
+      isLoading: false,
+      isError: false,
     });
     render(<TraceGraphView traceId="trace-1" mode="graph" />);
-    expect(screen.getByText("No span data available for this trace")).toBeInTheDocument();
+    expect(
+      screen.getByText("No span data available for this trace"),
+    ).toBeInTheDocument();
   });
 });

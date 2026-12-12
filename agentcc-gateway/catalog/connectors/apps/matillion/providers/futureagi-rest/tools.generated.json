@@ -1,0 +1,677 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.matillion.com",
+    "sha256": "ad2f8e0357bb738c630690bf3444e8ebfb0667a11f21743551d1f196c1737211"
+  },
+  "tools": [
+    {
+      "name": "list_dpc_pipelines",
+      "title": "List Matillion dpc pipelines",
+      "description": "Retrieve a paginated list of dpc pipelines from Matillion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dpc/v1/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dpc pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dpc_pipeline",
+      "title": "Get Matillion dpc pipeline",
+      "description": "Fetch full details for one Matillion dpc pipeline by dpc_pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dpc/v1/pipelines/{dpc_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dpc_pipeline_id": {
+            "type": "string",
+            "description": "Matillion dpc pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "dpc_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dpc_pipeline",
+      "title": "Create Matillion dpc pipeline",
+      "description": "Create a new dpc pipeline record in Matillion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dpc/v1/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "environment_name": {
+            "type": "string",
+            "description": "Target environment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "name",
+          "project_id",
+          "environment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dpc_pipeline",
+      "title": "Update Matillion dpc pipeline",
+      "description": "Update fields on an existing Matillion dpc pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dpc/v1/pipelines/{dpc_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dpc_pipeline_id": {
+            "type": "string",
+            "description": "Matillion dpc pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "environment_name": {
+            "type": "string",
+            "description": "Target environment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "dpc_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dpc_pipeline",
+      "title": "Delete Matillion dpc pipeline",
+      "description": "Permanently delete a dpc pipeline from Matillion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dpc/v1/pipelines/{dpc_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dpc_pipeline_id": {
+            "type": "string",
+            "description": "Matillion dpc pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "dpc_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dpc_environments",
+      "title": "List Matillion dpc environments",
+      "description": "Retrieve a paginated list of dpc environments from Matillion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dpc/v1/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dpc environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dpc_environment",
+      "title": "Get Matillion dpc environment",
+      "description": "Fetch full details for one Matillion dpc environment by dpc_environment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dpc/v1/environments/{dpc_environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dpc_environment_id": {
+            "type": "string",
+            "description": "Matillion dpc environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "dpc_environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dpc_environment",
+      "title": "Create Matillion dpc environment",
+      "description": "Create a new dpc environment record in Matillion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dpc/v1/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "warehouse_engine": {
+            "type": "string",
+            "description": "Snowflake, Databricks, or Redshift"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "name",
+          "warehouse_engine"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dpc_environment",
+      "title": "Update Matillion dpc environment",
+      "description": "Update fields on an existing Matillion dpc environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dpc/v1/environments/{dpc_environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dpc_environment_id": {
+            "type": "string",
+            "description": "Matillion dpc environment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "warehouse_engine": {
+            "type": "string",
+            "description": "Snowflake, Databricks, or Redshift"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "dpc_environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipeline_executions",
+      "title": "List Matillion pipeline executions",
+      "description": "Retrieve a paginated list of pipeline executions from Matillion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dpc/v1/pipeline-executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipeline executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipeline_execution",
+      "title": "Get Matillion pipeline execution",
+      "description": "Fetch full details for one Matillion pipeline execution by pipeline_execution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dpc/v1/pipeline-executions/{pipeline_execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "pipeline_execution_id": {
+            "type": "string",
+            "description": "Matillion pipeline execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "pipeline_execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pipeline_executions",
+      "title": "Search Matillion pipeline executions",
+      "description": "Search and filter Matillion pipeline executions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dpc/v1/pipeline-executions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pipeline executions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dpc_schedules",
+      "title": "List Matillion dpc schedules",
+      "description": "Retrieve a paginated list of dpc schedules from Matillion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dpc/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dpc schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dpc_schedule",
+      "title": "Get Matillion dpc schedule",
+      "description": "Fetch full details for one Matillion dpc schedule by dpc_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dpc/v1/schedules/{dpc_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dpc_schedule_id": {
+            "type": "string",
+            "description": "Matillion dpc schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "dpc_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dpc_schedule",
+      "title": "Create Matillion dpc schedule",
+      "description": "Create a new dpc schedule record in Matillion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dpc/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "cron": {
+            "type": "string",
+            "description": "Cron schedule expression"
+          },
+          "pipeline_name": {
+            "type": "string",
+            "description": "Pipeline to run"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "name",
+          "cron",
+          "pipeline_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dpc_schedule",
+      "title": "Update Matillion dpc schedule",
+      "description": "Update fields on an existing Matillion dpc schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dpc/v1/schedules/{dpc_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dpc_schedule_id": {
+            "type": "string",
+            "description": "Matillion dpc schedule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "cron": {
+            "type": "string",
+            "description": "Cron schedule expression"
+          },
+          "pipeline_name": {
+            "type": "string",
+            "description": "Pipeline to run"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "dpc_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_dpc_pipeline",
+      "title": "Trigger Matillion pipeline",
+      "description": "Launch a Matillion Data Productivity Cloud pipeline execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dpc/v1/projects/{project_id}/pipeline-executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "pipeline_name": {
+            "type": "string",
+            "description": "Pipeline path"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Pipeline variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "project_id",
+          "pipeline_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_dpc_execution",
+      "title": "Cancel Matillion execution",
+      "description": "Abort a running Matillion pipeline execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/dpc/v1/pipeline-executions/{execution_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "execution_id": {
+            "type": "string",
+            "description": "Execution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.matillion.com",
+        "required": [
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

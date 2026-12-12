@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "acceldata"
+version: "1.0.0"
+name: "Acceldata"
+description: "Multidimensional data observability tracking pipeline reliability and spend."
+vendor:
+  name: "Acceldata"
+  domains:
+    - "acceldata.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-observability"
+  - "data-pipelines"
+  - "cost-ops"
+tags:
+  - "acceldata"
+  - "torch"
+  - "observability"
+  - "spend"
+docsUrl: "https://docs.acceldata.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.acceldata.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

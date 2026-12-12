@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "rithum"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/rithum/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Rithum (ChannelAdvisor) API key"
+      help: "API credential from your Rithum (ChannelAdvisor) developer settings."
+      helpUrl: "https://developer.channeladvisor.com/"
+  verify:
+    tool: "list_ca_products"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.channeladvisor.com/"
+    format: "openapi-3"
+    sha256: "4169c82ac99cc95fd37294b889127a68ec92de9560143f4aad41b2747023f4e5"
+    licence: "Vendor API specification at rithum.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.channeladvisor.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

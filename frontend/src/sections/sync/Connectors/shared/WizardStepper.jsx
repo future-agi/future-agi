@@ -51,7 +51,7 @@ export const WizardStepIconRoot = styled("div")(({ theme, ownerState }) => ({
   "& .WizardStepIcon-completedIcon": {
     color: theme.palette.success.main,
     zIndex: 1,
-    fontSize: 18,
+    fontSize: 16,
   },
   "& .WizardStepIcon-circle": {
     width: 8,

@@ -14,7 +14,7 @@
 // the client. A page reload starts fresh (the synthesis is cached server-side on
 // the cluster, so the headline still shows the last result).
 
-import { openAuthenticatedSocket } from "src/components/websocket/open-authenticated-socket";
+import { requestWebSocketUrl } from "src/components/websocket/use-socket";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import { useErrorFeedStore } from "./store";
 import {
@@ -93,54 +93,63 @@ function ensureSocket(token, workspaceId) {
   }
 
   socketReady = new Promise((resolve, reject) => {
-    const ws = openAuthenticatedSocket("/ws/falcon-ai/", token, workspaceId);
-    socket = ws;
+    const query = workspaceId ? { workspace_id: workspaceId } : {};
+    requestWebSocketUrl(token, "/ws/falcon-ai/", query)
+      .then((url) => {
+        const ws = new WebSocket(url);
+        socket = ws;
 
-    ws.onopen = () => {
-      // Keep connection alive — proxies/granian drop idle WebSockets after
-      // ~100s, leaving the FE with a half-open socket whose send() succeeds
-      // silently into the void (run hangs forever in "streaming"). Mirrors
-      // the heartbeat in useFalconSocket.js.
-      clearInterval(pingTimer);
-      pingTimer = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "ping" }));
-        }
-      }, 30000);
-      resolve(ws);
-    };
-    ws.onerror = () => reject(new Error("Connection error"));
-    ws.onclose = () => {
-      clearInterval(pingTimer);
-      if (socket === ws) {
+        ws.onopen = () => {
+          // Keep connection alive — proxies/granian drop idle WebSockets after
+          // ~100s, leaving the FE with a half-open socket whose send() succeeds
+          // silently into the void (run hangs forever in "streaming"). Mirrors
+          // the heartbeat in useFalconSocket.js.
+          clearInterval(pingTimer);
+          pingTimer = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "ping" }));
+            }
+          }, 30000);
+          resolve(ws);
+        };
+        ws.onerror = () => reject(new Error("Connection error"));
+        ws.onclose = () => {
+          clearInterval(pingTimer);
+          if (socket === ws) {
+            socket = null;
+            socketReady = null;
+          }
+          // Nothing else links socket death to in-flight runs, and the delivery
+          // watchdog retires once the first frame has arrived — so a socket that
+          // dies mid-run left the thread STREAMING forever with Re-run disabled,
+          // the only escape being a reload. The backend survives the disconnect
+          // and finishes the run, but its frames go to a closed connection.
+          if (!ws._deliberateClose) failAllRuns();
+        };
+        ws.onmessage = (event) => {
+          let parsed;
+          try {
+            parsed = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          const convId = parsed?.data?.conversation_id;
+          if (convId && handlers.has(convId)) {
+            handlers.get(convId).handle(parsed);
+            return;
+          }
+          // An error we cannot route is exactly the one we must not drop: the
+          // server sends some terminal errors (usage limit, conversation missing)
+          // without a conversation_id, and silently discarding them leaves the run
+          // spinning forever with no explanation. Fail the runs instead.
+          if (!convId && parsed?.type === "error") failAllRuns();
+        };
+      })
+      .catch((err) => {
         socket = null;
         socketReady = null;
-      }
-      // Nothing else links socket death to in-flight runs, and the delivery
-      // watchdog retires once the first frame has arrived — so a socket that
-      // dies mid-run left the thread STREAMING forever with Re-run disabled,
-      // the only escape being a reload. The backend survives the disconnect
-      // and finishes the run, but its frames go to a closed connection.
-      if (!ws._deliberateClose) failAllRuns();
-    };
-    ws.onmessage = (event) => {
-      let parsed;
-      try {
-        parsed = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      const convId = parsed?.data?.conversation_id;
-      if (convId && handlers.has(convId)) {
-        handlers.get(convId).handle(parsed);
-        return;
-      }
-      // An error we cannot route is exactly the one we must not drop: the
-      // server sends some terminal errors (usage limit, conversation missing)
-      // without a conversation_id, and silently discarding them leaves the run
-      // spinning forever with no explanation. Fail the runs instead.
-      if (!convId && parsed?.type === "error") failAllRuns();
-    };
+        reject(err);
+      });
   });
   return socketReady;
 }

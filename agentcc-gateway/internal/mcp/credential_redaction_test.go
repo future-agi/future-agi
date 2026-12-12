@@ -146,9 +146,9 @@ func TestHTTPTransportRequestErrorOmitsURLCredentials(t *testing.T) {
 // upstream's URL.
 func TestToolCallFailureOmitsURLCredentials(t *testing.T) {
 	base, _ := closedMCPUpstream(t)
-	logs := &lockedBuffer{}
+	logs := &redactLockedBuffer{}
 	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	s := newTestServer(t)
@@ -167,12 +167,23 @@ func TestToolCallFailureOmitsURLCredentials(t *testing.T) {
 	params, _ := json.Marshal(ToolCallParams{Name: "mock_echo", Arguments: map[string]interface{}{}})
 	w := postMCP(t, s, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsCall, Params: params}, map[string]string{"MCP-Session-Id": sessionID})
 	resp := decodeResponse(t, w)
-	if resp.Error == nil {
+	var errMsg string
+	if resp.Error != nil {
+		errMsg = resp.Error.Message
+	} else {
+		var tr ToolCallResult
+		if err := json.Unmarshal(resp.Result, &tr); err == nil && tr.IsError {
+			for _, c := range tr.Content {
+				errMsg += c.Text
+			}
+		}
+	}
+	if errMsg == "" {
 		t.Fatal("the tool call succeeded against a closed server")
 	}
-	assertNoMCPURLCredentials(t, "the JSON-RPC error", resp.Error.Message)
-	if !strings.Contains(resp.Error.Message, "tool call failed") {
-		t.Errorf("the JSON-RPC error lost its diagnosis: %q", resp.Error.Message)
+	assertNoMCPURLCredentials(t, "the tool call error", errMsg)
+	if !strings.Contains(errMsg, "tool call failed") {
+		t.Errorf("the tool call error lost its diagnosis: %q", errMsg)
 	}
 	if !strings.Contains(logs.String(), "mcp tool call failed") {
 		t.Fatal("the failed tool call was not logged")
@@ -190,20 +201,20 @@ func TestToolCallFailureOmitsURLCredentials(t *testing.T) {
 // quotes in a JSON-RPC error.
 const stdioCredential = "mcp-stdio-credential-" + "9c9c9c9c9c9c9c9c"
 
-// lockedBuffer is a log destination a background goroutine can write to while
+// redactLockedBuffer is a log destination a background goroutine can write to while
 // the test reads it.
-type lockedBuffer struct {
+type redactLockedBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
 }
 
-func (b *lockedBuffer) Write(p []byte) (int, error) {
+func (b *redactLockedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.Write(p)
 }
 
-func (b *lockedBuffer) String() string {
+func (b *redactLockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
@@ -213,9 +224,9 @@ func (b *lockedBuffer) String() string {
 // in a JSON-RPC error, gets it into neither the log nor the error returned.
 func TestStdioTransportOmitsConfiguredCredential(t *testing.T) {
 	models.AddConfigSecrets(stdioCredential)
-	logs := &lockedBuffer{}
+	logs := &redactLockedBuffer{}
 	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	transport := NewStdioTransport(os.Args[0], []string{

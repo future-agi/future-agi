@@ -9,8 +9,6 @@ import (
 )
 
 var (
-	// ErrNotFound is returned for a batch that does not exist (or has expired).
-	ErrNotFound = errors.New("batch not found")
 	// ErrLeaseHeld is returned when another replica is executing the batch.
 	ErrLeaseHeld = errors.New("batch lease held")
 	// ErrLeaseLost is returned when this replica no longer holds the batch's
@@ -50,6 +48,14 @@ type Meta struct {
 	// idempotency key ("" otherwise). A resubmit with the same key must carry the
 	// same requests.
 	RequestHash string
+	// KeyID is the id of the key that submitted the batch, and CallerKind how it
+	// was submitted (callerKindAPIKey, callerKindDelegated, or callerKindInternal
+	// for a batch with no caller). An empty CallerKind is a batch whose record
+	// does not say, which is never run. No credential or grant is ever stored:
+	// the caller itself stays in the memory of the replica that accepted the
+	// batch.
+	KeyID      string
+	CallerKind string
 }
 
 // Lease proves that one replica is the batch's single executor. The fence
@@ -60,12 +66,12 @@ type Lease struct {
 	Fence int64
 }
 
-// SharedStore keeps batch state where every replica can reach it. With it a
+// ReplicatedStore keeps batch state where every replica can reach it. With it a
 // batch is created, read and cancelled on any replica, exactly one replica
 // executes its items (the lease holder), and an item is sent upstream at most
 // once: it is marked started before the call, and a started item without a
 // result is never sent again.
-type SharedStore interface {
+type ReplicatedStore interface {
 	// Create stores a new batch with its requests, atomically. The batch is not
 	// accepted: no replica can claim it and the reaper skips it until Confirm.
 	// An unconfirmed batch is never run and expires with its keys. maxAge bounds

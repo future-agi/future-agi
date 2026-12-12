@@ -236,7 +236,26 @@ async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }:
     observer.observe(el, { attributes: true, attributeFilter: ['class'] });
     return state;
   }, timing);
-  await page.clock.setFixedTime(anchor);
+  // Anchor only Date (new Date(), Date(), Date.now()) at `anchor` without replacing
+  // setTimeout, clearTimeout, requestAnimationFrame, or performance — Playwright's
+  // page.clock.setFixedTime() installs ClockController over all of them mid-session,
+  // stalling real-time timers while ApexCharts SVG animations read a frozen Date.
+  await page.evaluate((fixedMs) => {
+    const NativeDate = Date;
+    function AnchoredDate(...args: unknown[]) {
+      if (!new.target) {
+        return new NativeDate(fixedMs).toString();
+      }
+      if (args.length === 0) return new NativeDate(fixedMs);
+      return Reflect.construct(NativeDate, args as []);
+    }
+    AnchoredDate.prototype = NativeDate.prototype;
+    AnchoredDate.now = () => fixedMs;
+    AnchoredDate.parse = NativeDate.parse;
+    AnchoredDate.UTC = NativeDate.UTC;
+    (window as Window & { __nativeDate?: DateConstructor }).__nativeDate = NativeDate;
+    window.Date = AnchoredDate as unknown as DateConstructor;
+  }, anchor.getTime());
   const readNav = async (read: () => Promise<number>, label: string) => {
     await sameNavigation(); // Check before evaluating a handle bound to the original document.
     return navTime(await read(), label);
@@ -306,7 +325,7 @@ async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }:
     // latency cannot split the burst. Spaced clicks keep a render between them: a preset timer that is
     // never cancelled still fires and sends its own Today or 7D query.
     // The capture listener stamps each delivered click on the real monotonic clock used for CDP;
-    // setFixedTime fixes only Date.
+    // the Date shim above anchors only Date, leaving native timers and rAF untouched.
     await sameNavigation();
     const clicks = await page.evaluate(({ t, els, gap }) =>
       new Promise<{ label: string | null; at: number }[]>((resolve, reject) => {
@@ -381,6 +400,8 @@ async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }:
     const d = new Date(), pad = (n: number) => String(n).padStart(2, '0');
     const start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
     const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+    const native = (window as Window & { __nativeDate?: DateConstructor }).__nativeDate;
+    if (native) window.Date = native;
     return { input: `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`,
       label: `${start.toLocaleString('en-US', { month: 'short' })} ${pad(start.getDate())}`,
       start: start.toISOString(), end: end.toISOString() };

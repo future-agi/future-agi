@@ -1,0 +1,722 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/",
+    "sha256": "fcf5ab2efe6b48a10677fc24bca193953d0a159e924a2e776e2cbffb726a2c3a"
+  },
+  "tools": [
+    {
+      "name": "list_harbor_projects",
+      "title": "List Harbor harbor projects",
+      "description": "Retrieve a paginated list of harbor projects from Harbor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harbor projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harbor_project",
+      "title": "Get Harbor harbor project",
+      "description": "Fetch full details for one Harbor harbor project by project_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/projects/{project_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Harbor harbor project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_harbor_project",
+      "title": "Create Harbor harbor project",
+      "description": "Create a new harbor project record in Harbor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Harbor project name"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Public pull flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_harbor_project",
+      "title": "Update Harbor harbor project",
+      "description": "Update fields on an existing Harbor harbor project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.0/projects/{project_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Harbor harbor project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Harbor project name"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Public pull flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_harbor_project",
+      "title": "Delete Harbor harbor project",
+      "description": "Permanently delete a harbor project from Harbor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2.0/projects/{project_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Harbor harbor project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_harbor_artifacts",
+      "title": "List Harbor harbor artifacts",
+      "description": "Retrieve a paginated list of harbor artifacts from Harbor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/projects/{project_name}/repositories/{repo_name}/artifacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harbor artifacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "project_name",
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harbor_artifact",
+      "title": "Get Harbor harbor artifact",
+      "description": "Fetch full details for one Harbor harbor artifact by reference.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/projects/{project_name}/repositories/{repo_name}/artifacts/{reference}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "reference": {
+            "type": "string",
+            "description": "Harbor harbor artifact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "project_name",
+          "repo_name",
+          "reference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_harbor_artifact",
+      "title": "Delete Harbor harbor artifact",
+      "description": "Permanently delete a harbor artifact from Harbor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2.0/projects/{project_name}/repositories/{repo_name}/artifacts/{reference}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "reference": {
+            "type": "string",
+            "description": "Harbor harbor artifact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "project_name",
+          "repo_name",
+          "reference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_harbor_repl_policies",
+      "title": "List Harbor harbor repl policies",
+      "description": "Retrieve a paginated list of harbor repl policies from Harbor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/replication/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harbor repl policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harbor_repl_policy",
+      "title": "Get Harbor harbor repl policy",
+      "description": "Fetch full details for one Harbor harbor repl policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/replication/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Harbor harbor repl policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_harbor_repl_policy",
+      "title": "Create Harbor harbor repl policy",
+      "description": "Create a new harbor repl policy record in Harbor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/replication/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Replication policy name"
+          },
+          "dest_registry": {
+            "type": "object",
+            "description": "Target registry ref"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Enable policy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "name",
+          "dest_registry",
+          "enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_harbor_repl_policy",
+      "title": "Update Harbor harbor repl policy",
+      "description": "Update fields on an existing Harbor harbor repl policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.0/replication/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Harbor harbor repl policy identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Replication policy name"
+          },
+          "dest_registry": {
+            "type": "object",
+            "description": "Target registry ref"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Enable policy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_harbor_repl_policy",
+      "title": "Delete Harbor harbor repl policy",
+      "description": "Permanently delete a harbor repl policy from Harbor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2.0/replication/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Harbor harbor repl policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_harbor_robots",
+      "title": "List Harbor harbor robots",
+      "description": "Retrieve a paginated list of harbor robots from Harbor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/robots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harbor robots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harbor_robot",
+      "title": "Get Harbor harbor robot",
+      "description": "Fetch full details for one Harbor harbor robot by robot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/robots/{robot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "description": "Harbor harbor robot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "robot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_harbor_robot",
+      "title": "Create Harbor harbor robot",
+      "description": "Create a new harbor robot record in Harbor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/robots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Robot account name"
+          },
+          "level": {
+            "type": "string",
+            "description": "system or project"
+          },
+          "permissions": {
+            "type": "array",
+            "description": "Pull/push grants",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "name",
+          "level",
+          "permissions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_harbor_robot",
+      "title": "Delete Harbor harbor robot",
+      "description": "Permanently delete a harbor robot from Harbor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2.0/robots/{robot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "robot_id": {
+            "type": "string",
+            "description": "Harbor harbor robot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "robot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scan_harbor_artifact",
+      "title": "Scan Harbor OCI artifact",
+      "description": "Trigger an on-demand Trivy CVE and SBOM scan on a Harbor container image.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/projects/{project_name}/repositories/{repo_name}/artifacts/{reference}/scan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "repo_name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "reference": {
+            "type": "string",
+            "description": "Tag or digest"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io",
+        "required": [
+          "project_name",
+          "repo_name",
+          "reference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_harbor_gc",
+      "title": "Start Harbor garbage collection",
+      "description": "Schedule registry blob garbage collection to reclaim unreferenced layers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/system/gc/schedule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delete_untagged": {
+            "type": "boolean",
+            "description": "Remove untagged manifests"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Preview reclaimed bytes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-harbor.goharbor.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

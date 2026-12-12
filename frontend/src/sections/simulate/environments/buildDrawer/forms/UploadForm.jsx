@@ -10,6 +10,7 @@ import { CODE_UPLOAD_COPY } from "../../codeUpload.constants";
 import { OUTLINED_BTN_SX, ROW_BOX_SX, T12 } from "../drawerStyles";
 import DrawerEnvValues from "./DrawerEnvValues";
 import { Field, FormCard, HintLine, MONO, ToggleRow } from "./formBits";
+import { PREFLIGHT_FIELD } from "../../panels/preflightChecks";
 
 /** A local folder, uploaded once and built in our sandbox for every run. */
 export default function UploadForm({ onBusyChange }) {
@@ -91,6 +92,7 @@ export default function UploadForm({ onBusyChange }) {
             </Typography>
           </Box>
           <Button
+            id={PREFLIGHT_FIELD.upload}
             size="small"
             component="label"
             variant="outlined"
@@ -128,6 +130,7 @@ export default function UploadForm({ onBusyChange }) {
               {summaryLine()}
             </Typography>
             <Button
+              id={PREFLIGHT_FIELD.upload}
               size="small"
               component="label"
               disabled={uploading}

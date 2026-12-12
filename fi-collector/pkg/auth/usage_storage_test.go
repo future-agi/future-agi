@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -215,6 +216,35 @@ func TestEmitStorageBatchOneTransactionPerJob(t *testing.T) {
 	}
 	if got := len(streamFields(t, rdb)); got != 5 {
 		t.Fatalf("events %d", got)
+	}
+}
+
+// TestEmitStorageBatchCountsIngestBytes: each written record adds its billed
+// amount (stored_bytes for deduped_storage, raw_bytes for raw) to the org's
+// monthly ingest byte counter for its accept month, and the counter expires.
+func TestEmitStorageBatchCountsIngestBytes(t *testing.T) {
+	u, _, mr := newTestEmitter(t)
+	deduped := goldenProps(BasisDedupedStorage, true)
+	raw := goldenProps(BasisRaw, true)
+	res := u.EmitStorageBatch(context.Background(), []StorageUsageRecord{
+		{OrgID: goldenOrg, DedupKey: "c1", AcceptedAt: goldenAt, Properties: deduped},
+		{OrgID: goldenOrg, DedupKey: "c2", AcceptedAt: goldenAt, Properties: raw},
+	})
+	for i, r := range res {
+		if r.Err != nil || !r.FirstBilled {
+			t.Fatalf("record %d: %+v", i, r)
+		}
+	}
+	key := ObserveIngestKey(goldenOrg, goldenAt)
+	got, err := mr.Get(key)
+	if err != nil {
+		t.Fatalf("counter %s: %v", key, err)
+	}
+	if want := strconv.FormatInt(deduped.Amount()+raw.Amount(), 10); got != want {
+		t.Fatalf("counter %s = %s, want %s (deduped %d + raw %d)", key, got, want, deduped.Amount(), raw.Amount())
+	}
+	if ttl := mr.TTL(key); ttl != observeIngestCounterTTL {
+		t.Fatalf("counter %s ttl %s, want %s", key, ttl, observeIngestCounterTTL)
 	}
 }
 

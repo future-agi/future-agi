@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sift-fraud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sift-fraud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Sift API key"
+      help: "API credential from your Sift developer settings."
+      helpUrl: "https://developers.sift.com/docs/curl/apis-overview"
+  verify:
+    tool: "list_sift_decisions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.sift.com/docs/curl/apis-overview"
+    format: "openapi-3"
+    sha256: "da69edfc6d2f4929b2e85c861813087c5c7d31772e3d36625735dce03ff8878b"
+    licence: "Vendor API specification at sift.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.sift.com/docs/curl/apis-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

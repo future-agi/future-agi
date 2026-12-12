@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "glean"
+version: "1.0.0"
+name: "Glean"
+description: "Enterprise Work AI search, custom datasource indexing, and grounded assistant."
+vendor:
+  name: "Glean Technologies"
+  domains:
+    - "glean.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "enterprise-search"
+  - "work-ai"
+  - "knowledge-search"
+tags:
+  - "glean"
+  - "enterprise-search"
+  - "work-ai"
+  - "indexing"
+docsUrl: "https://developers.glean.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.glean.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

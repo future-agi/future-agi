@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "victoriametrics-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/victoriametrics-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "VictoriaMetrics Cloud API key"
+      help: "API credential from your VictoriaMetrics Cloud developer settings."
+      helpUrl: "https://docs.victoriametrics.com/victoriametrics-cloud/api/"
+  verify:
+    tool: "list_vm_deployments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.victoriametrics.com/victoriametrics-cloud/api/"
+    format: "openapi-3"
+    sha256: "8c96d1de632725273cabaf48a51bd5aa0e018af2882e6a8ba39761953a7b0d5e"
+    licence: "Vendor API specification at victoriametrics.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.victoriametrics.com/victoriametrics-cloud/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

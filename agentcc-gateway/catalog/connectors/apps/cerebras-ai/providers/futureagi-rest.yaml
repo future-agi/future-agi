@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "cerebras-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/cerebras-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Cerebras Inference API key"
+      help: "API credential from your Cerebras Inference developer settings."
+      helpUrl: "https://inference-docs.cerebras.ai"
+  verify:
+    tool: "list_cs_models"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://inference-docs.cerebras.ai"
+    format: "openapi-3"
+    sha256: "f827d8722eb0cdb2916d872fbbe94a1702e3acbca635e937159dca69d8ffbe4e"
+    licence: "Vendor API specification at cerebras.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://inference-docs.cerebras.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

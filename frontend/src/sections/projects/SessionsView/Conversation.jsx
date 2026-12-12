@@ -8,8 +8,21 @@ import { useTraceDrawerStore } from "../TracesDrawer/useTraceDrawerStore";
 import { getVisiblePercentage } from "./common";
 import { throttle } from "lodash";
 import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
+import { parsePath } from "src/sections/common/Values/faPath";
+import { SESSION_TURN_COLUMNS } from "./sessionTurnFields";
 
-const Conversation = ({ human, ai, activeSessionId, contentUnavailable }) => {
+// ConversationCard draws its copy button in the bubble's top-right corner
+// (24px small icon button). The role label row leaves room for it, so a short
+// reply such as "Yes." still shows its whole label beside the button.
+const ROLE_LABEL_ROW_SX = { pr: "32px" };
+
+const Conversation = ({
+  human,
+  ai,
+  activeSessionId,
+  contentUnavailable,
+  fields,
+}) => {
   const { viewType } = useTraceDrawerStore();
   const containerRef = useRef(null);
   const humanRef = useRef(null);
@@ -21,6 +34,17 @@ const Conversation = ({ human, ai, activeSessionId, contentUnavailable }) => {
   const sides = { content_unavailable: contentUnavailable };
   const humanUnavailable = isSideUnavailable(sides, "input");
   const aiUnavailable = isSideUnavailable(sides, "output");
+
+  // A chosen turn field reads from the input or output side named by its
+  // path's root; it is only a preview when that side is listed.
+  const isFieldUnavailable = (field) => {
+    const { column } = parsePath(field?.path, {
+      columns: SESSION_TURN_COLUMNS,
+    });
+    if (column === "input") return humanUnavailable;
+    if (column === "output") return aiUnavailable;
+    return false;
+  };
 
   const Inputvalue = {
     cellValue: human,
@@ -99,6 +123,52 @@ const Conversation = ({ human, ai, activeSessionId, contentUnavailable }) => {
     });
   };
 
+  if (fields !== undefined) {
+    return (
+      <Stack
+        gap={2}
+        sx={{ height: "100%", overflowY: "auto", p: 2, minWidth: 0 }}
+      >
+        {fields.map((field, index) => (
+          <Box
+            key={`${field.path}-${index}`}
+            sx={{
+              position: "relative",
+              border: 1,
+              borderColor: "divider",
+              borderRadius: 1,
+              p: 1.5,
+              minWidth: 0,
+            }}
+          >
+            <Typography variant="subtitle2" sx={ROLE_LABEL_ROW_SX}>
+              {field.label}
+            </Typography>
+            {field.found ? (
+              <ConversationCard
+                value={{ cellValue: field.value }}
+                column={{
+                  headerName: field.label,
+                  dataType: typeof field.value,
+                }}
+                contentUnavailable={isFieldUnavailable(field)}
+              />
+            ) : (
+              <Typography variant="body2" color="text.secondary">
+                Unavailable in this turn
+              </Typography>
+            )}
+          </Box>
+        ))}
+        {fields.length === 0 && (
+          <Typography variant="body2" color="text.secondary">
+            No input or output fields selected.
+          </Typography>
+        )}
+      </Stack>
+    );
+  }
+
   return (
     <Box
       sx={{
@@ -165,7 +235,7 @@ const Conversation = ({ human, ai, activeSessionId, contentUnavailable }) => {
               minWidth: 0,
             }}
           >
-            <Stack gap={0} mb={1}>
+            <Stack gap={0} mb={1} sx={ROLE_LABEL_ROW_SX}>
               <Typography
                 sx={{
                   typography: "s1",
@@ -230,7 +300,7 @@ const Conversation = ({ human, ai, activeSessionId, contentUnavailable }) => {
               minWidth: 0,
             }}
           >
-            <Stack gap={0} mb={1}>
+            <Stack gap={0} mb={1} sx={ROLE_LABEL_ROW_SX}>
               <Typography
                 sx={{
                   typography: "s1",
@@ -304,6 +374,7 @@ const Conversation = ({ human, ai, activeSessionId, contentUnavailable }) => {
 };
 
 Conversation.propTypes = {
+  fields: PropTypes.array,
   human: PropTypes.any,
   ai: PropTypes.any,
   activeSessionId: PropTypes.string,

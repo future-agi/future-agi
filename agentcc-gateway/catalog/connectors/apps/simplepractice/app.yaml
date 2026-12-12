@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "simplepractice"
+version: "1.0.0"
+name: "SimplePractice"
+description: "Manage behavioral health therapy calendars, intake questionnaires, progress notes, and superbills."
+vendor:
+  name: "SimplePractice"
+  domains:
+    - "simplepractice.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "healthcare"
+  - "behavioral-health"
+  - "telehealth"
+tags:
+  - "simplepractice"
+  - "therapy"
+  - "progress-notes"
+  - "billing"
+docsUrl: "https://developers.simplepractice.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.simplepractice.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
