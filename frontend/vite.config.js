@@ -97,12 +97,14 @@ export default defineConfig({
   base: "/",
   plugins: [
     react(),
-    // Vitest starts a Vite server per run; nothing reads the lint result
-    // there, and Frontend Develop lints separately.
+    // Vitest starts a Vite server per run and Frontend Develop lints separately;
+    // keep the ESLint checker on dev serve only so production/E2E builds do not
+    // run full-repo ESLint in parallel with Vite bundling.
     ...(process.env.VITEST
       ? []
       : [
           checker({
+            enableBuild: false,
             overlay: false,
             eslint: {
               lintCommand: 'eslint "./src/**/*.{js,jsx,ts,tsx}"',

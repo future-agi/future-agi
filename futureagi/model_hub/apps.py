@@ -12,6 +12,8 @@ logger = structlog.get_logger(__name__)
 STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
     {
         "check",
+        # Pricing V2 go-live environment and Stripe read-only check; writes nothing.
+        "check_billing_v2_env",
         "collectstatic",
         # First-account bootstrap and account recovery that self-hosted
         # installs tell an operator to run ("Forgot password" without email
@@ -58,7 +60,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "createcachetable",
         "drop_legacy_observation_span",
         "harness_versions_backfill",
+        "integrations_reencrypt",
         "migrate",
+        "sync_v2_security_entitlements",
         "provision_grouping_features",
         "enable_sampled_grouping",
         "requeue_budget_grouping",
@@ -66,7 +70,19 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "requeue_investigations",
         "register_harness_release",
         "register_temporal_schedules",
+        "reconcile_oss_upgrade_data",
         "seed_system_evals",
+        # Pricing V2 / ee.cloud billing operator commands (hosted bootstrap/operator mode).
+        "backfill_usage_summary",
+        "create_stripe_products",
+        "generate_invoices",
+        "grandfather_autoreload_consent",
+        "provision_billing_v2_stripe",
+        "reconcile_usage_from_event_log",
+        "run_contract_invoicing",
+        "start_usage_consumer",
+        "sync_v2_retention",
+        "update_usage_entries",
         "seed_system_personas",
         "seed_ready_environments",
         "purge_sql_results",
@@ -311,13 +327,14 @@ def guarded_management_command(argv: list[str]) -> str | None:
 
 
 def _seed_prompt_labels_after_migrate(sender, **kwargs):
-    """Auto-seed the global Production/Staging/Development prompt labels
-    after every migrate (TH-7261).
+    """Auto-seed global default prompt labels and starter prompt templates
+    after every migrate.
 
-    Nothing else ever creates these rows — the only other caller is an API
-    action the frontend never hits — so a fresh database shows "No labels
-    found" in the Add Tags modal. Mirrors the node-template seeding in
-    agent_playground.apps. Idempotent via get_or_create.
+    Fresh databases had neither the Production/Staging/Development system
+    labels (TH-7261) nor starter sample PromptBaseTemplate rows for the
+    "Start with a template" library. Both seeds are idempotent and run only
+    under the authorized migrate hook, keeping application startup
+    mutation-free.
     """
     try:
         from model_hub.models.prompt_label import PromptLabel
@@ -330,6 +347,26 @@ def _seed_prompt_labels_after_migrate(sender, **kwargs):
             )
     except Exception:
         logger.exception("default_prompt_label_seed_failed")
+
+    try:
+        from model_hub.models.prompt_base_template import PromptBaseTemplate
+
+        created_templates = PromptBaseTemplate.create_default_sample_templates()
+        if created_templates:
+            logger.info(
+                "default_prompt_base_templates_seeded",
+                created=[template.name for template in created_templates],
+            )
+    except Exception:
+        logger.exception("default_prompt_base_template_seed_failed")
+
+    try:
+        from tfc.management.commands.reconcile_oss_upgrade_data import reconcile_all
+
+        summary = reconcile_all()
+        logger.info("oss_upgrade_data_reconciled", summary=summary)
+    except Exception:
+        logger.exception("oss_upgrade_data_reconcile_failed")
 
 
 class ModelHubConfig(AppConfig):

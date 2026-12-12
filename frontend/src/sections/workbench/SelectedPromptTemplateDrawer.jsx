@@ -2,7 +2,6 @@ import {
   Box,
   Button,
   Divider,
-  Drawer,
   IconButton,
   Stack,
   Typography,
@@ -24,7 +23,7 @@ import { usePromptWorkbenchContext } from "./createPrompt/WorkbenchContext";
 import { getRandomId } from "src/utils/utils";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { normalizeModelOption } from "src/components/custom-model-dropdown/common";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import { LazyLoadingTemplate } from "./lazy-loading-template";
 
 export const SelectedPromptTemplateDrawer = ({
@@ -202,11 +201,10 @@ export const SelectedPromptTemplateDrawer = ({
     if (open) LazyLoadingTemplate.preload();
   }, [open]);
 
-  const covered = useDrawerCovered(open);
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="lg"
         PaperProps={{
           sx: {
             height: "100vh",
@@ -214,8 +212,6 @@ export const SelectedPromptTemplateDrawer = ({
             overflowY: "hidden",
             zIndex: 9999,
             borderRadius: "0 !important",
-            backgroundColor: "background.paper",
-            width: "80%",
           },
         }}
         ModalProps={{
@@ -224,7 +220,6 @@ export const SelectedPromptTemplateDrawer = ({
           },
         }}
         open={open}
-        sx={coveredDrawerSx(covered)}
       >
         <Stack
           sx={{
@@ -360,7 +355,7 @@ export const SelectedPromptTemplateDrawer = ({
         ),
       )} */}
         </Stack>
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         content="Are you sure you want to close? Your work will be lost"
         action={

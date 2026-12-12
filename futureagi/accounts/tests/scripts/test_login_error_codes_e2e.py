@@ -115,7 +115,7 @@ def test_wrong_password(base: str) -> None:
         result.get("error") == "Invalid credentials",
         result.get("error"),
     )
-    check("remaining_attempts present", "remaining_attempts" in result)
+    check("no remaining_attempts", "remaining_attempts" not in result)
     check("status = false", data.get("status") is False)
 
 

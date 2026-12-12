@@ -780,6 +780,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/accounts/handoff/redeem/": {
+      post: {
+        operationId: "accounts_handoff_redeem_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HandoffRedeemRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HandoffRedeemResponse",
+          },
+          400: {
+            $ref: "#/definitions/HandoffRefusedResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/handoff/ws-ticket/": {
+      post: {
+        operationId: "accounts_handoff_ws-ticket_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WebSocketTicketRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebSocketTicketResponse",
+          },
+          400: {
+            $ref: "#/definitions/HandoffRefusedResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/accounts/key/delete_secret_key/": {
       delete: {
         operationId: "accounts_key_delete_secret_key",
@@ -4651,6 +4695,58 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/analytics/attribution/": {
+      get: {
+        operationId: "agentcc_analytics_attribution",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: ["count", "results"],
+            type: "object",
+            properties: {
+              count: {
+                type: "integer",
+              },
+              next: {
+                type: "string",
+                format: "uri",
+                "x-nullable": true,
+              },
+              previous: {
+                type: "string",
+                format: "uri",
+                "x-nullable": true,
+              },
+              results: {
+                type: "array",
+                items: {
+                  $ref: "#/definitions/AgentccRequestLog",
+                },
+              },
+            },
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/analytics/cost-breakdown/": {
       get: {
         operationId: "agentcc_analytics_cost_breakdown",
@@ -6247,7 +6343,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     "/agentcc/gateways/{id}/update-guardrail/": {
       post: {
-        operationId: "agentcc_gateways_update_guardrail",
+        operationId: "agentcc_gateways_update-guardrail_create",
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
@@ -6259,6 +6355,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/GatewayMutationResponse",
           },
           400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_gateways_update-guardrail_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/GatewayNameRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayMutationResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
             $ref: "#/definitions/AgentccErrorResponse",
           },
           default: {
@@ -10128,6 +10247,47 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           503: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/integrations/github/install/request/": {
+      get: {
+        operationId: "integrations_github_install_request_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GitHubInstallRequestResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "integrations_github_install_request_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GitHubInstallRequestResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           default: {
@@ -19146,7 +19306,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/ExperimentStringResultResponse",
+            $ref: "#/definitions/ExperimentCreateV2Response",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -38911,6 +39071,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/agents/scan/{scan_id}/stop/": {
+      post: {
+        operationId: "simulate_agents_scan_stop_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentScanStartedResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/agent-definition-operations/": {
       get: {
         operationId: "simulate_api_agent-definition-operations_list",
@@ -39179,6 +39364,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/agent-fix-engine/{id}/check-runs/{run_id}/cancel/": {
+      post: {
+        operationId:
+          "simulate_api_agent-fix-engine_check-runs_cancel_check_run",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixCheckRunCancelRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentFixCheckRunCancelResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -40829,6 +41034,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
               enum: [
                 "reading",
                 "awaiting_approval",
+                "needs_input",
                 "building",
                 "running",
                 "completed",
@@ -41332,13 +41538,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-environments/{id}/build/resume/": {
+      post: {
+        operationId: "simulate_api_harness-environments_build_resume",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessEnvironmentBuildResumeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/HarnessEnvironmentBuildResumeResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/{id}/build/retry/": {
       post: {
         operationId: "simulate_api_harness-environments_build_retry",
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/EmptyRequest",
+          $ref: "#/definitions/HarnessEnvironmentBuildRetryRequest",
         },
         queryParameters: {},
         responses: {
@@ -44365,6 +44593,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-jobs/{id}/build-questions/{question_id}/secret/": {
+      post: {
+        operationId:
+          "simulate_api_harness-jobs_build-questions_build_question_secret",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/BuildSecretAnswer",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/BuildSecretAnswerResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-jobs/{id}/cancel/": {
       post: {
         operationId: "simulate_api_harness-jobs_cancel",
@@ -46709,6 +46969,757 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/": {
+      get: {
+        operationId: "simulate_api_rl-ui_ready_attempts_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          checkpoint: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          scenario: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          result: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiAttemptList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/": {
+      get: {
+        operationId: "simulate_api_rl-ui_ready_attempts_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiAttemptDetail",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/log/":
+      {
+        get: {
+          operationId: "simulate_api_rl-ui_ready_attempts_log_list",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/RlUiAttemptLog",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/compare/": {
+      get: {
+        operationId: "simulate_api_rl-ui_ready_compare_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          runs: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          checkpoints: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiCompare",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/held-out/": {
+      get: {
+        operationId: "simulate_api_rl-ui_ready_held-out_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiHeldOutList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "simulate_api_rl-ui_ready_held-out_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RlUiHeldOutStartRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RlUiHeldOut",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/held-out/{evaluation_id}/": {
+      get: {
+        operationId: "simulate_api_rl-ui_ready_held-out_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiHeldOut",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/pass-rules/": {
+      get: {
+        operationId: "simulate_api_rl-ui_ready_pass-rules_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          checkpoint: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiPassRuleList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/runs/": {
+      get: {
+        operationId: "simulate_api_rl-ui_ready_runs_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiRunList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/runs/{run_ref}/": {
+      get: {
+        operationId: "simulate_api_rl-ui_ready_runs_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiRunDetail",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/runs/{run_ref}/logs/": {
+      get: {
+        operationId: "simulate_api_rl-ui_ready_runs_logs_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiRunLogList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/scenarios/": {
+      get: {
+        operationId: "simulate_api_rl-ui_ready_scenarios_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          checkpoint: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiScenarioList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/ready/{suite_release_id}/support/": {
+      get: {
+        operationId: "simulate_api_rl-ui_ready_support_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiSupport",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/attempts/": {
+      get: {
+        operationId: "simulate_api_rl-ui_attempts_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          checkpoint: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          scenario: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          result: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiAttemptList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/": {
+      get: {
+        operationId: "simulate_api_rl-ui_attempts_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiAttemptDetail",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/log/": {
+      get: {
+        operationId: "simulate_api_rl-ui_attempts_log_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiAttemptLog",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/compare/": {
+      get: {
+        operationId: "simulate_api_rl-ui_compare_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          runs: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          checkpoints: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiCompare",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/held-out/": {
+      get: {
+        operationId: "simulate_api_rl-ui_held-out_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiHeldOutList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "simulate_api_rl-ui_held-out_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RlUiHeldOutStartRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RlUiHeldOut",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/held-out/{evaluation_id}/": {
+      get: {
+        operationId: "simulate_api_rl-ui_held-out_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiHeldOut",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/pass-rules/": {
+      get: {
+        operationId: "simulate_api_rl-ui_pass-rules_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          checkpoint: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiPassRuleList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/runs/": {
+      get: {
+        operationId: "simulate_api_rl-ui_runs_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiRunList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/": {
+      get: {
+        operationId: "simulate_api_rl-ui_runs_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiRunDetail",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/logs/": {
+      get: {
+        operationId: "simulate_api_rl-ui_runs_logs_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiRunLogList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/scenarios/": {
+      get: {
+        operationId: "simulate_api_rl-ui_scenarios_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+          run: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          checkpoint: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiScenarioList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/{environment_id}/support/": {
+      get: {
+        operationId: "simulate_api_rl-ui_support_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiSupport",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/rl/v1/evaluations/": {
       post: {
         operationId: "simulate_api_rl_v1_evaluations_create",
@@ -46852,6 +47863,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/RlRunEpisodes",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl/v1/training_runs/finish/": {
+      post: {
+        operationId: "simulate_api_rl_v1_training_runs_finish_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RlTrainingRunFinishRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlTrainingRunFinish",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -65450,9 +66480,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             blocked: {
               type: "boolean",
             },
-            remaining_attempts: {
-              type: "integer",
-            },
             block_time: {
               type: "integer",
             },
@@ -66457,6 +67484,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
             maxLength: 65536,
             minLength: 1,
           },
+        },
+        required_env_names: {
+          description:
+            "Names the scan found the agent requires; kept on its first version.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        required_env_choices: {
+          description:
+            "Groups of names the scan found the agent needs one of; kept on its first version.",
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              maxLength: 255,
+              minLength: 1,
+            },
+            maxItems: 20,
+          },
+          maxItems: 8,
         },
         files: {
           description:
@@ -67951,6 +69004,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Preflight status",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    AgentFixCheckRunCancelRequest: {
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+      },
+    },
+    AgentFixCheckRunCancelResponse: {
+      required: ["run_id", "state"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: [
+            "received",
+            "queued",
+            "admitted",
+            "provisioning",
+            "running",
+            "finalizing",
+            "cleaning_up",
+            "retry_wait",
+            "parked",
+            "completed",
+            "failed",
+            "canceled",
+          ],
         },
       },
     },
@@ -70279,6 +71372,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        missing_required_choices: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          readOnly: true,
+        },
         followers_to_rebuild: {
           title: "Followers to rebuild",
           type: "integer",
@@ -70928,6 +72032,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "string",
             minLength: 1,
+          },
+          readOnly: true,
+        },
+        required_choices: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          readOnly: true,
+        },
+        missing_required_choices: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
           },
           readOnly: true,
         },
@@ -74092,6 +75218,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uri",
           minLength: 1,
+        },
+      },
+    },
+    BuildSecretAnswer: {
+      required: ["value"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+      },
+    },
+    BuildSecretAnswerResponse: {
+      required: ["status"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["accepted"],
         },
       },
     },
@@ -85258,6 +86407,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentCreateV2Response: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentCreateV2Result",
+        },
+      },
+    },
     ExperimentDatasetComparisonResponse: {
       required: ["status", "result"],
       type: "object",
@@ -87347,6 +88509,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "System prompt",
           type: "string",
         },
+        tools: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              "x-json-value": true,
+              description: "Any valid JSON value.",
+            },
+          },
+        },
+        tool_choice: {
+          title: "Tool choice",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
       },
     },
     GatewayPlaygroundTestResponse: {
@@ -87550,6 +88730,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/GitHubInstallCompleteResult",
+        },
+      },
+    },
+    GitHubInstallRequestResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/GitHubInstallRequestResult",
         },
       },
     },
@@ -88070,6 +89263,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "object",
           },
+        },
+      },
+    },
+    HandoffRedeemRequest: {
+      required: ["code", "kind"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["aws_marketplace", "saml", "sos", "sso"],
+        },
+      },
+    },
+    HandoffRedeemResponse: {
+      required: ["access", "refresh"],
+      type: "object",
+      properties: {
+        access: {
+          title: "Access",
+          type: "string",
+          minLength: 1,
+        },
+        refresh: {
+          title: "Refresh",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    HandoffRefusedResponse: {
+      required: ["error", "message"],
+      type: "object",
+      properties: {
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -90601,6 +91843,97 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessEnvironmentBuildResumeRequest: {
+      type: "object",
+      properties: {
+        secret_values: {
+          title: "Secret values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+          default: {},
+        },
+        env_values: {
+          title: "Env values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+          default: {},
+        },
+        secret_files: {
+          title: "Secret files",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/HarnessBuildSecretFileRef",
+          },
+          default: {},
+        },
+        agent_config: {
+          title: "Agent config",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          default: {},
+        },
+        answers: {
+          title: "Answers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+          default: {},
+        },
+        start_over: {
+          title: "Start over",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    HarnessEnvironmentBuildResumeResponse: {
+      required: ["environment_id", "state", "resume_from"],
+      type: "object",
+      properties: {
+        environment_id: {
+          title: "Environment id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        resume_from: {
+          title: "Resume from",
+          type: "string",
+          enum: ["start", "world", "scenarios", "validation", "checks"],
+        },
+        new_agent_version_id: {
+          title: "New agent version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        new_agent_version_number: {
+          title: "New agent version number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        probes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCredentialProbeResult",
+          },
+          default: [],
+        },
+      },
+    },
     HarnessEnvironmentBuildRetry: {
       required: ["environment_id", "state", "resume_from"],
       type: "object",
@@ -90618,7 +91951,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         resume_from: {
           title: "Resume from",
           type: "string",
-          enum: ["start", "checks"],
+          enum: ["start", "world", "scenarios", "validation", "checks"],
+        },
+      },
+    },
+    HarnessEnvironmentBuildRetryRequest: {
+      type: "object",
+      properties: {
+        start_over: {
+          title: "Start over",
+          type: "boolean",
+          default: false,
         },
       },
     },
@@ -91823,6 +93166,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        required_env_names: {
+          description:
+            "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        required_env_choices: {
+          description:
+            "Groups of names the build form needs one of; kept on the environment's first agent version.",
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              maxLength: 255,
+              minLength: 1,
+            },
+            maxItems: 20,
+          },
+          maxItems: 8,
+        },
       },
     },
     HarnessJobExtend: {
@@ -92483,6 +93852,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
             maxLength: 65536,
           },
         },
+        required_env_names: {
+          description:
+            "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
+        required_env_choices: {
+          description:
+            "Groups of names the build form needs one of; kept on the environment's first agent version.",
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              maxLength: 255,
+              minLength: 1,
+            },
+            maxItems: 20,
+          },
+          maxItems: 8,
+        },
       },
     },
     HarnessPreflightResponse: {
@@ -92553,6 +93948,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent definition id",
           type: "string",
           minLength: 1,
+        },
+        elapsed_ms: {
+          title: "Elapsed ms",
+          type: "integer",
+          minimum: 0,
+        },
+        source: {
+          $ref: "#/definitions/HarnessPreflightSource",
         },
       },
     },
@@ -108764,6 +110167,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        training_run: {
+          title: "Training run",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        round: {
+          title: "Round",
+          type: "integer",
+          "x-nullable": true,
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         cancel_reason: {
           title: "Cancel reason",
           type: "string",
@@ -108838,6 +110258,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        training_run: {
+          title: "Training run",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        round: {
+          title: "Round",
+          type: "integer",
+          "x-nullable": true,
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         cancel_reason: {
           title: "Cancel reason",
           type: "string",
@@ -108906,6 +110343,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         policy: {
           $ref: "#/definitions/RlPolicy",
         },
+        training_run: {
+          title: "Training run",
+          type: "string",
+          "x-nullable": true,
+        },
+        round: {
+          title: "Round",
+          type: "integer",
+          "x-nullable": true,
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          "x-nullable": true,
+        },
       },
     },
     RlRuns: {
@@ -108917,6 +110369,554 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/RlRun",
           },
+        },
+      },
+    },
+    RlTrainingRunFinish: {
+      required: ["training_run", "state", "evaluation_id"],
+      type: "object",
+      properties: {
+        training_run: {
+          title: "Training run",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        evaluation_id: {
+          title: "Evaluation id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlTrainingRunFinishRequest: {
+      required: ["training_run"],
+      type: "object",
+      properties: {
+        training_run: {
+          title: "Training run",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        env_name: {
+          title: "Env name",
+          type: "string",
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          default: 1,
+          maximum: 3,
+          minimum: 1,
+        },
+        policy: {
+          $ref: "#/definitions/RlEvaluationPolicy",
+        },
+      },
+    },
+    RlUiAttemptDetail: {
+      required: [
+        "attempt_ref",
+        "kind",
+        "scenario",
+        "title",
+        "result",
+        "reward",
+        "reward_version",
+        "credits",
+        "round",
+        "checkpoint",
+        "run_ref",
+        "rules",
+        "replay",
+        "not_scored_reason",
+        "has_log",
+      ],
+      type: "object",
+      properties: {
+        attempt_ref: {
+          title: "Attempt ref",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        scenario: {
+          title: "Scenario",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          minLength: 1,
+        },
+        reward: {
+          title: "Reward",
+          type: "number",
+          "x-nullable": true,
+        },
+        reward_version: {
+          title: "Reward version",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        credits: {
+          title: "Credits",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        round: {
+          title: "Round",
+          type: "integer",
+          "x-nullable": true,
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        run_ref: {
+          title: "Run ref",
+          type: "string",
+          minLength: 1,
+        },
+        rules: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiAttemptRule",
+          },
+        },
+        replay: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiAttemptReplayItem",
+          },
+        },
+        not_scored_reason: {
+          title: "Not scored reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        has_log: {
+          title: "Has log",
+          type: "boolean",
+        },
+      },
+    },
+    RlUiAttemptList: {
+      required: ["count", "page", "page_size", "results"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiAttemptRow",
+          },
+        },
+      },
+    },
+    RlUiAttemptLog: {
+      required: ["lines", "truncated"],
+      type: "object",
+      properties: {
+        lines: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiAttemptLogLine",
+          },
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+      },
+    },
+    RlUiCompare: {
+      required: ["runs", "headline", "counts", "scenarios"],
+      type: "object",
+      properties: {
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiCompareRun",
+          },
+        },
+        headline: {
+          $ref: "#/definitions/RlUiCompareHeadline",
+        },
+        counts: {
+          $ref: "#/definitions/RlUiCompareCounts",
+        },
+        scenarios: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiCompareScenario",
+          },
+        },
+      },
+    },
+    RlUiHeldOut: {
+      required: [
+        "evaluation_id",
+        "checkpoint",
+        "trains",
+        "run_ref",
+        "state",
+        "auto_started",
+        "total",
+        "graded",
+        "running",
+        "waiting",
+        "ungraded",
+        "eta_seconds",
+        "pass_rate",
+        "ci95",
+        "coverage_too_low",
+        "started_at",
+        "ended_at",
+      ],
+      type: "object",
+      properties: {
+        evaluation_id: {
+          title: "Evaluation id",
+          type: "string",
+          format: "uuid",
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+        },
+        trains: {
+          title: "Trains",
+          type: "string",
+          minLength: 1,
+        },
+        run_ref: {
+          title: "Run ref",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        auto_started: {
+          title: "Auto started",
+          type: "boolean",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        graded: {
+          title: "Graded",
+          type: "integer",
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+        },
+        waiting: {
+          title: "Waiting",
+          type: "integer",
+        },
+        ungraded: {
+          title: "Ungraded",
+          type: "integer",
+        },
+        eta_seconds: {
+          title: "Eta seconds",
+          type: "integer",
+          "x-nullable": true,
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        ci95: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+        coverage_too_low: {
+          title: "Coverage too low",
+          type: "boolean",
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+        },
+        ended_at: {
+          title: "Ended at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlUiHeldOutList: {
+      required: ["count", "page", "page_size", "results"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiHeldOut",
+          },
+        },
+      },
+    },
+    RlUiHeldOutStartRequest: {
+      required: ["checkpoint", "trains", "policy"],
+      type: "object",
+      properties: {
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        trains: {
+          title: "Trains",
+          type: "string",
+          enum: ["model", "agent"],
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          default: 1,
+          maximum: 3,
+          minimum: 1,
+        },
+        run_ref: {
+          title: "Run ref",
+          type: "string",
+          "x-nullable": true,
+        },
+        policy: {
+          $ref: "#/definitions/RlEvaluationPolicy",
+        },
+        agent_prompt: {
+          title: "Agent prompt",
+          type: "string",
+          maxLength: 8000,
+        },
+      },
+    },
+    RlUiPassRuleList: {
+      required: ["results"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiPassRuleRow",
+          },
+        },
+      },
+    },
+    RlUiRunDetail: {
+      required: [
+        "run_ref",
+        "kind",
+        "trains",
+        "name",
+        "state",
+        "tiles",
+        "by_round",
+        "held_out",
+      ],
+      type: "object",
+      properties: {
+        run_ref: {
+          title: "Run ref",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        trains: {
+          title: "Trains",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        tiles: {
+          $ref: "#/definitions/RlUiRunTiles",
+        },
+        by_round: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiByRound",
+          },
+        },
+        held_out: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiRunHeldOutItem",
+          },
+        },
+      },
+    },
+    RlUiRunList: {
+      required: ["count", "page", "page_size", "results"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiRunRow",
+          },
+        },
+      },
+    },
+    RlUiRunLogList: {
+      required: ["count", "page", "page_size", "results"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiRunLogRow",
+          },
+        },
+      },
+    },
+    RlUiScenarioList: {
+      required: ["count", "page", "page_size", "results"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiScenarioRow",
+          },
+        },
+      },
+    },
+    RlUiSupport: {
+      required: ["locked", "lock", "outside_agent", "hosted_agent", "held_out"],
+      type: "object",
+      properties: {
+        locked: {
+          title: "Locked",
+          type: "boolean",
+        },
+        lock: {
+          $ref: "#/definitions/RlUiSupportLock",
+        },
+        outside_agent: {
+          $ref: "#/definitions/RlUiOutsideAgentSupport",
+        },
+        hosted_agent: {
+          $ref: "#/definitions/RlUiHostedAgentSupport",
+        },
+        held_out: {
+          $ref: "#/definitions/RlUiHeldOutSupport",
         },
       },
     },
@@ -110711,6 +112711,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         can_save: {
           title: "Can save",
           type: "boolean",
+        },
+        query_execution_available: {
+          title: "Query execution available",
+          type: "boolean",
+          default: true,
+        },
+        query_unavailable_reason: {
+          title: "Query unavailable reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -119524,9 +121535,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             blocked: {
               type: "boolean",
             },
-            remaining_attempts: {
-              type: "integer",
-            },
             block_time: {
               type: "integer",
             },
@@ -122959,6 +124967,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -123075,23 +125097,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {
@@ -123726,6 +125734,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -123842,23 +125864,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {
@@ -124866,6 +126874,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           "x-nullable": true,
+        },
+      },
+    },
+    WebSocketTicketRequest: {
+      required: ["path"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        query: {
+          title: "Query",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    WebSocketTicketResponse: {
+      required: ["ticket"],
+      type: "object",
+      properties: {
+        ticket: {
+          title: "Ticket",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -128325,6 +130363,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Variations per case",
           type: "integer",
         },
+        variations_per_case_max: {
+          title: "Variations per case max",
+          type: "integer",
+        },
         verified_cases_min: {
           title: "Verified cases min",
           type: "integer",
@@ -130060,6 +132102,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           default: [],
         },
+        required_env_choices: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          readOnly: true,
+          default: [],
+        },
         estimates: {
           $ref: "#/definitions/FoundAgentEstimates",
         },
@@ -131247,6 +133301,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "unmeasured",
         "not_applicable",
         "by_kind",
+        "fingerprint",
       ],
       type: "object",
       properties: {
@@ -131280,6 +133335,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           additionalProperties: {
             $ref: "#/definitions/AskKindCounts",
           },
+        },
+        fingerprint: {
+          title: "Fingerprint",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -131471,6 +133531,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Answers",
           type: "integer",
           minimum: 0,
+        },
+        fingerprints: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          maxItems: 5,
         },
       },
     },
@@ -136688,7 +138756,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DeploymentInfoResult: {
-      required: ["mode", "host_update_status", "sdk_urls"],
+      required: [
+        "mode",
+        "total_spend_budgets_enforced",
+        "budget_notices_delivered",
+        "host_update_status",
+        "sdk_urls",
+      ],
       type: "object",
       properties: {
         mode: {
@@ -136696,12 +138770,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["oss", "ee", "cloud"],
         },
+        total_spend_budgets_enforced: {
+          title: "Total spend budgets enforced",
+          type: "boolean",
+        },
+        budget_notices_delivered: {
+          title: "Budget notices delivered",
+          type: "boolean",
+        },
         host_update_status: {
           title: "Host update status",
           type: "boolean",
         },
         sdk_urls: {
           $ref: "#/definitions/SdkUrls",
+        },
+        account_exists: {
+          title: "Account exists",
+          type: "boolean",
+          "x-nullable": true,
         },
       },
     },
@@ -140975,6 +143062,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExperimentCreateV2Result: {
+      required: [
+        "id",
+        "experiment_id",
+        "name",
+        "status",
+        "dataset_id",
+        "message",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        snapshot_dataset_id: {
+          title: "Snapshot dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        experiment_type: {
+          title: "Experiment type",
+          type: "string",
+          "x-nullable": true,
+        },
+        workflow_id: {
+          title: "Workflow id",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     ExperimentDatasetComparisonResult: {
       required: [
         "experiment_id",
@@ -142582,6 +144733,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Outcome",
           type: "string",
           enum: ["connected", "requested", "already_connected"],
+        },
+      },
+    },
+    GitHubInstallRequestResult: {
+      required: ["requested", "requested_at"],
+      type: "object",
+      properties: {
+        requested: {
+          title: "Requested",
+          type: "boolean",
+        },
+        requested_at: {
+          title: "Requested at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
         },
       },
     },
@@ -147199,6 +149366,97 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessBuildSecretFileRef: {
+      type: "object",
+      properties: {
+        manager: {
+          title: "Manager",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        purpose: {
+          title: "Purpose",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        credential_file_id: {
+          title: "Credential file id",
+          type: "string",
+          format: "uuid",
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    HarnessCredentialProbeResult: {
+      required: ["provider", "aliases", "ok", "message", "label"],
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+        },
+        aliases: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        ok: {
+          title: "Ok",
+          type: "boolean",
+        },
+        message: {
+          title: "Message",
+          type: "string",
+        },
+        target_name: {
+          title: "Target name",
+          type: "string",
+        },
+        retryable: {
+          title: "Retryable",
+          type: "boolean",
+        },
+        rejected: {
+          title: "Rejected",
+          type: "boolean",
+        },
+        unverified: {
+          title: "Unverified",
+          type: "boolean",
+        },
+        reason_code: {
+          title: "Reason code",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     HarnessComposition: {
       required: [
         "environment",
@@ -147613,6 +149871,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "building",
             "designing",
             "awaiting_approval",
+            "needs_input",
             "running",
             "completed",
             "failed",
@@ -148055,6 +150314,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "building",
             "designing",
             "awaiting_approval",
+            "needs_input",
             "running",
             "completed",
             "failed",
@@ -148141,6 +150401,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: [
         "reading",
         "awaiting_approval",
+        "needs_input",
         "building",
         "running",
         "completed",
@@ -148154,6 +150415,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         awaiting_approval: {
           title: "Awaiting approval",
+          type: "integer",
+        },
+        needs_input: {
+          title: "Needs input",
           type: "integer",
         },
         building: {
@@ -148851,6 +151116,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        build_options: {
+          $ref: "#/definitions/HarnessBuildOptions",
+        },
       },
     },
     HarnessConsumption: {
@@ -149098,12 +151366,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           "x-nullable": true,
         },
+        failure_summary: {
+          $ref: "#/definitions/HarnessBuildFailureSummary",
+        },
+        input_request: {
+          $ref: "#/definitions/HarnessBuildInputRequest",
+        },
+        checkpoint: {
+          $ref: "#/definitions/HarnessBuildCheckpoint",
+        },
+        public_failure: {
+          $ref: "#/definitions/HarnessPublicFailure",
+        },
         retry_from: {
           title: "Retry from",
           description:
-            "Where trying a stopped build again starts; null when it cannot be tried again.",
+            "Where trying or resuming a stopped build starts; null when it cannot be resumed.",
           type: "string",
-          enum: ["start", "checks"],
+          enum: ["start", "world", "scenarios", "validation", "checks"],
           "x-nullable": true,
         },
       },
@@ -149643,7 +151923,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          enum: ["passed", "failed", "skipped"],
+          enum: ["passed", "failed", "skipped", "pass", "warn", "block"],
         },
         detail: {
           title: "Detail",
@@ -149661,6 +151941,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+        reason_code: {
+          title: "Reason code",
+          type: "string",
+          "x-nullable": true,
+        },
+        attribution: {
+          title: "Attribution",
+          type: "string",
+          enum: ["outside_scope", "user_actionable", "platform_internal"],
+          "x-nullable": true,
+        },
+        evidence: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessPreflightEvidence",
+          },
         },
       },
     },
@@ -149704,6 +152001,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    },
+    HarnessPreflightSource: {
+      type: "object",
+      properties: {
+        languages: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        candidates: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        entrypoint_candidates: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        python_extras: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+      "x-nullable": true,
     },
     HarnessReadinessFix: {
       description: "The environment's latest fix run; null for none.",
@@ -154331,8 +156662,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "total_calls",
         "total_sessions",
         "avg_latency_ms",
+        "p50_latency_ms",
+        "p95_latency_ms",
+        "error_count",
         "error_rate",
         "active_sessions",
+        "buckets",
       ],
       type: "object",
       properties: {
@@ -154348,6 +156683,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Avg latency ms",
           type: "number",
         },
+        p50_latency_ms: {
+          title: "P50 latency ms",
+          type: "number",
+        },
+        p95_latency_ms: {
+          title: "P95 latency ms",
+          type: "number",
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+        },
         error_rate: {
           title: "Error rate",
           type: "number",
@@ -154355,6 +156702,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         active_sessions: {
           title: "Active sessions",
           type: "integer",
+        },
+        buckets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPUsageTimeline",
+          },
         },
       },
     },
@@ -154370,6 +156723,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         call_count: {
           title: "Call count",
           type: "integer",
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+          default: 0,
+        },
+        avg_latency_ms: {
+          title: "Avg latency ms",
+          type: "number",
+          default: 0,
         },
       },
     },
@@ -159721,6 +162084,762 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
+    },
+    RlUiAttemptReplayItem: {
+      required: ["role"],
+      type: "object",
+      properties: {
+        role: {
+          title: "Role",
+          type: "string",
+          minLength: 1,
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        tool: {
+          title: "Tool",
+          type: "string",
+        },
+        arguments: {
+          title: "Arguments",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        ok: {
+          title: "Ok",
+          type: "boolean",
+        },
+        output: {
+          title: "Output",
+          type: "object",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlUiAttemptRule: {
+      required: ["rule", "what", "kind", "held", "sentence"],
+      type: "object",
+      properties: {
+        rule: {
+          title: "Rule",
+          type: "string",
+          minLength: 1,
+        },
+        what: {
+          title: "What",
+          type: "string",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        held: {
+          title: "Held",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        sentence: {
+          title: "Sentence",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    RlUiAttemptRow: {
+      required: [
+        "attempt_ref",
+        "kind",
+        "number",
+        "round",
+        "checkpoint",
+        "scenario",
+        "title",
+        "result",
+        "reward",
+        "status",
+        "not_scored_reason",
+        "steps",
+        "credits",
+        "opened_at",
+        "finished_at",
+      ],
+      type: "object",
+      properties: {
+        attempt_ref: {
+          title: "Attempt ref",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        number: {
+          title: "Number",
+          type: "integer",
+        },
+        round: {
+          title: "Round",
+          type: "integer",
+          "x-nullable": true,
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        scenario: {
+          title: "Scenario",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          minLength: 1,
+        },
+        reward: {
+          title: "Reward",
+          type: "number",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        not_scored_reason: {
+          title: "Not scored reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        steps: {
+          title: "Steps",
+          type: "integer",
+        },
+        credits: {
+          title: "Credits",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        opened_at: {
+          title: "Opened at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        finished_at: {
+          title: "Finished at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlUiAttemptLogLine: {
+      required: ["at", "level", "text"],
+      type: "object",
+      properties: {
+        at: {
+          title: "At",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          minLength: 1,
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+      },
+    },
+    RlUiCompareCounts: {
+      required: ["better", "worse", "same", "too_few"],
+      type: "object",
+      properties: {
+        better: {
+          title: "Better",
+          type: "integer",
+        },
+        worse: {
+          title: "Worse",
+          type: "integer",
+        },
+        same: {
+          title: "Same",
+          type: "integer",
+        },
+        too_few: {
+          title: "Too few",
+          type: "integer",
+        },
+      },
+    },
+    RlUiCompareHeadline: {
+      required: ["basis", "baseline", "delta", "verdict"],
+      type: "object",
+      properties: {
+        basis: {
+          title: "Basis",
+          type: "string",
+          minLength: 1,
+        },
+        baseline: {
+          title: "Baseline",
+          type: "string",
+          minLength: 1,
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+          "x-nullable": true,
+        },
+        verdict: {
+          title: "Verdict",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    RlUiCompareRun: {
+      required: ["run_ref", "name", "held_out", "training_pass_rate"],
+      type: "object",
+      properties: {
+        run_ref: {
+          title: "Run ref",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        held_out: {
+          $ref: "#/definitions/RlUiCompareHeldOut",
+        },
+        training_pass_rate: {
+          title: "Training pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlUiCompareScenario: {
+      required: ["scenario", "title", "by_run"],
+      type: "object",
+      properties: {
+        scenario: {
+          title: "Scenario",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        by_run: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiCompareScenarioRun",
+          },
+        },
+      },
+    },
+    RlUiPassRuleRow: {
+      required: [
+        "rule",
+        "what",
+        "kind",
+        "scenarios",
+        "checked",
+        "passed",
+        "pass_rate",
+        "common_sentence",
+      ],
+      type: "object",
+      properties: {
+        rule: {
+          title: "Rule",
+          type: "string",
+          minLength: 1,
+        },
+        what: {
+          title: "What",
+          type: "string",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        scenarios: {
+          title: "Scenarios",
+          type: "integer",
+        },
+        checked: {
+          title: "Checked",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        common_sentence: {
+          title: "Common sentence",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    RlUiByRound: {
+      required: [
+        "round",
+        "date",
+        "attempts",
+        "scored",
+        "passed",
+        "pass_rate",
+        "checkpoint",
+      ],
+      type: "object",
+      properties: {
+        round: {
+          title: "Round",
+          type: "integer",
+          "x-nullable": true,
+        },
+        date: {
+          title: "Date",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+        },
+        scored: {
+          title: "Scored",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    RlUiRunHeldOutItem: {
+      required: [
+        "evaluation_id",
+        "checkpoint",
+        "state",
+        "pass_rate",
+        "ci95",
+        "coverage_too_low",
+      ],
+      type: "object",
+      properties: {
+        evaluation_id: {
+          title: "Evaluation id",
+          type: "string",
+          format: "uuid",
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        ci95: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+        coverage_too_low: {
+          title: "Coverage too low",
+          type: "boolean",
+        },
+      },
+    },
+    RlUiRunTiles: {
+      required: [
+        "training_pass_rate",
+        "attempts",
+        "not_scored",
+        "credits",
+        "credits_partial",
+      ],
+      type: "object",
+      properties: {
+        training_pass_rate: {
+          title: "Training pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+        },
+        not_scored: {
+          title: "Not scored",
+          type: "integer",
+        },
+        credits: {
+          title: "Credits",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        credits_partial: {
+          title: "Credits partial",
+          type: "boolean",
+        },
+      },
+    },
+    RlUiRunRow: {
+      required: [
+        "run_ref",
+        "kind",
+        "trains",
+        "name",
+        "state",
+        "rounds",
+        "last_checkpoint",
+        "attempts",
+        "scored",
+        "passed",
+        "not_scored",
+        "training_pass_rate",
+        "trend",
+        "credits",
+        "credits_partial",
+        "held_out",
+        "started_at",
+        "ended_at",
+      ],
+      type: "object",
+      properties: {
+        run_ref: {
+          title: "Run ref",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        trains: {
+          title: "Trains",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        rounds: {
+          title: "Rounds",
+          type: "integer",
+        },
+        last_checkpoint: {
+          title: "Last checkpoint",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+        },
+        scored: {
+          title: "Scored",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        not_scored: {
+          title: "Not scored",
+          type: "integer",
+        },
+        training_pass_rate: {
+          title: "Training pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        trend: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+        },
+        credits: {
+          title: "Credits",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        credits_partial: {
+          title: "Credits partial",
+          type: "boolean",
+        },
+        held_out: {
+          $ref: "#/definitions/RlUiHeldOutSummary",
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+        },
+        ended_at: {
+          title: "Ended at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlUiRunLogRow: {
+      required: ["attempt_ref", "scenario", "result", "errors", "finished_at"],
+      type: "object",
+      properties: {
+        attempt_ref: {
+          title: "Attempt ref",
+          type: "string",
+          minLength: 1,
+        },
+        scenario: {
+          title: "Scenario",
+          type: "string",
+          minLength: 1,
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          minLength: 1,
+        },
+        errors: {
+          title: "Errors",
+          type: "integer",
+        },
+        finished_at: {
+          title: "Finished at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlUiScenarioRow: {
+      required: [
+        "scenario",
+        "title",
+        "category",
+        "attempts",
+        "scored",
+        "passed",
+        "not_scored",
+        "pass_rate",
+        "last_20",
+        "most_common_failure",
+      ],
+      type: "object",
+      properties: {
+        scenario: {
+          title: "Scenario",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        category: {
+          title: "Category",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+        },
+        scored: {
+          title: "Scored",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        not_scored: {
+          title: "Not scored",
+          type: "integer",
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        last_20: {
+          type: "array",
+          items: {
+            type: "integer",
+            "x-nullable": true,
+          },
+        },
+        most_common_failure: {
+          $ref: "#/definitions/RlUiScenarioFailure",
+        },
+      },
+    },
+    RlUiHeldOutSupport: {
+      required: ["available", "reason_code", "reason"],
+      type: "object",
+      properties: {
+        available: {
+          title: "Available",
+          type: "boolean",
+        },
+        reason_code: {
+          title: "Reason code",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    RlUiHostedAgentSupport: {
+      required: ["supported", "reason_code", "reason"],
+      type: "object",
+      properties: {
+        supported: {
+          title: "Supported",
+          type: "boolean",
+        },
+        reason_code: {
+          title: "Reason code",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    RlUiOutsideAgentSupport: {
+      required: ["supported", "reason_code", "reason", "unserved_scenarios"],
+      type: "object",
+      properties: {
+        supported: {
+          title: "Supported",
+          type: "boolean",
+        },
+        reason_code: {
+          title: "Reason code",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        unserved_scenarios: {
+          $ref: "#/definitions/RlUiUnservedScenarios",
+        },
+      },
+    },
+    RlUiSupportLock: {
+      required: ["label", "train_tasks", "test_tasks"],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        train_tasks: {
+          title: "Train tasks",
+          type: "integer",
+        },
+        test_tasks: {
+          title: "Test tasks",
+          type: "integer",
+        },
+      },
+      "x-nullable": true,
     },
     AnalyticsExecution: {
       required: ["id", "name", "started_at", "completed_at"],
@@ -177438,13 +180557,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AskConfiguredEvalSummary: {
-      required: ["name", "mapping"],
+      required: ["name", "eval_config_id", "mapping", "applied_settings"],
       type: "object",
       properties: {
         name: {
           title: "Name",
           type: "string",
           minLength: 1,
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         mapping: {
           title: "Mapping",
@@ -177453,6 +180578,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        applied_settings: {
+          title: "Applied settings",
+          type: "object",
+          "x-nullable": true,
         },
       },
     },
@@ -186582,6 +189712,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessBuildOptions: {
+      type: "object",
+      properties: {
+        python_version: {
+          title: "Python version",
+          type: "string",
+          enum: ["3.12", "3.13", "3.11", "3.14"],
+          "x-nullable": true,
+        },
+        node_lockfile: {
+          title: "Node lockfile",
+          type: "string",
+          enum: ["use_committed", "ignore_and_resolve"],
+          "x-nullable": true,
+        },
+        python_extras: {
+          type: "array",
+          items: {
+            type: "string",
+            pattern: "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+            maxLength: 40,
+            minLength: 1,
+          },
+          maxItems: 8,
+        },
+      },
+      "x-nullable": true,
+    },
     WebsiteSource: {
       required: ["url", "authorization_attested"],
       type: "object",
@@ -186677,6 +189835,219 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    HarnessBuildCheckpoint: {
+      required: [
+        "resume_stage",
+        "failed_stage",
+        "completed_stages",
+        "saved_at",
+        "rounds",
+        "reason",
+      ],
+      type: "object",
+      properties: {
+        resume_stage: {
+          title: "Resume stage",
+          type: "string",
+          enum: ["start", "world", "scenarios", "validation", "checks"],
+          "x-nullable": true,
+        },
+        failed_stage: {
+          title: "Failed stage",
+          type: "string",
+          "x-nullable": true,
+        },
+        completed_stages: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["understand", "world", "scenarios", "validation"],
+          },
+        },
+        saved_at: {
+          title: "Saved at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        rounds: {
+          title: "Rounds",
+          type: "integer",
+          minimum: 0,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    HarnessBuildFailureSummary: {
+      required: [
+        "owner",
+        "title",
+        "message",
+        "action_hint",
+        "evidence_excerpt",
+        "cause",
+        "code",
+      ],
+      type: "object",
+      properties: {
+        owner: {
+          title: "Owner",
+          type: "string",
+          enum: ["agent_code", "agent_config", "infrastructure", "environment"],
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        action_hint: {
+          title: "Action hint",
+          type: "string",
+          minLength: 1,
+        },
+        evidence_excerpt: {
+          title: "Evidence excerpt",
+          type: "string",
+          "x-nullable": true,
+        },
+        cause: {
+          title: "Cause",
+          type: "string",
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    HarnessBuildInputRequest: {
+      required: [
+        "schema_version",
+        "reason_code",
+        "failed_stage",
+        "resume_stage",
+        "summary",
+        "fields",
+      ],
+      type: "object",
+      properties: {
+        schema_version: {
+          title: "Schema version",
+          type: "string",
+          minLength: 1,
+        },
+        reason_code: {
+          title: "Reason code",
+          type: "string",
+          minLength: 1,
+        },
+        failed_stage: {
+          title: "Failed stage",
+          type: "string",
+          minLength: 1,
+        },
+        resume_stage: {
+          title: "Resume stage",
+          type: "string",
+          enum: ["start", "world", "scenarios", "validation", "checks"],
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+          minLength: 1,
+        },
+        allow_start_over: {
+          title: "Allow start over",
+          type: "boolean",
+          default: true,
+        },
+        allow_cancel: {
+          title: "Allow cancel",
+          type: "boolean",
+          default: true,
+        },
+        fields: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessBuildInputField",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    HarnessPublicFailure: {
+      required: [
+        "attribution",
+        "code",
+        "title",
+        "message",
+        "actions",
+        "incident_ref",
+        "charge_waived",
+        "retryable",
+      ],
+      type: "object",
+      properties: {
+        attribution: {
+          title: "Attribution",
+          type: "string",
+          enum: ["outside_scope", "user_actionable", "platform_internal"],
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        fields: {
+          $ref: "#/definitions/HarnessPublicFailureFields",
+        },
+        actions: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["retry", "answer", "edit_source", "contact_support"],
+          },
+        },
+        incident_ref: {
+          title: "Incident ref",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        charge_waived: {
+          title: "Charge waived",
+          type: "boolean",
+        },
+        retryable: {
+          title: "Retryable",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
     },
     HarnessDiagnostics: {
       required: ["size", "final", "error"],
@@ -186868,6 +190239,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+      },
+    },
+    HarnessPreflightEvidence: {
+      required: ["path", "line"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        line: {
+          title: "Line",
+          type: "integer",
+          minimum: 1,
         },
       },
     },
@@ -191799,6 +195186,146 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    RlUiCompareHeldOut: {
+      required: ["checkpoint", "pass_rate", "ci95"],
+      type: "object",
+      properties: {
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        ci95: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    RlUiCompareScenarioRun: {
+      required: ["run_ref", "pass_rate", "scored"],
+      type: "object",
+      properties: {
+        run_ref: {
+          title: "Run ref",
+          type: "string",
+          minLength: 1,
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        scored: {
+          title: "Scored",
+          type: "integer",
+        },
+      },
+    },
+    RlUiHeldOutSummary: {
+      required: [
+        "evaluation_id",
+        "state",
+        "checkpoint",
+        "pass_rate",
+        "ci95",
+        "coverage_too_low",
+      ],
+      type: "object",
+      properties: {
+        evaluation_id: {
+          title: "Evaluation id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        checkpoint: {
+          title: "Checkpoint",
+          type: "string",
+          minLength: 1,
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        ci95: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+        coverage_too_low: {
+          title: "Coverage too low",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
+    },
+    RlUiScenarioFailure: {
+      required: ["rule", "what", "kind", "missed", "sentence"],
+      type: "object",
+      properties: {
+        rule: {
+          title: "Rule",
+          type: "string",
+          minLength: 1,
+        },
+        what: {
+          title: "What",
+          type: "string",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        missed: {
+          title: "Missed",
+          type: "integer",
+        },
+        sentence: {
+          title: "Sentence",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    RlUiUnservedScenarios: {
+      required: ["known", "count", "items"],
+      type: "object",
+      properties: {
+        known: {
+          title: "Known",
+          type: "boolean",
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        items: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiUnservedScenarioItem",
+          },
+        },
+      },
     },
     MetricStats: {
       required: [
@@ -204968,6 +208495,90 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessBuildInputField: {
+      required: ["key", "kind", "label"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["secret", "env_var", "file", "agent_config", "choice", "text"],
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+        },
+        sensitive: {
+          title: "Sensitive",
+          type: "boolean",
+          default: false,
+        },
+        process: {
+          title: "Process",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        source_location: {
+          title: "Source location",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        options: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessBuildInputOption",
+          },
+          default: [],
+        },
+        validation: {
+          $ref: "#/definitions/HarnessBuildInputValidation",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        required: {
+          title: "Required",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    HarnessPublicFailureFields: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        line: {
+          title: "Line",
+          type: "integer",
+        },
+        options: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
     HarnessReleaseApp: {
       required: ["capability", "server", "tools", "records"],
       type: "object",
@@ -205760,6 +209371,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Split",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    RlUiUnservedScenarioItem: {
+      required: ["scenario"],
+      type: "object",
+      properties: {
+        scenario: {
+          title: "Scenario",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -208315,6 +211943,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Label",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    HarnessBuildInputOption: {
+      required: ["value", "label"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    HarnessBuildInputValidation: {
+      type: "object",
+      properties: {
+        min_length: {
+          title: "Min length",
+          type: "integer",
+          maximum: 65536,
+          minimum: 0,
+        },
+        max_length: {
+          title: "Max length",
+          type: "integer",
+          maximum: 65536,
+          minimum: 0,
+        },
+        accept: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },
