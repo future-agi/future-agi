@@ -454,7 +454,7 @@ def _sandbox_compute_usage_from_observations(
             try:
                 vcpus = Decimal(str(vcpu_raw))
                 ram_gib = Decimal(str(ram_raw))
-            except Exception:
+            except (ArithmeticError, TypeError, ValueError):
                 vcpus = Decimal("0")
                 ram_gib = Decimal("0")
         else:
@@ -717,7 +717,7 @@ def voice_billable_seconds(duration_seconds: float | int | Decimal | None) -> in
         return 0
     try:
         raw = Decimal(str(duration_seconds))
-    except Exception:
+    except (ArithmeticError, TypeError, ValueError):
         return 0
     if raw <= 0:
         return 0

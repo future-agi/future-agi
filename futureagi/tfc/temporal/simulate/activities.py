@@ -2371,7 +2371,7 @@ def propose_use_cases_covering_workflows(
         patch_raw = _call_llm(patch_msgs)
         try:
             patch = json.loads(patch_raw)
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             try:
                 patch = json_repair.loads(patch_raw)
             except Exception as e:
@@ -2596,8 +2596,7 @@ def _create_graph_scenario_sync(
                 intent = response.strip()
                 # logger.debug(f"Generated user intent for transcript: {transcript}: {intent}")
                 return intent
-            except Exception:
-                # logger.warning(f"Error generating user intent for transcript: {transcript}: {e}")
+            except (OSError, RuntimeError, TypeError, ValueError):
                 return "miscellaneous"
 
         intent_dict = {}
