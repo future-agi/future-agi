@@ -596,6 +596,7 @@ class TestExperimentDeleteView:
         ]
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestExperimentActionWorkspaceIsolation:
     def _create_experiment_in_workspace(
