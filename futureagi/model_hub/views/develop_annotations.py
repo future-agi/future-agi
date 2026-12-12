@@ -888,6 +888,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 self.process_new_annotaion(annotation, added_labels, label_requirements)
 
             return self._gm.success_response("Annotation updated successfully")
+        except Http404:
+            transaction.set_rollback(True)
+            return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
         except (ValidationError, serializers.ValidationError):
             transaction.set_rollback(True)
             return self._gm.bad_request(
@@ -1266,6 +1269,8 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
             return self._gm.success_response({"message": "Cells updated successfully"})
 
+        except Http404:
+            return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in cell updation: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -1335,8 +1340,18 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                     get_error_message("ONLY_OWNER_CAN_VIEW_TEAMS")
                 )
 
+            if (
+                annotation.dataset_id is None
+                or not self._scoped_datasets().filter(id=annotation.dataset_id).exists()
+            ):
+                return self._gm.bad_request(get_error_message("ROW_NOT_EXIST"))
+
             try:
-                row = Row.objects.get(id=row_id)
+                row = Row.objects.get(
+                    id=row_id,
+                    dataset=annotation.dataset,
+                    deleted=False,
+                )
             except Row.DoesNotExist:
                 return self._gm.bad_request(get_error_message("ROW_NOT_EXIST"))
 
@@ -1370,7 +1385,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 {"message": "Annotations reset successfully"}
             )
 
-        except Annotations.DoesNotExist:
+        except (Http404, Annotations.DoesNotExist):
             return self._gm.not_found(get_error_message("ANNOTATION_ID_NOT_EXIST"))
         except Exception as e:
             logger.exception(f"Error in reseting the annotation: {str(e)}")
@@ -1514,7 +1529,11 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 fields = getattr(annotation, field_type, []) or []
                 for field in fields:
                     try:
-                        column = Column.objects.get(id=field["column_id"])
+                        column = Column.objects.get(
+                            id=field["column_id"],
+                            dataset=annotation.dataset,
+                            deleted=False,
+                        )
                         cell = Cell.objects.get(
                             dataset=annotation.dataset,
                             column=column,
@@ -1554,7 +1573,7 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
             return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         except Row.DoesNotExist:
             return self._gm.not_found(get_error_message("ROW_NOT_FOUND"))
-        except Annotations.DoesNotExist:
+        except (Http404, Annotations.DoesNotExist):
             return self._gm.not_found(get_error_message("ANNOTATION_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in annotation of row: {str(e)}")
@@ -1660,7 +1679,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
         for column_id in static_columns:
             try:
-                column = Column.objects.get(id=column_id, deleted=False)
+                column = Column.objects.get(
+                    id=column_id, dataset_id=dataset_id, deleted=False
+                )
                 cell = Cell.objects.get(
                     dataset_id=dataset_id, row=first_row, column=column, deleted=False
                 )
@@ -1682,7 +1703,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
 
         for column_id in response_columns:
             try:
-                column = Column.objects.get(id=column_id, deleted=False)
+                column = Column.objects.get(
+                    id=column_id, dataset_id=dataset_id, deleted=False
+                )
                 cell = Cell.objects.get(
                     dataset_id=dataset_id, row=first_row, column=column, deleted=False
                 )
