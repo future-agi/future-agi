@@ -7,6 +7,7 @@ from ..base.base_generator import BaseGenerator
 import structlog
 
 from simulate.utils.llm import litellm_credential_kwargs
+from tfc.utils.named_field_template import render_named_fields
 
 logger = structlog.get_logger(__name__)
 
@@ -47,7 +48,7 @@ class LiteLLMGenerator(BaseGenerator):
         Returns:
             The string content of the model's response.
         """
-        prompt = self.prompt_template.format(**prompt_vars)
+        prompt = render_named_fields(self.prompt_template, prompt_vars)
 
         response_format = litellm_kwargs.get("response_format")
         if (
