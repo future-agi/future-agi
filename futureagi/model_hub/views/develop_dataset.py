@@ -11177,41 +11177,23 @@ class ConditionalColumnView(APIView):
             You are an AI expert that has to evaluate if the given condition according to provided information is True or False . You will be given condition just strictly return True or False according to the condition.
             condition: {condition}
             """
-            try:
-                run_prompt = RunPrompt(
-                    model="gpt-4o-mini",
-                    organization_id=row.dataset.organization.id,
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.3,  # Lower temperature for more consistent results
-                    frequency_penalty=0.0,  # Default frequency penalty
-                    presence_penalty=0.0,  # Default presence penalty
-                    max_tokens=4000,  # Default max tokens
-                    top_p=1.0,  # Default top_p
-                    response_format={},  # Default response format
-                    tool_choice=None,  # Default tool choice
-                    tools=[],  # Default tools
-                    output_format="string",  # Default output format
-                    workspace_id=(
-                        row.dataset.workspace.id if row.dataset.workspace else None
-                    ),
-                )
-
-            except Exception:
-                run_prompt = RunPrompt(
-                    model="gpt-4o-mini",
-                    organization_id=org_id,
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.3,  # Lower temperature for more consistent results
-                    frequency_penalty=0.0,  # Default frequency penalty
-                    presence_penalty=0.0,  # Default presence penalty
-                    max_tokens=4000,  # Default max tokens
-                    top_p=1.0,  # Default top_p
-                    response_format={},  # Default response format
-                    tool_choice=None,  # Default tool choice
-                    tools=[],  # Default tools
-                    output_format="string",  # Default output format
-                    # workspace_id not available in fallback case
-                )
+            run_prompt = RunPrompt(
+                model="gpt-4o-mini",
+                organization_id=row.dataset.organization.id,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.3,  # Lower temperature for more consistent results
+                frequency_penalty=0.0,  # Default frequency penalty
+                presence_penalty=0.0,  # Default presence penalty
+                max_tokens=4000,  # Default max tokens
+                top_p=1.0,  # Default top_p
+                response_format={},  # Default response format
+                tool_choice=None,  # Default tool choice
+                tools=[],  # Default tools
+                output_format="string",  # Default output format
+                workspace_id=(
+                    row.dataset.workspace.id if row.dataset.workspace else None
+                ),
+            )
 
             condition_status, value_infos = run_prompt.litellm_response()
 

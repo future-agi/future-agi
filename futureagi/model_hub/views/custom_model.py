@@ -778,17 +778,20 @@ class EditCustomModel(APIView):
                     return self._gm.bad_request("Model Validation failed.")
 
             model.user_model_id = model_name if model_name else model.user_model_id
+            update_fields = ["user_model_id", "key_config"]
             if input_token_cost is not None:
                 model.input_token_cost = input_token_cost
+                update_fields.append("input_token_cost")
             if output_token_cost is not None:
                 model.output_token_cost = output_token_cost
+                update_fields.append("output_token_cost")
             if config_json:
                 model.key_config = config_json
             elif key:
                 model.key_config = {"key": key}
             else:
                 _restore_plain_key_config_for_save(model)
-            model.save()
+            model.save(update_fields=update_fields)
 
             return self._gm.success_response("Model updated Successfully")
 

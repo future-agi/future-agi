@@ -62,13 +62,24 @@ class CustomModelHandler(BaseModelHandler):
             ValueError: If custom model not found or invalid config
         """
         try:
-            from model_hub.models.custom_models import CustomAIModel
+            custom_model = self.context.resolved_custom_model
+            if custom_model is None and not self.context.custom_model_resolved:
+                from agentic_eval.core_evals.run_prompt.litellm_models import (
+                    LiteLLMModelManager,
+                )
 
-            custom_model = CustomAIModel.objects.get(
-                organization_id=self.context.organization_id,
-                user_model_id=self.context.model,
-                deleted=False,
-            )
+                custom_model = LiteLLMModelManager(
+                    self.context.model
+                )._find_custom_model(
+                    self.context.organization_id,
+                    self.context.workspace_id,
+                    model_name=self.context.model,
+                )
+
+            if custom_model is None:
+                raise ValueError(
+                    f"Custom model {self.context.model} not found in workspace scope"
+                )
 
             # Get decrypted key_config
             key_config = custom_model.actual_json

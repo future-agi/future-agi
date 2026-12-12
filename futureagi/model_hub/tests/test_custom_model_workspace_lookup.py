@@ -156,6 +156,24 @@ def test_preview_workspace_b_never_uses_workspace_a_custom_model(
     dataset_a = _create_dataset(organization, workspace, "WS A dataset")
     dataset_b = _create_dataset(organization, ws_b, "WS B dataset")
 
+    # With no ambient workspace bound (org-level API key), workspace B's
+    # dataset still must not resolve workspace A's custom model.
+    org_api_key = OrgApiKey.no_workspace_objects.create(
+        type="user", user=user, organization=organization, workspace=None
+    )
+    api_client.credentials(
+        HTTP_X_API_KEY=org_api_key.api_key, HTTP_X_SECRET_KEY=org_api_key.secret_key
+    )
+    clear_workspace_context()
+    resp_b_no_ambient = api_client.post(
+        PREVIEW_URL,
+        _preview_payload(dataset_b, "ws-a-private-preview-model"),
+        format="json",
+    )
+    assert resp_b_no_ambient.status_code == 400, resp_b_no_ambient.json()
+    assert "not available" in str(resp_b_no_ambient.json()).lower()
+    provider.assert_not_called()
+
     key_b = OrgApiKey.no_workspace_objects.create(
         type="user", user=user, organization=organization, workspace=ws_b
     )
@@ -205,6 +223,24 @@ def test_preview_nondefault_workspace_inherits_org_level_custom_model(
         {"api_key": org_key},
     )
     dataset_b = _create_dataset(organization, ws_b, "WS B fallback dataset")
+
+    # With no ambient workspace bound (org-level API key), workspace B's
+    # dataset still must not resolve workspace A's custom model.
+    org_api_key = OrgApiKey.no_workspace_objects.create(
+        type="user", user=user, organization=organization, workspace=None
+    )
+    api_client.credentials(
+        HTTP_X_API_KEY=org_api_key.api_key, HTTP_X_SECRET_KEY=org_api_key.secret_key
+    )
+    clear_workspace_context()
+    resp_b_no_ambient = api_client.post(
+        PREVIEW_URL,
+        _preview_payload(dataset_b, "ws-a-private-preview-model"),
+        format="json",
+    )
+    assert resp_b_no_ambient.status_code == 400, resp_b_no_ambient.json()
+    assert "not available" in str(resp_b_no_ambient.json()).lower()
+    provider.assert_not_called()
 
     key_b = OrgApiKey.no_workspace_objects.create(
         type="user", user=user, organization=organization, workspace=ws_b
@@ -277,6 +313,11 @@ def test_run_prompt_worker_sibling_custom_endpoint_cannot_hijack_catalog_model(
         raise AssertionError("Sibling workspace custom endpoint must not be called")
 
     monkeypatch.setattr(requests, "post", fail_custom_http)
+    monkeypatch.setattr(
+        "agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers."
+        "custom_model_handler.post_custom_endpoint",
+        fail_custom_http,
+    )
 
     ws_a = _create_workspace(organization, user, "Endpoint WS A")
     ws_b = _create_workspace(organization, user, "Endpoint WS B")
@@ -434,3 +475,312 @@ def test_custom_model_scope_boundaries_without_workspace_on_init(
             mgr_org.get_api_key(organization.id)
     finally:
         clear_workspace_context()
+
+
+def test_edit_custom_model_keeps_org_level_workspace_none(
+    api_client, organization, user, workspace
+):
+    org_model = _create_custom_model(
+        organization,
+        None,
+        user,
+        "org-shared-editable-model",
+        "openai",
+        {"api_key": "sk-synthetic-org-editable"},
+    )
+    key_default = OrgApiKey.no_workspace_objects.create(
+        type="user", user=user, organization=organization, workspace=workspace
+    )
+    api_client.credentials(
+        HTTP_X_API_KEY=key_default.api_key, HTTP_X_SECRET_KEY=key_default.secret_key
+    )
+    resp = api_client.patch(
+        "/model-hub/custom_models/edit/",
+        {
+            "id": str(org_model.id),
+            "input_token_cost": 12.5,
+            "output_token_cost": 25.0,
+        },
+        format="json",
+    )
+    assert resp.status_code == 200, resp.json()
+    refreshed = CustomAIModel.no_workspace_objects.get(id=org_model.id)
+    assert refreshed.workspace_id is None
+    assert refreshed.input_token_cost == 12.5
+    assert refreshed.output_token_cost == 25.0
+
+
+def test_org_level_custom_endpoint_handler_and_cost_from_nondefault_workspace(
+    organization, user, monkeypatch
+):
+    ws_b = _create_workspace(organization, user, "Custom Handler WS B")
+    org_model = CustomAIModel.no_workspace_objects.create(
+        organization=organization,
+        workspace=None,
+        created_by=user,
+        user_model_id="org-custom-endpoint-model",
+        provider="custom",
+        input_token_cost=10.0,
+        output_token_cost=20.0,
+        key_config={
+            "api_base": "https://org-custom.example.test/v1/chat",
+            "headers": {"Authorization": "Bearer synthetic-org-token"},
+        },
+    )
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {
+        "choices": [{"message": {"content": COMPLETED}}],
+        "usage": {"prompt_tokens": 1000, "completion_tokens": 500},
+    }
+    fake_resp.text = '{"choices":[{"message":{"content":"completed"}}]}'
+    mock_post = MagicMock(return_value=fake_resp)
+    monkeypatch.setattr(
+        "agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers."
+        "custom_model_handler.post_custom_endpoint",
+        mock_post,
+    )
+
+    set_workspace_context(workspace=ws_b, organization=organization, user=user)
+    try:
+        text, value_info = _make_run_prompt(
+            org_model.user_model_id, organization.id, ws_b.id
+        ).litellm_response()
+    finally:
+        clear_workspace_context()
+
+    assert text == COMPLETED
+    mock_post.assert_called_once()
+    assert value_info.get("cost", 0) > 0
+
+
+def test_is_model_in_catalog_accepts_org_level_and_rejects_sibling_custom_model(
+    organization, user
+):
+    from model_hub.utils.llm_providers import is_model_in_catalog
+
+    ws_a = _create_workspace(organization, user, "Catalog WS A")
+    ws_b = _create_workspace(organization, user, "Catalog WS B")
+    _create_custom_model(
+        organization,
+        None,
+        user,
+        "org-catalog-custom-model",
+        "custom",
+        {"api_base": "https://org-catalog.example.test/v1/chat", "headers": {}},
+    )
+    _create_custom_model(
+        organization,
+        ws_a,
+        user,
+        "ws-a-catalog-private-model",
+        "custom",
+        {"api_base": "https://ws-a-catalog.example.test/v1/chat", "headers": {}},
+    )
+
+    set_workspace_context(workspace=ws_b, organization=organization, user=user)
+    try:
+        assert (
+            is_model_in_catalog(
+                "org-catalog-custom-model",
+                organization_id=organization.id,
+                workspace_id=ws_b.id,
+            )
+            is True
+        )
+        assert (
+            is_model_in_catalog(
+                "ws-a-catalog-private-model",
+                organization_id=organization.id,
+                workspace_id=ws_b.id,
+            )
+            is False
+        )
+    finally:
+        clear_workspace_context()
+
+
+def test_catalog_chat_row_custom_model_query_count(organization, user, monkeypatch):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    provider = MagicMock(return_value=_completion())
+    monkeypatch.setattr(litellm, "completion", provider)
+
+    ws_b = _create_workspace(organization, user, "Query Count WS B")
+    ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=ws_b,
+        provider="openai",
+        key="sk-synthetic-query-count-openai",
+        user=user,
+    )
+
+    clear_workspace_context()
+    try:
+        with CaptureQueriesContext(connection) as ctx:
+            text, _meta = _make_run_prompt(
+                "gpt-4o", organization.id, ws_b.id
+            ).litellm_response()
+    finally:
+        clear_workspace_context()
+
+    assert text == COMPLETED
+    custom_table = CustomAIModel._meta.db_table
+    custom_queries = [
+        q["sql"] for q in ctx.captured_queries if custom_table in q["sql"]
+    ]
+    assert len(custom_queries) <= 2, (
+        f"Expected <=2 custom model queries, got {len(custom_queries)}"
+    )
+
+
+def test_evaluate_condition_never_falls_back_to_workspaceless_run_prompt(
+    organization, user, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from model_hub.views import develop_dataset as dd_views
+
+    ws_b = _create_workspace(organization, user, "Condition WS B")
+    calls = []
+
+    def failing_run_prompt(*args, **kwargs):
+        calls.append(kwargs)
+        raise RuntimeError("simulated RunPrompt init failure")
+
+    monkeypatch.setattr(dd_views, "RunPrompt", failing_run_prompt)
+
+    fake_row = SimpleNamespace(
+        dataset=SimpleNamespace(organization=organization, workspace=ws_b)
+    )
+    view = dd_views.ConditionalColumnView()
+    result = view._evaluate_condition("1 == 1", fake_row, org_id=organization.id)
+
+    assert result is False
+    assert len(calls) == 1
+    assert calls[0]["workspace_id"] == ws_b.id
+
+
+def test_custom_model_rejects_inactive_deleted_foreign_and_soft_deleted(
+    organization, user
+):
+    ws_active = _create_workspace(organization, user, "Blocked Active WS")
+    ws_inactive = _create_workspace(
+        organization, user, "Blocked Inactive WS", is_active=False
+    )
+    ws_deleted = _create_workspace(
+        organization, user, "Blocked Deleted WS", deleted=True
+    )
+    other_org = Organization.objects.create(name="Blocked Other Org")
+    ws_other_org = _create_workspace(other_org, user, "Blocked Other Org WS")
+
+    _create_custom_model(
+        organization,
+        ws_inactive,
+        user,
+        "inactive-ws-model",
+        "openai",
+        {"api_key": "sk-synthetic-inactive-ws"},
+    )
+    _create_custom_model(
+        organization,
+        ws_deleted,
+        user,
+        "deleted-ws-model",
+        "openai",
+        {"api_key": "sk-synthetic-deleted-ws"},
+    )
+    _create_custom_model(
+        other_org,
+        ws_other_org,
+        user,
+        "cross-org-same-name",
+        "openai",
+        {"api_key": "sk-synthetic-other-org"},
+    )
+    soft_deleted = _create_custom_model(
+        organization,
+        ws_active,
+        user,
+        "soft-deleted-model",
+        "openai",
+        {"api_key": "sk-synthetic-soft-deleted"},
+    )
+    CustomAIModel.no_workspace_objects.filter(id=soft_deleted.id).update(deleted=True)
+
+    _create_custom_model(
+        organization,
+        ws_active,
+        user,
+        "active-ws-model",
+        "openai",
+        {"api_key": "sk-synthetic-active-ws"},
+    )
+
+    clear_workspace_context()
+    try:
+        # 1. Model in inactive workspace, called with that workspace.
+        with pytest.raises(UnavailableModelError):
+            LiteLLMModelManager(
+                "inactive-ws-model",
+                organization_id=organization.id,
+                workspace_id=ws_inactive.id,
+            ).get_api_key(organization.id, workspace_id=ws_inactive.id)
+
+        # 2. Model in deleted workspace, called with that workspace.
+        with pytest.raises(UnavailableModelError):
+            LiteLLMModelManager(
+                "deleted-ws-model",
+                organization_id=organization.id,
+                workspace_id=ws_deleted.id,
+            ).get_api_key(organization.id, workspace_id=ws_deleted.id)
+
+        # 3. Same-name model in another org.
+        with pytest.raises(UnavailableModelError):
+            LiteLLMModelManager(
+                "cross-org-same-name",
+                organization_id=organization.id,
+                workspace_id=ws_active.id,
+            ).get_api_key(organization.id, workspace_id=ws_active.id)
+
+        # 4. Soft-deleted custom model row.
+        with pytest.raises(UnavailableModelError):
+            LiteLLMModelManager(
+                "soft-deleted-model",
+                organization_id=organization.id,
+                workspace_id=ws_active.id,
+            ).get_api_key(organization.id, workspace_id=ws_active.id)
+
+        # 5. Ambient workspace from another org fails closed.
+        set_workspace_context(workspace=ws_other_org, organization=other_org, user=user)
+        with pytest.raises(UnavailableModelError):
+            LiteLLMModelManager(
+                "active-ws-model",
+                organization_id=organization.id,
+                workspace_id=ws_active.id,
+            ).get_api_key(organization.id, workspace_id=ws_active.id)
+    finally:
+        clear_workspace_context()
+
+
+def test_model_manager_without_workspace_does_not_list_nondefault_workspace_models(
+    organization, user
+):
+    ws_b = _create_workspace(organization, user, "No-WS List Private WS B")
+    _create_custom_model(
+        organization,
+        ws_b,
+        user,
+        "ws-b-private-list-model",
+        "openai",
+        {"api_key": "sk-synthetic-ws-b-list"},
+    )
+    clear_workspace_context()
+    try:
+        mgr = LiteLLMModelManager(organization_id=organization.id)
+    finally:
+        clear_workspace_context()
+
+    names = {m["model_name"] for m in mgr.models}
+    assert "ws-b-private-list-model" not in names

@@ -113,9 +113,16 @@ class ModelHandlerFactory:
             return TTSHandler(context)
 
         # 4. Custom models (check if registered as CustomAIModel)
-        if cls._is_custom_model(
-            context.model, context.organization_id, context.workspace_id
-        ):
+        if context.custom_model_resolved:
+            is_custom = bool(
+                context.resolved_custom_model is not None
+                and context.resolved_custom_model.provider == "custom"
+            )
+        else:
+            is_custom = cls._is_custom_model(
+                context.model, context.organization_id, context.workspace_id
+            )
+        if is_custom:
             from .handlers.custom_model_handler import CustomModelHandler
 
             logger.debug("Using CustomModelHandler")

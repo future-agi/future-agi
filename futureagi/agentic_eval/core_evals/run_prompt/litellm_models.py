@@ -1,5 +1,7 @@
 import os
 
+from django.db.models import Q
+
 import structlog
 
 from accounts.models.organization import Organization
@@ -116,6 +118,11 @@ class LiteLLMModelManager:
         # The saved provider key entry the last get_api_key call resolved to;
         # None when it used a custom model's credentials.
         self.api_key_entry = None
+        # The CustomAIModel row resolved during this manager's lookups, plus a
+        # per-instance cache (misses included) so repeated calls don't re-query.
+        self.resolved_custom_model = None
+        self._custom_model_cache: dict[tuple[str, str, str], object] = {}
+        self._custom_model_names: dict[tuple[str, str], set[str]] = {}
         self._remove_failed_models()
         self._catalog_models = list(self.models)
         if organization_id:
@@ -123,47 +130,57 @@ class LiteLLMModelManager:
             self._remove_failed_models()
 
     def _add_custom_models(self, organization_id, workspace_id=None):
-        if workspace_id:
-            workspace = get_current_workspace()
-            if workspace is not None and (
-                str(workspace.pk) != str(workspace_id)
-                or str(workspace.organization_id) != str(organization_id)
-            ):
-                return
-            base_fallback = (
-                CustomAIModel.no_workspace_objects.all()
-                if workspace is not None
-                else CustomAIModel.objects.all()
+        resolved_workspace_id, allowed = self._resolve_workspace_scope(
+            organization_id, workspace_id
+        )
+        if not allowed:
+            return
+
+        workspace = get_current_workspace()
+        base_models = (
+            CustomAIModel.no_workspace_objects.all()
+            if workspace is not None
+            else CustomAIModel.objects.all()
+        )
+        if resolved_workspace_id:
+            rows = list(
+                base_models.filter(
+                    Q(
+                        organization_id=organization_id,
+                        workspace_id=resolved_workspace_id,
+                        workspace__organization_id=organization_id,
+                        workspace__is_active=True,
+                        workspace__deleted=False,
+                        deleted=False,
+                    )
+                    | Q(
+                        organization_id=organization_id,
+                        workspace_id__isnull=True,
+                        organization__workspaces__pk=resolved_workspace_id,
+                        organization__workspaces__is_active=True,
+                        organization__workspaces__deleted=False,
+                        deleted=False,
+                    )
+                )
+                .distinct()
+                .values("user_model_id", "provider", "workspace_id")
             )
-            org_models = list(
-                base_fallback.filter(
-                    organization_id=organization_id,
-                    workspace_id__isnull=True,
-                    organization__workspaces__pk=workspace_id,
-                    organization__workspaces__is_active=True,
-                    organization__workspaces__deleted=False,
-                    deleted=False,
-                ).values("user_model_id", "provider")
-            )
-            workspace_models = list(
-                CustomAIModel.objects.filter(
-                    organization_id=organization_id,
-                    workspace_id=workspace_id,
-                    workspace__organization_id=organization_id,
-                    workspace__is_active=True,
-                    workspace__deleted=False,
-                    deleted=False,
-                ).values("user_model_id", "provider")
-            )
-            # Workspace-scoped rows follow org-level rows so they take
-            # precedence in models_dict.
-            custom_models = org_models + workspace_models
+            # Org-level rows first so workspace-scoped rows take precedence.
+            rows.sort(key=lambda r: r["workspace_id"] is not None)
+            custom_models = rows
         else:
             custom_models = list(
-                CustomAIModel.objects.filter(
-                    organization=organization_id,
-                ).values("user_model_id", "provider")
+                base_models.filter(
+                    organization_id=organization_id,
+                    workspace_id__isnull=True,
+                    deleted=False,
+                ).values("user_model_id", "provider", "workspace_id")
             )
+
+        scope_key = (str(organization_id), str(resolved_workspace_id or ""))
+        self._custom_model_names[scope_key] = {
+            m["user_model_id"] for m in custom_models
+        }
 
         # Convert self.models list into dict keyed by model_name
         models_dict = {m["model_name"]: m for m in self.models}
@@ -314,42 +331,62 @@ class LiteLLMModelManager:
         return effective_workspace_id, True
 
     def _query_custom_model(self, organization_id, resolved_workspace_id, target_model):
+        cache_key = (
+            str(organization_id),
+            str(resolved_workspace_id or ""),
+            str(target_model),
+        )
+        if cache_key in self._custom_model_cache:
+            return self._custom_model_cache[cache_key]
+
+        scope_key = (str(organization_id), str(resolved_workspace_id or ""))
+        known_names = self._custom_model_names.get(scope_key)
+        if known_names is not None and target_model not in known_names:
+            self._custom_model_cache[cache_key] = None
+            return None
+
         workspace = get_current_workspace()
-        fallback_models = CustomAIModel.objects.all()
+        base_models = (
+            CustomAIModel.no_workspace_objects.all()
+            if workspace is not None
+            else CustomAIModel.objects.all()
+        )
         if resolved_workspace_id:
-            custom_model = CustomAIModel.objects.filter(
+            matches = list(
+                base_models.filter(
+                    Q(
+                        organization_id=organization_id,
+                        workspace_id=resolved_workspace_id,
+                        workspace__organization_id=organization_id,
+                        workspace__is_active=True,
+                        workspace__deleted=False,
+                        user_model_id=target_model,
+                        deleted=False,
+                    )
+                    | Q(
+                        organization_id=organization_id,
+                        workspace_id__isnull=True,
+                        organization__workspaces__pk=resolved_workspace_id,
+                        organization__workspaces__is_active=True,
+                        organization__workspaces__deleted=False,
+                        user_model_id=target_model,
+                        deleted=False,
+                    )
+                ).distinct()
+            )
+            # Prefer workspace-scoped row over org-level fallback.
+            matches.sort(key=lambda m: m.workspace_id is None)
+            result = matches[0] if matches else None
+        else:
+            result = base_models.filter(
                 organization_id=organization_id,
-                workspace_id=resolved_workspace_id,
-                workspace__organization_id=organization_id,
-                workspace__is_active=True,
-                workspace__deleted=False,
+                workspace_id__isnull=True,
                 user_model_id=target_model,
                 deleted=False,
             ).first()
-            if custom_model is not None:
-                return custom_model
 
-            # Only an active workspace of this organization inherits an
-            # org-level custom model. When a non-default ambient workspace is
-            # bound, CustomAIModel.objects hides workspace=None rows; read the
-            # fallback via no_workspace_objects after matching the scope.
-            base_models = (
-                CustomAIModel.no_workspace_objects.all()
-                if workspace is not None
-                else CustomAIModel.objects.all()
-            )
-            fallback_models = base_models.filter(
-                organization__workspaces__pk=resolved_workspace_id,
-                organization__workspaces__is_active=True,
-                organization__workspaces__deleted=False,
-            )
-
-        return fallback_models.filter(
-            organization_id=organization_id,
-            workspace_id__isnull=True,
-            user_model_id=target_model,
-            deleted=False,
-        ).first()
+        self._custom_model_cache[cache_key] = result
+        return result
 
     def _find_custom_model(self, organization_id, workspace_id, model_name=None):
         """Workspace-scoped custom model wins if present; falls back to an
@@ -390,6 +427,7 @@ class LiteLLMModelManager:
                 custom_model_credential_error,
             )
 
+            self.resolved_custom_model = custom_model
             credentials = custom_model.actual_json
             error = custom_model_credential_error(custom_model.provider, credentials)
             if error:

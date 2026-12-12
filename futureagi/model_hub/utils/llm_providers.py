@@ -46,15 +46,16 @@ def get_provider_logo_url(
 _NON_CHAT_MODES = ("audio", "stt", "tts", "image_generation")
 
 
-def is_model_in_catalog(model_name: str, organization_id=None) -> bool:
+def is_model_in_catalog(
+    model_name: str, organization_id=None, workspace_id=None
+) -> bool:
     """Check if a model is available at runtime (including custom models).
 
     Uses LiteLLMModelManager's filtered model list — the same source the
     execution path resolves against — rather than raw AVAILABLE_MODELS,
     which still contains models stripped by the runtime deny-list
     (_remove_failed_models). Custom models are merged in by the manager
-    via the default CustomAIModel manager, which already excludes
-    soft-deleted rows.
+    using the organization and workspace scope rules.
 
     Audio/image requests send bare model names (e.g. "tts-1", "dall-e-3")
     while the catalog stores provider- or size-prefixed variants
@@ -65,7 +66,9 @@ def is_model_in_catalog(model_name: str, organization_id=None) -> bool:
     from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 
     manager = LiteLLMModelManager(
-        model_name=model_name, organization_id=organization_id
+        model_name=model_name,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
     )
     if any(m["model_name"] == model_name for m in manager.models):
         return True

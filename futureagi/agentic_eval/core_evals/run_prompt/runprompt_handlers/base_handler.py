@@ -88,6 +88,9 @@ class ModelHandlerContext:
 
     # Whether api_key is the organization's key saved under AI Providers
     uses_saved_provider_key: bool = False
+    # CustomAIModel row already resolved under the org/workspace rule (None on miss).
+    resolved_custom_model: Any = None
+    custom_model_resolved: bool = False
 
     @classmethod
     def from_run_prompt(
