@@ -2195,6 +2195,7 @@ class AgentccGatewayViewSet(ViewSet):
         responses={
             200: GatewayBatchCancelResponseSerializer,
             **GATEWAY_BAD_REQUEST_OR_NOT_FOUND_RESPONSES,
+            403: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
