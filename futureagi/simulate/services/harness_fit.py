@@ -38,6 +38,7 @@ from simulate.services.harness_releases import (
     adaptation_of,
     archive_files,
     connects,
+    is_public_benchmark_suite,
     open_adaptation_recovery,
     open_approval,
     organization_agent_version,
@@ -166,14 +167,16 @@ def _solution_tools(
     )
 
 
-def agent_of(agent_version) -> dict[str, Any]:
+def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any]:
     """The agent as its provider defines it: its own tools (bindable), its platform actions,
     its instructions and the digest of the profile they were read from. A code agent is defined
     by the reading of its code."""
     from simulate.services import harness_code_agents
 
     if harness_code_agents.is_code_agent(agent_version):
-        return harness_code_agents.agent_of(agent_version)
+        return harness_code_agents.agent_of(
+            agent_version, allow_empty_tools=allow_empty_tools
+        )
     definition = agent_version.agent_definition
     connector = str(definition.provider or "").strip().lower()
     provider = CONNECTOR_PROVIDERS.get(connector)
@@ -316,6 +319,8 @@ def model_pairing(
 ) -> dict[str, str | None]:
     """World tool → agent tool, as the model pairs them, or by names when it can't answer. The
     same names always pair."""
+    if not world_tools or not agent["tools"]:
+        return {tool["name"]: None for tool in world_tools}
     # v2: one agent tool may pair with several world tools.
     key = f"harness-fit:pairing:v2:{agent['digest']}:{world_digest}"
     found = cache.get(key)
@@ -422,7 +427,14 @@ def release_conflicts(suite, agent_version) -> dict[str, Any]:
 
 
 def _world_tools(suite) -> list[dict[str, Any]]:
-    return list({t["name"]: t for r in _chain(suite) for t in r.tools}.values())
+    return list(
+        {
+            t["name"]: t
+            for r in _chain(suite)
+            for t in (r.tools or [])
+            if isinstance(t, dict) and t.get("name")
+        }.values()
+    )
 
 
 def resolved_pairing(
@@ -481,9 +493,10 @@ def release_fit(
     """The pairing table, the cases it can measure and the agent's platform actions. `pairing`
     is the person's edits over the suggestion (`resolved_pairing`), or, with `frozen`, the
     complete map an adaptation stored, shown as it was reviewed and never suggested again."""
-    agent = agent_of(agent_version)
-    agent_tools, platform_actions = agent["tools"], agent["platform_actions"]
     world_tools = _world_tools(suite)
+    allow_empty_tools = is_public_benchmark_suite(suite)
+    agent = agent_of(agent_version, allow_empty_tools=allow_empty_tools)
+    agent_tools, platform_actions = agent["tools"], agent["platform_actions"]
     names = {tool["name"] for tool in agent_tools}
     paired = (_frozen_pairing(pairing, world_tools, names) if frozen else None) or (
         resolved_pairing(suite, agent_version, pairing, agent=agent)

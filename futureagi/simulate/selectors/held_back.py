@@ -329,11 +329,14 @@ def coding_agent_run(read: Mapping[str, Any]) -> dict[str, Any]:
     job = read.get("job") or {}
     metadata = job.get("metadata") or {}
     shown = {name: read[name] for name in _RUN_FIELDS if name in read}
-    failure = (shown.get("status") or {}).get("failure")
-    if isinstance(failure, Mapping):
-        shown["status"] = {
-            **shown["status"],
-            "failure": {
+    status = shown.get("status")
+    if isinstance(status, Mapping):
+        trimmed_status = dict(status)
+        if "failure_summary" in trimmed_status:
+            trimmed_status["failure_summary"] = None
+        failure = trimmed_status.get("failure")
+        if isinstance(failure, Mapping):
+            trimmed_status["failure"] = {
                 **{
                     name: failure[name]
                     for name in _RUN_FAILURE_FIELDS
@@ -345,8 +348,8 @@ def coding_agent_run(read: Mapping[str, Any]) -> dict[str, Any]:
                     else {}
                 ),
                 "message": coding_agent_failure_message(failure),
-            },
-        }
+            }
+        shown["status"] = trimmed_status
     return {
         **shown,
         "job": {

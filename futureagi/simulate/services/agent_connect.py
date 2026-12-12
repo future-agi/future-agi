@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -277,6 +278,74 @@ def _require_reading() -> None:
         )
 
 
+SCAN_CONTENT_KEY = "content_key"
+SCAN_REUSE_DAYS = 7
+
+
+def _scan_content_key(
+    organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
+) -> str | None:
+    """The same code gets the same key, whichever page or upload sent it: a GitHub
+    commit and folder, or the file contents of an upload."""
+    folder = _subfolder(source)
+    if source.get("kind") == "github":
+        commit = str(source.get("commit_sha") or "")
+        if not commit:
+            from simulate.services.agent_versions import branch_head_of
+
+            try:
+                commit = str(
+                    branch_head_of(organization_id, workspace_id, dict(source)) or ""
+                )
+            except Exception:  # noqa: BLE001 - an unknown head just scans afresh
+                logger.info("agent_scan_content_key_unavailable", kind="github")
+                return None
+        if not commit:
+            return None
+        repository = str(source.get("repository") or "").lower()
+        return f"github:{repository}:{commit}:{folder}"
+    if source.get("kind") != "archive":
+        return None
+    import hashlib
+
+    from simulate.services.harness_versioning.archives import (
+        get_archive,
+        member_digests,
+    )
+    from simulate.services.hosted_harness_gateway import _source_object_key
+
+    try:
+        digests = member_digests(
+            get_archive(
+                _source_object_key(
+                    organization_id, str(source.get("archive_artifact_id"))
+                )
+            )
+        )
+    except Exception:  # noqa: BLE001 - an unreadable upload just scans afresh
+        logger.info("agent_scan_content_key_unavailable")
+        return None
+    body = "\n".join(f"{path}:{sha}" for path, (sha, _) in sorted(digests.items()))
+    return f"archive:{hashlib.sha256(body.encode()).hexdigest()}:{folder}"
+
+
+def _earlier_scan(organization, workspace, content_key: str | None) -> AgentScan | None:
+    if not content_key:
+        return None
+    return (
+        AgentScan.no_workspace_objects.filter(
+            organization=organization,
+            workspace=workspace,
+            status=AgentScan.Status.FOUND,
+            report__isnull=False,
+            finished_at__gte=timezone.now() - timedelta(days=SCAN_REUSE_DAYS),
+            **{f"source__{SCAN_CONTENT_KEY}": content_key},
+        )
+        .order_by("-finished_at")
+        .first()
+    )
+
+
 def start_scan(
     *, organization, workspace, user, source: Mapping[str, Any]
 ) -> AgentScan:
@@ -287,11 +356,34 @@ def start_scan(
 
     cleaned = _clean_source(source)
     cleaned = _check_source(organization.id, getattr(workspace, "id", None), cleaned)
+    content_key = _scan_content_key(
+        organization.id, getattr(workspace, "id", None), cleaned
+    )
+    earlier = _earlier_scan(organization, workspace, content_key)
+    if earlier is not None:
+        now = timezone.now()
+        scan = AgentScan.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user if getattr(user, "pk", None) else None,
+            source={**cleaned, SCAN_CONTENT_KEY: content_key},
+            status=earlier.status,
+            report=earlier.report,
+            started_at=now,
+            finished_at=now,
+        )
+        logger.info(
+            "agent_scan_reused",
+            scan_id=str(scan.id),
+            reused_scan_id=str(earlier.id),
+            kind=cleaned.get("kind"),
+        )
+        return scan
     scan = AgentScan.no_workspace_objects.create(
         organization=organization,
         workspace=workspace,
         created_by=user if getattr(user, "pk", None) else None,
-        source=cleaned,
+        source={**cleaned, SCAN_CONTENT_KEY: content_key} if content_key else cleaned,
     )
     transaction.on_commit(lambda: schedule_agent_scan(scan.id))
     logger.info(
@@ -613,7 +705,9 @@ def connect_checked_source(
     queue_check: bool = True,
     source_fingerprint: str | None = None,
     project_selection: ProductionProjectSelection | None = None,
+    required_names: Iterable[str] | None = None,
     found_checked: bool = False,
+    required_choices: Iterable[Iterable[str]] | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
@@ -674,6 +768,8 @@ def connect_checked_source(
                     user=user if getattr(user, "pk", None) else None,
                     activate=queue_check,
                     source_fingerprint=source_fingerprint,
+                    required_names=required_names,
+                    required_choices=required_choices,
                 )
                 if project_selection is not None and project_selection.has_any:
                     apply_production_project_selection(
@@ -798,6 +894,8 @@ def connect_agent(
     env_values: Mapping[str, str] | None = None,
     secret_files: list | None = None,
     project_selection: ProductionProjectSelection | None = None,
+    required_names: Iterable[str] | None = None,
+    required_choices: Iterable[Iterable[str]] | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source, and start the version's
     reading. The same repository, folder and branch connected again answers the
@@ -839,6 +937,8 @@ def connect_agent(
         secret_files=secret_files,
         source_fingerprint=uploaded_fingerprint(organization.id, cleaned),
         project_selection=project_selection,
+        required_names=required_names,
+        required_choices=required_choices,
     )
 
 

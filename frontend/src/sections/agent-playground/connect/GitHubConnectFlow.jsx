@@ -32,6 +32,7 @@ import {
 } from "src/api/integrations";
 import {
   useAgentScan,
+  useStopReplacedScan,
   useConnectAgent,
   useStartScan,
 } from "src/api/agents/agentConnect";
@@ -40,6 +41,7 @@ import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";
+import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
 import {
   FormFooter,
   PreflightRow,
@@ -59,6 +61,7 @@ import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
 import useSoleAgentPick from "./useSoleAgentPick";
 import { githubSource } from "./githubSource";
+import { choiceNames, choicesPayload, mergeChoices } from "./envChoices";
 import {
   clearConnectDraft,
   credentialFileRefs,
@@ -67,6 +70,7 @@ import {
   preflightMissingFileNames,
   preflightMissingNames,
   preflightRejectedNames,
+  preflightChoiceGroups,
   preflightRequiredNames,
   readConnectDraft,
   saveConnectDraft,
@@ -493,6 +497,7 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
       >
         <Box sx={{ flex: 1, minWidth: 0, width: "100%" }}>
           <Field
+            id={PREFLIGHT_FIELD.repo}
             label="Repository link"
             required
             mono
@@ -668,6 +673,7 @@ export default function GitHubConnectFlow({
   ]);
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
+  const stopScan = useStopReplacedScan(scanId);
   const connect = useConnectAgent();
   useEffect(() => {
     onBusyChange?.(connect.isPending);
@@ -726,7 +732,10 @@ export default function GitHubConnectFlow({
     setManual(false);
     startScan.mutate(scanned, {
       onSuccess: (data) => {
-        if (currentSource.current !== scannedFor) return;
+        if (currentSource.current !== scannedFor) {
+          stopScan(data.id);
+          return;
+        }
         setScanSource(scanned);
         setScanId(data.id);
       },
@@ -774,6 +783,9 @@ export default function GitHubConnectFlow({
   );
   const [learnedEnv, setLearnedEnv] = useState(null);
   const scanRequiredEnvNames = manual ? [] : picked?.requiredEnvNames || [];
+  const scanRequiredEnvChoices = choicesPayload(
+    manual ? [] : picked?.requiredEnvChoices,
+  );
   const selection = selectionKey(
     scanSource,
     scanId,
@@ -850,7 +862,18 @@ export default function GitHubConnectFlow({
       ...preflightRejectedNames(checkResult),
     ]),
   ];
-  const allEnvNames = [...new Set([...envNames, ...requiredEnvNames])];
+  const allEnvNames = [
+    ...new Set([
+      ...envNames,
+      ...requiredEnvNames,
+      ...choiceNames(
+        mergeChoices(
+          scanRequiredEnvChoices,
+          preflightChoiceGroups(checkResult),
+        ),
+      ),
+    ]),
+  ];
   const credentials = credentialsOf(held, selection);
   const credentialFileMissing =
     missingFileNames.length > 0 && credentials.secretFiles.length === 0;
@@ -893,6 +916,7 @@ export default function GitHubConnectFlow({
         entry: chosenEntry,
         envNames,
         requiredEnvNames: scanRequiredEnvNames,
+        requiredEnvChoices: scanRequiredEnvChoices,
         connectedAgentId: manual ? null : picked?.connectedAgentId || null,
         name: defaultName(
           manual ? { subfolder: chosenFolder } : picked,
@@ -926,6 +950,12 @@ export default function GitHubConnectFlow({
         ...(scan.data?.commitSha ? { commit_sha: scan.data.commitSha } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, allEnvNames),
+        ...(requiredEnvNames.length
+          ? { required_env_names: requiredEnvNames }
+          : {}),
+        ...(scanRequiredEnvChoices.length
+          ? { required_env_choices: scanRequiredEnvChoices }
+          : {}),
         ...(files.length ? { files } : {}),
         ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
@@ -1165,6 +1195,8 @@ export default function GitHubConnectFlow({
           requiredEnvNames={requiredEnvNames}
           missingEnvNames={missingEnvNames}
           rejectedEnvNames={rejectedEnvNames}
+          choiceGroups={preflightChoiceGroups(checkResult)}
+          requiredChoices={scanRequiredEnvChoices}
           values={credentials.values}
           onValue={(envName, value) => {
             setPreflightFeedback((prev) =>
