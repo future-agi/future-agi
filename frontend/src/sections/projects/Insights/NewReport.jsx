@@ -8,6 +8,7 @@ import {
   Button,
   CircularProgress,
   IconButton,
+  InputAdornment,
   LinearProgress,
   Menu,
   MenuItem,
@@ -148,7 +149,7 @@ function autoName(draft, scopeText) {
 function Step({ number, title, subtitle, children, action }) {
   return (
     <Section variant="panel">
-      <Stack direction="row" spacing={1.5} alignItems="flex-start">
+      <Stack direction="row" spacing={1.5} useFlexGap alignItems="flex-start">
         <Box
           aria-hidden
           sx={{
@@ -158,7 +159,7 @@ function Step({ number, title, subtitle, children, action }) {
             bgcolor: "background.neutral",
             border: "1px solid",
             borderColor: "divider",
-            display: "grid",
+            display: { xs: "none", sm: "grid" },
             placeItems: "center",
             typography: "s1",
             fontWeight: 600,
@@ -227,6 +228,7 @@ BusyLine.propTypes = {
 };
 
 function LensPicker({ value, onChange, disabled }) {
+  const { inHub } = useInsightsHub();
   return (
     <Box
       role="radiogroup"
@@ -234,12 +236,14 @@ function LensPicker({ value, onChange, disabled }) {
       sx={{
         display: "grid",
         gap: 1.25,
-        gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))",
+        gridTemplateColumns: inHub
+          ? "repeat(auto-fit, minmax(min(100%, 110px), 1fr))"
+          : "repeat(auto-fill, minmax(190px, 1fr))",
       }}
     >
       {LENSES.map((lens) => {
         const active = lens.key === value;
-        return (
+        const option = (
           <Box
             key={lens.key}
             component="button"
@@ -249,15 +253,28 @@ function LensPicker({ value, onChange, disabled }) {
             disabled={disabled}
             onClick={() => onChange(lens.key)}
             sx={{
-              p: 1.5,
+              p: inHub ? 0.75 : 1.5,
+              ...(inHub && {
+                minHeight: 46,
+                justifyContent: "center",
+                alignItems: "center",
+              }),
               textAlign: "left",
               font: "inherit",
               color: "text.primary",
               bgcolor: active ? "action.selected" : "background.paper",
               border: "1px solid",
-              // Selected is neutral, as in Environments; purple is only the
-              // keyboard focus ring below.
-              borderColor: active ? "text.secondary" : "divider",
+              borderColor: active
+                ? inHub
+                  ? "border.selected"
+                  : "text.secondary"
+                : "divider",
+              ...(inHub &&
+                active && {
+                  outline: "1px solid",
+                  outlineColor: "border.selected",
+                  outlineOffset: -2,
+                }),
               borderRadius: "8px",
               cursor: disabled ? "default" : "pointer",
               display: "flex",
@@ -277,10 +294,19 @@ function LensPicker({ value, onChange, disabled }) {
               <Iconify icon={lens.icon} width={16} />
               <Typography variant="subtitle2">{lens.title}</Typography>
             </Stack>
-            <Typography variant="caption" color="text.secondary">
-              {lens.description}
-            </Typography>
+            {!inHub && (
+              <Typography variant="caption" color="text.secondary">
+                {lens.description}
+              </Typography>
+            )}
           </Box>
+        );
+        return inHub ? (
+          <Tooltip key={lens.key} title={lens.description} describeChild arrow>
+            {option}
+          </Tooltip>
+        ) : (
+          option
         );
       })}
     </Box>
@@ -741,10 +767,19 @@ export default function NewReport({
     previewState.status === "done" && previewedConfig !== configKey;
 
   return (
-    <Stack spacing={2} sx={{ maxWidth: 880, mx: "auto" }}>
+    <Stack spacing={2} sx={{ maxWidth: inHub ? 1180 : 880, mx: "auto" }}>
       <PageHeader
         title="New report"
-        description="Pick what to learn and which traffic to read. A report samples it, summarises every item, groups them and measures each group."
+        info={
+          inHub
+            ? "Reports group a sample of your traffic and measure each group."
+            : undefined
+        }
+        description={
+          inHub
+            ? undefined
+            : "Pick what to learn and which traffic to read. A report samples it, summarises every item, groups them and measures each group."
+        }
         actions={
           <IconButton
             aria-label="Close new report"
@@ -810,20 +845,45 @@ export default function NewReport({
             required={draft.lens === "custom"}
             autoFocus={draft.lens === "custom" && !draft.question}
             InputLabelProps={{ shrink: true }}
-            helperText={`The report's heading and what its summary answers · ${draft.question.length}/500`}
+            InputProps={
+              inHub
+                ? {
+                    endAdornment: (
+                      <InputAdornment position="end">
+                        <Typography variant="caption" color="text.secondary">
+                          {draft.question.length}/500
+                        </Typography>
+                      </InputAdornment>
+                    ),
+                  }
+                : undefined
+            }
+            helperText={
+              inHub
+                ? undefined
+                : `The report's heading and what its summary answers · ${draft.question.length}/500`
+            }
           />
           <Box>
             <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
               {inHub ? "Analyse each" : "Read"}
             </Typography>
-            <Stack direction="row" spacing={2} alignItems="center">
+            <Stack
+              direction="row"
+              spacing={2}
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+            >
               <Tooltip
                 describeChild
                 arrow
                 title={
                   fixed
                     ? `Fixed by the ${UNITS[draft.unit].plural} handed over`
-                    : ""
+                    : inHub
+                      ? UNIT_HELP[draft.unit]
+                      : ""
                 }
               >
                 <ToggleButtonGroup
@@ -847,9 +907,11 @@ export default function NewReport({
                   ))}
                 </ToggleButtonGroup>
               </Tooltip>
-              <Typography variant="body2" color="text.secondary">
-                {UNIT_HELP[draft.unit]}
-              </Typography>
+              {!inHub && (
+                <Typography variant="body2" color="text.secondary">
+                  {UNIT_HELP[draft.unit]}
+                </Typography>
+              )}
             </Stack>
           </Box>
         </Stack>
@@ -904,8 +966,12 @@ export default function NewReport({
               >
                 {draft.scopeNotice ||
                   (draft.scope.dateOption !== CUSTOM
-                    ? "Runs again re-anchor this window to the time they start."
-                    : "Runs again read this same range.")}
+                    ? inHub
+                      ? "Rolling window"
+                      : "Runs again re-anchor this window to the time they start."
+                    : inHub
+                      ? "Fixed date range"
+                      : "Runs again read this same range.")}
               </Typography>
             </Box>
           )}
@@ -920,7 +986,7 @@ export default function NewReport({
               useFlexGap
             >
               {!fixed && (
-                <Box sx={{ minWidth: 200 }}>
+                <Box sx={{ minWidth: 0 }}>
                   {counting && !headline ? (
                     <Stack direction="row" spacing={1} alignItems="center">
                       <CircularProgress size={14} thickness={5} />
@@ -1161,14 +1227,20 @@ export default function NewReport({
           direction="row"
           alignItems="center"
           spacing={1.5}
+          useFlexGap
+          flexWrap="wrap"
           sx={{ mb: previewState.status === "idle" ? 0 : 2 }}
         >
           <Typography variant="subtitle2" sx={{ pl: 0.5 }}>
             Preview
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            Optional · see what the report reads from {PREVIEW_EXAMPLES} real{" "}
-            {UNITS[draft.unit].plural} before spending a full run
+            {!inHub && (
+              <>
+                Optional · see what the report reads from {PREVIEW_EXAMPLES}{" "}
+                real {UNITS[draft.unit].plural} before spending a full run
+              </>
+            )}
             <Box component="span" sx={{ display: "block" }}>
               <ActionCreditNote query={previewCredits} label="Preview" />
             </Box>
@@ -1253,16 +1325,28 @@ export default function NewReport({
           zIndex: 2,
           pl: 2,
           // Clear of the app's floating assistant buttons.
-          pr: 9,
+          pr: { xs: 2, sm: 9 },
           py: 1.25,
-
           borderColor: "divider",
+          ...(inHub && {
+            border: 0,
+            borderTop: 1,
+            borderColor: "divider",
+            borderRadius: 0,
+            pl: 0,
+          }),
 
           mb: 2,
         }}
       >
-        <Stack direction="row" alignItems="center" spacing={2}>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.5}
+          flexWrap="wrap"
+          useFlexGap
+        >
+          <Box sx={{ flex: "1 1 200px", minWidth: 0 }}>
             {starting.state.status === "busy" ? (
               <BusyLine
                 label={startPhase || "Starting…"}
@@ -1297,7 +1381,7 @@ export default function NewReport({
                     sentence,
                     estimate,
                     credits?.estimate > 0 && creditWords(credits.estimate),
-                    "it keeps running if you leave",
+                    !inHub && "it keeps running if you leave",
                   ]
                     .filter(Boolean)
                     .join(" · ")

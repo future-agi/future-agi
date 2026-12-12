@@ -10,7 +10,6 @@ import {
   Alert,
   Box,
   Button,
-  IconButton,
   Popover,
   Stack,
   Tooltip,
@@ -31,6 +30,7 @@ import {
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
+import WhyDelta from "./WhyDelta";
 import WhySaveDialog from "./WhySaveDialog";
 import { changeWindow, useChangeCount } from "./useChangeCount";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
@@ -87,6 +87,12 @@ const NO_CHANGES = "No changes found this week";
 const NOTHING_SAVED = "No explanations saved yet";
 const SPARK_HEIGHT = 120;
 const SPARK_WIDTH = 300;
+const FAMILY_ICON = {
+  agent: LANE_ICON.agent,
+  users: LANE_ICON.traffic,
+  measurement: LANE_ICON.eval,
+};
+const WEEKLY_ORIGIN = { from: "weekly-changes" };
 const FALLBACK_ICON = "solar:notes-linear";
 
 function LicenseSettings() {
@@ -141,46 +147,43 @@ SaveButton.propTypes = {
 
 function Frame({ observeId, line, action, children }) {
   return (
-    <Box sx={{ px: 2, pb: 3, maxWidth: 1152 }}>
+    <Box sx={{ px: { xs: 2, md: 3 }, pt: 2, pb: 5, maxWidth: 1240 }}>
+      <Button
+        component={RouterLink}
+        to={hubPath(observeId, HUB_TABS.REPORTS)}
+        size="small"
+        aria-label="Back to Reports"
+        color="inherit"
+        startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+        sx={{ px: 0, color: "text.secondary" }}
+      >
+        Reports
+      </Button>
       <Stack
         direction="row"
         alignItems="center"
-        gap={1}
-        sx={{ mb: 1.5, minWidth: 0 }}
+        flexWrap="wrap"
+        gap={1.5}
+        sx={{ mt: 0.5, mb: 2.5, minWidth: 0 }}
       >
-        <Tooltip title="Back to Reports">
-          <IconButton
-            component={RouterLink}
-            to={hubPath(observeId, HUB_TABS.REPORTS)}
-            size="small"
-            aria-label="Back to Reports"
-          >
-            <Iconify icon="solar:arrow-left-linear" />
-          </IconButton>
-        </Tooltip>
-        <Typography
-          variant="m1"
-          component="h2"
-          noWrap
-          sx={{ minWidth: 0, flexShrink: 0 }}
-        >
-          {PAGE_TITLE}
-        </Typography>
-        {line && (
-          <Typography
-            variant="s1"
-            noWrap
-            data-testid="why-list-count"
-            sx={{
-              minWidth: 0,
-              color: "text.tertiary",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {line}
+        <Stack gap={0.5} sx={{ minWidth: 0, flex: "1 1 240px" }}>
+          <Typography variant="m1" component="h2" sx={{ fontWeight: 600 }}>
+            {PAGE_TITLE}
           </Typography>
-        )}
-        {action && <Box sx={{ ml: "auto", flexShrink: 0 }}>{action}</Box>}
+          {line && (
+            <Typography
+              variant="s1"
+              data-testid="why-list-count"
+              sx={{
+                color: "text.tertiary",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {line}
+            </Typography>
+          )}
+        </Stack>
+        {action}
       </Stack>
       {children}
     </Box>
@@ -205,7 +208,13 @@ function RowEnd({ row }) {
     ? null
     : snapshotNotes(row).find((note) => note.key === "snapshot");
   return (
-    <Stack direction="row" alignItems="center" gap={1} sx={{ flexShrink: 0 }}>
+    <Stack
+      direction="row"
+      alignItems="center"
+      flexWrap="wrap"
+      gap={1}
+      sx={{ minWidth: 0 }}
+    >
       {chip && (
         <StatusBadge
           role="neutral"
@@ -263,6 +272,7 @@ function ExplanationRow({ row, observeId }) {
       <Box
         component={RouterLink}
         to={paths.dashboard.insightsHub.why(observeId, String(row.id))}
+        state={WEEKLY_ORIGIN}
         data-testid="why-list-row"
         sx={{
           display: "flex",
@@ -352,6 +362,7 @@ function Spark({ result, worse, grey }) {
     from !== null && from < model.points.length - 1
       ? model.points.slice(from)
       : null;
+  const last = model.points[model.points.length - 1];
   const before = changed ? model.points.slice(0, from + 1) : model.points;
   const hot =
     worse === false
@@ -380,12 +391,20 @@ function Spark({ result, worse, grey }) {
         overflow: "visible",
       }}
     >
-      {before.length > 1 && (
-        <path
-          d={path(before)}
+      {changed && model.onsetX !== null && (
+        <line
+          data-testid="why-card-onset"
+          x1={model.onsetX * SPARK_WIDTH}
+          x2={model.onsetX * SPARK_WIDTH}
+          y1={0}
+          y2={SPARK_HEIGHT}
           stroke={theme.palette.text.disabled}
-          {...line}
+          strokeDasharray="3 3"
+          vectorEffect="non-scaling-stroke"
         />
+      )}
+      {before.length > 1 && (
+        <path d={path(before)} stroke={theme.palette.text.disabled} {...line} />
       )}
       {changed && (
         <path
@@ -395,6 +414,12 @@ function Spark({ result, worse, grey }) {
           {...line}
         />
       )}
+      <circle
+        cx={xOf(last)}
+        cy={yOf(last)}
+        r={2.75}
+        fill={changed ? hot : theme.palette.text.disabled}
+      />
     </Box>
   );
 }
@@ -407,24 +432,20 @@ Spark.propTypes = {
 
 // The change once, as numbers: "61% ↓31". Colour on the change only.
 function CardDelta({ delta, grey }) {
-  const color =
-    grey || delta.worse === null
-      ? "text.tertiary"
-      : delta.worse
-        ? "status.danger.fg"
-        : "status.success.fg";
   return (
     <Typography
       component="span"
       variant="s1"
       noWrap
       data-testid="why-card-delta"
-      sx={{ flexShrink: 0, fontVariantNumeric: "tabular-nums" }}
+      sx={{
+        flexShrink: 0,
+        fontVariantNumeric: "tabular-nums",
+        fontWeight: 600,
+      }}
     >
       {delta.value}{" "}
-      <Box component="span" sx={{ fontWeight: 500, color }}>
-        {delta.change}
-      </Box>
+      <WhyDelta change={delta.change} worse={grey ? null : delta.worse} />
     </Typography>
   );
 }
@@ -443,7 +464,12 @@ CardDelta.propTypes = {
  * change once, the series with the changed stretch coloured (once its
  * snapshot is read), the answer line, and how sure. A noise card is grey.
  */
-function ExplanationCard({ row, snapshot, observeId, group }) {
+const ExplanationCard = React.memo(function ExplanationCard({
+  row,
+  snapshot,
+  observeId,
+  group,
+}) {
   const grey = row.family === "noise";
   const eyebrow = familyWord(row);
   const line = rowLine(row, group);
@@ -454,37 +480,67 @@ function ExplanationCard({ row, snapshot, observeId, group }) {
       <Box
         component={RouterLink}
         to={paths.dashboard.insightsHub.why(observeId, String(row.id))}
+        state={WEEKLY_ORIGIN}
         data-testid="why-list-row"
         data-grey={grey ? "true" : undefined}
         sx={{
           display: "flex",
           flexDirection: "column",
-          gap: 1,
+          gap: 1.5,
           height: 1,
           p: 2,
           border: "1px solid",
           borderColor: "divider",
-          borderRadius: 1,
-          bgcolor: grey ? "action.hover" : "background.paper",
+          borderRadius: "8px",
+          bgcolor: grey ? "background.muted" : "background.paper",
           color: "inherit",
           textDecoration: "none",
-          "&:hover": { bgcolor: grey ? "action.selected" : "action.hover" },
+          "&:hover": {
+            borderColor: "text.disabled",
+            bgcolor: "action.hover",
+          },
           "&:focus-visible": {
             outline: "2px solid",
             outlineColor: "border.focus",
           },
         }}
       >
-        {eyebrow && (
-          <Typography
-            variant="s3"
-            component="div"
-            noWrap
-            data-testid="why-row-family"
-            sx={{ color: "text.tertiary" }}
-          >
-            {eyebrow}
-          </Typography>
+        {(eyebrow || span) && (
+          <Stack direction="row" alignItems="center" gap={0.75}>
+            {eyebrow && (
+              <>
+                <Iconify
+                  icon={FAMILY_ICON[row.family] ?? FALLBACK_ICON}
+                  width={14}
+                  sx={{ flexShrink: 0, color: "text.tertiary" }}
+                />
+                <Typography
+                  variant="s1"
+                  component="div"
+                  noWrap
+                  data-testid="why-row-family"
+                  sx={{ color: "text.secondary" }}
+                >
+                  {eyebrow}
+                </Typography>
+              </>
+            )}
+            {span && (
+              <Typography
+                variant="s3"
+                component="span"
+                data-testid="why-row-window"
+                sx={{
+                  ml: "auto",
+                  flexShrink: 0,
+                  color: "text.tertiary",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {span}
+              </Typography>
+            )}
+          </Stack>
         )}
         <Stack
           direction="row"
@@ -495,11 +551,16 @@ function ExplanationCard({ row, snapshot, observeId, group }) {
           <Typography
             variant="s1"
             component="div"
-            noWrap
+            title={questionOf(row)}
             sx={{
-              flex: 1,
+              flex: "0 1 auto",
               minWidth: 0,
-              fontWeight: 500,
+              fontWeight: 600,
+              overflowWrap: "anywhere",
+              display: "-webkit-box",
+              WebkitBoxOrient: "vertical",
+              WebkitLineClamp: 2,
+              overflow: "hidden",
               color: grey ? "text.secondary" : "text.primary",
             }}
           >
@@ -514,36 +575,32 @@ function ExplanationCard({ row, snapshot, observeId, group }) {
             grey={grey}
           />
         )}
-        {(line || span) && (
-          <Typography
-            variant="s3"
-            component="div"
-            noWrap
-            sx={{ color: "text.secondary" }}
-          >
-            {line && <span data-testid="why-row-line">{line}</span>}
-            {line && span && " · "}
-            {span && (
-              <Box
+        <Stack gap={0.75} sx={{ mt: "auto", minWidth: 0 }}>
+          {line && (
+            <Stack direction="row" alignItems="center" gap={1}>
+              <Typography
+                variant="s1"
                 component="span"
-                data-testid="why-row-window"
-                sx={{
-                  color: "text.tertiary",
-                  fontVariantNumeric: "tabular-nums",
-                }}
+                noWrap
+                title={line}
+                data-testid="why-row-line"
+                sx={{ color: "text.secondary" }}
               >
-                {span}
-              </Box>
-            )}
-          </Typography>
-        )}
-        <Box sx={{ mt: "auto", minWidth: 0 }}>
+                {line}
+              </Typography>
+              <Iconify
+                icon="solar:alt-arrow-right-linear"
+                width={14}
+                sx={{ ml: "auto", flexShrink: 0, color: "text.tertiary" }}
+              />
+            </Stack>
+          )}
           <RowEnd row={row} />
-        </Box>
+        </Stack>
       </Box>
     </Box>
   );
-}
+});
 
 ExplanationCard.propTypes = {
   row: PropTypes.object.isRequired,
@@ -569,9 +626,8 @@ function UnexplainedCard({ change }) {
         minWidth: 0,
         px: 1.5,
         py: 1,
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: 1,
+        bgcolor: "background.muted",
+        borderRadius: "8px",
         color: "text.secondary",
         "&:focus-visible": {
           outline: "2px solid",
@@ -616,12 +672,8 @@ UnexplainedCard.propTypes = { change: PropTypes.object.isRequired };
 
 const GRID = {
   display: "grid",
-  gridTemplateColumns: {
-    xs: "minmax(0, 1fr)",
-    sm: "repeat(2, minmax(0, 1fr))",
-    md: "repeat(3, minmax(0, 1fr))",
-  },
-  gap: 1.5,
+  gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 308px), 1fr))",
+  gap: 2,
   m: 0,
   p: 0,
 };
@@ -677,6 +729,7 @@ function AllChangesRow({ change, observeId, onOpen }) {
         {...(linked
           ? {
               component: RouterLink,
+              state: WEEKLY_ORIGIN,
               to: paths.dashboard.insightsHub.why(
                 observeId,
                 change.explanationId,
@@ -863,7 +916,6 @@ function CapNote() {
   );
 }
 
-
 export default function WhyListPage() {
   const { observeId } = useParams();
   const [searchParams] = useSearchParams();
@@ -877,7 +929,12 @@ export default function WhyListPage() {
   const query = useWhyExplanations(observeId, { enabled: reading });
   const { count: weekCount } = useChangeCount(reading ? observeId : null);
   const recent = useRecentChanges(observeId, { enabled: reading });
-  const snapshots = useSnapshots(query.data, { enabled: reading });
+  const cached = Array.isArray(query.data);
+  const status = query.isError ? errorStatus(query.error) : null;
+  const refused = query.isError && isFinalError(status);
+  const snapshots = useSnapshots(refused ? null : query.data, {
+    enabled: reading && !refused,
+  });
 
   if (!flag.ready) return <ContentSkeleton variant="page" label="Loading" />;
   // The flag turned out off while the route was still registered.
@@ -920,8 +977,6 @@ export default function WhyListPage() {
   }
   if (preview === "empty") return frame(emptyState(NO_CHANGES));
 
-  const cached = Array.isArray(query.data);
-  const status = query.isError ? errorStatus(query.error) : null;
   // A failed later read keeps the rows already shown, unless it says the
   // project or its plan is gone.
   if (query.isError && (!cached || isFinalError(status))) {
@@ -948,14 +1003,18 @@ export default function WhyListPage() {
   // Each change's role, from the snapshots read; until every one is read,
   // none is said to be named by no explanation.
   const roles = eventRoles(snapshots.list);
+  const capped = cached && query.data.length >= LIST_CAP;
+  // An older explanation missing from a capped or stale list could still
+  // name one of these changes.
+  const complete = snapshots.complete && !capped && !query.isError;
   const changes = recent.events
-    ? recent.events.map((event) => changeRow(event, roles, snapshots.complete))
+    ? recent.events.map((event) => changeRow(event, roles, complete))
     : null;
   const weekChanges = recent.events
     ? unnamedChanges(recent.events, roles, week.start)
     : [];
   const unnamed =
-    snapshots.complete && snapshots.list.length > 0
+    complete && snapshots.list.length > 0
       ? weekChanges.map((event) => changeRow(event, roles, true))
       : [];
   const all =
@@ -988,7 +1047,15 @@ export default function WhyListPage() {
   const listOf = (group) => {
     if (group === GROUP.UNEXPLAINED) {
       return (
-        <Box component="ul" sx={{ ...GRID, gap: 1 }}>
+        <Box
+          component="ul"
+          sx={{
+            ...GRID,
+            gridTemplateColumns:
+              "repeat(auto-fill, minmax(min(100%, 242px), 1fr))",
+            gap: 1.5,
+          }}
+        >
           {unnamed.map((change) => (
             <UnexplainedCard key={change.id} change={change} />
           ))}
@@ -1023,7 +1090,6 @@ export default function WhyListPage() {
     );
   };
 
-  const capped = cached && query.data.length >= LIST_CAP;
   return frame(
     <>
       {stale}
@@ -1036,7 +1102,7 @@ export default function WhyListPage() {
     </>,
     {
       action: (
-        <Stack direction="row" alignItems="center" gap={1}>
+        <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1}>
           {all}
           {save}
         </Stack>

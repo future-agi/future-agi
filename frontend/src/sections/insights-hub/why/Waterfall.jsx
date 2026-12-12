@@ -19,7 +19,7 @@ import {
 // opens the first one's chip.
 
 const PLOT = 136;
-const BAR = 48;
+const BAR = 60;
 
 // The colour of a part that pulls the way of the whole change follows
 // whether the change is for the worse; a part pulling the other way gets
@@ -39,7 +39,7 @@ function spansOf(columns) {
   return columns.map((column) => {
     if (column.kind === "anchor") {
       run = column.value;
-      return { anchor: true, low: null, high: column.value };
+      return { anchor: true, low: null, high: column.value, end: run };
     }
     const from = run;
     run += column.d;
@@ -47,6 +47,7 @@ function spansOf(columns) {
       anchor: false,
       low: Math.min(from, run),
       high: Math.max(from, run),
+      end: run,
     };
   });
 }
@@ -96,96 +97,131 @@ export default function Waterfall({ model, worse = null, onOpenLead }) {
     .map((column) => `${column.label} ${valueText(column, model)}`)
     .join(", ");
   return (
-    <Box data-testid="why-waterfall">
-      <Stack
-        direction="row"
-        role="img"
-        aria-label={`The change split by cause: ${summary}`}
-        sx={{
-          height: PLOT,
-          mt: 2.5,
-          borderBottom: "1px solid",
-          borderColor: "divider",
-        }}
-      >
-        {columns.map((column, i) => {
-          const { anchor, low, high } = spans[i];
-          const from = anchor ? 0 : at(low);
-          const to = at(high);
-          return (
-            <Box
-              key={column.key}
-              data-kind={column.kind}
-              data-head={column.head ? "true" : undefined}
-              sx={{ flex: 1, position: "relative", minWidth: 0 }}
-            >
+    <Box data-testid="why-waterfall" sx={{ overflowX: "auto" }}>
+      <Box sx={{ minWidth: columns.length * 88 }}>
+        <Stack
+          direction="row"
+          role="img"
+          aria-label={`The change split by cause: ${summary}`}
+          sx={{
+            height: PLOT,
+            mt: 2.5,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          {columns.map((column, i) => {
+            const { anchor, low, high, end } = spans[i];
+            const from = anchor ? 0 : at(low);
+            const to = at(high);
+            return (
               <Box
-                data-testid="why-waterfall-bar"
-                sx={{
-                  position: "absolute",
-                  left: "50%",
-                  transform: "translateX(-50%)",
-                  width: BAR,
-                  maxWidth: "70%",
-                  bottom: `${from}%`,
-                  // At least about 2px, so a tiny part still shows.
-                  height: `${Math.max(to - from, 1.5)}%`,
-                  bgcolor: barColor(column, delta, worse),
-                  borderRadius: "4px",
-                }}
-              />
-              <Typography
-                variant="s1"
-                data-testid="why-waterfall-value"
-                sx={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  bottom: `${to}%`,
-                  mb: 0.5,
-                  textAlign: "center",
-                  fontWeight: anchor ? 600 : 500,
-                  fontVariantNumeric: "tabular-nums",
-                }}
+                key={column.key}
+                data-kind={column.kind}
+                data-head={column.head ? "true" : undefined}
+                sx={{ flex: 1, position: "relative", minWidth: 0 }}
               >
-                {valueText(column, model)}
-              </Typography>
-            </Box>
-          );
-        })}
-      </Stack>
-      <Stack direction="row" sx={{ mt: 0.75 }}>
-        {columns.map((column) => (
-          <Stack
-            key={column.key}
-            alignItems="center"
-            sx={{ flex: 1, minWidth: 0, px: 0.5, textAlign: "center" }}
-          >
-            <Typography
-              variant="s3"
-              sx={{
-                color:
-                  column.kind === "anchor" ? "text.primary" : "text.secondary",
-                overflowWrap: "anywhere",
-              }}
+                {/* Continue from the actual running total. A rising step
+                  exits at its top and a falling one at its base. */}
+                {i < columns.length - 1 && (
+                  <Box
+                    aria-hidden
+                    data-testid="why-waterfall-connector"
+                    sx={{
+                      position: "absolute",
+                      left: `calc(50% + ${BAR / 2}px)`,
+                      width: `calc(100% - ${BAR}px)`,
+                      bottom: `${at(end)}%`,
+                      borderTop: "1px dashed",
+                      borderColor: "text.disabled",
+                    }}
+                  />
+                )}
+                <Box
+                  data-testid="why-waterfall-bar"
+                  sx={{
+                    position: "absolute",
+                    left: "50%",
+                    transform: "translateX(-50%)",
+                    width: BAR,
+                    maxWidth: "70%",
+                    bottom: `${from}%`,
+                    // At least about 2px, so a tiny part still shows.
+                    height: `${Math.max(to - from, 1.5)}%`,
+                    bgcolor: barColor(column, delta, worse),
+                    borderRadius: "2px",
+                    // The anchor bars may start above zero. Mark the
+                    // truncated baseline without changing any bar length.
+                    ...(anchor &&
+                      lo > 0 &&
+                      to > 10 && {
+                        "&::after": {
+                          content: '""',
+                          position: "absolute",
+                          bottom: 7,
+                          width: "100%",
+                          height: 2,
+                          bgcolor: "background.paper",
+                          transform: "rotate(-4deg)",
+                        },
+                      }),
+                  }}
+                />
+                <Typography
+                  variant="s1"
+                  data-testid="why-waterfall-value"
+                  sx={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: `${to}%`,
+                    mb: 0.5,
+                    textAlign: "center",
+                    fontWeight: anchor ? 600 : 500,
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {valueText(column, model)}
+                </Typography>
+              </Box>
+            );
+          })}
+        </Stack>
+        <Stack direction="row" sx={{ mt: 0.75 }}>
+          {columns.map((column) => (
+            <Stack
+              key={column.key}
+              alignItems="center"
+              sx={{ flex: 1, minWidth: 0, px: 0.5, textAlign: "center" }}
             >
-              {column.label}
-            </Typography>
-            {typeof column.rollout === "number" && (
               <Typography
                 variant="s3"
-                data-testid="why-waterfall-rollout"
-                sx={{ color: "text.tertiary" }}
+                sx={{
+                  color:
+                    column.kind === "anchor"
+                      ? "text.primary"
+                      : "text.secondary",
+                  overflowWrap: "anywhere",
+                }}
               >
-                {rolloutText(column.rollout)}
+                {column.label}
               </Typography>
-            )}
-            {column.leads && (
-              <LeadLink leads={column.leads} onOpen={onOpenLead} />
-            )}
-          </Stack>
-        ))}
-      </Stack>
+              {typeof column.rollout === "number" && (
+                <Typography
+                  variant="s3"
+                  data-testid="why-waterfall-rollout"
+                  sx={{ color: "text.tertiary" }}
+                >
+                  {rolloutText(column.rollout)}
+                </Typography>
+              )}
+              {column.leads && (
+                <LeadLink leads={column.leads} onOpen={onOpenLead} />
+              )}
+            </Stack>
+          ))}
+        </Stack>
+      </Box>
     </Box>
   );
 }

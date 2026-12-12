@@ -41,7 +41,11 @@ const event = (id, kind, at, label = id) => ({
   diff: null,
 });
 
-const saved = (id, sources) => ({ id, status: "completed", result: { sources } });
+const saved = (id, sources) => ({
+  id,
+  status: "completed",
+  result: { sources },
+});
 
 // The prompt version the fixture's explanation names as its cause.
 const VERSION = "3f1c9a52-0000-4000-8000-000000000024";
@@ -64,9 +68,7 @@ beforeEach(() => {
 describe("allChangesWindow", () => {
   it("covers the 14 days before the next full hour", () => {
     expect(ALL_CHANGES_DAYS).toBe(14);
-    expect(allChangesWindow(Date.parse("2026-12-07T10:20:00Z"))).toEqual(
-      RANGE,
-    );
+    expect(allChangesWindow(Date.parse("2026-12-07T10:20:00Z"))).toEqual(RANGE);
   });
 });
 
@@ -310,9 +312,9 @@ describe("eventRoles", () => {
         },
       }),
     ]);
-    expect(
-      roleOf(older, change(PROMPT_EVENT, "2026-11-24T22:10:00Z")),
-    ).toBe(UNKNOWN_ROLE);
+    expect(roleOf(older, change(PROMPT_EVENT, "2026-11-24T22:10:00Z"))).toBe(
+      UNKNOWN_ROLE,
+    );
   });
 
   it("ranks a change's own role with the same change's under other ids", () => {
@@ -460,9 +462,9 @@ describe("changeRow", () => {
   });
 
   it("falls back to the lane's name, with nothing made up", () => {
-    expect(changeRow({ id: "x", kind: "model" }, new Map(), true)).toMatchObject(
-      { label: "Model & provider", day: "", origin: "" },
-    );
+    expect(
+      changeRow({ id: "x", kind: "model" }, new Map(), true),
+    ).toMatchObject({ label: "Model & provider", day: "", origin: "" });
     expect(changeRow({ id: "y" }, new Map(), true)).toMatchObject({
       label: "Change",
       lane: "",
@@ -472,6 +474,21 @@ describe("changeRow", () => {
 });
 
 describe("cardDelta", () => {
+  it("keeps small costs distinct at the same precision as the detail page", () => {
+    const item = explanation({
+      request: { metric: { type: "system_metric", id: "cost" } },
+      result: {
+        series: { unit: "USD", points: [] },
+        change: { onset: { delta: 0.000002 }, segments: [{ mean: 0.000049 }] },
+      },
+    });
+    expect(cardDelta(item)).toEqual({
+      value: "$0.000051",
+      change: "↑$0.000002",
+      worse: true,
+    });
+  });
+
   it("gives the value after the change and the change, in points", () => {
     expect(cardDelta(explanation())).toEqual({
       value: "61%",
@@ -514,7 +531,9 @@ describe("cardDelta", () => {
     expect(cardDelta(explanation({ result: { change: null } }))).toBeNull();
     const base = explanation().result.change;
     expect(
-      cardDelta(explanation({ result: { change: { ...base, is_noise: true } } })),
+      cardDelta(
+        explanation({ result: { change: { ...base, is_noise: true } } }),
+      ),
     ).toBeNull();
     expect(cardDelta(null)).toBeNull();
   });

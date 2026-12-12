@@ -1,3 +1,4 @@
+import PageHeader from "src/components/page-header";
 import Section from "src/components/section";
 import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
@@ -144,13 +145,14 @@ function ChoiceCard({
   aside,
   children,
 }) {
+  const { inHub } = useInsightsHub();
   // The note sits outside the radio, at full opacity: it can say why the
   // choice can't run (in full contrast) and hold the way forward (a smaller
   // sample, billing), which stays usable when the choice is not. `aside` is
   // a way forward too, so it sits outside the radio, in the card's corner.
   return (
     <Section
-      variant="panel"
+      variant={inHub ? "plain" : "panel"}
       sx={{
         position: "relative",
         // Stacked, a card keeps its own height (the cell can be two cards
@@ -160,6 +162,15 @@ function ChoiceCard({
         [CHOICES_SIDE_BY_SIDE]: { flex: 1, minWidth: CHOICE_CARD_MIN_WIDTH },
         p: 1.5,
         borderColor: selected ? "border.selected" : "divider",
+        ...(inHub && {
+          flex: "none",
+          minWidth: 0,
+          py: 1.5,
+          px: 0,
+          borderTop: 1,
+          borderColor: "divider",
+          [CHOICES_SIDE_BY_SIDE]: { flex: "none", minWidth: 0 },
+        }),
       }}
     >
       <Box
@@ -179,6 +190,14 @@ function ChoiceCard({
         }}
         sx={{
           borderRadius: 1,
+          ...(inHub && {
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            columnGap: 1.5,
+            rowGap: 0.5,
+            justifyContent: "space-between",
+          }),
           cursor: disabled ? "not-allowed" : "pointer",
           opacity: disabled ? 0.55 : 1,
           "&:focus-visible": {
@@ -192,7 +211,9 @@ function ChoiceCard({
           direction="row"
           spacing={1}
           alignItems="center"
-          sx={{ pr: aside ? 16 : 0 }}
+          useFlexGap
+          flexWrap="wrap"
+          sx={{ pr: !inHub && aside ? 16 : 0, minWidth: 0 }}
         >
           {/* The card is the radio; the themed box only shows its state. */}
           <Box aria-hidden sx={{ display: "flex", flexShrink: 0 }}>
@@ -218,13 +239,25 @@ function ChoiceCard({
           variant="caption"
           color="text.secondary"
           component="p"
-          sx={{ mt: 0.5, pl: 3.25, fontVariantNumeric: "tabular-nums" }}
+          sx={{
+            mt: inHub ? 0 : 0.5,
+            pl: inHub ? 0 : 3.25,
+            fontVariantNumeric: "tabular-nums",
+          }}
         >
           {detail}
         </Typography>
       </Box>
       {aside && (
-        <Box sx={{ position: "absolute", top: 12, right: 12 }}>{aside}</Box>
+        <Box
+          sx={
+            inHub
+              ? { pt: 0.5, pl: 3.25 }
+              : { position: "absolute", top: 12, right: 12 }
+          }
+        >
+          {aside}
+        </Box>
       )}
       {note && (
         <Typography
@@ -328,7 +361,14 @@ CreditNote.propTypes = {
 // "A sample of [1500] sessions": a sample size typed in, costed as it settles.
 function SampleSizeBox({ custom, plural }) {
   return (
-    <Stack component="span" direction="row" spacing={0.75} alignItems="center">
+    <Stack
+      component="span"
+      direction="row"
+      spacing={0.75}
+      alignItems="center"
+      useFlexGap
+      flexWrap="wrap"
+    >
       <span>A sample of</span>
       <TextField
         size="small"
@@ -422,6 +462,7 @@ function ScopeCard({
   questions,
   countPresets,
 }) {
+  const { inHub } = useInsightsHub();
   const meta = unitMeta(unit);
   const fixed = population.handedOver;
   const words = fixed ? scopeWords(from) : "";
@@ -471,7 +512,7 @@ function ScopeCard({
     </>
   ) : null;
   return (
-    <Section variant="panel" sx={{ p: 2 }}>
+    <Section variant={inHub ? "plain" : "panel"} sx={{ p: inHub ? 0 : 2 }}>
       <Stack direction="row" spacing={1.5} alignItems="flex-start">
         <Iconify
           icon="solar:eye-scan-linear"
@@ -480,7 +521,7 @@ function ScopeCard({
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>
           {population.isLoading ? (
-            <Skeleton variant="text" width={300} height={18} />
+            <Skeleton variant="text" width="min(100%, 300px)" height={18} />
           ) : population.isError ? (
             <Typography variant="body2" color="status.danger.fg">
               The {meta.plural} in that view couldn&apos;t be counted.{" "}
@@ -524,9 +565,11 @@ function ScopeCard({
                     ? backLine
                     : fixed
                       ? "Exactly the rows handed over."
-                      : `Counted with the date range and filters above${
-                          startedFrom ? `, started from ${startedFrom}` : ""
-                        }.`}
+                      : inHub && !startedFrom
+                        ? null
+                        : `Counted with the date range and filters above${
+                            startedFrom ? `, started from ${startedFrom}` : ""
+                          }.`}
             {fixed && onUseView && (
               <>
                 {" "}
@@ -577,37 +620,42 @@ function ScopeCard({
           "& > *": { gridArea: "1 / 1" },
         }}
       >
-        <Stack
-          spacing={CHOICE_GAP}
-          useFlexGap
-          aria-hidden
-          data-testid="scope-choices-reserve"
-          sx={{ ...choiceRowSx, visibility: "hidden" }}
-        >
-          <ChoiceCard
-            selected={false}
-            onSelect={noop}
-            title={"\u00a0"}
-            detail={RESERVE_SAMPLE_DETAIL}
+        {!inHub && (
+          <Stack
+            spacing={CHOICE_GAP}
+            useFlexGap
+            aria-hidden
+            data-testid="scope-choices-reserve"
+            sx={{ ...choiceRowSx, visibility: "hidden" }}
           >
-            <TextField
-              select
-              size="small"
-              variant="standard"
-              value=""
-              tabIndex={-1}
-              SelectProps={{ displayEmpty: true, renderValue: () => "\u00a0" }}
-              sx={{ minWidth: 64, "& .MuiInput-input": { typography: "s1" } }}
+            <ChoiceCard
+              selected={false}
+              onSelect={noop}
+              title={"\u00a0"}
+              detail={RESERVE_SAMPLE_DETAIL}
+            >
+              <TextField
+                select
+                size="small"
+                variant="standard"
+                value=""
+                tabIndex={-1}
+                SelectProps={{
+                  displayEmpty: true,
+                  renderValue: () => "\u00a0",
+                }}
+                sx={{ minWidth: 64, "& .MuiInput-input": { typography: "s1" } }}
+              />
+            </ChoiceCard>
+            <ChoiceCard
+              selected={false}
+              onSelect={noop}
+              title={"\u00a0"}
+              detail={RESERVE_ALL_DETAIL}
+              note={RESERVE_ALL_NOTE}
             />
-          </ChoiceCard>
-          <ChoiceCard
-            selected={false}
-            onSelect={noop}
-            title={"\u00a0"}
-            detail={RESERVE_ALL_DETAIL}
-            note={RESERVE_ALL_NOTE}
-          />
-        </Stack>
+          </Stack>
+        )}
         {!(estimate && count > 0) && (
           <Stack
             spacing={CHOICE_GAP}
@@ -644,9 +692,9 @@ function ScopeCard({
         )}
         {estimate && count > 0 && (
           <Stack
-            spacing={CHOICE_GAP}
+            spacing={inHub ? 0 : CHOICE_GAP}
             useFlexGap
-            sx={choiceRowSx}
+            sx={inHub ? { flexDirection: "column" } : choiceRowSx}
             role="radiogroup"
             aria-label="How many to read"
           >
@@ -659,7 +707,7 @@ function ScopeCard({
                     <SampleSizeBox custom={custom} plural={meta.plural} />
                   ) : (
                     <>
-                      A sample of{" "}
+                      {inHub ? "A random sample of " : "A sample of "}
                       <Box
                         component="span"
                         sx={{ fontVariantNumeric: "tabular-nums" }}
@@ -671,7 +719,13 @@ function ScopeCard({
                 }
                 detail={
                   sampleCost
-                    ? `${costLine(sampleCost, unit, typed ? custom.estimate : estimate)}. Picked at random; the same rows each time.`
+                    ? inHub
+                      ? costLine(
+                          sampleCost,
+                          unit,
+                          typed ? custom.estimate : estimate,
+                        )
+                      : `${costLine(sampleCost, unit, typed ? custom.estimate : estimate)}. Picked at random; the same rows each time.`
                     : null
                 }
                 noteIsReason={Boolean(
@@ -921,8 +975,7 @@ function ConfirmDrawer({
         >
           <Typography variant="body2">{cost}</Typography>
           <Typography variant="body2" color="text.secondary">
-            {sample ? `${sample}. ` : ""}You can pause or stop it while it
-            runs.
+            {sample ? `${sample}. ` : ""}You can pause or stop it while it runs.
           </Typography>
         </Stack>
         <Stack
@@ -1510,17 +1563,29 @@ export default function AskComposer({
   return (
     // Gaps rather than margins, so the action row's auto top margin can
     // hold it at the bottom of the pane.
-    <Stack spacing={3} useFlexGap sx={{ maxWidth: 880, flexGrow: 1 }}>
-      <Box>
-        <Typography variant="m1" component="h1" sx={{ fontWeight: 600 }}>
-          Ask Jev about these {meta.plural}
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-          Jev answers your question for each {meta.noun} it reads, a sample of
-          the view or every one. The first answers come in seconds and land on a
-          timeline as they arrive.
-        </Typography>
-      </Box>
+    <Stack
+      spacing={inHub ? 2 : 3}
+      useFlexGap
+      sx={{ maxWidth: inHub ? "100%" : 880, flexGrow: 1 }}
+    >
+      {inHub ? (
+        <PageHeader
+          title={`Ask about these ${meta.plural}`}
+          info={`Jev answers once per ${meta.noun}. Results appear on the timeline as they arrive.`}
+          sx={{ mb: 0 }}
+        />
+      ) : (
+        <Box>
+          <Typography variant="m1" component="h1" sx={{ fontWeight: 600 }}>
+            Ask Jev about these {meta.plural}
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+            Jev answers your question for each {meta.noun} it reads, a sample of
+            the view or every one. The first answers come in seconds and land on
+            a timeline as they arrive.
+          </Typography>
+        </Box>
+      )}
 
       {fromWhy && (
         <FromExplanation seed={seed} projectId={projectId} text={fromWhyText} />
@@ -1547,79 +1612,79 @@ export default function AskComposer({
         </Alert>
       )}
 
-      {!phone && scopeCard}
-
-      <Stack spacing={1.25} ref={questionsRef}>
-        {questions.map((value, index) => (
-          <QuestionEditor
-            key={index}
-            index={index}
-            value={value}
-            autoFocus={index === questions.length - 1}
-            placeholder={EXAMPLES[unit]?.[0]?.question}
-            presetLabels={inHub ? presetLabels(unit) : undefined}
-            error={touched ? errors[index] : null}
-            onChange={(next) =>
-              setQuestions((prev) =>
-                prev.map((q, i) => (i === index ? next : q)),
-              )
-            }
-            onRemove={
-              questions.length > 1
-                ? () =>
-                    setQuestions((prev) => prev.filter((_, i) => i !== index))
-                : undefined
-            }
-          />
-        ))}
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
-            disabled={questions.length >= MAX_QUESTIONS}
-            onClick={() => setQuestions((prev) => [...prev, emptyDraft()])}
-          >
-            Add another question
-          </Button>
-          <Typography variant="caption" color="text.secondary">
-            Up to {MAX_QUESTIONS} in one pass
-          </Typography>
-        </Stack>
-      </Stack>
-
-      <Box>
-        <Typography
-          variant="s3"
-          color="text.secondary"
-          component="h2"
-          fontWeight="fontWeightMedium"
-          sx={{ display: "block", mb: 0.75 }}
-        >
-          Try one
-        </Typography>
-        <Stack direction="row" gap={0.75} flexWrap="wrap">
-          {(EXAMPLES[unit] || EXAMPLES.traces).map((example) => (
-            <Chip
-              key={example.question}
-              size="small"
-              variant="outlined"
-              label={example.question}
-              title={example.question}
-              disabled={
-                askedKeys.has(example.question.trim().toLowerCase()) ||
-                !roomForExample
+      <Stack
+        spacing={inHub ? 2 : 3}
+        useFlexGap
+        sx={
+          inHub
+            ? {
+                border: 1,
+                borderColor: "divider",
+                borderRadius: "8px",
+                p: { xs: 1.5, sm: 2.5 },
+                minWidth: 0,
+                bgcolor: "background.paper",
               }
-              onClick={() => addQuestion(example)}
-              sx={{ maxWidth: "100%" }}
+            : { display: "contents" }
+        }
+      >
+        {!phone && scopeCard}
+
+        <Stack
+          spacing={1.25}
+          ref={questionsRef}
+          sx={
+            inHub ? { borderTop: 1, borderColor: "divider", pt: 2 } : undefined
+          }
+        >
+          {questions.map((value, index) => (
+            <QuestionEditor
+              key={index}
+              index={index}
+              compact={inHub}
+              value={value}
+              autoFocus={index === questions.length - 1}
+              placeholder={EXAMPLES[unit]?.[0]?.question}
+              presetLabels={inHub ? presetLabels(unit) : undefined}
+              error={touched ? errors[index] : null}
+              onChange={(next) =>
+                setQuestions((prev) =>
+                  prev.map((q, i) => (i === index ? next : q)),
+                )
+              }
+              onRemove={
+                questions.length > 1
+                  ? () =>
+                      setQuestions((prev) => prev.filter((_, i) => i !== index))
+                  : undefined
+              }
             />
           ))}
-          {/* In the Insights hub, with the whyExplainer flag on. */}
-          <WhyAskChip />
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            useFlexGap
+            flexWrap="wrap"
+          >
+            <Button
+              size="small"
+              variant={inHub ? "text" : "outlined"}
+              color="inherit"
+              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              disabled={questions.length >= MAX_QUESTIONS}
+              onClick={() => setQuestions((prev) => [...prev, emptyDraft()])}
+            >
+              Add another question
+            </Button>
+            {(!inHub || questions.length > 1) && (
+              <Typography variant="caption" color="text.secondary">
+                Up to {MAX_QUESTIONS} in one pass
+              </Typography>
+            )}
+          </Stack>
         </Stack>
-      </Box>
 
-      {recent.length > 0 && (
         <Box>
           <Typography
             variant="s3"
@@ -1628,69 +1693,111 @@ export default function AskComposer({
             fontWeight="fontWeightMedium"
             sx={{ display: "block", mb: 0.75 }}
           >
-            Recent questions
+            Try one
           </Typography>
           <Stack direction="row" gap={0.75} flexWrap="wrap">
-            {recent.map((item) => (
+            {(EXAMPLES[unit] || EXAMPLES.traces).map((example) => (
               <Chip
-                key={item.configId}
+                key={example.question}
                 size="small"
                 variant="outlined"
-                icon={<Iconify icon="solar:history-linear" width={14} />}
-                label={item.question}
-                title={item.question}
-                onClick={() => {
-                  addQuestion({
-                    question: item.question,
-                    answerType: item.answerType,
-                    categories: item.labels,
-                    definitions: item.definitions,
-                  });
-                  if (readChoices.includes(item.reads)) setReads(item.reads);
-                }}
+                label={example.question}
+                title={example.question}
+                disabled={
+                  askedKeys.has(example.question.trim().toLowerCase()) ||
+                  !roomForExample
+                }
+                onClick={() => addQuestion(example)}
                 sx={{ maxWidth: "100%" }}
               />
             ))}
+            {/* In the Insights hub, with the whyExplainer flag on. */}
+            <WhyAskChip />
           </Stack>
         </Box>
-      )}
 
-      {/* On a phone the count comes after the questions, in the page's
+        {recent.length > 0 && (
+          <Box>
+            <Typography
+              variant="s3"
+              color="text.secondary"
+              component="h2"
+              fontWeight="fontWeightMedium"
+              sx={{ display: "block", mb: 0.75 }}
+            >
+              Recent questions
+            </Typography>
+            <Stack direction="row" gap={0.75} flexWrap="wrap">
+              {recent.map((item) => (
+                <Chip
+                  key={item.configId}
+                  size="small"
+                  variant="outlined"
+                  icon={<Iconify icon="solar:history-linear" width={14} />}
+                  label={item.question}
+                  title={item.question}
+                  onClick={() => {
+                    addQuestion({
+                      question: item.question,
+                      answerType: item.answerType,
+                      categories: item.labels,
+                      definitions: item.definitions,
+                    });
+                    if (readChoices.includes(item.reads)) setReads(item.reads);
+                  }}
+                  sx={{ maxWidth: "100%" }}
+                />
+              ))}
+            </Stack>
+          </Box>
+        )}
+
+        {/* On a phone the count comes after the questions, in the page's
           order too (not only drawn there), so a count that lands, fails or
           wraps never moves the box being typed in, and Tab and screen
           readers meet things in the order they are seen. */}
-      {phone && scopeCard}
+        {phone && scopeCard}
 
-      <Box sx={{ maxWidth: 432 }}>
-        <TextField
-          select
-          fullWidth
-          size="small"
-          label="Jev reads"
-          value={reads}
-          onChange={(event) => setReads(event.target.value)}
-          helperText={readOption(unit, reads, projectKind).hint}
-          SelectProps={{
-            renderValue: (value) => readOption(unit, value, projectKind).label,
-          }}
+        <Box
+          sx={
+            inHub
+              ? { pt: 2, borderTop: 1, borderColor: "divider" }
+              : { maxWidth: 432 }
+          }
         >
-          {readChoices.map((value) => (
-            <MenuItem key={value} value={value} sx={{ display: "block" }}>
-              <Typography variant="body2">
-                {readOption(unit, value, projectKind).label}
-              </Typography>
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                component="p"
-                sx={{ whiteSpace: "normal" }}
-              >
-                {readOption(unit, value, projectKind).hint}
-              </Typography>
-            </MenuItem>
-          ))}
-        </TextField>
-      </Box>
+          <TextField
+            select
+            fullWidth
+            size="small"
+            label="Jev reads"
+            value={reads}
+            onChange={(event) => setReads(event.target.value)}
+            helperText={
+              inHub ? undefined : readOption(unit, reads, projectKind).hint
+            }
+            SelectProps={{
+              renderValue: (value) =>
+                readOption(unit, value, projectKind).label,
+            }}
+          >
+            {readChoices.map((value) => (
+              <MenuItem key={value} value={value} sx={{ display: "block" }}>
+                <Typography variant="body2">
+                  {readOption(unit, value, projectKind).label}
+                </Typography>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  component="p"
+                  sx={{ whiteSpace: "normal" }}
+                >
+                  {readOption(unit, value, projectKind).hint}
+                </Typography>
+              </MenuItem>
+            ))}
+          </TextField>
+        </Box>
+      </Stack>
 
       {/* Pinned to the bottom of the page while the questions above grow
           (another example, a category question's definitions), so Ask Jev
@@ -1699,14 +1806,14 @@ export default function AskComposer({
         spacing={1.5}
         data-testid="ask-actions"
         sx={{
-          mt: "auto",
+          mt: inHub ? 0 : "auto",
           position: "sticky",
           bottom: 0,
           zIndex: 1,
           bgcolor: "background.paper",
-          borderTop: 1,
+          borderTop: inHub ? 0 : 1,
           borderColor: "divider",
-          py: 1.5,
+          py: inHub ? 0.75 : 1.5,
         }}
       >
         {error && <Alert severity="error">{error}</Alert>}
@@ -1863,7 +1970,9 @@ export default function AskComposer({
                 <>
                   Each question is saved as a Jev evaluator you can reuse or
                   edit.
-                  {billed ? " Every answer is billed as one eval run;" : ""}{" "}
+                  {billed
+                    ? " Every answer is billed as one eval run;"
+                    : ""}{" "}
                   TypeSafe bills its tokens to your own key.
                 </>
               ) : (

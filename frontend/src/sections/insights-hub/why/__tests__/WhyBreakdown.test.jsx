@@ -343,6 +343,13 @@ describe("What caused how much", () => {
     renderPage();
     const columns = [...waterfall().querySelectorAll("[data-kind]")];
     const bars = columns.map((c) => within(c).getByTestId("why-waterfall-bar"));
+    const joins = within(waterfall()).getAllByTestId("why-waterfall-connector");
+    expect(joins).toHaveLength(columns.length - 1);
+    // In this decreasing example the connector exits the coloured
+    // bar at the bottom and enters the next bar at its top.
+    expect(getComputedStyle(joins[1]).bottom).toBe(
+      getComputedStyle(bars[1]).bottom,
+    );
     const colours = bars.map((bar) => getComputedStyle(bar).backgroundColor);
     const head = columns.findIndex((c) => c.dataset.head === "true");
     expect(columns[head].dataset.kind).toBe("step");

@@ -164,9 +164,9 @@ describe("readoutAt", () => {
     // Daily points hold whole days, so no hour's share is read for them.
     const daily = forkChartModel(result, { bucket: "day" });
     expect(daily.ramp).toEqual([]);
-    expect(
-      readoutAt(daily, hour(1), "%").rows.map((row) => row.key),
-    ).toEqual(["overall"]);
+    expect(readoutAt(daily, hour(1), "%").rows.map((row) => row.key)).toEqual([
+      "overall",
+    ]);
   });
 
   it("reads the overall value only before the onset", () => {
@@ -204,8 +204,7 @@ describe("readoutAt", () => {
       },
     });
     expect(weekly.band).toEqual({ lo: 80, hi: 95, at: at(26) });
-    const keys = (t) =>
-      readoutAt(weekly, t, "%").rows.map((row) => row.key);
+    const keys = (t) => readoutAt(weekly, t, "%").rows.map((row) => row.key);
     expect(keys(at(19))).toEqual(["overall", "normal"]);
     expect(keys(at(23))).toEqual(["overall"]);
     expect(keys(at(25))).toEqual(["overall"]);
@@ -219,9 +218,10 @@ describe("readoutAt", () => {
       },
     });
     expect(before.band.at).toBeNull();
-    expect(
-      readoutAt(before, at(23), "%").rows.map((row) => row.key),
-    ).toEqual(["overall", "normal"]);
+    expect(readoutAt(before, at(23), "%").rows.map((row) => row.key)).toEqual([
+      "overall",
+      "normal",
+    ]);
   });
 
   it("has no share row when the change has no ramp", () => {
@@ -318,6 +318,53 @@ describe("labelInk", () => {
 });
 
 describe("ForkChart", () => {
+  it.each(["light", "dark"])(
+    "uses the real 0–100 rate range and highlights a move without a cohort in %s",
+    (mode) => {
+      const points = [0, 0, 100, 100].map((value, i) => ({
+        t: new Date(at(23 + i)).toISOString(),
+        value,
+      }));
+      renderChart(
+        {
+          series: { unit: "%", points },
+          change: {
+            onset: { t: points[2].t, delta: 100 },
+            segments: [{ mean: 0 }, { mean: 100 }],
+          },
+        },
+        { mode },
+      );
+      const { options, series } = state.apex.at(-1);
+      expect(options.yaxis).toMatchObject({ min: 0, max: 100, tickAmount: 4 });
+      expect(series[0].data.map((p) => p.y)).toEqual([0, 0]);
+      expect(series[1].data.map((p) => p.y)).toEqual([0, 100, 100]);
+      expect(options.colors[1]).toBe(
+        themeFor(mode).palette.status.danger.solid,
+      );
+      expect(screen.queryByTestId("why-fork-legend")).toBeNull();
+      expect(
+        screen.getByRole("img", { name: "The number over time" }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("keeps the entire confidence interval in range when it passes 100%", () => {
+    renderChart(withoutAt(99, 3));
+    const { options } = state.apex.at(-1);
+    expect(options.yaxis.max).toBeUndefined();
+  });
+
+  it("supports inspecting a point by touch", () => {
+    renderChart(explanation().result);
+    measure();
+    const chart = screen.getByTestId("why-fork-hover");
+    fireEvent.touchStart(chart, { touches: [{ clientX: 0 }] });
+    expect(screen.getByTestId("why-fork-readout")).toHaveTextContent("Nov 23");
+    fireEvent.touchMove(chart, { touches: [{ clientX: 360 }] });
+    expect(screen.getByTestId("why-fork-readout")).toHaveTextContent("Nov 26");
+  });
+
   it("names the levels in a legend until the chart reports its plot", () => {
     renderChart(explanation().result);
     expect(screen.getByTestId("why-fork-legend")).toBeInTheDocument();

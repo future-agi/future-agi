@@ -88,7 +88,11 @@ export default function Hero({
     : causeHeadline(headline.text, model);
   const family = familyWord(result);
   return (
-    <Box component="section" aria-label="The answer">
+    <Box
+      component="section"
+      aria-label="The answer"
+      sx={{ pb: 3, borderBottom: "1px solid", borderColor: "divider" }}
+    >
       {family && (
         <Typography
           variant="s3"
@@ -106,7 +110,11 @@ export default function Hero({
         gap={0.5}
         data-testid="why-headline"
       >
-        <Typography variant="m1" component="h3">
+        <Typography
+          variant="s1"
+          component="h3"
+          sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
+        >
           {title}
         </Typography>
         <Tooltip
@@ -138,7 +146,7 @@ export default function Hero({
           onOpen={onOpenChip}
         />
       </Box>
-      <Box sx={{ mt: 2 }}>
+      <Box sx={{ mt: 1, minWidth: 0 }}>
         <ForkChart
           result={result}
           worse={worse}
@@ -166,9 +174,7 @@ export default function Hero({
           )}
         </Stack>
       ) : (
-        <Box sx={{ mt: 2 }}>
-          <NumberTiles result={result} />
-        </Box>
+        <NumberTiles result={result} />
       )}
     </Box>
   );

@@ -1,15 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
-import {
-  Alert,
-  Box,
-  Button,
-  Skeleton,
-  Stack,
-  useMediaQuery,
-} from "@mui/material";
+import { Alert, Box, Button, Skeleton, Stack } from "@mui/material";
 import { paths } from "src/routes/paths";
+import HistoryRail from "src/sections/projects/Insights/HistoryRail";
 import InsightsReplayScope from "src/components/insights-replay-scope";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
@@ -46,24 +40,12 @@ const CATEGORY_PARAM = "category";
 const EXAMPLE_PARAM = "example";
 const OBSERVE_TAB_PARAM = "tab";
 const RAIL_KEY = "insights-rail-collapsed";
-// Below this width the rail and the report's table don't fit side by side.
-const RAIL_FITS_WIDTH = 1440;
 // The rail's list with no reports yet, for the empty preview.
 const NO_CONFIGS = {
   data: [],
   isLoading: false,
   isError: false,
   refetch: () => {},
-};
-
-// The saved choice, or null when the viewer hasn't made one.
-const readRailCollapsed = () => {
-  try {
-    const saved = globalThis.localStorage?.getItem(RAIL_KEY);
-    return saved == null ? null : saved === "1";
-  } catch {
-    return null;
-  }
 };
 
 export default function InsightsView() {
@@ -81,13 +63,6 @@ export default function InsightsView() {
   const seed = useMemo(() => readHandoff(seedKey), [seedKey]);
   const configs = useInsightsConfigs(observeId);
   const [rerunConfig, setRerunConfig] = useState(null);
-  // Read on the first render, so a wide screen never flashes a closed rail.
-  const railFits = useMediaQuery(`(min-width:${RAIL_FITS_WIDTH}px)`, {
-    noSsr: true,
-  });
-  const [savedCollapsed, setCollapsed] = useState(readRailCollapsed);
-  const collapsed = savedCollapsed ?? !railFits;
-
   // Each move replaces the report's params but keeps the Observe page's
   // `tab=insights`; without it the tab bar falls back to Traces.
   const go = useCallback(
@@ -105,16 +80,6 @@ export default function InsightsView() {
     if (isNew || reportId || previewEmpty || !firstId) return;
     go({ [REPORT_PARAM]: firstId }, { replace: true });
   }, [isNew, reportId, previewEmpty, firstId, go]);
-
-  const toggleRail = () => {
-    const next = !collapsed;
-    try {
-      globalThis.localStorage?.setItem(RAIL_KEY, next ? "1" : "0");
-    } catch {
-      // The choice lasts until the page reloads.
-    }
-    setCollapsed(next);
-  };
 
   const openReport = useCallback((id) => go({ [REPORT_PARAM]: id }), [go]);
   const showRun = useCallback(
@@ -181,7 +146,7 @@ export default function InsightsView() {
     );
   } else if (isNew) {
     content = (
-      <Box sx={{ px: 3, pt: 2.5 }}>
+      <Box sx={{ px: { xs: 1.5, sm: 3 }, pt: 2.5 }}>
         {seedKey && !seed && (
           <Alert severity="info" sx={{ mb: 2 }}>
             The rows handed over from the other view are no longer available in
@@ -230,8 +195,7 @@ export default function InsightsView() {
       </Stack>
     );
   } else if (configs.isError) {
-    // The rail starts collapsed below 1440px, so the error and its Retry
-    // are shown here too, not only in the rail.
+    // Keep Retry available even when history is collapsed.
     content = (
       <Box sx={{ px: 3, pt: 2.5, maxWidth: 1180, mx: "auto" }}>
         <ErrorState
@@ -254,18 +218,18 @@ export default function InsightsView() {
         {...INSIGHTS_REPLAY_BLOCK_PROPS}
         sx={{ display: "flex", height: "100%", minHeight: 0 }}
       >
-        <ReportRail
+        <HistoryRail
+          key={observeId}
+          component={ReportRail}
+          storageKey={RAIL_KEY}
+          label="Reports"
           configsQuery={previewEmpty ? NO_CONFIGS : configs}
           selectedId={isNew ? null : reportId}
-          // The category explorer has its own tree, so it gets the width.
-          collapsed={collapsed || Boolean(reportId && categoryId)}
-          onToggle={() => {
-            if (reportId && categoryId) {
-              // Showing the reports leaves the explorer for its report.
-              setView({ category: null }, { push: true });
-              if (collapsed) toggleRail();
-            } else toggleRail();
-          }}
+          onExitDetail={
+            reportId && categoryId
+              ? () => setView({ category: null }, { push: true })
+              : undefined
+          }
           onNew={newReport}
           onOpen={openReport}
           onRerun={setRerunConfig}

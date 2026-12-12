@@ -16,7 +16,6 @@ import {
 } from "react-router-dom";
 import {
   Box,
-  Breadcrumbs,
   Button,
   Chip,
   IconButton,
@@ -56,6 +55,7 @@ import RuledOut from "./RuledOut";
 import VerdictAction from "./VerdictAction";
 import Waterfall from "./Waterfall";
 import WhereItDropped from "./WhereItDropped";
+import WhyDelta from "./WhyDelta";
 import { useReleaseMarkers } from "./releaseMarkers";
 import { alertOnOffer, alertPlan, useAlertEvals } from "./whyAlerts";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
@@ -86,6 +86,7 @@ import {
   questionOf,
   ruledOutRows,
   scopeFilters,
+  shortQuestionOf,
   shownConfidence,
   snapshotNotes,
   stripSources,
@@ -124,48 +125,69 @@ function originOf(from) {
   return origin && isHubTab(origin.tab) ? origin : REPORTS_ORIGIN;
 }
 
-function Frame({ observeId, from, title, badge, actions, children }) {
+function Frame({
+  observeId,
+  from,
+  title,
+  fullTitle,
+  badge,
+  actions,
+  children,
+}) {
   const origin = originOf(from);
-  const back = hubPath(observeId, origin.tab);
+  const weekly = from === "weekly-changes";
+  const back = weekly
+    ? paths.dashboard.insightsHub.whyList(observeId)
+    : hubPath(observeId, origin.tab);
+  const label = weekly ? "What changed this week" : origin.label;
   return (
-    <Box sx={{ px: 2, pb: 3, maxWidth: 1152 }}>
+    <Box sx={{ px: { xs: 2, md: 3 }, pt: 2, pb: 5, maxWidth: 1240 }}>
       <Stack
         direction="row"
         alignItems="center"
+        flexWrap="wrap"
         gap={1}
         sx={{ mb: 1.5, minWidth: 0 }}
       >
-        <Breadcrumbs
+        <Box
+          component="nav"
           aria-label="Breadcrumb"
-          sx={{
-            minWidth: 0,
-            "& .MuiBreadcrumbs-ol": { flexWrap: "nowrap" },
-            "& .MuiBreadcrumbs-li": { minWidth: 0 },
-            "& .MuiBreadcrumbs-separator": { color: "text.disabled", mx: 0.75 },
-          }}
+          sx={{ minWidth: 0, flex: "1 1 340px" }}
         >
           <Link
             component={RouterLink}
             to={back}
-            variant="m1"
+            variant="s1"
             underline="hover"
             color="text.secondary"
-            aria-label={`Back to ${origin.label}`}
-            sx={{ whiteSpace: "nowrap" }}
+            aria-label={`Back to ${label}`}
+            sx={{ display: "inline-flex", gap: 0.5, alignItems: "center" }}
           >
-            {origin.label}
+            <Iconify icon="solar:arrow-left-linear" width={14} />
+            {label}
           </Link>
-          <Typography
-            variant="m1"
-            component="h2"
-            color="text.primary"
-            noWrap
+          <Stack
+            direction="row"
+            alignItems="center"
+            flexWrap="wrap"
+            gap={1}
+            sx={{ mt: 0.75 }}
           >
-            {title}
-          </Typography>
-        </Breadcrumbs>
-        {badge}
-        {actions && <Box sx={{ ml: "auto", flexShrink: 0 }}>{actions}</Box>}
+            <Typography
+              variant="m1"
+              component="h2"
+              aria-label={fullTitle}
+              title={fullTitle}
+              sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
+            >
+              {title}
+            </Typography>
+            {badge}
+          </Stack>
+        </Box>
+        {actions && (
+          <Box sx={{ maxWidth: 1, alignSelf: "flex-end" }}>{actions}</Box>
+        )}
       </Stack>
       {children}
     </Box>
@@ -175,11 +197,12 @@ function Frame({ observeId, from, title, badge, actions, children }) {
 Frame.propTypes = {
   observeId: PropTypes.string,
   /**
-   * location.state.from: "topics" (once the hub has that tab) or "ask";
-   * anything else is Reports.
+   * location.state.from: "topics", "ask" or "weekly-changes".
+   * Everything else goes back to Reports.
    */
   from: PropTypes.string,
   title: PropTypes.node.isRequired,
+  fullTitle: PropTypes.string.isRequired,
   badge: PropTypes.node,
   actions: PropTypes.node,
   children: PropTypes.node,
@@ -479,7 +502,7 @@ function ScopeRow({ explanation, projectId, onAddMarker, filtered = false }) {
       alignItems="center"
       flexWrap="wrap"
       gap={1}
-      sx={{ mb: 2 }}
+      sx={{ mb: 3 }}
     >
       {/* Measure, then the chips, then Compare; the two menus share one
           start at a time. */}
@@ -492,21 +515,29 @@ function ScopeRow({ explanation, projectId, onAddMarker, filtered = false }) {
           // describeChild keeps the chip's text as its name.
           <Tooltip key={item.key} title={item.tip} describeChild>
             <Chip
-              size="small"
+              size="medium"
               variant="outlined"
               label={item.text}
               icon={
                 item.icon ? <Iconify icon={item.icon} width={14} /> : undefined
               }
               tabIndex={0}
-              sx={item.projectText ? { maxWidth: 240 } : undefined}
+              sx={{
+                maxWidth: item.projectText ? "min(240px, 100%)" : "100%",
+                color: "text.secondary",
+              }}
               data-testid={`why-scope-${item.key}`}
             />
           </Tooltip>
         ))}
       </ScopeMenus>
       {notes.length > 0 && (
-        <Stack direction="row" gap={1.5} sx={{ ml: "auto" }}>
+        <Stack
+          direction="row"
+          flexWrap="wrap"
+          gap={1}
+          sx={{ ml: { sm: "auto" } }}
+        >
           {notes.map((note) => (
             <Tooltip key={note.key} title={note.tip}>
               <Typography
@@ -542,12 +573,6 @@ function DeltaBadge({ explanation, worse }) {
   const change = changeOf(result);
   if (!change) return null;
   const unit = unitOf(result);
-  const color =
-    worse === true
-      ? "status.danger.fg"
-      : worse === false
-        ? "status.success.fg"
-        : "text.tertiary";
   return (
     <Tooltip title={deltaTip(explanation)} describeChild>
       <Stack
@@ -557,13 +582,17 @@ function DeltaBadge({ explanation, worse }) {
         tabIndex={0}
         data-testid="why-delta"
       >
-        <Typography variant="s1" sx={{ fontVariantNumeric: "tabular-nums" }}>
+        <Typography
+          variant="s1"
+          sx={{ fontVariantNumeric: "tabular-nums", fontWeight: 600 }}
+        >
           {/* The after level as the title and the hover write it. */}
           {formatPair(change.before, change.after, unit)[1]}
         </Typography>
-        <Typography variant="s1" sx={{ fontWeight: 500, color }}>
-          {`${change.delta < 0 ? "↓" : "↑"}${formatAmount(change.delta, unit)}`}
-        </Typography>
+        <WhyDelta
+          worse={worse}
+          change={`${change.delta < 0 ? "↓" : "↑"}${formatAmount(change.delta, unit)}`}
+        />
       </Stack>
     </Tooltip>
   );
@@ -800,7 +829,8 @@ export default function WhyPage() {
     <Frame
       observeId={observeId}
       from={typeof from === "string" ? from : undefined}
-      title={questionOf(refused ? null : explanation)}
+      title={shortQuestionOf(refused ? null : explanation)}
+      fullTitle={questionOf(refused ? null : explanation)}
       badge={badge}
       actions={actions}
     >
@@ -988,7 +1018,7 @@ export default function WhyPage() {
       />
     </>,
     <DeltaBadge explanation={explanation} worse={worse} />,
-    <Stack direction="row" alignItems="center" gap={1}>
+    <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1}>
       <VerdictAction
         action={action}
         onAddMarker={() => setMarkerFrom("action")}

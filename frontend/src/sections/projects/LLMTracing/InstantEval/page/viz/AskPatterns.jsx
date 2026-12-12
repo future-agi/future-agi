@@ -207,6 +207,8 @@ function PatternRow({
       direction="row"
       spacing={1.5}
       alignItems="center"
+      useFlexGap
+      flexWrap={hub ? "wrap" : "nowrap"}
       data-pattern={pattern.key}
       sx={{
         py: dense ? 0.5 : 1,
@@ -236,8 +238,9 @@ function PatternRow({
           // Focusable in the hub, so the margin of error opens by keyboard.
           tabIndex={hub ? 0 : undefined}
           sx={{
-            flex: 1,
+            flex: hub ? "1 1 180px" : 1,
             minWidth: 0,
+            overflowWrap: "anywhere",
             fontSize,
             fontVariantNumeric: "tabular-nums",
           }}
@@ -658,10 +661,26 @@ export default function AskPatterns({
     <VizCard
       title="What stands out"
       label="Patterns"
-      caption={caption}
+      caption={inHub ? null : caption}
+      info={inHub ? caption : undefined}
       action={
         isYesNo(question) ? (
-          <Stack direction="row" spacing={0.5} alignItems="center">
+          <Stack
+            direction="row"
+            spacing={0.5}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+          >
+            {inHub && result.answered > 0 && Number.isFinite(result.rate) && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ pr: 1, fontVariantNumeric: "tabular-nums" }}
+              >
+                All {formatShare(result.rate)}
+              </Typography>
+            )}
             {question.labels.map((label) => {
               const active = label === answer;
               return (
@@ -705,7 +724,7 @@ export default function AskPatterns({
                 answer: event.target.value === ALL ? null : event.target.value,
               })
             }
-            sx={{ width: 220 }}
+            sx={{ width: 220, maxWidth: "100%" }}
           >
             <MenuItem value={ALL}>All answers</MenuItem>
             {question.labels.map((label) => (

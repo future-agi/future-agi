@@ -667,6 +667,8 @@ export default function CategoryTable({
         direction="row"
         alignItems="center"
         spacing={1.5}
+        useFlexGap
+        flexWrap="wrap"
         sx={{ mb: 1.25 }}
       >
         <Typography
@@ -677,9 +679,13 @@ export default function CategoryTable({
         >
           Categories
         </Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
-          Click a category to explore its {plural}
-        </Typography>
+        {inHub ? (
+          <Box sx={{ flex: 1 }} />
+        ) : (
+          <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+            Click a category to explore its {plural}
+          </Typography>
+        )}
         {expandable.length > 0 && (
           <Button
             size="small"

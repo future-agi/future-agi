@@ -1,10 +1,4 @@
-import React, {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-} from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
 import { Helmet } from "react-helmet-async";
 import {
@@ -17,11 +11,7 @@ import {
 } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
 import { enqueueSnackbar } from "notistack";
-import {
-  Link as RouterLink,
-  useLocation,
-  useNavigate,
-} from "react-router-dom";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import PageHeader from "src/components/page-header";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import FixedTab from "src/components/observe-tabs/FixedTab";
@@ -368,8 +358,7 @@ export function HubFitColumns({
 HubFitColumns.propTypes = {
   projectId: PropTypes.string,
   activeTab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
-  tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS)))
-    .isRequired,
+  tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS))).isRequired,
   denied: PropTypes.objectOf(PropTypes.bool).isRequired,
   onPick: PropTypes.func.isRequired,
   noHandOffs: PropTypes.bool,
@@ -440,8 +429,7 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
 HubFit.propTypes = {
   projectId: PropTypes.string,
   activeTab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
-  tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS)))
-    .isRequired,
+  tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS))).isRequired,
   denied: PropTypes.objectOf(PropTypes.bool).isRequired,
   onPick: PropTypes.func.isRequired,
   buttonRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
@@ -487,7 +475,10 @@ function ProjectPicker({ projectId, onChange }) {
           inputProps={{ ...params.inputProps, "aria-label": "Project" }}
         />
       )}
-      sx={{ width: 240 }}
+      sx={{
+        width: { xs: "min(45vw, 200px)", sm: 210 },
+        "& .MuiInputBase-root": { minHeight: 30 },
+      }}
     />
   );
 }
@@ -549,9 +540,7 @@ export default function HubFrame({
         key === HUB_TABS.TOPICS && pathname.startsWith(`${tabPath}/`)
           ? pathname.slice(tabPath.length + 1).split("/")[0]
           : null;
-      const to = lens
-        ? `${tabPath}?${new URLSearchParams({ lens })}`
-        : tabPath;
+      const to = lens ? `${tabPath}?${new URLSearchParams({ lens })}` : tabPath;
       if (key !== activeTab) {
         trackEvent(Events.insightsHubTabChanged, {
           project_id: projectId ?? null,
@@ -591,7 +580,7 @@ export default function HubFrame({
             backgroundColor: "background.paper",
           }}
         >
-          <Box sx={{ px: 2, pt: 2, flexShrink: 0 }}>
+          <Box sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, flexShrink: 0 }}>
             <PageHeader
               title="Insights"
               info={topicsOn ? undefined : HUB_INFO}
@@ -633,10 +622,43 @@ export default function HubFrame({
             sx={{
               display: "flex",
               alignItems: "center",
-              gap: 0.5,
-              px: 2,
-              pb: 1,
+              gap: { xs: 0, sm: 1 },
+              mx: { xs: 1.5, sm: 3 },
+              mb: 1,
+              borderBottom: "1px solid",
+              borderColor: "divider",
+              overflowX: "auto",
               flexShrink: 0,
+              "& > .MuiButtonBase-root": {
+                height: 34,
+                px: { xs: 0.75, sm: 1.25 },
+                gap: 0.75,
+                border: 0,
+                borderRadius: 0,
+                flexShrink: 0,
+                bgcolor: "transparent",
+                position: "relative",
+                "& .MuiTypography-root, & .MuiBox-root": { color: "inherit" },
+                "& .MuiTypography-root": { fontFamily: "inherit" },
+                "&:focus-visible": {
+                  outline: "2px solid",
+                  outlineColor: "border.focus",
+                  outlineOffset: -2,
+                },
+              },
+              [`& > .MuiButtonBase-root:not(:nth-of-type(${tabs.indexOf(activeTab) + 1}))`]:
+                { color: "text.secondary" },
+              [`& > .MuiButtonBase-root:nth-of-type(${tabs.indexOf(activeTab) + 1})::after`]:
+                {
+                  content: '""',
+                  position: "absolute",
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  height: 2,
+                  borderRadius: "2px",
+                  bgcolor: "primary.main",
+                },
             }}
           >
             {tabs.map((key) => (
@@ -672,8 +694,7 @@ export default function HubFrame({
 HubFrame.propTypes = {
   projectId: PropTypes.string,
   activeTab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
-  tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS)))
-    .isRequired,
+  tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS))).isRequired,
   trackView: PropTypes.bool,
   firstVisitStrip: PropTypes.bool,
   children: PropTypes.node,

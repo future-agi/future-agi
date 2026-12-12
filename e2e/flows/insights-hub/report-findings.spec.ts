@@ -1,4 +1,4 @@
-import type { Page, Response } from '@playwright/test';
+import type { Frame, Page, Response } from '@playwright/test';
 import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import { E2E } from '../../lib/env';
 import { seedCompletedInsightsReport } from '../../lib/insights-report-seed';
@@ -91,13 +91,28 @@ interface Capabilities { features: Record<string, { allowed: boolean; reason_cod
 interface RunRow { id: string; status: string; organization_id: string; project_id: string; verifier: string | null }
 interface RunBody { result: { status: string; result: { summary: { verification: { status: string } } } } }
 
-/** The browser's own GET of one API path, never an independent request. */
-function browserRead(page: Page, path: string, timeout = UI_READY): Promise<Response> {
-  return page.waitForResponse((r: Response) => {
-    const url = new URL(r.url());
-    return url.origin === new URL(E2E.apiUrl).origin && url.pathname === path
-      && r.request().method() === 'GET';
-  }, { timeout });
+/** Match a GET that starts in the new document. A background refresh from the
+ * preceding Topics page may finish after reload starts, but Chromium discards
+ * its body with the old document. Waiting for a response alone races that read.
+ */
+async function browserReadAfterReload(page: Page, path: string, timeout: number): Promise<Response> {
+  let committed = false;
+  const didNavigate = (frame: Frame) => {
+    if (frame === page.mainFrame()) committed = true;
+  };
+  page.on('framenavigated', didNavigate);
+  try {
+    const request = await page.waitForRequest((candidate) => {
+      if (!committed || candidate.method() !== 'GET') return false;
+      const url = new URL(candidate.url());
+      return url.origin === new URL(E2E.apiUrl).origin && url.pathname === path;
+    }, { timeout });
+    const response = await request.response();
+    if (!response) throw new Error('The reloaded report request did not receive a response');
+    return response;
+  } finally {
+    page.off('framenavigated', didNavigate);
+  }
 }
 
 /**
@@ -220,7 +235,7 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
   // seed's sessions report on the failures lens), so a read armed before the card could be Topics',
   // and one armed after the Reports click may never be sent while the cached run is still fresh.
   // Two UI_READY: it spans the reload and the findings stage.
-  const read = armed(browserRead(page, runRead(seeded.runId), 2 * UI_READY));
+  const read = armed(browserReadAfterReload(page, runRead(seeded.runId), 2 * UI_READY));
 
   await test.step('UI: a reload of the report opens it again, its rail card the current one', async () => {
     await page.reload({ waitUntil: 'domcontentloaded' });

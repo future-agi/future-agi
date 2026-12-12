@@ -165,6 +165,19 @@ afterEach(() => {
 });
 
 describe("NewReport in the Insights hub", () => {
+  it("keeps lens explanations in tooltips and preserves a custom question", async () => {
+    renderForm();
+    const usage = await screen.findByRole("radio", { name: "Usage" });
+    expect(usage).toHaveAccessibleDescription(/Topics and intents/);
+    fireEvent.click(usage);
+    const field = screen.getByLabelText(/Question/);
+    expect(field).toHaveValue("What are people asking for?");
+    fireEvent.change(field, { target: { value: "What happened?" } });
+    expect(screen.getByText("14/500")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Failures" }));
+    expect(field).toHaveValue("What happened?");
+  });
+
   it("labels the unit toggle 'Analyse each'", async () => {
     renderForm();
     expect(await screen.findByText("Analyse each")).toBeInTheDocument();

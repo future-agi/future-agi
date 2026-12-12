@@ -1,0 +1,256 @@
+import React from "react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+import ConversationMap from "../ConversationMap";
+import TopicDetailSummary from "../TopicDetailSummary";
+import {
+  buildClusters,
+  HOME,
+  layoutClusters,
+  makeProjection,
+  pointsInBox,
+  projectGroup,
+  summarizePoints,
+} from "../conversationLayout";
+import { detailTrend } from "../topicDetailData";
+
+const state = vi.hoisted(() => ({ query: {} }));
+vi.mock("../useRunUnits", () => ({ useRunUnits: () => state.query }));
+
+const topics = [
+  { id: "returns", name: "Returns", sessions: 2 },
+  { id: "orders", name: "Orders", sessions: 1, chips: ["new"] },
+];
+const categories = [
+  ...topics,
+  { id: "refund", parent_id: "returns", name: "Refund status", level: 2 },
+];
+const run = {
+  id: "run-one",
+  result: {
+    categories,
+    totals: { daily: { "2026-11-01": 1, "2026-11-03": 2 } },
+  },
+};
+const units = [
+  {
+    unit_id: "a",
+    category_id: "returns",
+    sub_category_id: "refund",
+    time: "2026-11-01T09:00:00Z",
+    facets: { outcome: "resolved" },
+    summary: "Refund approved",
+  },
+  {
+    unit_id: "b",
+    category_id: "",
+    sub_category_id: "refund",
+    time: "2026-11-03T13:00:00Z",
+    facets: { outcome: "abandoned" },
+    summary: "Still waiting",
+  },
+  {
+    unit_id: "c",
+    category_id: "orders",
+    time: "2026-11-03T14:00:00Z",
+    facets: { outcome: "escalated" },
+    summary: "Late delivery",
+  },
+];
+const topic = {
+  ...topics[0],
+  stats: {
+    count: 2,
+    users: 2,
+    cost: 0.125,
+    outcomes: { resolved: 1, abandoned: 1 },
+    daily: { "2026-11-01": 1, "2026-11-03": 1 },
+  },
+};
+const theme = createTheme({ palette: palette("light"), typography });
+const onOpenTopic = vi.fn();
+const onOpenExample = vi.fn();
+const map = (extra = {}) => (
+  <ThemeProvider theme={theme}>
+    <ConversationMap
+      topics={topics}
+      shown={topics}
+      run={run}
+      onOpenTopic={onOpenTopic}
+      onOpenExample={onOpenExample}
+      {...extra}
+    />
+  </ThemeProvider>
+);
+
+beforeEach(() => {
+  state.query = { data: units };
+  onOpenTopic.mockClear();
+  onOpenExample.mockClear();
+});
+afterEach(cleanup);
+
+describe("report conversation layout", () => {
+  it("preserves parent assignments, deduplicates by unit, and drops unrelated sessions", () => {
+    const model = buildClusters(topics, categories, [
+      ...units,
+      units[0],
+      { unit_id: "e", category_id: "unmapped" },
+    ]);
+    expect(model.total).toBe(3);
+    expect(model.groups).toHaveLength(2);
+    expect(summarizePoints(model.groups[0].points)).toMatchObject({
+      sessions: 2,
+      outcomes: { resolved: 1, unresolved: 1 },
+      subtopics: [{ id: "refund", count: 2 }],
+    });
+    expect(model.days).toEqual(["2026-11-01", "2026-11-03"]);
+    expect(buildClusters(topics, categories, [...units].reverse())).toEqual(
+      model,
+    );
+  });
+
+  it("distinguishes an empty selection from an unrestricted report", () => {
+    expect(buildClusters(topics, categories, units, []).total).toBe(0);
+    expect(
+      buildClusters(topics, categories, units, new Set(["a", "c"])).total,
+    ).toBe(2);
+  });
+
+  it("selects session ids in either drag direction", () => {
+    const points = [
+      { id: "a", x: 1, y: 2 },
+      { id: "b", x: 8, y: 6 },
+    ];
+    const low = { x: 0, y: 0 };
+    const high = { x: 4, y: 4 };
+    expect(pointsInBox([{ points }], low, high)).toEqual(new Set(["a"]));
+    expect(pointsInBox([{ points }], high, low)).toEqual(new Set(["a"]));
+  });
+
+  it("keeps full-sized samples finite in 2D and projected 3D without a WebGL dependency", () => {
+    const many = Array.from({ length: 1000 }, (_, i) => ({
+      ...units[i % 3],
+      unit_id: String(i),
+    }));
+    const { groups } = buildClusters(topics, categories, many);
+    const world = layoutClusters(groups, 320, 360);
+    const flat = makeProjection(HOME, 320, 360, false);
+    const depth = makeProjection(HOME, 320, 360, true);
+    const projected = world.flatMap((g) => projectGroup(g, depth).points);
+    expect(projected).toHaveLength(1000);
+    expect(
+      projected.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y)),
+    ).toBe(true);
+    expect(flat(0, 0, 1)).toEqual(flat(0, 0, 5));
+    expect(depth(0, 0, 1)).not.toEqual(depth(0, 0, 5));
+  });
+});
+
+describe("conversation map", () => {
+  it("opens only the selected cluster's evidence and topic", () => {
+    render(map());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Returns, 2 sessions" }),
+    );
+    const panel = within(
+      screen.getByRole("complementary", { name: "Cluster details" }),
+    );
+    expect(panel.getByText("50% resolved")).toBeInTheDocument();
+    expect(panel.queryByText("Late delivery")).toBeNull();
+    fireEvent.click(panel.getAllByRole("button", { name: /View session/ })[0]);
+    expect(onOpenExample).toHaveBeenCalledWith(topics[0], "a");
+    fireEvent.click(panel.getByRole("button", { name: "Open topic" }));
+    expect(onOpenTopic).toHaveBeenCalledWith(topics[0]);
+    fireEvent.keyDown(panel.getByRole("button", { name: "Close cluster" }), {
+      key: "Escape",
+    });
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("limits all controls and examples to the active topic and session filters", () => {
+    const view = render(map({ shown: [topics[0]], unitIds: ["b", "c"] }));
+    expect(screen.getByText(/1 mapped/)).toBeInTheDocument();
+    expect(screen.queryByText("Orders")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Most unresolved/ }));
+    expect(screen.getByText("Still waiting")).toBeInTheDocument();
+    expect(screen.queryByText("Refund approved")).toBeNull();
+    view.rerender(map({ unitIds: [] }));
+    expect(screen.getByText("No sessions to map")).toBeInTheDocument();
+    expect(screen.queryByText("Still waiting")).toBeNull();
+  });
+
+  it("supports flat mode and exposes the time selection to the keyboard", () => {
+    render(map());
+    fireEvent.click(screen.getByRole("button", { name: "2D" }));
+    expect(screen.getByRole("button", { name: "2D" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0" } });
+    expect(screen.getByText(/1 mapped/)).toBeInTheDocument();
+    expect(screen.queryByText("Orders")).toBeNull();
+  });
+
+  it("does not expose cached sessions in loading or error states", () => {
+    const refetch = vi.fn();
+    state.query = { data: units, isLoading: true };
+    const view = render(map());
+    expect(
+      screen.getByLabelText("Loading conversation map"),
+    ).toBeInTheDocument();
+    state.query = { data: units, isError: true, refetch };
+    view.rerender(map());
+    expect(screen.queryByText("Returns")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+});
+
+describe("topic overview trend", () => {
+  it("leaves gaps on quiet days and omits rates when only partial evidence remains", () => {
+    expect(detailTrend(topic, run, units)).toEqual([
+      { day: "2026-11-01", sessions: 1, resolution: 1 },
+      { day: "2026-11-02", sessions: 0, resolution: null },
+      { day: "2026-11-03", sessions: 1, resolution: 0 },
+    ]);
+    expect(
+      detailTrend(topic, run, units.slice(0, 1)).at(-1).resolution,
+    ).toBeNull();
+    expect(
+      detailTrend({ ...topic, id: "refund", level: 2 }, run, units).at(-1)
+        .resolution,
+    ).toBe(0);
+  });
+
+  it("shows real daily resolutions and the run's per-session cost without re-dividing", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <TopicDetailSummary topic={topic} run={run} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText("Resolution rate over time")).toBeInTheDocument();
+    expect(screen.getByText("$0.13")).toBeInTheDocument();
+    expect(
+      within(screen.getByLabelText("Topic metrics")).getByText("50%"),
+    ).toBeInTheDocument();
+    const slider = screen.getByRole("slider", {
+      name: "Inspect daily sessions",
+    });
+    expect(slider).toHaveAttribute(
+      "aria-valuetext",
+      "Nov 3 · 1 session · 0% resolved",
+    );
+    fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    expect(slider).toHaveAttribute("aria-valuetext", "Nov 2 · 0 sessions");
+  });
+});

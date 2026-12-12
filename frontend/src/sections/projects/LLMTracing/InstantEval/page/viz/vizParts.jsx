@@ -6,7 +6,8 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import {
   alpha,
   darken,
@@ -169,7 +170,7 @@ export function useWidth(ref) {
   return width;
 }
 
-export function VizCard({ title, caption, action, children, label }) {
+export function VizCard({ title, caption, action, children, label, info }) {
   return (
     <Box
       component="section"
@@ -188,13 +189,29 @@ export function VizCard({ title, caption, action, children, label }) {
         direction="row"
         alignItems="flex-start"
         justifyContent="space-between"
-        spacing={2}
+        spacing={1.5}
+        useFlexGap
+        flexWrap="wrap"
         sx={{ mb: 1.5 }}
       >
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="m3" component="h2" fontWeight={500}>
-            {title}
-          </Typography>
+        <Box sx={{ minWidth: 0, flex: "1 1 140px" }}>
+          <Stack direction="row" alignItems="center" spacing={0.75}>
+            <Typography variant="m3" component="h2" fontWeight={600}>
+              {title}
+            </Typography>
+            {info && (
+              <Tooltip arrow describeChild title={info}>
+                <Box
+                  component="span"
+                  tabIndex={0}
+                  aria-label={`About ${title}`}
+                  sx={{ display: "inline-flex", color: "text.secondary" }}
+                >
+                  <Iconify icon="solar:info-circle-linear" width={14} />
+                </Box>
+              </Tooltip>
+            )}
+          </Stack>
           {caption && (
             <Typography
               variant="caption"
@@ -211,7 +228,9 @@ export function VizCard({ title, caption, action, children, label }) {
             direction="row"
             spacing={1}
             alignItems="center"
-            sx={{ flexShrink: 0 }}
+            useFlexGap
+            flexWrap="wrap"
+            sx={{ maxWidth: "100%" }}
           >
             {action}
           </Stack>
@@ -225,6 +244,7 @@ export function VizCard({ title, caption, action, children, label }) {
 VizCard.propTypes = {
   title: PropTypes.node.isRequired,
   caption: PropTypes.node,
+  info: PropTypes.node,
   action: PropTypes.node,
   children: PropTypes.node,
   label: PropTypes.string,

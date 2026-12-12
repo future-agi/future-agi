@@ -59,7 +59,9 @@ function CategoryEditor({
           spacing={1}
         >
           {chips ? (
-            <Box sx={{ width: 160, flexShrink: 0, display: "flex" }}>
+            <Box
+              sx={{ width: "min(34%, 160px)", flexShrink: 0, display: "flex" }}
+            >
               <Chip
                 size="small"
                 variant="outlined"
@@ -186,16 +188,19 @@ export default function QuestionEditor({
   // Labels a question turned to Categories starts from when it has none,
   // shown as chips. Without them the editor is as it always was.
   presetLabels,
+  compact = false,
 }) {
   const update = (patch) => onChange({ ...value, ...patch });
   const chips = Boolean(presetLabels);
   return (
     <Box
       sx={{
-        border: "1px solid",
+        border: compact ? 0 : "1px solid",
         borderColor: error ? "status.danger.solid" : "divider",
-        borderRadius: "8px",
-        p: 1.5,
+        borderRadius: compact ? 0 : "8px",
+        p: compact ? 0 : 1.5,
+        ...(compact &&
+          index > 0 && { pt: 2, borderTop: 1, borderColor: "divider" }),
       }}
     >
       <Stack
@@ -205,7 +210,7 @@ export default function QuestionEditor({
         sx={{ mb: 1 }}
       >
         <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          Question {index + 1}
+          {compact && !onRemove ? "Question" : `Question ${index + 1}`}
         </Typography>
         {onRemove && (
           <Tooltip title="Remove question">
@@ -221,7 +226,7 @@ export default function QuestionEditor({
       </Stack>
       <TextField
         multiline
-        minRows={2}
+        minRows={compact ? 3 : 2}
         fullWidth
         autoFocus={autoFocus}
         value={value.question}
@@ -231,13 +236,21 @@ export default function QuestionEditor({
           "Did the agent promise a refund without checking the order first?"
         }
         error={Boolean(error)}
-        helperText={error || " "}
+        helperText={error || (compact ? undefined : " ")}
         inputProps={{
           maxLength: MAX_QUESTION_LENGTH,
           "aria-label": `Question ${index + 1}`,
         }}
       />
-      <Stack direction="row" alignItems="center" spacing={1.5}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1.5}
+        useFlexGap
+        flexWrap="wrap"
+        sx={{ mt: compact ? 1.5 : 0 }}
+      >
+        {compact && <Typography variant="body2">Answer as</Typography>}
         <ToggleButtonGroup
           exclusive
           size="small"
@@ -299,4 +312,5 @@ QuestionEditor.propTypes = {
   placeholder: PropTypes.string,
   maxCategories: PropTypes.number,
   presetLabels: PropTypes.arrayOf(PropTypes.string),
+  compact: PropTypes.bool,
 };

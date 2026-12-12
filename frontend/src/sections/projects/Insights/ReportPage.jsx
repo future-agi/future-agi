@@ -200,8 +200,10 @@ export function ReportHeader({
       spacing={2}
       alignItems="flex-start"
       justifyContent="space-between"
+      flexWrap="wrap"
+      useFlexGap
     >
-      <Box sx={{ minWidth: 0, flex: 1 }}>
+      <Box sx={{ minWidth: 0, flex: "1 1 270px" }}>
         <InlineName key={config.name} config={config} />
         <Stack
           direction="row"
@@ -302,12 +304,14 @@ export function ReportHeader({
         direction="row"
         spacing={1}
         alignItems="center"
-        sx={{ flexShrink: 0 }}
+        sx={{ flexShrink: 0, maxWidth: "100%" }}
+        useFlexGap
+        flexWrap="wrap"
       >
         <Button
           size="small"
-          variant="contained"
-          color="primary"
+          variant={inHub ? "outlined" : "contained"}
+          color={inHub ? "inherit" : "primary"}
           startIcon={<Iconify icon="solar:play-linear" width={16} />}
           onClick={onRunNow}
           disabled={busy || !canRun}
@@ -411,15 +415,23 @@ function ReportBody({
   focus,
   singleRun,
 }) {
+  const { inHub } = useInsightsHub();
   const result = run.result || {};
+  const question = run.settings?.question || config.question;
   const meta = reportMetaParts(run, lens);
   const categories = result.categories || [];
   return (
     <Stack spacing={3.5}>
       <Box>
-        <Typography variant="m1" component="h2" sx={{ fontWeight: 600 }}>
-          {run.settings?.question || config.question}
-        </Typography>
+        {(!inHub || question !== config.name) && (
+          <Typography
+            variant="m1"
+            component="h2"
+            sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
+          >
+            {question}
+          </Typography>
+        )}
         <Typography
           variant="body2"
           color="text.secondary"
@@ -758,7 +770,7 @@ export default function ReportPage({
                 width: "100%",
                 maxWidth: CONTENT_WIDTH,
                 mx: "auto",
-                px: 3,
+                px: { xs: 1.5, sm: 3 },
                 pt: 2.5,
                 pb: 4,
               }}

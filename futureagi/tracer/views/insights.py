@@ -20,9 +20,11 @@ A run reads a sample of a scope: the rows of a Traces, Sessions or Users view
 does, or rows handed over by id (a selection).
 """
 
+from itertools import islice
+
 import structlog
 from django.core.cache import cache
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.http import HttpResponse
 from django.utils import timezone
 from drf_yasg import openapi
@@ -75,6 +77,8 @@ MAX_SAMPLE = 1000
 # Units an estimate names from the start of a run's sample.
 ESTIMATE_SAMPLE_IDS = 20
 UNITS_PAGE = 50
+REPORT_HISTORY_LIMIT = 50
+REPORT_LIST_BATCH = 100
 MAX_CONTENT_UNITS = 20
 ASKS_PER_HOUR = 120
 # Each cited image shown rebuilds its unit from ClickHouse (the browser keeps
@@ -585,22 +589,76 @@ def _run_summary(run) -> dict:
     }
 
 
-def _config_item(config, *, with_runs=False) -> dict:
-    runs = list(
-        config.runs.filter(deleted=False)
-        .annotate(
-            skipped_count=Count("units", filter=Q(units__status="skipped")),
-            read_count=Count(
-                "units", filter=Q(units__status="done", units__included=True)
-            ),
-            # Read, but left out by the lens; read, but failed.
-            excluded_count=Count(
-                "units", filter=Q(units__status="done", units__included=False)
-            ),
-            failed_count=Count("units", filter=Q(units__status="failed")),
-        )
-        .order_by("-created_at")
+def _summary_runs(runs):
+    """Count units only after the caller has restricted the run IDs."""
+    return runs.only(
+        "id",
+        "config_id",
+        "status",
+        "stage",
+        "created_at",
+        "finished_at",
+        "population_size",
+        "sample_size",
+        "analysed_count",
+        "taxonomy_mode",
+        "result",
+        "progress",
+        "error",
+        "scope",
+    ).annotate(
+        skipped_count=Count("units", filter=Q(units__status="skipped")),
+        read_count=Count("units", filter=Q(units__status="done", units__included=True)),
+        excluded_count=Count(
+            "units", filter=Q(units__status="done", units__included=False)
+        ),
+        failed_count=Count("units", filter=Q(units__status="failed")),
     )
+
+
+def _config_list(project) -> list[dict]:
+    # One indexed lookup per config in SQL. Only the latest visible run's
+    # units contribute to a card, regardless of the length of its history.
+    runs = InsightRun.objects.filter(
+        project=project, organization_id=project.organization_id, deleted=False
+    )
+    latest = runs.filter(config_id=OuterRef("pk")).order_by("-created_at", "-pk")
+    configs = (
+        InsightConfig.objects.filter(
+            project=project, organization_id=project.organization_id, deleted=False
+        )
+        .annotate(latest_id=Subquery(latest.values("pk")[:1]))
+        .order_by("-created_at", "-pk")
+        .iterator(chunk_size=REPORT_LIST_BATCH)
+    )
+    # The API returns all configs. Bound both the IN list and the number of
+    # full result documents held in memory while building the summaries.
+    items = []
+    while batch := list(islice(configs, REPORT_LIST_BATCH)):
+        ids = [c.latest_id for c in batch if c.latest_id is not None]
+        by_id = {
+            run.pk: run for run in _summary_runs(runs.filter(pk__in=ids).order_by())
+        }
+        for config in batch:
+            current = by_id.get(config.latest_id)
+            # A run may have been removed between the two reads.
+            selected = [current] if current and current.config_id == config.pk else []
+            items.append(_config_item(config, runs=selected))
+    return items
+
+
+def _config_item(config, *, with_runs=False, runs=None) -> dict:
+    if runs is None:
+        history = config.runs.filter(
+            project_id=config.project_id,
+            organization_id=config.organization_id,
+            deleted=False,
+        ).order_by("-created_at", "-pk")
+        # Slicing after the unit join aggregates the entire history first.
+        limit = REPORT_HISTORY_LIMIT if with_runs else 1
+        ids = history.values("pk")[:limit]
+        runs = list(_summary_runs(history.filter(pk__in=Subquery(ids))))
+    summaries = [_run_summary(run) for run in runs]
     item = {
         "id": config.id,
         "name": config.name,
@@ -615,10 +673,10 @@ def _config_item(config, *, with_runs=False) -> dict:
         "has_taxonomy": bool((config.taxonomy or {}).get("subs")),
         "taxonomy": config.taxonomy or {},
         "created_at": config.created_at,
-        "latest_run": _run_summary(runs[0]) if runs else None,
+        "latest_run": summaries[0] if summaries else None,
     }
     if with_runs:
-        item["runs"] = [_run_summary(r) for r in runs[:50]]
+        item["runs"] = summaries
     return item
 
 
@@ -1068,12 +1126,7 @@ class InsightConfigListView(InsightsLicenseRequired, APIView):
         project = _project(request, request.validated_query_data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        configs = InsightConfig.objects.filter(project=project, deleted=False).order_by(
-            "-created_at"
-        )
-        return self._gm.success_response(
-            {"configs": [_config_item(c) for c in configs]}
-        )
+        return self._gm.success_response({"configs": _config_list(project)})
 
 
 class InsightConfigDetailView(InsightsLicenseRequired, APIView):
@@ -1089,7 +1142,7 @@ class InsightConfigDetailView(InsightsLicenseRequired, APIView):
         responses={200: InsightConfigResponseSerializer, **ERROR_RESPONSES}
     )
     def get(self, request, config_id):
-        """One saved report with every run, for the trend chart and run pager."""
+        """One saved report with its latest 50 runs for the chart and pager."""
         config = self._config(request, config_id)
         if config is None:
             return self._gm.not_found("Report not found")
@@ -1654,13 +1707,12 @@ class InsightRunUnitsView(InsightsLicenseRequired, APIView):
     )
     def get(self, request, run_id):
         """Analysed units of a run, optionally one category's, oldest first."""
-        run = InsightRun.objects.filter(
+        if not InsightRun.objects.filter(
             id=run_id, organization=_org(request), deleted=False
-        ).first()
-        if run is None:
+        ).exists():
             return self._gm.not_found("Report run not found")
         params = request.validated_query_data
-        units = InsightUnit.objects.filter(run=run, status="done", included=True)
+        units = InsightUnit.objects.filter(run_id=run_id, status="done", included=True)
         if params.get("sub_category_id"):
             units = units.filter(sub_category_id=params["sub_category_id"])
         elif params.get("category_id"):
@@ -1674,6 +1726,8 @@ class InsightRunUnitsView(InsightsLicenseRequired, APIView):
         total = units.count()
         offset, limit = params.get("offset", 0), params.get("limit", UNITS_PAGE)
         with_content = params.get("include_content") and limit <= MAX_CONTENT_UNITS
+        if not with_content:
+            units = units.defer("content")
         page = units.order_by("time", "id")[offset : offset + limit]
         return self._gm.success_response(
             {

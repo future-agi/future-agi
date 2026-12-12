@@ -158,9 +158,6 @@ const newIds = (run) =>
 
 const bySessions = (a, b) => b.sessions - a.sessions;
 
-const isSubOf = (parentId) => (c) =>
-  c.level === 2 && c.parent_id === parentId && !isMutedCategory(c);
-
 function groupBy(units, keyOf) {
   const groups = new Map();
   units.forEach((u) => {
@@ -246,17 +243,20 @@ export function topicsFromUnits(
     ),
   };
   const parentOf = new Map(categories.map((c) => [c.id, c.parent_id]));
-  const topOf = (u) => u.category_id ?? parentOf.get(u.sub_category_id) ?? null;
+  const topOf = (u) => u.category_id || parentOf.get(u.sub_category_id) || null;
   const tops = groupBy(picked, topOf);
   const subs = groupBy(picked, (u) => u.sub_category_id ?? null);
   const kept = (topic) => !wanted || topic.sessions > 0;
 
   const shownIds = new Set(shown.map((c) => c.id));
+  const childrenByParent = groupBy(
+    categories.filter((c) => c.level === 2 && !isMutedCategory(c)),
+    (c) => c.parent_id,
+  );
   const topics = shown
     .map((category) => ({
       ...toTopic(category, tops.get(category.id) ?? [], context),
-      children: categories
-        .filter(isSubOf(category.id))
+      children: (childrenByParent.get(category.id) ?? [])
         .map((c) => toTopic(c, subs.get(c.id) ?? [], context))
         .filter(kept)
         .sort(bySessions),

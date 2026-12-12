@@ -192,12 +192,13 @@ const population = Array.from({ length: 108 }, (_, i) => ({
   user_id: `u${i % 39}`,
 }));
 
-// The rail starts open on screens of 1440px and wider.
+// The hub has a compact history drawer and a wider-screen inline rail.
 function setViewport(width) {
   window.matchMedia = vi.fn((query) => {
     const min = Number(/min-width:\s*(\d+)px/.exec(query)?.[1] ?? 0);
+    const max = Number(/max-width:\s*(\d+)px/.exec(query)?.[1] ?? Infinity);
     return {
-      matches: width >= min,
+      matches: width >= min && width <= max,
       media: query,
       addListener: () => {},
       removeListener: () => {},
@@ -793,6 +794,29 @@ describe("InsightsView", () => {
     ).toBeGreaterThan(0);
     expect(screen.getByText("Start from a template")).toBeInTheDocument();
     expect(screen.getByText("Who are our users?")).toBeInTheDocument();
+  });
+
+  it("shows history by default in the hub on a laptop", async () => {
+    setViewport(1280);
+    renderAt(`?report=${CONFIG_ID}`, { hub: true });
+    expect(await screen.findByText("users/personas test")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Reports" })).toBeNull();
+  });
+
+  it("opens a temporary history drawer on a phone without changing desktop preferences", async () => {
+    setViewport(390);
+    localStorage.setItem("insights-rail-collapsed", "0");
+    renderAt(`?report=${CONFIG_ID}`, { hub: true });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show reports" }),
+    );
+    const drawer = await screen.findByRole("dialog", { name: "Reports" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "New report" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Reports" })).toBeNull(),
+    );
+    expect(screen.getByTestId("location").textContent).toContain("new=1");
+    expect(localStorage.getItem("insights-rail-collapsed")).toBe("0");
   });
 
   it("starts with the reports rail closed on a narrow screen", async () => {

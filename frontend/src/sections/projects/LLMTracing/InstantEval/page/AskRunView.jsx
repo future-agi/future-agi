@@ -26,6 +26,7 @@ import {
   Skeleton,
   Stack,
   Tab,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
@@ -630,15 +631,7 @@ SampleBanner.propTypes = {
 
 // A menu entry that runs `onClick` once the menu has closed. The rest
 // (autoFocus, tabIndex from the menu list) goes to the item.
-function MenuAction({
-  icon,
-  label,
-  onClick,
-  close,
-  disabled,
-  title,
-  ...rest
-}) {
+function MenuAction({ icon, label, onClick, close, disabled, title, ...rest }) {
   return (
     <MenuItem
       {...rest}
@@ -936,6 +929,7 @@ export default function AskRunView({
   // {filter, label} from a chart, or {ids, label} from a chart that still
   // selects rows by id (it has every row).
   const [selection, setSelection] = useState(null);
+  const [heatmapOpen, setHeatmapOpen] = useState(false);
   const [opened, setOpened] = useState(null);
   const [copied, setCopied] = useState(false);
   const [acting, setActing] = useState(false);
@@ -1503,8 +1497,16 @@ export default function AskRunView({
   };
 
   return (
-    <Box sx={{ px: 3, pt: 2.5, pb: 4, maxWidth: CONTENT_WIDTH, mx: "auto" }}>
-      <Stack spacing={2.5}>
+    <Box
+      sx={{
+        px: { xs: 1.5, sm: 3 },
+        pt: 2.5,
+        pb: 4,
+        maxWidth: CONTENT_WIDTH,
+        mx: "auto",
+      }}
+    >
+      <Stack spacing={inHub ? 2 : 2.5}>
         <Box>
           {/* Back where the question came from (a topic, in the Insights
               hub), else to the view its rows are in. */}
@@ -1540,11 +1542,15 @@ export default function AskRunView({
                 variant="m1"
                 component="h1"
                 title={question?.fullQuestion || undefined}
-                sx={{ fontWeight: 600 }}
+                sx={{
+                  fontWeight: 600,
+                  overflowWrap: "anywhere",
+                  maxWidth: "100%",
+                }}
               >
                 {question?.question ||
                   (run.status !== "error" && (
-                    <Skeleton variant="text" width={420} />
+                    <Skeleton variant="text" width="min(420px, 100%)" />
                   ))}
               </Typography>
             </Box>
@@ -1713,9 +1719,114 @@ export default function AskRunView({
 
         {answerHeadline.length > 0 && !failedBeforeAnswering && (
           <Box>
-            <Typography variant="h5" component="p" aria-label="Answer summary">
-              {answerHeadline.join(" · ")}
-            </Typography>
+            {inHub ? (
+              <Stack
+                role="group"
+                aria-label="Answer summary"
+                direction="row"
+                alignItems="baseline"
+                flexWrap="wrap"
+                useFlexGap
+                columnGap={2}
+                rowGap={0.5}
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {split.labels.map(({ label, count }) => {
+                  const active = !selection && focus.answer === label;
+                  const name = answerText(label);
+                  return (
+                    <Tooltip
+                      key={label}
+                      describeChild
+                      title={
+                        active
+                          ? "Show all answers"
+                          : `Filter answers to ${name}`
+                      }
+                      arrow
+                    >
+                      <Box
+                        component="button"
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          chartProps.onFocus({
+                            configId: question.configId,
+                            answer: active ? null : label,
+                          })
+                        }
+                        sx={{
+                          p: 0,
+                          pb: 0.25,
+                          minWidth: 0,
+                          maxWidth: "100%",
+                          font: "inherit",
+                          background: "none",
+                          cursor: "pointer",
+                          color: "text.secondary",
+                          border: 0,
+                          borderBottom: 2,
+                          borderColor: active
+                            ? "border.selected"
+                            : "transparent",
+                          "&:hover": { borderColor: "text.secondary" },
+                          "&:focus-visible": {
+                            outline: "2px solid",
+                            outlineColor: "border.focus",
+                            outlineOffset: 2,
+                          },
+                        }}
+                      >
+                        <Box
+                          component="span"
+                          sx={{
+                            color: "text.primary",
+                            fontSize: 24,
+                            fontWeight: 600,
+                            lineHeight: 1.25,
+                          }}
+                        >
+                          {count.toLocaleString()}
+                        </Box>{" "}
+                        <Typography
+                          component="span"
+                          variant="body2"
+                          sx={{ overflowWrap: "anywhere" }}
+                        >
+                          {name}
+                        </Typography>
+                      </Box>
+                    </Tooltip>
+                  );
+                })}
+                {lowConfidence > 0 && (
+                  <Tooltip
+                    title="Included in the answer counts. Jev reported confidence below 60%."
+                    arrow
+                  >
+                    <Typography
+                      tabIndex={0}
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{
+                        textDecoration: "underline dotted",
+                        textUnderlineOffset: 3,
+                      }}
+                    >
+                      incl. {lowConfidence.toLocaleString()} low-confidence
+                    </Typography>
+                  </Tooltip>
+                )}
+              </Stack>
+            ) : (
+              <Typography
+                variant="h5"
+                component="p"
+                aria-label="Answer summary"
+              >
+                {answerHeadline.join(" · ")}
+              </Typography>
+            )}
             {countsFor && (
               <Typography
                 variant="body2"
@@ -1725,7 +1836,7 @@ export default function AskRunView({
                 {countsFor}
               </Typography>
             )}
-            {lowConfidence > 0 && (
+            {!inHub && lowConfidence > 0 && (
               <Typography variant="body2" color="text.secondary">
                 Low-confidence answers are included in these counts, not extra
                 answers. Jev reported confidence below 60%.
@@ -1993,27 +2104,58 @@ export default function AskRunView({
                 <AskCrossTab {...chartProps} />
               </AskChartBoundary>
             )}
-            <AskChartBoundary name="Heatmap" resetKey={summary}>
-              <AskHeatmap
-                {...chartProps}
-                onReadMore={
-                  canRun && run.sample?.can_extend && run.status !== "cancelled"
-                    ? () =>
-                        control(
-                          "read_more",
-                          run.sample.next_size > 0
-                            ? { more: run.sample.next_size }
-                            : {},
-                        )
-                    : undefined
+            {/* Building the day/hour grid can be expensive on long windows.
+                In the hub only subscribe to those redraws while expanded. */}
+            {inHub && question && (
+              <Button
+                color="inherit"
+                variant={heatmapOpen ? "text" : "outlined"}
+                aria-expanded={heatmapOpen}
+                onClick={() => setHeatmapOpen((open) => !open)}
+                startIcon={
+                  <Iconify
+                    icon={
+                      heatmapOpen
+                        ? "solar:alt-arrow-down-linear"
+                        : "solar:alt-arrow-right-linear"
+                    }
+                    width={16}
+                  />
                 }
-                readingMore={
-                  acting ||
-                  (PAUSED_STATES.has(run.status) &&
-                    run.pending + run.notRead > 0)
-                }
-              />
-            </AskChartBoundary>
+                sx={{
+                  justifyContent: "flex-start",
+                  px: heatmapOpen ? 0 : 2,
+                  py: heatmapOpen ? 0.5 : 1.5,
+                }}
+              >
+                {heatmapOpen ? "Hide heatmap" : "Heatmap · day × hour"}
+              </Button>
+            )}
+            {(!inHub || heatmapOpen) && (
+              <AskChartBoundary name="Heatmap" resetKey={summary}>
+                <AskHeatmap
+                  {...chartProps}
+                  onReadMore={
+                    canRun &&
+                    run.sample?.can_extend &&
+                    run.status !== "cancelled"
+                      ? () =>
+                          control(
+                            "read_more",
+                            run.sample.next_size > 0
+                              ? { more: run.sample.next_size }
+                              : {},
+                          )
+                      : undefined
+                  }
+                  readingMore={
+                    acting ||
+                    (PAUSED_STATES.has(run.status) &&
+                      run.pending + run.notRead > 0)
+                  }
+                />
+              </AskChartBoundary>
+            )}
             <AskRowsTable
               sectionRef={inHub ? rowsRef : undefined}
               resetKey={

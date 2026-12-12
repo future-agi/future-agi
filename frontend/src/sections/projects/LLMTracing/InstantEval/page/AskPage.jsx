@@ -16,9 +16,9 @@ import {
   Link,
   ToggleButton,
   ToggleButtonGroup,
-  useMediaQuery,
 } from "@mui/material";
 import EmptyState from "src/components/empty-state";
+import HistoryRail from "src/sections/projects/Insights/HistoryRail";
 import InsightsReplayScope from "src/components/insights-replay-scope";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { paths } from "src/routes/paths";
@@ -86,18 +86,7 @@ import {
 //   (none)                          the latest run, or how to start one
 //   ?state=empty                    in the Insights hub, the first visit
 const RAIL_KEY = "ask-rail-collapsed";
-// Below this width the rail and the charts don't fit side by side.
-const RAIL_FITS_WIDTH = 1440;
 const UNIT_CHOICES = ["traces", "spans", "sessions", "users"];
-
-const readRailCollapsed = () => {
-  try {
-    const saved = globalThis.localStorage?.getItem(RAIL_KEY);
-    return saved == null ? null : saved === "1";
-  } catch {
-    return null;
-  }
-};
 
 function RunPane({
   projectId,
@@ -316,21 +305,6 @@ export default function AskPage() {
       setComposerConfirm(null);
     typedQuestions.current = next;
   }, []);
-
-  const railFits = useMediaQuery(`(min-width:${RAIL_FITS_WIDTH}px)`, {
-    noSsr: true,
-  });
-  const [savedCollapsed, setCollapsed] = useState(readRailCollapsed);
-  const collapsed = savedCollapsed ?? !railFits;
-  const toggleRail = () => {
-    const next = !collapsed;
-    try {
-      globalThis.localStorage?.setItem(RAIL_KEY, next ? "1" : "0");
-    } catch {
-      // The choice lasts until the page reloads.
-    }
-    setCollapsed(next);
-  };
 
   // Each move replaces the page's params but keeps the tab bar on the view
   // the rows came from.
@@ -664,7 +638,7 @@ export default function AskPage() {
     // the start and the questions growing above it never move it.
     <Box
       sx={{
-        px: 3,
+        px: { xs: 1.5, sm: 3 },
         pt: 2.5,
         maxWidth: 1180,
         width: "100%",
@@ -687,7 +661,12 @@ export default function AskPage() {
           value={unit}
           onChange={(_, next) => next && switchUnit(next)}
           aria-label="What to ask about"
-          sx={{ mb: 2.5, alignSelf: "flex-start" }}
+          sx={{
+            mb: inHub ? 1.5 : 2.5,
+            alignSelf: "flex-start",
+            maxWidth: "100%",
+            flexWrap: "wrap",
+          }}
         >
           {UNIT_CHOICES.map((choice) => (
             <ToggleButton key={choice} value={choice}>
@@ -792,13 +771,15 @@ export default function AskPage() {
         {...INSIGHTS_REPLAY_BLOCK_PROPS}
         sx={{ display: "flex", height: "100%", minHeight: 0 }}
       >
-        <AskRail
+        <HistoryRail
+          key={observeId}
+          component={AskRail}
+          storageKey={RAIL_KEY}
+          label="Past questions"
           projectId={observeId}
           configsById={configsById}
           selectedId={isNew ? null : runId}
           openProgress={openProgress}
-          collapsed={collapsed}
-          onToggle={toggleRail}
           empty={previewEmpty}
           onNew={() => startOver()}
           onRecreate={(runItem) =>

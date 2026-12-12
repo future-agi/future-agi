@@ -52,7 +52,7 @@ function MeasureList({ anchorEl, projectId, explanation, onClose, onPick }) {
   const evals = useEvalMeasures(projectId);
   const refused = evals.isError && isFinalError(errorStatus(evals.error));
   const kept = evals.isSuccess || (evals.isFetchNextPageError && !refused);
-  const pages = kept ? (evals.data?.pages ?? []) : [];
+  const pages = kept ? evals.data?.pages ?? [] : [];
   const shown = pages.flatMap((page) => page.measures);
   // Evals were listed, but none with a single value to explain.
   const listed = pages.some((page) => page.listed > 0);
@@ -179,7 +179,11 @@ export default function MeasureMenu({ explanation, projectId, busy, setBusy }) {
         describeChild
       >
         {/* Focusable, so the reason shows from the keyboard too. */}
-        <Box component="span" tabIndex={canRun ? undefined : 0}>
+        <Box
+          component="span"
+          tabIndex={canRun ? undefined : 0}
+          sx={{ maxWidth: "100%" }}
+        >
           <Button
             size="small"
             variant="outlined"
@@ -189,9 +193,12 @@ export default function MeasureMenu({ explanation, projectId, busy, setBusy }) {
             aria-expanded={Boolean(anchorEl)}
             endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
             data-testid="why-scope-measure"
+            sx={{ maxWidth: "100%" }}
             onClick={(event) => setAnchorEl(event.currentTarget)}
           >
-            {label}
+            <Typography component="span" variant="s1" noWrap>
+              {label}
+            </Typography>
           </Button>
         </Box>
       </Tooltip>

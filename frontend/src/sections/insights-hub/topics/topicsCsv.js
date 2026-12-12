@@ -42,14 +42,22 @@ export const csvSampleLine = (sample) =>
  * A topic with no outcomes leaves its rate and outcome cells blank.
  */
 export function topicsCsv(overview, topics = overview.topics) {
+  const measure = overview.measure;
+  const rate = !measure || measure.unit === "pct";
+  const header = [...HEADER];
+  if (measure?.label) {
+    const suffix = { pct: " %", usd: " USD", ms: " ms" }[measure.unit] ?? "";
+    header[3] = measure.label + suffix;
+  }
   const rows = topics.map((t) => [
     t.name,
     t.sessions,
     percent(t.share),
-    percent(t.measure?.value),
+    rate ? percent(t.measure?.value) : t.measure?.value,
     ...OUTCOMES.map((id) => (t.outcomes ? t.outcomes[id] ?? 0 : null)),
   ]);
-  return [[csvSampleLine(overview.sample)], HEADER, ...rows]
+  const note = overview.subset ? ` · ${overview.subset.matched} matched` : "";
+  return [[csvSampleLine(overview.sample) + note], header, ...rows]
     .map(csvLine)
     .join("\n");
 }

@@ -35,6 +35,8 @@ import {
 } from "src/sections/projects/Insights/reportContext";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
+import { useTopicsExploreEnabled } from "../topicsExploreFlag";
+import TopicDetailSummary from "./TopicDetailSummary";
 import { useTopicsCloseLoopEnabled } from "./closeLoopFlag";
 import CloseLoop, { CLOSE_LOOP_ID } from "./topic/CloseLoop";
 import { NoSampleLabel, SampleLabel } from "./TopicsOverview";
@@ -71,17 +73,13 @@ const titleTip = (topic, sample) => {
 
 /** The sample label when the report list could not be read. */
 const UnknownSampleLabel = () => (
-  <Typography
-    variant="s1"
-    color="text.secondary"
-    sx={{ whiteSpace: "nowrap" }}
-  >
+  <Typography variant="s1" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
     From report · sample unavailable
   </Typography>
 );
 
 /** Topics / <lens> / <current> on the left; the sample label and actions. */
-function TopicHeader({ lensPath, lensName, current, children }) {
+function TopicHeader({ lensPath, lensName, current, title, children }) {
   return (
     <Stack
       direction="row"
@@ -89,11 +87,11 @@ function TopicHeader({ lensPath, lensName, current, children }) {
       flexWrap="wrap"
       columnGap={2}
       rowGap={1}
-      sx={{ px: 2, pt: 1 }}
+      sx={{ px: 2, pt: 1, minWidth: 0 }}
     >
       <Breadcrumbs
         sx={{
-          flex: "1 1 240px",
+          flex: title ? "1 0 100%" : "1 1 240px",
           minWidth: 0,
           typography: "s1",
           // One line: the last crumb is cut with an ellipsis, not wrapped.
@@ -112,7 +110,31 @@ function TopicHeader({ lensPath, lensName, current, children }) {
         )}
         {current}
       </Breadcrumbs>
-      <Stack direction="row" alignItems="center" spacing={1.5}>
+      {title && (
+        <Typography
+          component="h2"
+          variant="m2"
+          sx={{
+            flex: "1 1 210px",
+            minWidth: 0,
+            fontWeight: 600,
+            overflowWrap: "anywhere",
+          }}
+        >
+          {title}
+        </Typography>
+      )}
+      <Stack
+        direction="row"
+        alignItems="center"
+        flexWrap="wrap"
+        gap={1}
+        sx={{
+          minWidth: 0,
+          maxWidth: "100%",
+          "& > a": { whiteSpace: "normal" },
+        }}
+      >
         {children}
       </Stack>
     </Stack>
@@ -123,6 +145,7 @@ TopicHeader.propTypes = {
   lensPath: PropTypes.string.isRequired,
   lensName: PropTypes.string,
   current: PropTypes.node,
+  title: PropTypes.string,
   children: PropTypes.node,
 };
 
@@ -142,6 +165,7 @@ export default function TopicPage() {
   // and lands on its upgrade page.
   const askDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const closeLoop = useTopicsCloseLoopEnabled();
+  const explore = useTopicsExploreEnabled();
   // The hub frame has already loaded the project, so this reads its cache
   // and leaves revalidation to the frame.
   const { data: project } = useGetProjectDetails(observeId, false);
@@ -271,6 +295,7 @@ export default function TopicPage() {
       <TopicHeader
         lensPath={lensPath}
         lensName={lens.name}
+        title={explore && !noSessions ? topic.name : undefined}
         current={
           <Tooltip arrow describeChild title={titleTip(topic, sample)}>
             <Typography
@@ -328,6 +353,9 @@ export default function TopicPage() {
           {handoffs.error}
         </Alert>
       )}
+      {explore && !noSessions && (
+        <TopicDetailSummary key={topic.id} topic={topic} run={run} />
+      )}
       {closeLoop && (
         <CloseLoop
           key={`close-loop-${topicId}`}
@@ -348,6 +376,7 @@ export default function TopicPage() {
         lens={config.lens}
         onBack={() => navigate(lensPath)}
         embedded
+        summaryShown={explore && !noSessions}
       />
       <ExamplePanel
         open={Boolean(exampleId)}

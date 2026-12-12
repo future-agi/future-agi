@@ -314,9 +314,9 @@ describe("The Checked strip", () => {
 
   it("colours the cause mark only when the metric has a worse side", () => {
     const { unmount } = renderPage();
-    expect(
-      within(chipOf("prompt")).getByTestId("why-cause-mark"),
-    ).toHaveStyle({ backgroundColor: theme.palette.status.danger.solid });
+    expect(within(chipOf("prompt")).getByTestId("why-cause-mark")).toHaveStyle({
+      backgroundColor: theme.palette.status.danger.solid,
+    });
     unmount();
 
     state.query = loaded(
@@ -329,9 +329,9 @@ describe("The Checked strip", () => {
       }),
     );
     renderPage();
-    expect(
-      within(chipOf("prompt")).getByTestId("why-cause-mark"),
-    ).toHaveStyle({ backgroundColor: theme.palette.text.primary });
+    expect(within(chipOf("prompt")).getByTestId("why-cause-mark")).toHaveStyle({
+      backgroundColor: theme.palette.text.primary,
+    });
   });
 
   it("shows a lane the snapshot leaves out, or reports unread, as Connect", () => {
@@ -1093,8 +1093,12 @@ describe("Release markers", () => {
       const { pathname } = useLocation();
       return (
         <>
-          <button type="button" onClick={() => navigate(OTHER)}>go</button>
-          <button type="button" onClick={() => navigate(-1)}>back</button>
+          <button type="button" onClick={() => navigate(OTHER)}>
+            go
+          </button>
+          <button type="button" onClick={() => navigate(-1)}>
+            back
+          </button>
           <div data-testid="where">{pathname}</div>
         </>
       );
@@ -1326,6 +1330,18 @@ const overlapExplanation = (result = {}) =>
   });
 
 describe("The breadcrumb", () => {
+  it("returns a weekly card to its project list and shows a compact question", () => {
+    renderPage({ pathname: URL, state: { from: "weekly-changes" } });
+    expect(
+      screen.getByRole("link", { name: "Back to What changed this week" }),
+    ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
+    const question = screen.getByRole("heading", { level: 2 });
+    expect(question).toHaveTextContent(/^Why did Task completion drop\?$/);
+    expect(question).toHaveAccessibleName(
+      "Why did Task completion drop from 92% to 61%?",
+    );
+  });
+
   it("goes back to Reports by default, with the question as the current crumb", () => {
     renderPage();
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
@@ -1788,7 +1804,9 @@ describe("Mark as expected", () => {
     renderPage();
     fireEvent.click(markButton());
     await waitFor(() =>
-      expect(enqueueAppSnackbar).toHaveBeenCalledWith(reason, { variant: "error" }),
+      expect(enqueueAppSnackbar).toHaveBeenCalledWith(reason, {
+        variant: "error",
+      }),
     );
     await waitFor(() => expect(markButton()).toBeEnabled());
     expect(screen.queryByRole("button", { name: "Marked" })).toBeNull();
@@ -1811,9 +1829,9 @@ describe("Mark as expected", () => {
     renderPage();
     const { annotations } = state.apex.at(-1).options;
     const labels = annotations.xaxis.map((a) => a.label?.text);
-    expect(
-      annotations.xaxis.find((a) => a.label?.text === "Eval v4")?.x,
-    ).toBe(Date.parse("2026-11-23T06:00:00+00:00"));
+    expect(annotations.xaxis.find((a) => a.label?.text === "Eval v4")?.x).toBe(
+      Date.parse("2026-11-23T06:00:00+00:00"),
+    );
     expect(labels).not.toContain("Eval settings");
   });
 });

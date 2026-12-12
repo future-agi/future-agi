@@ -578,9 +578,15 @@ describe("What changed this week", () => {
       /^7% ↑5$/,
     );
     expect(within(card).getByTestId("why-card-spark")).toBeInTheDocument();
-    expect(
-      within(card).getByTestId("why-card-spark-change"),
-    ).toHaveAttribute("stroke", theme.palette.status.danger.solid);
+    // The change was 46 hours into a 72 hour window. Its marker belongs
+    // there even though the first sampled point after it was at midnight.
+    const marker = within(card).getByTestId("why-card-onset");
+    expect(Number(marker.getAttribute("x1"))).toBeCloseTo((46 / 72) * 300);
+    expect(marker.getAttribute("x2")).toBe(marker.getAttribute("x1"));
+    expect(within(card).getByTestId("why-card-spark-change")).toHaveAttribute(
+      "stroke",
+      theme.palette.status.danger.solid,
+    );
   });
 
   it("draws the changed stretch in green when the change is good", async () => {
@@ -669,9 +675,9 @@ describe("What changed this week", () => {
     server.events = [change("kb:returns", "kb", "Returns FAQ", 0.5)];
     renderPage();
     const group = await screen.findByRole("region", { name: UNEXPLAINED });
-    expect(
-      within(group).getByTestId("why-unexplained-card"),
-    ).toHaveTextContent("Returns FAQ");
+    expect(within(group).getByTestId("why-unexplained-card")).toHaveTextContent(
+      "Returns FAQ",
+    );
     expect(screen.queryByText("Changed, no effect")).toBeNull();
   });
 
@@ -931,7 +937,9 @@ describe("All changes", () => {
     server.events = [PROMPT_V23];
     renderPage();
     expect(
-      await screen.findByRole("heading", { name: "No changes found this week" }),
+      await screen.findByRole("heading", {
+        name: "No changes found this week",
+      }),
     ).toBeInTheDocument();
     expect(
       await screen.findByRole("button", { name: "All changes (1)" }),
@@ -941,6 +949,45 @@ describe("All changes", () => {
 
 describe("A full list", () => {
   const many = (n) => Array.from({ length: n }, (_, i) => row({ id: `r${i}` }));
+
+  it("limits concurrent snapshots and skips queued reads when leaving", async () => {
+    listed(many(12));
+    const base = vi.mocked(axios.get).getMockImplementation();
+    const release = [];
+    vi.mocked(axios.get).mockImplementation((url, options) => {
+      if (!DETAIL.test(url)) return base(url, options);
+      return new Promise((resolve) => {
+        release.push(() => resolve({ data: { result: null } }));
+      });
+    });
+    const { unmount } = renderPage();
+    expect(await screen.findAllByTestId("why-list-row")).toHaveLength(12);
+    await waitFor(() => expect(release).toHaveLength(4));
+    release[0]();
+    await waitFor(() => expect(release).toHaveLength(5));
+    unmount();
+    release.slice(1).forEach((answer) => answer());
+    await flush();
+    expect(release).toHaveLength(5);
+  });
+
+  it("does not claim an event is unexplained when older results are omitted", async () => {
+    const rows = many(50);
+    listed(rows);
+    server.events = [KB];
+    server.details = Object.fromEntries(
+      rows.map((item) => [item.id, snapshot(item, { sources: [] })]),
+    );
+    renderPage();
+    await waitFor(() => expect(detailReads("r49")).toBe(1));
+    await flush();
+    expect(screen.queryByRole("region", { name: UNEXPLAINED })).toBeNull();
+    fireEvent.click(screen.getByTestId("why-all-changes"));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByTestId("why-all-changes-role"),
+    ).toHaveTextContent(/^Knowledge base$/);
+  });
 
   it("says nothing about a cap below the newest 50", async () => {
     listed(many(49));

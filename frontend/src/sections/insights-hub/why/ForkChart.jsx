@@ -146,9 +146,8 @@ export function forkChartModel(
   result,
   { bucket = null, metric = null, marked = false } = {},
 ) {
-  const points = (Array.isArray(result?.series?.points)
-    ? result.series.points
-    : []
+  const points = (
+    Array.isArray(result?.series?.points) ? result.series.points : []
   )
     .map((p) => ({ x: timeOf(p?.t), y: p?.value }))
     .filter((p) => p.x !== null && isNumber(p.y))
@@ -246,8 +245,7 @@ export function forkChartModel(
     bandLabel = weekly ? weekdayRange(last, bucket) : NORMAL;
     lastPoint = points[points.length - 1];
     ranges.push({
-      name:
-        normal.method === "same_weekday_4w" ? "Final bucket range" : NORMAL,
+      name: normal.method === "same_weekday_4w" ? "Final bucket range" : NORMAL,
       type: "rangeArea",
       role: "normal",
       data: points.map((p) => ({ x: p.x, y: [normal.lo, normal.hi] })),
@@ -261,7 +259,7 @@ export function forkChartModel(
     ramp && ramp.from < last ? { ...ramp, to: Math.min(ramp.to, last) } : null;
   const breaks = evalBreaks(result, metric, points[0].x, last);
   // A note outside the series is left out, as breaks are.
-  const at = marked ? (onset ?? timeOf(event?.at)) : null;
+  const at = marked ? onset ?? timeOf(event?.at) : null;
   const markedAt = at !== null && at >= points[0].x && at <= last ? at : null;
   return {
     series: [...ranges, ...lines],
@@ -287,7 +285,9 @@ export function forkChartModel(
  */
 export function chartLabel(model) {
   return [
-    "The number over time, with the change that leads",
+    model?.forkLines?.length
+      ? "The number over time, with the change that leads"
+      : "The number over time",
     ...(model?.breaks ?? []).map((step) => `${step.label} break`),
     ...(isNumber(model?.markedAt) ? [MARKED_NOTE] : []),
   ].join(" · ");
@@ -325,11 +325,14 @@ function weekdayRange(at, bucket = null) {
 
 // The index of the point nearest `t`.
 function nearestIndex(points, t) {
-  let best = 0;
-  points.forEach((point, i) => {
-    if (Math.abs(point.x - t) < Math.abs(points[best].x - t)) best = i;
-  });
-  return best;
+  let lo = 0;
+  let hi = points.length - 1;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (points[mid].x < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 && t - points[lo - 1].x <= points[lo].x - t ? lo - 1 : lo;
 }
 
 // The change's share measured in the UTC hour that holds `t`, 0 included,
@@ -390,12 +393,52 @@ function roleColor(theme, role, worse) {
       : worse === true
         ? theme.palette.status.danger.solid
         : theme.palette.text.primary;
-  if (role === "with" || role === "withRange") return hot;
+  if (role === "with" || role === "withRange" || role === "movement")
+    return hot;
   if (role === "without" || role === "withoutRange") {
     return theme.palette.text.secondary;
   }
   if (role === "normal") return theme.palette.text.tertiary;
   return theme.palette.text.disabled;
+}
+
+// With no control cohort the answer is a measured shift, not a causal fork.
+// Colour the actual observations from the change onward and retain the
+// previous point as the shared endpoint of the two strokes.
+function observedSeries(model) {
+  const { points, onset, forkLines, series } = model;
+  if (forkLines.length || onset === null || onset > model.to) return series;
+  const index = points.findIndex((p) => p.x >= onset);
+  if (index < 1) return series;
+  return [
+    { ...series[0], data: points.slice(0, index) },
+    {
+      name: "After change",
+      role: "movement",
+      type: "line",
+      data: points.slice(index - 1),
+    },
+  ];
+}
+
+// Apex can otherwise give a 0 → 100% series a 200% axis. Use whole
+// percentage ticks around all observations AND confidence bands. Never
+// truncate data outside the usual range or force every rate to start at 0.
+function percentScale(series) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const line of series) {
+    for (const { y } of line.data) {
+      const [low, high] = Array.isArray(y) ? y : [y, y];
+      lo = Math.min(lo, low);
+      hi = Math.max(hi, high);
+    }
+  }
+  if (lo < 0 || hi > 100) return {};
+  const step = [1, 2, 5, 10, 20, 25].find((size) => size * 4 >= hi - lo);
+  const min = Math.max(0, Math.floor((lo - step / 2) / step) * step);
+  const max = Math.min(100, Math.ceil((hi + step / 2) / step) * step);
+  return { min, max, tickAmount: (max - min) / step };
 }
 
 /**
@@ -677,7 +720,9 @@ function DayReadout({ model, plot, scale, unit }) {
   // The pointer's time, snapped to the nearest point.
   const move = (event) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    const frac = (event.clientX - rect.left) / plot.width;
+    const clientX = event.touches?.[0]?.clientX ?? event.clientX;
+    if (!isNumber(clientX)) return;
+    const frac = (clientX - rect.left) / plot.width;
     const t = model.from + Math.min(1, Math.max(0, frac)) * span;
     const near = model.points[nearestIndex(model.points, t)].x;
     setAt((previous) => (previous === near ? previous : near));
@@ -689,7 +734,7 @@ function DayReadout({ model, plot, scale, unit }) {
   // The same readout from the keyboard: the arrow keys step through the
   // points, Home and End go to the ends, and Escape closes it.
   const last = model.points.length - 1;
-  const index = at === null ? -1 : model.points.findIndex((p) => p.x === at);
+  const index = at === null ? -1 : nearestIndex(model.points, at);
   const keyDown = (event) => {
     const steps = {
       ArrowRight: index < 0 ? 0 : Math.min(index + 1, last),
@@ -723,6 +768,8 @@ function DayReadout({ model, plot, scale, unit }) {
         onKeyDown={keyDown}
         onBlur={() => setAt(null)}
         onMouseMove={move}
+        onTouchStart={move}
+        onTouchMove={move}
         onMouseLeave={() => setAt(null)}
         sx={{
           position: "absolute",
@@ -730,6 +777,7 @@ function DayReadout({ model, plot, scale, unit }) {
           top: scale.top,
           width: plot.width,
           height: scale.height,
+          touchAction: "pan-y",
         }}
       />
       {readout && (
@@ -834,7 +882,7 @@ export default function ForkChart({
   worse = null,
   metric = null,
   marked = false,
-  height = 220,
+  height = 252,
   releases = NO_RELEASES,
 }) {
   const theme = useTheme();
@@ -846,9 +894,10 @@ export default function ForkChart({
   const [scale, setScale] = useState(null);
   const model = forkChartModel(result, { bucket, metric, marked });
   if (!model) return null;
+  const series = observedSeries(model);
   const unit = unitOf(result);
   const axis = chartAxisColors(theme);
-  const ranges = model.series.some((s) => s.type === "rangeArea");
+  const ranges = series.some((s) => s.type === "rangeArea");
   // A layout that no longer says where the plot is clears the last one, so
   // nothing is drawn where the plot used to be.
   const measure = (chartContext, config) => {
@@ -871,7 +920,10 @@ export default function ForkChart({
   const placed = plot && scale ? scale : null;
   // Only levels that run to the plot's right end are labelled there; levels
   // that end earlier stay in the legend.
-  const reaching = model.forkLines.filter((line) => line.to >= model.to);
+  const reaching =
+    plot?.outer < theme.breakpoints.values.sm
+      ? []
+      : model.forkLines.filter((line) => line.to >= model.to);
   const endLabels = placed ? placeEndLabels(reaching, placed) : [];
   const sides =
     down &&
@@ -893,17 +945,17 @@ export default function ForkChart({
       events: { mounted: measure, updated: measure },
     },
     theme: { mode: theme.palette.mode },
-    colors: model.series.map((s) => roleColor(theme, s.role, worse)),
+    colors: series.map((s) => roleColor(theme, s.role, worse)),
     stroke: {
       curve: "straight",
-      width: model.series.map((s) =>
+      width: series.map((s) =>
         s.type === "rangeArea" ? 0 : s.role === "overall" ? 1.5 : 2,
       ),
-      dashArray: model.series.map((s) => (s.role === "without" ? 4 : 0)),
+      dashArray: series.map((s) => (s.role === "without" ? 4 : 0)),
     },
     // The ranges are the line's colour at 8%; the normal range a little more.
     fill: {
-      opacity: model.series.map((s) =>
+      opacity: series.map((s) =>
         s.role === "normal" ? 0.14 : s.type === "rangeArea" ? 0.08 : 1,
       ),
     },
@@ -918,14 +970,21 @@ export default function ForkChart({
     },
     xaxis: {
       type: "datetime",
-      labels: { datetimeUTC: true },
+      labels: {
+        datetimeUTC: true,
+        style: { fontSize: "11px", colors: theme.palette.text.tertiary },
+      },
       axisBorder: { show: false },
       axisTicks: { show: false },
       tooltip: { enabled: false },
     },
     yaxis: {
       tickAmount: 4,
-      labels: { formatter: (value) => formatValue(value, unit) },
+      ...(unit === "%" ? percentScale(series) : {}),
+      labels: {
+        formatter: (value) => formatValue(value, unit),
+        style: { fontSize: "11px", colors: theme.palette.text.tertiary },
+      },
     },
     // The readout (DayReadout) takes the stock tooltip's place once the
     // plot's place is known; until then, or if a layout stops saying it,
@@ -934,7 +993,9 @@ export default function ForkChart({
       enabled: !down,
       // The overall line only: the levels are averages over the compared
       // days, not values at the hovered time.
-      enabledOnSeries: [model.series.findIndex((s) => s.role === "overall")],
+      enabledOnSeries: series.flatMap((s, index) =>
+        s.role === "overall" || s.role === "movement" ? [index] : [],
+      ),
       intersect: false,
       x: { formatter: tooltipWhen },
       y: { formatter: (value) => formatValue(value, unit) },
@@ -1047,7 +1108,7 @@ export default function ForkChart({
             type={options.chart.type}
             height={height}
             options={options}
-            series={model.series.map(({ name, type, data }) => ({
+            series={series.map(({ name, type, data }) => ({
               name,
               type,
               data,

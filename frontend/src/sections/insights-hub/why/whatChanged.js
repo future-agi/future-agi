@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { boundedReader } from "../boundedReader";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -12,6 +14,7 @@ import {
   eventById,
   fetchExplanation,
   formatAmount,
+  formatPair,
   formatValue,
   formatWhen,
   shouldRetry,
@@ -131,18 +134,23 @@ export function useRecentChanges(projectId, { enabled = true } = {}) {
 
 const isCompleted = (data) => data?.status === "completed";
 
+// Keep one cache entry per explanation, but don't let a full weekly list
+// issue fifty detail requests at once. Slots are local to the mounted
+// list. Refetches and retries use the same queue. A cancelled item never
+// gets to the transport, even if the project changed while it waited.
 /**
  * `{ byId, list, complete }`: each completed explanation's snapshot as last
  * read, by id and in the list's order; `complete` once every one was read.
  */
 export function useSnapshots(rows, { enabled = true } = {}) {
+  const [readSnapshot] = useState(() => boundedReader(fetchExplanation));
   const ids = (Array.isArray(rows) ? rows : [])
     .filter((row) => hasId(row) && row.status === "completed")
     .map((row) => String(row.id));
   const results = useQueries({
     queries: ids.map((id) => ({
       queryKey: whyKeys.explanation(id),
-      queryFn: ({ signal }) => fetchExplanation(id, signal),
+      queryFn: ({ signal }) => readSnapshot(id, signal),
       enabled,
       // A completed snapshot is saved once: coming back reads it again only
       // after a while.
@@ -393,7 +401,7 @@ export function cardDelta(explanation) {
     ? explanation.request
     : { metric: explanation?.metric };
   return {
-    value: formatValue(change.after, unit),
+    value: formatPair(change.before, change.after, unit)[1],
     change: `${change.delta < 0 ? "↓" : "↑"}${size}`,
     worse: changeIsWorse(request, change.delta),
   };
@@ -412,9 +420,12 @@ export function sparkModel(result) {
     .filter((p) => p.t !== null && isNumber(p.v))
     .sort((a, b) => a.t - b.t);
   if (points.length < 2) return null;
-  const values = points.map((p) => p.v);
-  let lo = Math.min(...values);
-  let hi = Math.max(...values);
+  let lo = points[0].v;
+  let hi = lo;
+  for (const point of points) {
+    lo = Math.min(lo, point.v);
+    hi = Math.max(hi, point.v);
+  }
   if (hi - lo < 1e-9) {
     lo -= 1;
     hi += 1;
@@ -431,5 +442,9 @@ export function sparkModel(result) {
     const at = points.findIndex((p) => p.t >= onset);
     if (at !== -1) from = Math.max(0, at - 1);
   }
-  return { points: scaled, from };
+  const onsetX =
+    onset !== null && onset >= first && onset <= points[points.length - 1].t
+      ? (onset - first) / span
+      : null;
+  return { points: scaled, from, onsetX };
 }

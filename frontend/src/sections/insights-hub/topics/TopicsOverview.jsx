@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Link as RouterLink,
@@ -31,6 +31,7 @@ import {
 } from "src/sections/projects/Insights/insightsFormat";
 import { ToneChip } from "src/sections/projects/Insights/parts";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
+import { useTopicsExploreEnabled } from "../topicsExploreFlag";
 import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
 import TopicRowMenu, { ROW_MENU_CLASS } from "./TopicRowMenu";
 import { FindTopic, MoreMenu, SortButton } from "./TopicsToolbar";
@@ -52,6 +53,8 @@ import {
   topicQuery,
   topicSort,
 } from "./topicsSort";
+
+const TopicsExplore = lazy(() => import("./TopicsExplore"));
 
 // /dashboard/insights/:observeId/topics?lens=want|short|feel: a lens's
 // topics from its newest Insights report, labelled as a sample on every
@@ -124,12 +127,7 @@ const counted = (n, word) => `${formatCount(n)} ${word}${n === 1 ? "" : "s"}`;
 /** A topic's name, with a New chip when it is new since the last report. */
 function TopicName({ topic }) {
   return (
-    <Stack
-      direction="row"
-      spacing={1}
-      alignItems="center"
-      sx={{ minWidth: 0 }}
-    >
+    <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
       <Typography variant="m3" noWrap>
         {topic.name}
       </Typography>
@@ -289,6 +287,7 @@ function ProjectTopics({ observeId }) {
   }, [linkedQuery, observeId, setSearchParams]);
 
   const projects = useObserveProjectList();
+  const explore = useTopicsExploreEnabled();
   const preview = searchParams.get("state");
   const { sources } = useTopicSources(observeId);
   const lens =
@@ -371,6 +370,52 @@ function ProjectTopics({ observeId }) {
     );
   };
 
+  if (
+    explore &&
+    showing &&
+    topics.length &&
+    query.run &&
+    query.source?.config
+  ) {
+    return (
+      <Suspense
+        fallback={<Skeleton variant="rounded" height={280} sx={{ m: 3 }} />}
+      >
+        <TopicsExplore
+          key={query.run.id}
+          projectId={observeId}
+          projectName={projects.data?.find((p) => p.value === observeId)?.label}
+          config={query.source.config}
+          run={query.run}
+          overview={overview}
+          lens={lens}
+          lenses={TOPIC_LENSES.map((l) => ({
+            ...l,
+            label: l.name,
+            count: lensCount(l),
+          }))}
+          setLens={setLens}
+          sort={sort}
+          setSort={setSort}
+          find={{
+            open: finding || Boolean(q),
+            query: q,
+            onOpen: () => setFinding(true),
+            onQuery: typeQuery,
+            onClear: clearSearch,
+          }}
+          topicPath={topicPath}
+          onOpen={openTopic}
+          handoffs={handoffs}
+          askDenied={askDenied}
+          sampleLabel={
+            <SampleLabel projectId={observeId} sample={overview.sample} />
+          }
+        />
+      </Suspense>
+    );
+  }
+
   let body;
   if (loading) {
     body = [0, 1, 2, 3].map((i) => (
@@ -450,9 +495,7 @@ function ProjectTopics({ observeId }) {
               )}
               {layout.trended && <TopicTrend sparkline={topic.sparkline} />}
             </Box>
-            <Box
-              sx={{ width: MENU_WIDTH, flexShrink: 0, textAlign: "right" }}
-            >
+            <Box sx={{ width: MENU_WIDTH, flexShrink: 0, textAlign: "right" }}>
               <TopicRowMenu
                 topic={topic}
                 busy={handoffs.busy}

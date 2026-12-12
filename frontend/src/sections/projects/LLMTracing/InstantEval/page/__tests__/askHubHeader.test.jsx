@@ -64,7 +64,7 @@ vi.mock("../viz", async (importOriginal) => ({
   ...(await importOriginal()),
   AskTimeline: () => null,
   AskPatterns: () => null,
-  AskHeatmap: () => null,
+  AskHeatmap: () => <div data-testid="mounted-heatmap" />,
 }));
 
 import { VIEWER_CANT_RUN } from "src/sections/projects/runPermission";
@@ -203,6 +203,34 @@ beforeEach(() => {
 });
 
 describe("a hub Ask run's header", () => {
+  it("filters by an answer from the summary and toggles back to all rows", () => {
+    render(wrapper()(runView(doneRun())));
+    const counts = within(
+      screen.getByRole("group", { name: "Answer summary" }),
+    );
+    const yes = counts.getByRole("button", { name: "2 Yes" });
+    const no = counts.getByRole("button", { name: "1 No" });
+    fireEvent.click(yes);
+    expect(yes).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(no);
+    expect(yes).toHaveAttribute("aria-pressed", "false");
+    expect(no).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(no);
+    expect(no).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("only computes the hub heatmap while it is expanded", () => {
+    render(wrapper()(runView(doneRun())));
+    const toggle = screen.getByRole("button", { name: /Heatmap · day/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("mounted-heatmap")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("mounted-heatmap")).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("mounted-heatmap")).toBeNull();
+  });
+
   it("shows the answer type as a chip and a sample as Random N of M", () => {
     render(
       wrapper()(

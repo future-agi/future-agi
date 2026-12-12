@@ -163,7 +163,7 @@ export default function CheckedStrip({
         direction="row"
         alignItems="center"
         flexWrap="wrap"
-        sx={{ columnGap: 1.75, rowGap: 0.5 }}
+        sx={{ columnGap: 1.75, rowGap: 0.75, minWidth: 0 }}
       >
         {groups.map((group) => (
           <Stack
@@ -171,6 +171,8 @@ export default function CheckedStrip({
             data-state={group.state}
             direction="row"
             alignItems="center"
+            flexWrap="wrap"
+            sx={{ minWidth: 0 }}
             gap={0.5}
           >
             {group.label && (
@@ -191,7 +193,7 @@ export default function CheckedStrip({
               return (
                 <Box role="listitem" key={source.lane} sx={{ display: "flex" }}>
                   <Chip
-                    size="small"
+                    size="medium"
                     variant={unconnected ? "outlined" : "filled"}
                     data-lane={source.lane}
                     data-state={source.state}

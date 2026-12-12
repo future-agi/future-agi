@@ -388,11 +388,7 @@ ReleaseList.propTypes = {
 // A dashed line at each release, labelled at the top of the plot.
 function ReleaseLayer({ marks, baseY, theme }) {
   return marks.map((mark) => (
-    <g
-      key={mark.id}
-      data-testid="ask-release-line"
-      pointerEvents="none"
-    >
+    <g key={mark.id} data-testid="ask-release-line" pointerEvents="none">
       <line
         x1={mark.x}
         x2={mark.x}
@@ -1822,6 +1818,9 @@ export default function AskTimeline({
     },
   ].filter(Boolean);
 
+  // Keep empty states and clipped-scale warnings visible alongside the chart.
+  const inTooltip =
+    inHub && model && Number.isFinite(model.start) && !model.capped;
   const captionText =
     model && Number.isFinite(model.start)
       ? [
@@ -1841,7 +1840,8 @@ export default function AskTimeline({
     <VizCard
       title="Timeline"
       label="Timeline of answers"
-      caption={captionText}
+      caption={inTooltip ? null : captionText}
+      info={inTooltip ? captionText : undefined}
       action={
         <>
           {step && (
@@ -1957,15 +1957,17 @@ export default function AskTimeline({
             />
           );
         })}
-        <Typography
-          variant="caption"
-          color="text.disabled"
-          sx={{ ml: "auto", typography: "s1" }}
-        >
-          {explicit
-            ? `Showing ${quoted(focusAnswer)}. Click it again to show all.`
-            : "Click an answer to focus it."}
-        </Typography>
+        {(!inHub || explicit) && (
+          <Typography
+            variant="caption"
+            color="text.disabled"
+            sx={{ ml: "auto", typography: "s1" }}
+          >
+            {explicit
+              ? `Showing ${quoted(focusAnswer)}. Click it again to show all.`
+              : "Click an answer to focus it."}
+          </Typography>
+        )}
       </Stack>
       {status.length > 0 && (
         <Stack

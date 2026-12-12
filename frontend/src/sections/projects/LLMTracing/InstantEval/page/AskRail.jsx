@@ -163,6 +163,7 @@ function RunCard({
 }) {
   // The open run counts from the summary its page reads, so the card and
   // the page never show two counts while answers land.
+  const { inHub } = useInsightsHub();
   const runItem = progress
     ? {
         ...listed,
@@ -237,6 +238,17 @@ function RunCard({
         border: "1px solid",
         borderColor: selected ? "border.selected" : "divider",
         bgcolor: selected ? "action.selected" : "background.paper",
+        ...(inHub && {
+          borderColor: selected ? "border.selected" : "transparent",
+          borderBottomColor: selected ? "border.selected" : "divider",
+          bgcolor: selected ? "background.paper" : "transparent",
+          outline: selected ? "1px solid" : undefined,
+          outlineOffset: -2,
+          outlineColor: "border.selected",
+          display: "flex",
+          flexDirection: "column",
+          gap: 0.5,
+        }),
         cursor: "pointer",
         transition: "border-color 120ms",
         "&:hover": selected ? undefined : { borderColor: "border.hover" },
@@ -270,7 +282,7 @@ function RunCard({
         direction="row"
         spacing={0.75}
         alignItems="center"
-        sx={{ mt: 0.25, minWidth: 0 }}
+        sx={{ mt: 0.25, minWidth: 0, order: inHub ? -1 : undefined }}
       >
         {mark && (
           <StatusBadge
@@ -462,7 +474,7 @@ export default function AskRail({
             fontWeight={600}
             sx={{ flex: 1 }}
           >
-            Instant eval
+            {inHub ? "Questions" : "Instant eval"}
           </Typography>
           {/* Secondary: each view beside the rail has its own primary
               action (the composer's Ask, the run's way forward). */}
@@ -541,7 +553,11 @@ export default function AskRail({
                   color="text.secondary"
                   component="h2"
                   fontWeight="fontWeightMedium"
-                  sx={{ display: "block", mb: 0.75 }}
+                  sx={{
+                    display: "block",
+                    mb: 0.75,
+                    ...(inHub && { letterSpacing: "0.02em" }),
+                  }}
                 >
                   {group.name}
                 </Typography>

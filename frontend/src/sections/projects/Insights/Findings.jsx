@@ -93,7 +93,10 @@ function Finding({ finding: given, index, expandable = false }) {
       sx={{
         display: "grid",
         gridTemplateColumns: expandable
-          ? "20px minmax(0, 1fr) auto 28px"
+          ? {
+              xs: "16px minmax(0, 1fr) 28px",
+              md: "20px minmax(0, 1fr) auto 28px",
+            }
           : "20px minmax(0, 1fr) auto",
         columnGap: 1.25,
         py: 1.5,
@@ -170,7 +173,17 @@ function Finding({ finding: given, index, expandable = false }) {
       <Stack
         spacing={0.5}
         alignItems="flex-end"
-        sx={{ pt: "1px", maxWidth: 220, minWidth: 0 }}
+        sx={{
+          pt: "1px",
+          maxWidth: 220,
+          minWidth: 0,
+          ...(expandable && {
+            gridColumn: { xs: "2 / -1", md: "auto" },
+            gridRow: { xs: 2, md: "auto" },
+            justifySelf: { xs: "start", md: "end" },
+            mt: { xs: categories.length ? 0.75 : 0, md: 0 },
+          }),
+        }}
       >
         {categories.slice(0, MAX_CHIPS).map((category) => (
           <CategoryLink

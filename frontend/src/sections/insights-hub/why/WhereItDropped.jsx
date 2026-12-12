@@ -111,7 +111,7 @@ function Dumbbell({ row, x, color }) {
   return (
     <Box
       aria-hidden
-      sx={{ position: "relative", flex: 1, minWidth: 80, height: 12 }}
+      sx={{ position: "relative", flex: 1, minWidth: 40, height: 12 }}
     >
       {both && (
         <Box
@@ -218,7 +218,7 @@ function Rows({ model, request = null }) {
               <Typography
                 variant="s1"
                 noWrap
-                sx={{ width: 160, flexShrink: 0 }}
+                sx={{ width: "min(38%, 160px)", minWidth: 0 }}
               >
                 {row.label}
               </Typography>

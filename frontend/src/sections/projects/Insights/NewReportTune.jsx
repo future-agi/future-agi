@@ -55,7 +55,7 @@ export function AttributesEditor({ attributes, onChange, disabled, compact }) {
             direction="row"
             alignItems="flex-start"
             useFlexGap
-            flexWrap={compact ? "wrap" : "nowrap"}
+            flexWrap="wrap"
             columnGap={1}
           >
             <TextField
@@ -102,7 +102,7 @@ export function AttributesEditor({ attributes, onChange, disabled, compact }) {
               sx={
                 compact
                   ? { order: 5, flex: "1 1 100%", mt: -0.5 }
-                  : { flex: 1, minWidth: 0 }
+                  : { flex: "1 1 160px", minWidth: 0 }
               }
             />
             <Tooltip
@@ -185,7 +185,13 @@ export default function NewReportTune({
 }) {
   return (
     <Box>
-      <Stack direction="row" alignItems="center" spacing={1.5}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1.5}
+        useFlexGap
+        flexWrap="wrap"
+      >
         <Button
           color="inherit"
           onClick={onToggle}

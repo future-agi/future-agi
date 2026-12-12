@@ -5,6 +5,7 @@ import {
   Box,
   Button,
   IconButton,
+  InputAdornment,
   LinearProgress,
   ListItemIcon,
   ListItemText,
@@ -66,6 +67,8 @@ import { ErrorState, StackedBar, Swatch } from "./parts";
 
 export const RAIL_WIDTH = 340;
 const LEGEND_ITEMS = 6;
+const REPORT_PAGE_SIZE = 20;
+const EMPTY_CONFIGS = [];
 // Inside the Insights hub a card's legend keeps the top 3; the rest are
 // counted in "+N more", with their names and shares on hover.
 const HUB_LEGEND_ITEMS = 3;
@@ -333,6 +336,7 @@ RenameField.propTypes = {
 };
 
 function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
+  const { inHub } = useInsightsHub();
   const theme = useTheme();
   const mode = theme.palette.mode;
   const [renaming, setRenaming] = useState(false);
@@ -372,6 +376,14 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
         border: "1px solid",
         borderColor: selected ? "border.selected" : "divider",
         bgcolor: selected ? "action.selected" : "background.paper",
+        ...(inHub && {
+          borderColor: selected ? "border.selected" : "transparent",
+          borderBottomColor: selected ? "border.selected" : "divider",
+          bgcolor: selected ? "background.paper" : "transparent",
+          outline: selected ? "1px solid" : undefined,
+          outlineOffset: -2,
+          outlineColor: "border.selected",
+        }),
         cursor: "pointer",
         display: "flex",
         flexDirection: "column",
@@ -590,7 +602,37 @@ export default function ReportRail({
 }) {
   const queryClient = useQueryClient();
   const { inHub } = useInsightsHub();
-  const configs = configsQuery.data || [];
+  const configs = configsQuery.data || EMPTY_CONFIGS;
+  const [search, setSearch] = useState("");
+  const [limit, setLimit] = useState(REPORT_PAGE_SIZE);
+  const query = inHub ? search.trim().toLowerCase() : "";
+  // This endpoint returns the project's configs together. Avoid mounting
+  // hundreds of menus, charts and tooltips on each live progress refresh.
+  const matches = useMemo(
+    () =>
+      query
+        ? configs.filter(({ name, question }) =>
+            [name, question].some((text) =>
+              text?.toLowerCase().includes(query),
+            ),
+          )
+        : configs,
+    [configs, query],
+  );
+  const visible = inHub ? matches.slice(0, limit) : matches;
+  if (
+    inHub &&
+    !query &&
+    selectedId &&
+    !visible.some((item) => item.id === selectedId)
+  ) {
+    const active = matches.find((item) => item.id === selectedId);
+    if (active) visible.unshift(active);
+  }
+  const filterReports = (value) => {
+    setSearch(value);
+    setLimit(REPORT_PAGE_SIZE);
+  };
   // The page says the project is gone; the list adds no second error.
   const projectGone =
     configsQuery.isError && projectMissing(configsQuery.error);
@@ -686,15 +728,37 @@ export default function ReportRail({
             </IconButton>
           </Tooltip>
         </Stack>
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          component="p"
-          sx={{ mt: 0.5, mb: 0, pr: 4 }}
-        >
-          Find what users do and where the agent fails, with numbers you can
-          trust.
-        </Typography>
+        {inHub ? (
+          (configs.length > 1 || search) && (
+            <TextField
+              type="search"
+              size="small"
+              fullWidth
+              placeholder="Search reports"
+              value={search}
+              onChange={(event) => filterReports(event.target.value)}
+              inputProps={{ "aria-label": "Search reports" }}
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <Iconify icon="solar:magnifer-linear" width={16} />
+                  </InputAdornment>
+                ),
+              }}
+              sx={{ mt: 1.5, bgcolor: "background.paper" }}
+            />
+          )
+        ) : (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            component="p"
+            sx={{ mt: 0.5, mb: 0, pr: 4 }}
+          >
+            Find what users do and where the agent fails, with numbers you can
+            trust.
+          </Typography>
+        )}
       </Box>
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, pb: 2 }}>
@@ -714,7 +778,31 @@ export default function ReportRail({
           />
         ) : (
           <Stack spacing={1.25}>
-            {configs.map((config) => (
+            {query && (
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+              >
+                <Typography
+                  role="status"
+                  variant="caption"
+                  color="text.secondary"
+                >
+                  {matches.length
+                    ? `${matches.length.toLocaleString()} matching`
+                    : "No reports found"}
+                </Typography>
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => filterReports("")}
+                >
+                  Clear search
+                </Button>
+              </Stack>
+            )}
+            {visible.map((config) => (
               <ReportCard
                 key={config.id}
                 config={config}
@@ -724,6 +812,15 @@ export default function ReportRail({
                 onDelete={setToDelete}
               />
             ))}
+            {visible.length < matches.length && (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => setLimit((count) => count + REPORT_PAGE_SIZE)}
+              >
+                Show more reports
+              </Button>
+            )}
             {/* In the Insights hub, with the whyExplainer flag on. */}
             <WhyRailSection />
             <Box sx={{ pt: configs.length ? 1.5 : 0 }}>
@@ -735,6 +832,7 @@ export default function ReportRail({
                   mb: 0.5,
                   fontWeight: "fontWeightMedium",
                   color: "text.secondary",
+                  ...(inHub && { letterSpacing: "0.02em" }),
                 }}
               >
                 Start from a template

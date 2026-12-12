@@ -1,11 +1,5 @@
 import React from "react";
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -100,6 +94,9 @@ function wordsIn(element) {
   return words;
 }
 
+// MUI opens a tooltip after a delay. Allow for the first portal render
+// when this whole-page fixture runs alongside the other chart suites.
+const tooltip = () => screen.findByRole("tooltip", {}, { timeout: 3000 });
 const section = () => screen.getByTestId("why-behaviour");
 const rowList = () =>
   screen.getByRole("list", { name: "Measures, without and with the change" });
@@ -144,7 +141,7 @@ describe("The behaviour rows", () => {
     renderPage();
     fireEvent.mouseOver(rows()[0]);
     // The unit is in the tooltip, not in the row.
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    expect(await tooltip()).toHaveTextContent(
       "reminder.create, calls per run · Other versions 0.92 · Prompt v2.4 0.04",
     );
     expect(rows()[0]).not.toHaveTextContent("per run");
@@ -220,7 +217,7 @@ describe("The behaviour rows", () => {
     expect(rows()[0]).toHaveTextContent("Calls to the…");
     expect(rows()[0]).not.toHaveTextContent("lookup service");
     fireEvent.mouseOver(rows()[0]);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(label);
+    expect(await tooltip()).toHaveTextContent(label);
   });
 });
 
@@ -255,7 +252,7 @@ describe("The top path", () => {
     const [without, withIt] = screen.getAllByTestId("why-path-row");
     expect(within(withIt).getByText("71%")).toBeInTheDocument();
     fireEvent.mouseOver(within(without).getByText("64%"));
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    expect(await tooltip()).toHaveTextContent(
       "64% of Other versions runs follow this exact path",
     );
   });
@@ -283,7 +280,7 @@ describe("The top path", () => {
     // is of the runs that begin with these steps.
     expect(items.at(-1)).toHaveAccessibleName("More steps follow");
     fireEvent.mouseOver(screen.getByText("30%"));
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    expect(await tooltip()).toHaveTextContent(
       "30% of Other versions runs begin with these steps",
     );
   });
@@ -464,21 +461,18 @@ describe("The section", () => {
       behaviour({ summary: { rows: [], path: null, reason: null } }),
       "No runs to compare",
     ],
-  ])(
-    "says in a few words why it has nothing to compare (%#)",
-    (part, text) => {
-      state.query = withResult({ behaviour: part });
-      renderPage();
-      expect(screen.getByTestId("why-behaviour-reason")).toHaveTextContent(
-        new RegExp(`^${text}$`),
-      );
-      expect(
-        screen.queryByRole("list", {
-          name: "Measures, without and with the change",
-        }),
-      ).toBeNull();
-    },
-  );
+  ])("says in a few words why it has nothing to compare (%#)", (part, text) => {
+    state.query = withResult({ behaviour: part });
+    renderPage();
+    expect(screen.getByTestId("why-behaviour-reason")).toHaveTextContent(
+      new RegExp(`^${text}$`),
+    );
+    expect(
+      screen.queryByRole("list", {
+        name: "Measures, without and with the change",
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("The flip bar and the example pair", () => {
@@ -522,7 +516,7 @@ describe("The flip bar and the example pair", () => {
         name: "What the pairs were matched on",
       }),
     );
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    expect(await tooltip()).toHaveTextContent(
       "Matched on same kind of request, same tool reply.",
     );
   });
@@ -810,7 +804,7 @@ describe("Matched pairs the behaviour stage saved", () => {
         name: "What the pairs were matched on",
       }),
     );
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    expect(await tooltip()).toHaveTextContent(
       "Matched on same day, service, entry span and first tool.",
     );
   });

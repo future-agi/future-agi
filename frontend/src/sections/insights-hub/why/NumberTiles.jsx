@@ -1,8 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, IconButton, Tooltip } from "@mui/material";
+import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import MetricStrip from "src/components/metric-strip";
 import { oddsTiles } from "./whyApi";
 
 // How sure, in numbers: the chance that noise alone made the gap, and its
@@ -39,14 +38,39 @@ export default function NumberTiles({ result }) {
   const tiles = oddsTiles(result);
   if (!tiles.length) return null;
   return (
-    <Box data-testid="why-number-tiles" sx={{ maxWidth: 432 }}>
-      <MetricStrip
-        items={tiles.map((tile) => ({
-          key: tile.key,
-          label: <TileLabel label={tile.label} tip={tile.tooltip} />,
-          value: tile.value,
-        }))}
-      />
+    <Box
+      component="dl"
+      data-testid="why-number-tiles"
+      sx={{
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 156px), 1fr))",
+        maxWidth: 464,
+        m: 0,
+        mt: 1.5,
+        pl: { xs: 0, sm: 5 },
+        gap: 2,
+      }}
+    >
+      {tiles.map((tile) => (
+        <Box key={tile.key} sx={{ display: "flex", flexDirection: "column" }}>
+          <Typography variant="s1" component="dt" color="text.secondary">
+            <TileLabel label={tile.label} tip={tile.tooltip} />
+          </Typography>
+          <Typography
+            component="dd"
+            variant="l3"
+            sx={{
+              order: -1,
+              m: 0,
+              fontWeight: 600,
+              fontVariantNumeric: "tabular-nums",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {tile.value}
+          </Typography>
+        </Box>
+      ))}
     </Box>
   );
 }
