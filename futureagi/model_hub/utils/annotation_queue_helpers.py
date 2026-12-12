@@ -440,13 +440,15 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         return archived
 
     scope_obj = next(iter(lookup.values()))
-    workspace = source_workspace
-    if workspace is None:
-        workspace = getattr(scope_obj, "workspace", None)
+    workspace = getattr(scope_obj, "workspace", None)
     if workspace is not None:
         ws_org = _object_organization(workspace)
         if not _matches_organization(ws_org, organization):
             workspace = None
+    if workspace is None and source_workspace is not None:
+        ws_org = _object_organization(source_workspace)
+        if _matches_organization(ws_org, organization):
+            workspace = source_workspace
 
     queue = AnnotationQueue.objects.create(
         is_default=True,

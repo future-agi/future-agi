@@ -28,11 +28,30 @@ from django.db import transaction
 from django.db.utils import IntegrityError
 from django.utils import timezone
 
+from model_hub.models.annotation_queues import AnnotationQueue
 from model_hub.models.score import SCORE_SOURCE_FK_MAP, Score
 from model_hub.utils.annotation_queue_helpers import (
     _get_source_organization,
+    _resolve_default_queue_scope,
     resolve_default_queue_item_for_source,
+    resolve_source_organization_and_workspace,
 )
+
+
+def _workspace_matches_target(score_workspace, target_workspace) -> bool:
+    """Return True when a score's workspace matches the target queue's workspace."""
+    if score_workspace is None or target_workspace is None:
+        if score_workspace is None and target_workspace is None:
+            return True
+        ws = score_workspace or target_workspace
+        return bool(getattr(ws, "is_default", False))
+    if score_workspace.pk == target_workspace.pk:
+        return True
+    return bool(
+        getattr(score_workspace, "is_default", False)
+        and getattr(target_workspace, "is_default", False)
+        and score_workspace.organization_id == target_workspace.organization_id
+    )
 
 
 class Command(BaseCommand):
@@ -66,6 +85,7 @@ class Command(BaseCommand):
             "dataset_row",
             "annotator",
             "organization",
+            "workspace",
         )
 
         total = orphan_qs.count()
@@ -89,6 +109,8 @@ class Command(BaseCommand):
             "attached": 0,
             "skipped_no_scope": 0,
             "skipped_org_mismatch": 0,
+            "skipped_workspace_mismatch": 0,
+            "skipped_conflict": 0,
             "soft_deleted_collision": 0,
             "queues_created_or_reused": 0,
             "items_created_or_reused": 0,
@@ -113,10 +135,72 @@ class Command(BaseCommand):
                     matching_scores.append(score)
                 else:
                     stats["skipped_org_mismatch"] += 1
+                    self.stdout.write(f"  Skipped org-mismatch score {score.id}")
             if not matching_scores:
                 continue
 
-            sample = matching_scores[0]
+            lookup, _scope_name = _resolve_default_queue_scope(
+                source_type, source_obj, organization=source_org
+            )
+            if not lookup:
+                stats["skipped_no_scope"] += len(matching_scores)
+                continue
+
+            existing_queue = (
+                AnnotationQueue.no_workspace_objects.filter(
+                    **lookup,
+                    is_default=True,
+                    deleted=False,
+                    organization=source_org,
+                )
+                .select_related("workspace")
+                .first()
+            )
+            if existing_queue is None:
+                existing_queue = (
+                    AnnotationQueue.all_objects.filter(
+                        **lookup,
+                        is_default=True,
+                        deleted=True,
+                        organization=source_org,
+                    )
+                    .select_related("workspace")
+                    .order_by("-deleted_at")
+                    .first()
+                )
+            if existing_queue is not None:
+                target_workspace = existing_queue.workspace
+            else:
+                scope_obj = next(iter(lookup.values()))
+                target_workspace = getattr(scope_obj, "workspace", None)
+                if (
+                    target_workspace is not None
+                    and getattr(target_workspace, "organization_id", None)
+                    != source_org.pk
+                ):
+                    target_workspace = None
+                if target_workspace is None:
+                    _, source_ws = resolve_source_organization_and_workspace(
+                        source_type, source_obj, organization=source_org
+                    )
+                    if (
+                        source_ws is not None
+                        and getattr(source_ws, "organization_id", None)
+                        == source_org.pk
+                    ):
+                        target_workspace = source_ws
+
+            eligible_scores: list[Score] = []
+            for score in matching_scores:
+                if _workspace_matches_target(score.workspace, target_workspace):
+                    eligible_scores.append(score)
+                else:
+                    stats["skipped_workspace_mismatch"] += 1
+                    self.stdout.write(f"  Skipped workspace-mismatch score {score.id}")
+            if not eligible_scores:
+                continue
+
+            sample = eligible_scores[0]
 
             # Use the first score's annotator as the "creator" for any
             # auto-created queue. The queue is shared across annotators
@@ -127,65 +211,102 @@ class Command(BaseCommand):
                 # one of the org's members via the organization owner.
                 creator = source_org.owner if hasattr(source_org, "owner") else None
             if creator is None:
-                stats["skipped_no_scope"] += len(matching_scores)
+                stats["skipped_no_scope"] += len(eligible_scores)
                 continue
 
-            with transaction.atomic():
-                queue_item = resolve_default_queue_item_for_source(
-                    source_type,
-                    source_obj,
-                    source_org,
-                    creator,
-                )
-                if queue_item is None:
-                    stats["skipped_no_scope"] += len(matching_scores)
-                    if dry_run:
-                        transaction.set_rollback(True)
-                    continue
-                stats["items_created_or_reused"] += 1
-
-                for score in matching_scores:
-                    # Detect collisions up-front so dry-run reports
-                    # accurately and the real run avoids round-tripping
-                    # an IntegrityError.
-                    fk_lookup = {f"{fk_field}_id": getattr(score, f"{fk_field}_id")}
-                    collision = (
-                        Score.objects.filter(
-                            **fk_lookup,
-                            label=score.label,
-                            annotator=score.annotator,
-                            queue_item=queue_item,
-                            deleted=False,
-                        )
-                        .exclude(pk=score.pk)
-                        .exists()
+            group_attached = 0
+            group_soft_deleted = 0
+            group_no_scope = 0
+            group_items = 0
+            try:
+                with transaction.atomic():
+                    queue_item = resolve_default_queue_item_for_source(
+                        source_type,
+                        source_obj,
+                        source_org,
+                        creator,
                     )
-                    if dry_run:
-                        if collision:
-                            stats["soft_deleted_collision"] += 1
-                        else:
-                            stats["attached"] += 1
-                        continue
-                    if collision:
-                        score.queue_item = None
-                        score.deleted = True
-                        score.deleted_at = timezone.now()
-                        score.save(
-                            update_fields=[
-                                "queue_item",
-                                "deleted",
-                                "deleted_at",
-                                "updated_at",
-                            ]
-                        )
-                        stats["soft_deleted_collision"] += 1
+                    if queue_item is None:
+                        group_no_scope = len(eligible_scores)
+                        if dry_run:
+                            transaction.set_rollback(True)
                     else:
-                        score.queue_item = queue_item
-                        score.save(update_fields=["queue_item", "updated_at"])
-                        stats["attached"] += 1
+                        group_items = 1
+                        for score in eligible_scores:
+                            # Detect collisions up-front so dry-run reports
+                            # accurately and the real run avoids round-tripping
+                            # an IntegrityError.
+                            fk_lookup = {
+                                f"{fk_field}_id": getattr(score, f"{fk_field}_id")
+                            }
+                            collision = (
+                                Score.objects.filter(
+                                    **fk_lookup,
+                                    label=score.label,
+                                    annotator=score.annotator,
+                                    queue_item=queue_item,
+                                    deleted=False,
+                                )
+                                .exclude(pk=score.pk)
+                                .exists()
+                            )
+                            if dry_run:
+                                if collision:
+                                    group_soft_deleted += 1
+                                else:
+                                    group_attached += 1
+                                continue
+                            if collision:
+                                score.queue_item = None
+                                score.deleted = True
+                                score.deleted_at = timezone.now()
+                                score.save(
+                                    update_fields=[
+                                        "queue_item",
+                                        "deleted",
+                                        "deleted_at",
+                                        "updated_at",
+                                    ]
+                                )
+                                group_soft_deleted += 1
+                            else:
+                                score.queue_item = queue_item
+                                score.save(update_fields=["queue_item", "updated_at"])
+                                group_attached += 1
 
-                if dry_run:
-                    transaction.set_rollback(True)
+                        if dry_run:
+                            transaction.set_rollback(True)
+            except IntegrityError:
+                stats["skipped_conflict"] += len(eligible_scores)
+                conflicting_ids = list(
+                    AnnotationQueue.no_workspace_objects.filter(
+                        **lookup,
+                        is_default=True,
+                        deleted=False,
+                    )
+                    .exclude(organization=source_org)
+                    .values_list("id", flat=True)
+                )
+                if conflicting_ids:
+                    ids_str = ", ".join(str(qid) for qid in conflicting_ids)
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"  Skipped conflicting default queue(s): {ids_str}"
+                        )
+                    )
+                else:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"  Skipped conflicting default queue for "
+                            f"{source_type} {_source_id}"
+                        )
+                    )
+                continue
+
+            stats["attached"] += group_attached
+            stats["soft_deleted_collision"] += group_soft_deleted
+            stats["skipped_no_scope"] += group_no_scope
+            stats["items_created_or_reused"] += group_items
 
         self.stdout.write("")
         prefix = "[DRY RUN] " if dry_run else ""
@@ -197,6 +318,12 @@ class Command(BaseCommand):
         )
         self.stdout.write(
             f"  Skipped (org mismatch):          {stats['skipped_org_mismatch']}"
+        )
+        self.stdout.write(
+            f"  Skipped (workspace mismatch):    {stats['skipped_workspace_mismatch']}"
+        )
+        self.stdout.write(
+            f"  Skipped (conflict):              {stats['skipped_conflict']}"
         )
         self.stdout.write(
             f"  Soft-deleted (collision):        {stats['soft_deleted_collision']}"

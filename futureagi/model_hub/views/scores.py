@@ -251,6 +251,9 @@ def _auto_create_queue_items_for_default_queues(
     )
     from model_hub.models.choices import AnnotationQueueStatusChoices
 
+    if organization is None:
+        return
+
     fk_field = SOURCE_TYPE_FK_MAP.get(source_type)
     if not fk_field:
         return
@@ -260,7 +263,7 @@ def _auto_create_queue_items_for_default_queues(
     )
     if source_org is None:
         return
-    if organization is not None and source_org.pk != organization.pk:
+    if source_org.pk != organization.pk:
         logger.warning(
             "auto_create_queue_items_source_org_mismatch",
             source_type=source_type,
