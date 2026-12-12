@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link as RouterLink, useLocation } from "react-router-dom";
 import { Link, Typography } from "@mui/material";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
@@ -8,9 +8,15 @@ import {
   preflightMissingFileNames,
   preflightMissingNames,
   preflightRejectedNames,
+  preflightChoiceGroups,
   preflightRequiredNames,
   shownEnvValues,
 } from "src/sections/agent-playground/connect/connectDraft";
+import {
+  choiceNames,
+  choicesPayload,
+  mergeChoices,
+} from "src/sections/agent-playground/connect/envChoices";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import {
   kindOf,
@@ -21,6 +27,7 @@ import { buildDraftKey, readBuildDraft, saveBuildDraft } from "../buildDraft";
 import { DEFAULT_SCENARIOS } from "../../panels/scenarioCountRules";
 import { T12 } from "../drawerStyles";
 import CodeEnvValues from "./CodeEnvValues";
+import { VALUE_KIND, VALUE_REASON } from "./refusedValues";
 import { NAME_FIRST_REASON } from "../../panels/preflightCopy";
 import BrowserSurfaceFields from "./BrowserSurfaceFields";
 import { Field, FormCard, SourceLine, ToggleRow } from "./formBits";
@@ -28,8 +35,15 @@ import { Field, FormCard, SourceLine, ToggleRow } from "./formBits";
 const connectedAgentOf = (kind, picked) =>
   kind === "github" ? picked?.connectedAgentId || null : null;
 
-const draftFor = (kind, picked, form, requiredNames = []) => {
+const draftFor = (
+  kind,
+  picked,
+  form,
+  requiredNames = [],
+  shownChoiceNames = [],
+) => {
   const connected = !!connectedAgentOf(kind, picked);
+  const requiredChoices = choicesPayload(picked.requiredEnvChoices);
   const shared = {
     displayName: form.name.trim(),
     envValues: connected
@@ -37,9 +51,12 @@ const draftFor = (kind, picked, form, requiredNames = []) => {
       : shownEnvValues({ values: form.values, extra: form.extra }, [
           ...(picked.envNames || []),
           ...requiredNames,
+          ...shownChoiceNames,
         ]),
     egress: connected ? null : form.egress.trim() || null,
     secretFiles: connected ? [] : form.secretFiles,
+    requiredEnvNames: connected ? [] : requiredNames,
+    requiredEnvChoices: connected ? [] : requiredChoices,
     scenarioCount: Number(form.scenarioCount) || undefined,
     observabilityEnabled: form.observabilityEnabled,
     browserSurface: form.browserSurface,
@@ -152,17 +169,16 @@ export default function ConnectCodeForm({
     saveBuildDraft(formKey, { picked, form: kept });
   }, [formKey, picked, form]);
 
-  const resetPreflight = useRef(build.resetPreflight);
-  resetPreflight.current = build.resetPreflight;
+  const { resetPreflight } = build;
   useEffect(() => {
     if (!picked || !onBackStep || layerAt == null) return undefined;
     onBackStep(layerAt, () => {
-      resetPreflight.current();
+      resetPreflight();
       setPicked(null);
       setForm(null);
     });
     return () => onBackStep(layerAt, null);
-  }, [picked, onBackStep, layerAt]);
+  }, [picked, onBackStep, layerAt, resetPreflight]);
 
   const titleKind =
     kind === "upload"
@@ -199,6 +215,15 @@ export default function ConnectCodeForm({
   }
 
   const connectedAgentId = connectedAgentOf(kind, picked);
+  const toFix = connectedAgentId ? [] : build.valuesToFix || [];
+  const toFixNames = (reason, fileRows) =>
+    toFix
+      .filter(
+        (row) =>
+          (reason === null || row.reason === reason) &&
+          (row.kind === VALUE_KIND.FILE) === fileRows,
+      )
+      .map((row) => row.name);
   const requiredNames = [
     ...new Set([
       ...(picked.requiredEnvNames || []),
@@ -206,16 +231,23 @@ export default function ConnectCodeForm({
       ...preflightRequiredNames(build.result),
     ]),
   ];
+  const scanChoices = choicesPayload(picked.requiredEnvChoices);
+  const preflightChoices = preflightChoiceGroups(build.result);
+  const shownChoiceNames = choiceNames(
+    mergeChoices(scanChoices, preflightChoices),
+  );
   const missingNames = [
     ...new Set([
       ...preflightFeedback.missing,
       ...preflightMissingNames(build.result),
+      ...toFixNames(VALUE_REASON.MISSING, false),
     ]),
   ];
   const missingFileNames = [
     ...new Set([
       ...preflightFeedback.missingFiles,
       ...preflightMissingFileNames(build.result),
+      ...toFixNames(null, true),
     ]),
   ];
   const credentialFileMissing =
@@ -224,6 +256,7 @@ export default function ConnectCodeForm({
     ...new Set([
       ...preflightFeedback.rejected,
       ...preflightRejectedNames(build.result),
+      ...toFixNames(VALUE_REASON.REJECTED, false),
     ]),
   ];
   const set = (field) => (value) => {
@@ -256,12 +289,32 @@ export default function ConnectCodeForm({
           : "We build the environment from this agent in our sandbox. Its agent is made with it, so there's nothing to wait for."
       }
       build={build}
+      valuesInline={!connectedAgentId}
       scenarioCount={form.scenarioCount}
       onScenarioCount={set("scenarioCount")}
       canRun={!!form.name.trim()}
       blockedReason={NAME_FIRST_REASON}
       onRun={() =>
-        build.runPreflight(draftFor(kind, picked, form, requiredNames))
+        build.runPreflight(
+          draftFor(kind, picked, form, requiredNames, shownChoiceNames),
+        )
+      }
+      onSelectSubfolder={
+        kind === "github"
+          ? (folder) => {
+              build.resetPreflight();
+              setPicked((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      entry: "",
+                      connectedAgentId: null,
+                      source: { ...prev.source, subfolder: folder },
+                    }
+                  : prev,
+              );
+            }
+          : undefined
       }
       onBusyChange={onBusyChange}
     >
@@ -306,6 +359,8 @@ export default function ConnectCodeForm({
           requiredNames={requiredNames}
           missingNames={missingNames}
           rejectedNames={rejectedNames}
+          choiceGroups={preflightChoices}
+          requiredChoices={scanChoices}
           values={form.values}
           onValues={set("values")}
           extra={form.extra}

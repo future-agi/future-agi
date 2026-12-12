@@ -1,6 +1,16 @@
+/* eslint-disable react-refresh/only-export-components */
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Typography, Box, Stack, Grid, Button, Divider } from "@mui/material";
+import {
+  Alert,
+  Typography,
+  Box,
+  Stack,
+  Grid,
+  Button,
+  Divider,
+  Link,
+} from "@mui/material";
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
@@ -8,8 +18,15 @@ import { val } from "../utils/analyticsHelpers";
 import { useOrgConfig, useCreateOrgConfig } from "./hooks/useOrgConfig";
 import OrgConfigEditor from "../../gateway/settings/OrgConfigEditor";
 
+export const CACHE_SETUP_DOCS_URL =
+  "https://github.com/future-agi/future-agi/blob/dev/INSTALLATION.md#gateway-response-cache";
+
 const CacheStatusView = ({ config, gatewayId }) => {
   const cache = config?.cache;
+  const gatewayCacheEnabled = config?.gateway?.cache_enabled;
+  const runtimeDisabled =
+    gatewayCacheEnabled === false ||
+    (gatewayCacheEnabled === undefined && !cache?.enabled);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorTab] = useState(3); // Cache tab index
 
@@ -85,7 +102,16 @@ const CacheStatusView = ({ config, gatewayId }) => {
           </Button>
         </Stack>
         <Stack spacing={1}>
-          <InfoLine label="Enabled" value={cache?.enabled ? "Yes" : "No"} />
+          <InfoLine
+            label="Enabled"
+            value={
+              gatewayCacheEnabled === false
+                ? "Disabled on gateway runtime"
+                : cache?.enabled
+                  ? "Yes"
+                  : "No"
+            }
+          />
           <InfoLine
             label="L1 Backend"
             value={(cache?.backend || "memory").replace(/-/g, " ")}
@@ -112,32 +138,53 @@ const CacheStatusView = ({ config, gatewayId }) => {
           />
         </Stack>
 
-        {!cache?.enabled && (
+        {runtimeDisabled && (
           <>
             <Divider sx={{ my: 2 }} />
-            <Stack alignItems="center" spacing={1} sx={{ py: 2 }}>
-              <Iconify
-                icon="solar:refresh-linear"
-                width={40}
-                sx={{ color: "text.disabled" }}
-              />
-              <Typography
-                variant="body2"
-                color="text.secondary"
-                textAlign="center"
+            <Alert
+              severity="info"
+              data-testid="gateway-cache-runtime-notice"
+              sx={{ mb: 1.5 }}
+            >
+              Response caching is off on this gateway. Organization cache
+              settings take effect only after an operator enables{" "}
+              <code>cache.enabled: true</code> in the gateway config referenced
+              by <code>AGENTCC_CONFIG_PATH</code> (see{" "}
+              <Link
+                href={CACHE_SETUP_DOCS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="gateway-cache-docs-link"
               >
-                Cache is not enabled. Configure cache to reduce latency and
-                costs by caching repeated LLM responses.
-              </Typography>
-              <Button
-                variant="outlined"
-                size="small"
-                onClick={() => setEditorOpen(true)}
-                startIcon={<Iconify icon="solar:add-linear" width={20} />}
-              >
-                Enable Cache
-              </Button>
-            </Stack>
+                INSTALLATION.md#gateway-response-cache
+              </Link>
+              ).
+            </Alert>
+            {!cache?.enabled && (
+              <Stack alignItems="center" spacing={1} sx={{ py: 2 }}>
+                <Iconify
+                  icon="solar:refresh-linear"
+                  width={40}
+                  sx={{ color: "text.disabled" }}
+                />
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  textAlign="center"
+                >
+                  Configure your organization&apos;s cache defaults so they apply
+                  as soon as gateway caching is enabled.
+                </Typography>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={() => setEditorOpen(true)}
+                  startIcon={<Iconify icon="solar:add-linear" width={20} />}
+                >
+                  Configure Org Cache
+                </Button>
+              </Stack>
+            )}
           </>
         )}
       </Section>
@@ -195,6 +242,7 @@ const CacheStatusView = ({ config, gatewayId }) => {
         initialConfig={activeConfig || null}
         isSaving={createMutation.isPending}
         defaultTab={editorTab}
+        gatewayCacheEnabled={gatewayCacheEnabled}
       />
     </Stack>
   );

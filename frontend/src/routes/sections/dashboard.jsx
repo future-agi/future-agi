@@ -188,6 +188,9 @@ const GatewayKeys = lazyWithRetry(
 const GatewayProviders = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayProviders"),
 );
+const GatewayConnectedAccounts = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayConnectedAccounts"),
+);
 const GatewayGuardrails = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayGuardrails"),
 );
@@ -1134,24 +1137,29 @@ export const dashboardRoutes = (
       path: "evaluations",
       children: [
         {
-          index: true,
           element: <Evals />,
+          children: [
+            {
+              index: true,
+              element: null,
+            },
+            {
+              path: "create",
+              element: <EvalCreate />,
+            },
+            {
+              path: "create/:draftId",
+              element: <EvalCreate />,
+            },
+            {
+              path: ":evalId",
+              element: <EvalDetail />,
+            },
+          ],
         },
         {
           path: "usage",
           element: <EvalsUsage />,
-        },
-        {
-          path: "create",
-          element: <EvalCreate />,
-        },
-        {
-          path: "create/:draftId",
-          element: <EvalCreate />,
-        },
-        {
-          path: ":evalId",
-          element: <EvalDetail />,
         },
         {
           path: "groups",
@@ -1686,7 +1694,14 @@ export const dashboardRoutes = (
           children: [
             {
               path: "improvements/:fixId",
-              element: <WorkspaceImprovementDetail />,
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Epochs"
+                >
+                  <WorkspaceImprovementDetail />
+                </CapabilityGate>
+              ),
             },
             { path: "compare", element: <WorkspaceRunCompare /> },
             {
@@ -1885,6 +1900,7 @@ export const dashboardRoutes = (
             { path: "keys", element: <GatewayKeys /> },
             { path: "providers", element: <GatewayProviders /> },
             { path: "providers/:tab", element: <GatewayProviders /> },
+            { path: "accounts", element: <GatewayConnectedAccounts /> },
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },
             { path: "budgets", element: <GatewayBudgets /> },

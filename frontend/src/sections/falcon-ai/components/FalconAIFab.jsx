@@ -73,11 +73,12 @@ export default function FalconAIFab() {
     <CustomTooltip title="Chat (⌘K)" show={true} placement="left" arrow>
       <Fab
         onClick={openFalconAI}
+        aria-label="Chat (⌘K)"
         size="medium"
         sx={{
           position: "fixed",
-          bottom: 72,
-          right: 12,
+          bottom: 16,
+          right: 16,
           zIndex: 1200,
           bgcolor: "primary.main",
           color: "primary.contrastText",

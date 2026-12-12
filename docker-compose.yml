@@ -27,7 +27,13 @@ name: futureagi
 
 services:
   app:
-    image: futureagi/standalone:${FUTURE_AGI_VERSION:-latest}
+    # Pinned to the release this compose file ships with (kept in sync by
+    # release-please) instead of floating :latest. On an unreleased checkout
+    # before this tag is published, run `./bin/install --from-source` (which
+    # writes FUTURE_AGI_VERSION=local).
+    # x-release-please-start-version
+    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.65.0}
+    # x-release-please-end
     env_file:
       - path: .env
         required: false
@@ -52,7 +58,9 @@ services:
       # Temporal drain inside the app, no PeerDB.
       FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
-      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
+      # x-release-please-start-version
+      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.65.0}
+      # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
       FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
@@ -193,6 +201,7 @@ services:
       PGSSLCERT: ${PGSSLCERT:-}
       PGSSLKEY: ${PGSSLKEY:-}
       FI_AUTH_REDIS_ADDR: 127.0.0.1:6379
+      FI_AUTH_REDIS_DB: "0"
       # Billing usage events (collector and Django): only Future AGI Cloud
       # drains the usage:events stream; here it would only fill Redis.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
@@ -204,6 +213,9 @@ services:
       FI_HTTP_ADDR: ":4318"
       FI_ADMIN_ADDR: 127.0.0.1:9464
       FI_DEAD_LETTER_FILE: /data/collector/dead_letter.jsonl
+      FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}
+      FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}
+      FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}
       # Observed attributes go through a local spool straight into the index,
       # as the index's writer (Distributed publishes them to Kafka instead).
       FI_OBSERVED_CATALOG_MODE: direct
@@ -224,6 +236,7 @@ services:
       # The gateway loads UI-created keys and org settings from the API with
       # the admin token, and posts its request logs there.
       AGENTCC_CONTROL_PLANE_URL: http://127.0.0.1:8000
+      FI_BASE_URL: http://127.0.0.1:8000
       AGENTCC_CONTROL_PLANE_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
       AGENTCC_SYNC_ON_STARTUP: "true"
       # Re-read keys and org settings every minute too, so a gateway that
@@ -240,6 +253,7 @@ services:
       AGENTCC_HARNESS_API_KEY: ${AGENTCC_HARNESS_API_KEY:-}
       AGENTCC_BASE_URL: ${AGENTCC_BASE_URL:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+      AGENTCC_GOMEMLIMIT: ${AGENTCC_GOMEMLIMIT:-768MiB}
       RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
       RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
       MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}
@@ -251,9 +265,14 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_REGION: ${AWS_REGION:-us-east-1}
+      # Optional Future AGI credentials forwarded for agentcc-gateway OTLP export.
+      FI_API_KEY: ${FI_API_KEY:-}
+      FI_SECRET_KEY: ${FI_SECRET_KEY:-}
+      FI_PROJECT_NAME: ${FI_PROJECT_NAME:-agentcc-gateway}
 
       TEMPORAL_TEST_EXECUTION_ENABLED: ${TEMPORAL_TEST_EXECUTION_ENABLED:-true}
       # Error localization. The default claude_agent_sdk backend needs the
@@ -320,8 +339,20 @@ services:
       # reached through another host name.
       VITE_HOST_API: ${VITE_HOST_API:-}
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
     extra_hosts:
       - "code-executor:127.0.0.1"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
       - "${BACKEND_PORT:-8000}:8000"
@@ -433,7 +464,9 @@ services:
   # --profile ml: embedding model server for embedding-based evals and
   # knowledge bases (a few GB of RAM once models load).
   serving:
-    image: futureagi/serving:${SERVING_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/serving:${SERVING_VERSION:-v1.65.0}
+    # x-release-please-end
     profiles: ["ml"]
     env_file:
       - path: .env

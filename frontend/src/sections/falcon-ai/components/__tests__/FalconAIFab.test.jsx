@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi, beforeEach } from "vitest";
@@ -57,14 +57,20 @@ describe("FalconAIFab", () => {
     expect(mockState.toggleSidebar).not.toHaveBeenCalled();
   });
 
-  it("shows FAB and handles Cmd/Ctrl+K when Falcon AI is licensed", () => {
+  it("shows FAB, exposes accessible name 'Chat (⌘K)', opens on click, and handles Cmd/Ctrl+K when licensed", () => {
     mockState.falconAllowed = true;
-    renderFab("/dashboard/gateway");
-    const fab = document.querySelector(".MuiFab-root");
-    expect(fab).not.toBeNull();
+    renderFab("/dashboard/projects");
+    const launcher = screen.getByRole("button", { name: "Chat (⌘K)" });
+    expect(launcher).toBeInTheDocument();
+
+    fireEvent.click(launcher);
+    expect(mockState.toggleSidebar).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(window, { key: "k", metaKey: true });
-    expect(mockState.toggleSidebar).toHaveBeenCalledTimes(1);
+    expect(mockState.toggleSidebar).toHaveBeenCalledTimes(2);
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(mockState.toggleSidebar).toHaveBeenCalledTimes(3);
   });
 
   it("hides FAB when sidebar is open even if licensed", () => {

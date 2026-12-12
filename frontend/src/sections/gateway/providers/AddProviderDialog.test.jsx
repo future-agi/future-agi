@@ -2585,7 +2585,28 @@ describe("AddProviderDialog provider names", () => {
       .getAllByRole("option")
       .map((option) => option.getAttribute("data-value"));
 
-    expect(offered).toEqual(expect.arrayContaining(GATEWAY_PRESET_IDS));
+    expect(offered).toEqual(
+      expect.arrayContaining([...GATEWAY_PRESET_IDS, "perplexity-chat", "deepgram"]),
+    );
+  });
+
+  it("submits Perplexity Sonar chat preset with empty path prefix", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(
+      screen.getByRole("option", { name: "Perplexity Sonar (Chat)" }),
+    );
+    await userEvent.type(screen.getByLabelText(/API Key/i), "pplx-test-key");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
+    await addModel("sonar");
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    await waitFor(() => expect(updateMutate).toHaveBeenCalledTimes(1));
+    const [payload] = updateMutate.mock.calls[0];
+    expect(payload.name).toBe("perplexity-chat");
+    expect(payload.config.api_format).toBe("openai");
+    expect(payload.config.base_url).toBe("https://api.perplexity.ai");
+    expect(payload.config.api_path_prefix).toBe("");
   });
 
   it("refuses to add a preset under an ID that is already a provider", async () => {
@@ -2658,5 +2679,73 @@ describe("AddProviderDialog provider names", () => {
         providerDisplayName({ name: option.getAttribute("data-value") }),
       ).toBe(option.textContent);
     });
+  });
+
+  it("splits comma-separated model IDs into separate chips on Enter and blur and saves exact list with no commas", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: "OpenAI" }));
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "synthetic-key" },
+    });
+
+    const modelInput = screen.getByPlaceholderText(/model/i);
+    await userEvent.type(modelInput, "gpt-5.2, gpt-5.2-mini{enter}");
+
+    // Assert two distinct chips immediately after pressing Enter.
+    expect(screen.getByText("gpt-5.2")).toBeInTheDocument();
+    expect(screen.getByText("gpt-5.2-mini")).toBeInTheDocument();
+    expect(screen.queryByText("gpt-5.2, gpt-5.2-mini")).toBeNull();
+
+    await userEvent.type(modelInput, "o4-mini, gpt-4.1");
+    fireEvent.blur(modelInput);
+
+    expect(screen.getByText("o4-mini")).toBeInTheDocument();
+    expect(screen.getByText("gpt-4.1")).toBeInTheDocument();
+    expect(screen.queryByText("o4-mini, gpt-4.1")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const savedModels = updateMutate.mock.calls[0][0].config.models;
+    expect(savedModels).toEqual([
+      "gpt-5.2",
+      "gpt-5.2-mini",
+      "o4-mini",
+      "gpt-4.1",
+    ]);
+    expect(savedModels.every((modelId) => !modelId.includes(","))).toBe(true);
+  });
+
+  it("splits pasted comma/newline model lists into individual chips and saves exact list", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: "OpenAI" }));
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "synthetic-key" },
+    });
+
+    const modelInput = screen.getByPlaceholderText(/model/i);
+    fireEvent.paste(modelInput, {
+      clipboardData: {
+        getData: () =>
+          "openai/gpt-4o-mini, deepseek/deepseek-chat-v3.1\nanthropic/claude-3.5-sonnet",
+      },
+    });
+
+    expect(screen.getByText("openai/gpt-4o-mini")).toBeInTheDocument();
+    expect(screen.getByText("deepseek/deepseek-chat-v3.1")).toBeInTheDocument();
+    expect(screen.getByText("anthropic/claude-3.5-sonnet")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const savedModels = updateMutate.mock.calls[0][0].config.models;
+    expect(savedModels).toEqual([
+      "openai/gpt-4o-mini",
+      "deepseek/deepseek-chat-v3.1",
+      "anthropic/claude-3.5-sonnet",
+    ]);
+    expect(savedModels.every((modelId) => !modelId.includes(","))).toBe(true);
   });
 });

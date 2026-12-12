@@ -40,6 +40,7 @@ def _get_origin():
     for candidate in (
         getattr(settings, "WEBAUTHN_ORIGIN", None),
         getattr(settings, "FRONTEND_BASE_URL", None),
+        getattr(settings, "FRONTEND_URL", None),
         getattr(settings, "APP_URL", None),
     ):
         origin = _normalize_origin(candidate)
@@ -60,6 +61,19 @@ def _get_rp_name():
     return getattr(settings, "WEBAUTHN_RP_NAME", "FutureAGI")
 
 
+def _get_allowed_origins():
+    primary = _get_origin()
+    extra = getattr(settings, "WEBAUTHN_ALLOWED_ORIGINS", None) or []
+    origins = []
+    for candidate in [primary, *extra]:
+        normalized = _normalize_origin(candidate) or (candidate or "").strip().rstrip("/")
+        if normalized and normalized not in origins:
+            origins.append(normalized)
+    return origins or [_DEFAULT_WEBAUTHN_ORIGIN]
+
+
+def get_configured_origin():
+    return _get_origin()
 def get_registration_options(user):
     """Generate WebAuthn registration options.
     Returns: (options_json_dict, challenge_bytes)
@@ -112,7 +126,7 @@ def verify_registration(user, credential_response, expected_challenge, name=""):
         credential=credential_response,
         expected_challenge=expected_challenge,
         expected_rp_id=_get_rp_id(),
-        expected_origin=_get_origin(),
+        expected_origin=_get_allowed_origins(),
     )
 
     # Store the credential
@@ -203,7 +217,7 @@ def verify_authentication(credential_response, expected_challenge, user=None):
         credential=credential_response,
         expected_challenge=expected_challenge,
         expected_rp_id=_get_rp_id(),
-        expected_origin=_get_origin(),
+        expected_origin=_get_allowed_origins(),
         credential_public_key=base64url_to_bytes(credential.public_key),
         credential_current_sign_count=credential.sign_count,
         # Passwordless sign-in (no user given) must carry the verified flag.

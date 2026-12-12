@@ -3,16 +3,14 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
-  IconButton,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import { useForm } from "react-hook-form";
-import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import { emptySetValidationSchema } from "./validation";
 import { useMutation } from "@tanstack/react-query";
@@ -61,7 +59,7 @@ const SetEmptyRow = ({
       trackEvent(Events.addRowsSuccess, {
         [PropertyName.method]: "add empty row",
       });
-      enqueueSnackbar("Dataset created successfully", {
+      enqueueSnackbar("Rows added to this dataset.", {
         variant: "success",
       });
       onSuccess?.();
@@ -83,7 +81,7 @@ const SetEmptyRow = ({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onCloseClick}
       maxWidth={false}
@@ -104,19 +102,17 @@ const SetEmptyRow = ({
               fontWeight={"fontWeightBold"}
               color="text.primary"
             >
-              Add Empty Rows
+              Add empty rows
             </Typography>
-            <IconButton onClick={onCloseClick}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
           </Box>
-          <HelperText text="Add empty rows and columns to your dataset" />
+          <HelperText text="Add 1 to 10 empty rows to this dataset." />
         </Box>
         <DialogContent sx={{ padding: 0, margin: 0 }}>
           <FormSearchSelectFieldControl
             control={control}
             fieldName="row"
             size="small"
+            placeholder="Select option"
             label="No. of rows to create"
             options={Array.from({ length: 10 }, (_, i) => ({
               label: String(i + 1),
@@ -127,7 +123,7 @@ const SetEmptyRow = ({
         </DialogContent>
         <DialogActions sx={{ padding: 0, margin: "32px 0 0" }}>
           <Button size="small" onClick={onCloseClick} variant="outlined">
-            Cancel
+            Close
           </Button>
           <LoadingButton
             onClick={handleSubmit(onSubmit, onError)}
@@ -136,11 +132,11 @@ const SetEmptyRow = ({
             size="small"
             loading={isPending}
           >
-            Next
+            Add rows
           </LoadingButton>
         </DialogActions>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

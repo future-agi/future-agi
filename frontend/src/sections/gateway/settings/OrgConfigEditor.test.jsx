@@ -17,7 +17,15 @@ vi.mock("./RoutingConfigTab", () => ({
 }));
 
 vi.mock("./CacheConfigTab", () => ({
-  default: () => <div>Cache tab</div>,
+  default: ({ cache, gatewayCacheEnabled }) => (
+    <div
+      data-testid="cache-config-tab-mock"
+      data-cache-enabled={String(Boolean(cache?.enabled))}
+      data-gateway-cache-enabled={String(gatewayCacheEnabled)}
+    >
+      Cache tab
+    </div>
+  ),
 }));
 
 vi.mock("./RateLimitingConfigTab", () => ({
@@ -103,5 +111,39 @@ describe("OrgConfigEditor", () => {
       screen.getByRole("checkbox", { name: /enable per-org alerting/i }),
     ).toBeChecked();
     expect(screen.getByText("Notification Channels")).toBeInTheDocument();
+  });
+
+  it("passes gatewayCacheEnabled down to CacheConfigTab so runtime-enabled cache is not misreported", () => {
+    const { rerender } = render(
+      <OrgConfigEditor
+        open
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        initialConfig={{ cache: { enabled: false } }}
+        isSaving={false}
+        defaultTab={3}
+        gatewayCacheEnabled
+      />,
+    );
+
+    const tab = screen.getByTestId("cache-config-tab-mock");
+    expect(tab).toHaveAttribute("data-cache-enabled", "false");
+    expect(tab).toHaveAttribute("data-gateway-cache-enabled", "true");
+
+    rerender(
+      <OrgConfigEditor
+        open
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        initialConfig={{ cache: { enabled: false } }}
+        isSaving={false}
+        defaultTab={3}
+        gatewayCacheEnabled={false}
+      />,
+    );
+    expect(screen.getByTestId("cache-config-tab-mock")).toHaveAttribute(
+      "data-gateway-cache-enabled",
+      "false",
+    );
   });
 });

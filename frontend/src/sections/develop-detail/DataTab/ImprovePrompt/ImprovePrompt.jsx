@@ -171,7 +171,31 @@ const LeftSection = ({
 
   const { mutate: submitImprovePrompt, isPending: isPendingSubmittedPrompt } =
     useMutation({
-      mutationFn: (formData) => {
+      mutationFn: async (formData) => {
+        let resolvedUrl;
+        try {
+          resolvedUrl =
+            typeof promptStreamUrl === "function"
+              ? await promptStreamUrl()
+              : promptStreamUrl;
+        } catch (err) {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+          enqueueSnackbar("Failed to connect. Please try again.", {
+            variant: "error",
+          });
+          throw err;
+        }
+        if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+          const err = new Error("Prompt stream WebSocket URL is unavailable");
+          enqueueSnackbar("Failed to connect. Please try again.", {
+            variant: "error",
+          });
+          throw err;
+        }
+
         return new Promise((resolve, reject) => {
           // Add settled flag to track promise resolution
           let settled = false;
@@ -194,7 +218,7 @@ const LeftSection = ({
 
           // Create WebSocket connection
           const socket = runPromptOverSocket({
-            url: promptStreamUrl,
+            url: resolvedUrl,
             payload: {
               existing_prompt: formData.existing_prompt,
               improvement_requirements: formData.improvement_requirements,
