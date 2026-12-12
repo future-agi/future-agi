@@ -61049,6 +61049,16 @@ export const SimulateAgentsConnectCreateResponse = zod.object({
 
 export const SimulateAgentsConnectAvailabilityListResponse = zod.object({
   reading_enabled: zod.boolean().optional(),
+  hosted_runner_ready: zod.boolean().optional(),
+  hosted_runner_blockers: zod
+    .array(
+      zod.object({
+        code: zod.string().min(1).optional(),
+        message: zod.string().min(1).optional(),
+        docs_path: zod.string().optional(),
+      }),
+    )
+    .optional(),
 });
 
 /**
@@ -69240,6 +69250,13 @@ export const simulateApiAlkSimulateCallExecutionsResultBodyRecordingUrlMax = 500
 
 export const simulateApiAlkSimulateCallExecutionsResultBodyStereoRecordingUrlMax = 500;
 
+export const simulateApiAlkSimulateCallExecutionsResultBodyScenarioMax = 2000;
+
+export const simulateApiAlkSimulateCallExecutionsResultBodyIdealOutcomeMax = 10000;
+
+export const simulateApiAlkSimulateCallExecutionsResultBodyAllowPositionalMappingDefault =
+  false;
+
 export const SimulateApiAlkSimulateCallExecutionsResultBody = zod.object({
   status: zod.enum(["completed", "failed", "cancelled"]),
   started_at: zod.string().datetime({ offset: true }).optional(),
@@ -69348,6 +69365,20 @@ export const SimulateApiAlkSimulateCallExecutionsResultBody = zod.object({
     .optional(),
   provider_call_data: zod.object({}).passthrough().optional(),
   call_metadata: zod.object({}).passthrough().optional(),
+  persona: zod.object({}).passthrough().optional(),
+  scenario: zod
+    .string()
+    .max(simulateApiAlkSimulateCallExecutionsResultBodyScenarioMax)
+    .optional(),
+  ideal_outcome: zod
+    .string()
+    .max(simulateApiAlkSimulateCallExecutionsResultBodyIdealOutcomeMax)
+    .optional(),
+  allow_positional_mapping: zod
+    .boolean()
+    .default(
+      simulateApiAlkSimulateCallExecutionsResultBodyAllowPositionalMappingDefault,
+    ),
   benchmark_artifacts: zod
     .object({
       final_db: zod.record(zod.string(), zod.string()).optional(),
@@ -69903,6 +69934,8 @@ export const SimulateApiHarnessAdaptationsCreateBody = zod.object({
         "vapi",
         "retell",
         "retell_chat",
+        "http",
+        "chat_endpoint",
         "phone",
         "auto",
         "hosted_agent",
@@ -81438,6 +81471,9 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                         zod.null(),
                       ]),
                       persona: zod.union([zod.string().min(1), zod.null()]),
+                      persona_attribution: zod
+                        .union([zod.string().min(1), zod.null()])
+                        .optional(),
                       persona_details: zod.object({
                         name: zod.string().min(1),
                         voice: zod.string().min(1),
@@ -93680,6 +93716,12 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
         .describe(
           "Every scenario the warning is about, when it names scenarios.",
         ),
+      details: zod
+        .record(zod.string(), zod.string())
+        .optional()
+        .describe(
+          "Optional structured warning metadata such as documentation paths.",
+        ),
     }),
   ),
   bundle_cached: zod
@@ -99513,6 +99555,8 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         "vapi",
         "retell",
         "retell_chat",
+        "http",
+        "chat_endpoint",
         "phone",
         "auto",
         "hosted_agent",
@@ -100139,6 +100183,8 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         "vapi",
         "retell",
         "retell_chat",
+        "http",
+        "chat_endpoint",
         "phone",
         "auto",
         "hosted_agent",
@@ -110017,6 +110063,7 @@ export const SimulateCallExecutionsReadResponse = zod.object({
   source_scenario_key: zod.string().optional(),
   trial_index: zod.string().optional(),
   harness_outcome_status: zod.string().optional(),
+  persona_attribution: zod.string().optional(),
   scenario_graph: zod.string().optional(),
   scenario_graph_id: zod.string().optional(),
   avg_agent_latency: zod.number().optional(),
@@ -116614,6 +116661,7 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
   source_scenario_key: zod.string().optional(),
   trial_index: zod.string().optional(),
   harness_outcome_status: zod.string().optional(),
+  persona_attribution: zod.string().optional(),
   scenario_graph: zod.string().optional(),
   scenario_graph_id: zod.string().optional(),
   avg_agent_latency: zod.number().optional(),
@@ -121246,6 +121294,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
           ideal_outcome: zod.string().min(1),
           conversation_branch: zod.string().min(1),
           persona: zod.string().min(1),
+          persona_attribution: zod.string().min(1).optional(),
           persona_details: zod.object({
             name: zod.string().min(1),
             voice: zod.string().min(1),

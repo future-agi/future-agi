@@ -1,4 +1,5 @@
 import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
@@ -45,6 +46,9 @@ vi.mock("../KeyDetailDrawer", () => ({ default: () => null }));
 
 const theme = createTheme();
 
+const createQueryClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
 describe("KeyManagementSection viewer access", () => {
   beforeEach(() => {
     mockAuth.user = { organization_role: "Viewer" };
@@ -55,13 +59,15 @@ describe("KeyManagementSection viewer access", () => {
 
   it("hides Create key and Sync controls for Viewers", () => {
     render(
-      <HelmetProvider>
-        <MemoryRouter>
-          <ThemeProvider theme={theme}>
-            <KeyManagementSection />
-          </ThemeProvider>
-        </MemoryRouter>
-      </HelmetProvider>,
+      <QueryClientProvider client={createQueryClient()}>
+        <HelmetProvider>
+          <MemoryRouter>
+            <ThemeProvider theme={theme}>
+              <KeyManagementSection />
+            </ThemeProvider>
+          </MemoryRouter>
+        </HelmetProvider>
+      </QueryClientProvider>,
     );
 
     expect(
@@ -78,13 +84,15 @@ describe("KeyManagementSection viewer access", () => {
     mockWs.currentWorkspaceRole = "workspace_member";
 
     render(
-      <HelmetProvider>
-        <MemoryRouter>
-          <ThemeProvider theme={theme}>
-            <KeyManagementSection />
-          </ThemeProvider>
-        </MemoryRouter>
-      </HelmetProvider>,
+      <QueryClientProvider client={createQueryClient()}>
+        <HelmetProvider>
+          <MemoryRouter>
+            <ThemeProvider theme={theme}>
+              <KeyManagementSection />
+            </ThemeProvider>
+          </MemoryRouter>
+        </HelmetProvider>
+      </QueryClientProvider>,
     );
 
     expect(screen.getByRole("button", { name: /create key/i })).toBeEnabled();

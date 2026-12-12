@@ -27931,8 +27931,18 @@ export interface AgentConnectResponseApi {
   readonly exists?: boolean;
 }
 
+export interface HostedRunnerBlockerApi {
+  /** @minLength 1 */
+  readonly code?: string;
+  /** @minLength 1 */
+  readonly message?: string;
+  readonly docs_path?: string;
+}
+
 export interface AgentConnectAvailabilityResponseApi {
   readonly reading_enabled?: boolean;
+  readonly hosted_runner_ready?: boolean;
+  readonly hosted_runner_blockers?: readonly HostedRunnerBlockerApi[];
 }
 
 export type ConnectedAgentResponseApiSecretRefs = {
@@ -30516,6 +30526,8 @@ export type ALKSimulateResultApiProviderCallData = { [key: string]: unknown };
 
 export type ALKSimulateResultApiCallMetadata = { [key: string]: unknown };
 
+export type ALKSimulateResultApiPersona = { [key: string]: unknown };
+
 export type ALKSimulateTranscriptSegmentApiSpeakerRole =
   (typeof ALKSimulateTranscriptSegmentApiSpeakerRole)[keyof typeof ALKSimulateTranscriptSegmentApiSpeakerRole];
 
@@ -30649,6 +30661,12 @@ export interface ALKSimulateResultApi {
   costs?: ALKSimulateCostBreakdownApi;
   provider_call_data?: ALKSimulateResultApiProviderCallData;
   call_metadata?: ALKSimulateResultApiCallMetadata;
+  persona?: ALKSimulateResultApiPersona;
+  /** @maxLength 2000 */
+  scenario?: string;
+  /** @maxLength 10000 */
+  ideal_outcome?: string;
+  allow_positional_mapping?: boolean;
   benchmark_artifacts?: HarnessBenchmarkTrialArtifactsApi;
 }
 
@@ -30839,6 +30857,8 @@ export const HarnessAgentApiConnector = {
   vapi: "vapi",
   retell: "retell",
   retell_chat: "retell_chat",
+  http: "http",
+  chat_endpoint: "chat_endpoint",
   phone: "phone",
   auto: "auto",
   hosted_agent: "hosted_agent",
@@ -36966,6 +36986,7 @@ export interface HarnessCompareCallApi {
   ideal_outcome: string | null;
   conversation_branch: string | null;
   persona: string | null;
+  persona_attribution?: string | null;
   persona_details: PersonaDetailsApi;
   sub_goals: string[];
   sub_goal_results: SubGoalResultApi[];
@@ -39653,6 +39674,11 @@ export const HarnessRunWarningApiPiece = {
   suite: "suite",
 } as const;
 
+/**
+ * Optional structured warning metadata such as documentation paths.
+ */
+export type HarnessRunWarningApiDetails = { [key: string]: string };
+
 export interface HarnessRunWarningApi {
   /** @minLength 1 */
   code: string;
@@ -39661,6 +39687,8 @@ export interface HarnessRunWarningApi {
   piece: HarnessRunWarningApiPiece | null;
   /** Every scenario the warning is about, when it names scenarios. */
   scenario_keys?: string[];
+  /** Optional structured warning metadata such as documentation paths. */
+  details?: HarnessRunWarningApiDetails;
 }
 
 export interface HarnessBlockedScenarioApi {
@@ -45803,6 +45831,7 @@ export interface CallExecutionDetailApi {
   readonly source_scenario_key?: string;
   readonly trial_index?: string;
   readonly harness_outcome_status?: string;
+  readonly persona_attribution?: string;
   readonly scenario_graph?: string;
   readonly scenario_graph_id?: string;
   readonly avg_agent_latency?: number;
@@ -48850,6 +48879,7 @@ export interface CallExecutionV3DetailResponseApi {
   readonly source_scenario_key?: string;
   readonly trial_index?: string;
   readonly harness_outcome_status?: string;
+  readonly persona_attribution?: string;
   readonly scenario_graph?: string;
   readonly scenario_graph_id?: string;
   readonly avg_agent_latency?: number;
@@ -50356,6 +50386,8 @@ export interface RunCallApi {
   conversation_branch: string;
   /** @minLength 1 */
   persona: string;
+  /** @minLength 1 */
+  persona_attribution?: string;
   persona_details: PersonaDetailsApi;
   sub_goals: string[];
   sub_goal_results: SubGoalResultApi[];

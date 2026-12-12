@@ -17,6 +17,7 @@ export const MOCK_KEY = E2E.gatewayInternalKey;
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export const gatewayFile = `${root}e2e/stack/gateway.e2e.yaml`;
 export const mockFile = `${root}e2e/stack/mock-llm/server.mjs`;
+export const mockWireFile = `${root}e2e/stack/mock-llm/wire.mjs`;
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 export const requireSafe = (ok: unknown, reason: string): void => {
   if (!ok) throw new Error(`STOP: managed mock ${reason}`);
@@ -207,13 +208,17 @@ export function validateBackgroundMockMounts(service: string, mounts: Container[
   // inspectManagedMock separately pins this primary source's real path/hash.
   requireSafe(primary.length === 1 && primary[0].Type === 'bind' && primary[0].RW === false,
     `unexpected ${service} source mount`);
-  requireSafe(mounts.length === (gateway ? 2 : 1), `unexpected additional ${service} mount`);
+  requireSafe(mounts.length === 2, `unexpected additional ${service} mount`);
   if (gateway) {
     // Root Compose intentionally masks any packaged Google credential file.
     const suppressed = mounts.filter(m => m.Destination === '/app/Vertex_AI_Creds.json');
     requireSafe(suppressed.length === 1 && suppressed[0].Type === 'bind' &&
       suppressed[0].Source === '/dev/null' && suppressed[0].RW === false,
     'gateway credential suppression must be an exact read-only /dev/null bind');
+  } else {
+    const wire = mounts.filter(m => m.Destination === '/srv/wire.mjs');
+    requireSafe(wire.length === 1 && wire[0].Type === 'bind' && wire[0].RW === false,
+      'unexpected mock-llm wire mount');
   }
 }
 /** The public report is the only application bind allowed in Distributed E2E.
@@ -394,6 +399,7 @@ function distributedMockStack(evalBackground: boolean): MockStack {
       ['mock-google', '/srv/server.py', `${root}e2e/stack/mock-google/server.py`, ['/srv/server.py']],
       ['agentcc-gateway', '/app/config.yaml', gatewayFile, ['--config', '/app/config.yaml']],
       ['mock-llm', '/srv/server.mjs', mockFile, ['node', '/srv/server.mjs']],
+      ['mock-llm', '/srv/wire.mjs', mockWireFile],
       ['mock-slack', '/srv/server.mjs', `${root}e2e/stack/mock-slack/server.mjs`, ['node', '/srv/server.mjs']],
     ],
     check: ({ context, network, selected, config, run, docker }) => {

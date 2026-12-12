@@ -393,9 +393,21 @@ for (const [name, mutate] of [
 }
 
 test('managed mock background never permits the gateway exception on the mock server', () => {
-  validateBackgroundMockMounts('mock-llm', [
+  const mockLlmMounts = [
     { Type: 'bind', Source: '/fixture/server.mjs', Destination: '/srv/server.mjs', RW: false },
-  ]);
+    { Type: 'bind', Source: '/fixture/wire.mjs', Destination: '/srv/wire.mjs', RW: false },
+  ];
+  validateBackgroundMockMounts('mock-llm', mockLlmMounts);
+  validateBackgroundMockMounts('mock-llm', [...mockLlmMounts].reverse());
+  expect(() => validateBackgroundMockMounts('mock-llm', [mockLlmMounts[0]])).toThrow('STOP: managed mock');
+  expect(() => validateBackgroundMockMounts('mock-llm', [
+    ...mockLlmMounts,
+    { Type: 'bind', Source: '/fixture/extra.mjs', Destination: '/srv/extra.mjs', RW: false },
+  ])).toThrow('STOP: managed mock');
+  expect(() => validateBackgroundMockMounts('mock-llm', [
+    mockLlmMounts[0],
+    { ...mockLlmMounts[1], RW: true },
+  ])).toThrow('STOP: managed mock');
   expect(() => validateBackgroundMockMounts('mock-llm', gatewayMounts)).toThrow('STOP: managed mock');
 });
 

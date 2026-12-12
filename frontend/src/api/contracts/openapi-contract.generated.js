@@ -73625,6 +73625,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Call metadata",
           type: "object",
         },
+        persona: {
+          title: "Persona",
+          type: "object",
+          "x-nullable": true,
+        },
+        scenario: {
+          title: "Scenario",
+          type: "string",
+          maxLength: 2000,
+          "x-nullable": true,
+        },
+        ideal_outcome: {
+          title: "Ideal outcome",
+          type: "string",
+          maxLength: 10000,
+          "x-nullable": true,
+        },
+        allow_positional_mapping: {
+          title: "Allow positional mapping",
+          type: "boolean",
+          default: false,
+        },
         benchmark_artifacts: {
           $ref: "#/definitions/HarnessBenchmarkTrialArtifacts",
         },
@@ -75249,6 +75271,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reading_enabled: {
           title: "Reading enabled",
           type: "boolean",
+          readOnly: true,
+        },
+        hosted_runner_ready: {
+          title: "Hosted runner ready",
+          type: "boolean",
+          readOnly: true,
+        },
+        hosted_runner_blockers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HostedRunnerBlocker",
+          },
           readOnly: true,
         },
       },
@@ -84081,6 +84115,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           readOnly: true,
         },
+        persona_attribution: {
+          title: "Persona attribution",
+          type: "string",
+          readOnly: true,
+        },
         scenario_graph: {
           title: "Scenario graph",
           type: "string",
@@ -84719,6 +84758,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         harness_outcome_status: {
           title: "Harness outcome status",
+          type: "string",
+          readOnly: true,
+        },
+        persona_attribution: {
+          title: "Persona attribution",
           type: "string",
           readOnly: true,
         },
@@ -139117,6 +139161,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HostedRunnerBlocker: {
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        docs_path: {
+          title: "Docs path",
+          type: "string",
+          readOnly: true,
+        },
+      },
+    },
     SecretReference: {
       required: ["manager", "key", "purpose"],
       type: "object",
@@ -161340,6 +161406,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "vapi",
             "retell",
             "retell_chat",
+            "http",
+            "chat_endpoint",
             "phone",
             "auto",
             "hosted_agent",
@@ -163405,6 +163473,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "string",
             minLength: 1,
+          },
+        },
+        details: {
+          title: "Details",
+          description:
+            "Optional structured warning metadata such as documentation paths.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
           },
         },
       },
@@ -174485,6 +174563,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         persona: {
           title: "Persona",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        persona_attribution: {
+          title: "Persona attribution",
           type: "string",
           minLength: 1,
           "x-nullable": true,
@@ -220060,6 +220144,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         persona: {
           title: "Persona",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        persona_attribution: {
+          title: "Persona attribution",
           type: "string",
           minLength: 1,
           "x-nullable": true,
