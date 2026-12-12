@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
 from hashlib import sha256
 from statistics import median
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 from uuid import UUID
 
 import structlog
@@ -2442,7 +2442,9 @@ def base_check_runs(fix_run: AgentFixRun) -> list[HostedHarnessJob]:
     """The base version's check runs a fix's read shows. A retry reuses what the failed fix
     finished, and those runs stay on the failed fix, so they are added here."""
     base = fix_run.base_agent_version_id
-    runs = [run for run in fix_run.check_run_list if run.agent_version_id == base]
+    # Set by the read's Prefetch(to_attr=...), which the model type does not declare.
+    prefetched = cast(list[HostedHarnessJob], cast(Any, fix_run).check_run_list)
+    runs = [run for run in prefetched if run.agent_version_id == base]
     earlier = fix_lineage(fix_run)[1:]
     if not earlier:
         return runs
@@ -2613,7 +2615,7 @@ def graded_check_runs(
                 HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run)
             )
         )
-        fix_run.check_run_list = check_runs
+        cast(Any, fix_run).check_run_list = check_runs
     own = [
         run
         for run in check_runs

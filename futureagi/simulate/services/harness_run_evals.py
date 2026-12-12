@@ -161,9 +161,7 @@ def _queued_within_window(
     return -EVAL_QUEUE_STAMP_SKEW <= elapsed < EVAL_QUEUE_STAMP_WINDOW
 
 
-def _dispatch_one(
-    call_execution_id: str, eval_config_ids: list[str], *, bill_to: str | None = None
-) -> None:
+def _dispatch_one(call_execution_id: str, eval_config_ids: list[str]) -> None:
     """One grading job for one call, carrying every config queued for it, in the
     exact argument shape callers rely on::
 
@@ -181,10 +179,6 @@ def _dispatch_one(
     makes a second grading of the same call harmless -- the eval task skips a
     config that already holds a verdict.
 
-    ``bill_to`` names the fix that pays for this job's evals when it is not the run's
-    owner (a later winner's top-up); it is sent only when set, so the job any other
-    queue sends keeps its shape.
-
     The import is local to avoid a cycle: ``test_executor`` is a large module
     that pulls in Temporal and most of ``simulate``.
     """
@@ -195,7 +189,6 @@ def _dispatch_one(
         kwargs={
             "eval_config_ids": [str(config_id) for config_id in eval_config_ids],
             "skip_existing": True,
-            **({"bill_to": bill_to} if bill_to else {}),
         },
     )
 
@@ -358,7 +351,6 @@ def _dispatch_batch_after_commit(
     previous: dict[str, dict[str, dict[str, Any]]] | None = None,
     run_reopened: bool = False,
     previous_grading_snapshot: Any = _ABSENT,
-    bill_to: str | None = None,
 ) -> None:
     """The ``transaction.on_commit`` callback: dispatch the whole batch in
     order, stopping at the first hand-off failure.
@@ -403,7 +395,7 @@ def _dispatch_batch_after_commit(
     """
     for index, (call_execution_id, eval_config_ids) in enumerate(batch):
         try:
-            _dispatch_one(call_execution_id, eval_config_ids, bill_to=bill_to)
+            _dispatch_one(call_execution_id, eval_config_ids)
         except Exception as exc:  # noqa: BLE001 - stop the batch, not the request
             remaining = batch[index:]
             logger.exception(
@@ -518,7 +510,8 @@ def queue_evals_for_finished_calls(
     callers that pass ``False`` must be looked at again.
 
     ``bill_to`` is the fix that pays for the evals this pass queues when it is
-    not the run's own (a later winner's top-up); each job carries it.
+    not the run's own (a later winner's top-up). Each pending row it writes
+    names that fix, and the eval task bills it from there (``top_up_payer``).
 
     Backstops for any other caller: each ``eval_config`` must be this run's own
     and have something to grade (``regrade_mapping``), and the run must not be
@@ -705,7 +698,9 @@ def queue_evals_for_finished_calls(
                 # lands, the way the native rerun views mark theirs.
                 metadata["eval_started"] = True
                 metadata[EVAL_COMPLETED_KEY] = False
-                outputs[config_id] = pending_placeholder(outputs.get(config_id))
+                outputs[config_id] = pending_placeholder(
+                    outputs.get(config_id), bill_to=str(bill_to) if bill_to else None
+                )
                 stamped[config_id].append(str(call_execution.id))
                 per_call.setdefault(str(call_execution.id), []).append(config_id)
                 queued_here = True
@@ -786,7 +781,6 @@ def queue_evals_for_finished_calls(
                     previous,
                     run_reopened,
                     previous_grading_snapshot,
-                    bill_to=str(bill_to) if bill_to else None,
                 )
 
             transaction.on_commit(_dispatch_this_batch, robust=True)

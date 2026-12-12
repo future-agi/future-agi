@@ -161,6 +161,7 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 from simulate.tests.test_harness_versioning_picks import _second_agent
 from simulate.tests.test_harness_versioning_record import _authoring
 from simulate.utils.test_execution_utils import accrue_run_eval_cost
+from simulate.utils.verdicts import top_up_payer
 from tracer.models.project import Project
 from tracer.selectors.observe_evidence import SourceEvidence, Turn
 
@@ -1283,10 +1284,14 @@ class TestLineage:
 
     @staticmethod
     def _payers(jobs):
-        """The configs each call's job carried and the fix it bills, by call."""
-        return {
-            one.args[0]: (sorted(one.args[1]), one.kwargs["bill_to"]) for one in jobs
-        }
+        """The configs each call's job carried and the fix its pending rows bill, by call."""
+        payers = {}
+        for one in jobs:
+            call_id, configs = one.args[0], sorted(one.args[1])
+            outputs = CallExecution.objects.get(id=call_id).eval_outputs
+            (payer,) = {top_up_payer(outputs.get(config)) for config in configs}
+            payers[call_id] = (configs, payer)
+        return payers
 
     @classmethod
     def _sealed(cls, run, *config_ids):
@@ -1356,7 +1361,7 @@ class TestLineage:
         failed = {config_id: {"status": "Failed", "error": "error"}}
         self._calls(baseline).update(eval_outputs=failed)
 
-        def broker_down(*_args, **_payer):
+        def broker_down(*_args):
             raise RuntimeError("broker unreachable")
 
         self._won(first, won, dispatch=broker_down)
@@ -1452,7 +1457,7 @@ class TestLineage:
         first, won, baseline, config_id = self._graded_first(auth_client, source_run)
         handed = []
 
-        def second_hand_off_fails(call_id, _config_ids, **_payer):
+        def second_hand_off_fails(call_id, _config_ids):
             handed.append(call_id)
             if len(handed) > 1:
                 raise RuntimeError("broker unreachable")
@@ -1583,6 +1588,7 @@ class TestLineage:
         )
         payers = self._payers(self._jobs(second, winner))
         call_id, (_configs, payer) = next(iter(payers.items()))
+        assert payer == str(second.id)
         call = CallExecution.objects.select_related(
             "test_execution", "test_execution__run_test"
         ).get(id=call_id)
@@ -1598,7 +1604,7 @@ class TestLineage:
             patch("simulate.services.test_executor.run_eval_func", side_effect=grade),
         ):
             executor._run_single_simulate_evaluation(
-                added, call, executor._get_call_transcript_data(call), bill_to=payer
+                added, call, executor._get_call_transcript_data(call)
             )
 
         assert len(billed) == 1

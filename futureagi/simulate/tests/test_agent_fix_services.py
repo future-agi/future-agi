@@ -109,10 +109,7 @@ from simulate.services.agent_fix_runs import (
 from simulate.services.agent_setup import store_agent
 from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
 from simulate.services.harness_github import GitHubResponse
-from simulate.services.harness_run_evals import (
-    _dispatch_one,
-    queue_evals_for_finished_calls,
-)
+from simulate.services.harness_run_evals import queue_evals_for_finished_calls
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import (
@@ -129,10 +126,6 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.services.run_traces_v3 import CallUsage
-from simulate.services.test_executor import (
-    TestExecutor,
-    _run_simulate_evaluations_task,
-)
 from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_code_archives import COMMIT
@@ -5066,35 +5059,6 @@ class TestWinnerGrading:
             assert str(first.id) not in (call.eval_outputs or {})
             assert str(second.id) not in (call.eval_outputs or {})
             assert call.call_metadata["eval_completed"] is True
-
-    def test_a_top_up_job_names_its_payer_and_the_eval_task_bills_it(self, source_run):
-        """A job a later winner's top-up hands off names the fix that pays, and the eval
-        task passes it on; every other job keeps the shape it had."""
-        fix_run, _, runs, config = self._fix(source_run)
-        call_id = str(_executions(runs["base"])[0].call_execution_id)
-        with patch(
-            "simulate.services.test_executor._run_simulate_evaluations_task.apply_async"
-        ) as hand_off:
-            _dispatch_one(call_id, [str(config.id)])
-            _dispatch_one(call_id, [str(config.id)], bill_to=str(fix_run.id))
-
-        assert [one.kwargs["kwargs"] for one in hand_off.call_args_list] == [
-            {"eval_config_ids": [str(config.id)], "skip_existing": True},
-            {
-                "eval_config_ids": [str(config.id)],
-                "skip_existing": True,
-                "bill_to": str(fix_run.id),
-            },
-        ]
-        # Unpatched, closing old connections closes the one the test transaction runs on.
-        with (
-            patch("simulate.services.test_executor.close_old_connections"),
-            patch.object(TestExecutor, "_run_simulate_evaluations") as grade,
-        ):
-            _run_simulate_evaluations_task._original_func(
-                call_id, **hand_off.call_args_list[1].kwargs["kwargs"]
-            )
-        assert grade.call_args.kwargs["bill_to"] == str(fix_run.id)
 
     def test_a_fix_with_no_winner_pays_for_no_evals(self, source_run):
         fix_run, candidate, _, _ = self._fix(source_run)
