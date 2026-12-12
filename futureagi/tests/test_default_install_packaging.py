@@ -1183,9 +1183,10 @@ KILLED_PROCESS_EXIT_SECONDS = 60
 # The run's child sleeps far longer than the wait above, so only a kill can
 # end it inside that wait; a child that exits on its own proves nothing.
 CHILD_SLEEP_SECONDS = 10 * KILLED_PROCESS_EXIT_SECONDS
+CHILD_SLEEP = f"time.sleep({CHILD_SLEEP_SECONDS})"
 SLEEPING_CHILD = (
     "    child = subprocess.Popen("
-    f"[sys.executable, '-c', 'import time; time.sleep({CHILD_SLEEP_SECONDS})'])\n"
+    f"[sys.executable, '-c', 'import time; {CHILD_SLEEP}'])\n"
 )
 
 
@@ -1199,14 +1200,31 @@ def _wait_until_gone(pid: int) -> bool:
     return True
 
 
-def _assert_killed(pid: int) -> None:
-    """Fail unless ``pid`` exits within the wait. A survivor is killed first,
-    so a failing test leaves no process behind."""
-    if _wait_until_gone(pid):
+def _is_sleeping_child(pid: int) -> bool:
+    """Whether ``pid`` is still alive and still the run's sleeping child, not a
+    reused pid. Without /proc (macOS) a live pid is taken to be the child."""
+    if not _alive(pid):
+        return False
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as cmdline:
+            return CHILD_SLEEP.encode() in cmdline.read()
+    except OSError:
+        return True
+
+
+@pytest.fixture()
+def child_pid_file(tmp_path):
+    """Where the run writes its child's pid. A child still alive when the test
+    ends, passed or failed, is killed, so no test leaves it running."""
+    pid_file = tmp_path / "child.pid"
+    yield pid_file
+    try:
+        pid = int(pid_file.read_text())
+    except (OSError, ValueError):
         return
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(pid, signal.SIGKILL)
-    pytest.fail(f"process {pid} the run started is still alive")
+    if _is_sleeping_child(pid):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
 
 
 def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> None:
@@ -1232,10 +1250,10 @@ def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> 
 
 
 def test_fallback_timeout_kills_everything_the_run_started(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, child_pid_file
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
+    pid_file = child_pid_file
     code = (
         "import subprocess, sys, time\n"
         "def evaluate(**kwargs):\n"
@@ -1247,14 +1265,15 @@ def test_fallback_timeout_kills_everything_the_run_started(
     result = executor._execute_python_fallback(code, {}, 2)
     assert result == {"status": "error", "data": "Timed out (2s)"}
     assert time.monotonic() - started < 20
-    _assert_killed(int(pid_file.read_text()))
+    child = int(pid_file.read_text())
+    assert _wait_until_gone(child), f"process {child} the run started is still alive"
 
 
 def test_fallback_kills_background_processes_after_a_normal_run(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, child_pid_file
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
+    pid_file = child_pid_file
     code = (
         "import subprocess, sys\n"
         "def evaluate(**kwargs):\n"
@@ -1264,7 +1283,8 @@ def test_fallback_kills_background_processes_after_a_normal_run(
     )
     result = executor._execute_python_fallback(code, {}, 10)
     assert result["status"] == "success", result
-    _assert_killed(int(pid_file.read_text()))
+    child = int(pid_file.read_text())
+    assert _wait_until_gone(child), f"process {child} the run started is still alive"
 
 
 def test_fallback_caps_output(executor) -> None:
