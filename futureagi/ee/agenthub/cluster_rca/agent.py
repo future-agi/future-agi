@@ -1633,9 +1633,8 @@ class ClusterAnalysisAgent:
                 "span_count | scan_issue_count)",
             )
 
-        if (
-            reject_cluster_defining
-            and metric in _CLUSTER_DEFINING_VALID_METRICS.get(group_by, ())
+        if reject_cluster_defining and metric in _CLUSTER_DEFINING_VALID_METRICS.get(
+            group_by, ()
         ):
             reason = self._cluster_defining_group_by_reason(group_by)
             if reason is not None:
