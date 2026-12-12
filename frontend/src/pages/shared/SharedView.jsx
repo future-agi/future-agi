@@ -8,29 +8,47 @@ import {
   Button,
   Chip,
   Divider,
+  IconButton,
   Stack,
   Typography,
 } from "@mui/material";
 import { Helmet } from "react-helmet-async";
+import { enqueueSnackbar } from "notistack";
 import { useResolveSharedLink } from "src/api/shared-links";
 import TraceTreeV2 from "src/components/traceDetail/TraceTreeV2";
 import SpanDetailPane from "src/components/traceDetail/SpanDetailPane";
+import { useAuthContext } from "src/auth/hooks";
 import {
   formatLatency,
   formatTokenCount,
   formatCost,
 } from "src/sections/projects/LLMTracing/formatters";
 import Iconify from "src/components/iconify";
-import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
-import { Head, Ic, Tile } from "src/sections/auth/signal/parts";
+import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import { copyToClipboard } from "src/utils/utils";
 import SharedVoiceView from "./SharedVoiceView";
 import SharedSimulationCallView from "./SharedSimulationCallView";
 import SharedErrorIssueView from "./SharedErrorIssueView";
+import SharedSessionView from "./SharedSessionView";
 import { isVoiceCall, simulationCallKind } from "./sharedViewHelpers";
+import SharedDatasetView from "./SharedDatasetView";
 import ContentSkeleton from "src/components/content-skeleton";
 
 function getSpan(entry) {
   return entry?.observation_span || entry?.observationSpan || {};
+}
+
+// The span's annotations as a restricted link's trace read returned them,
+// through the link. Never the viewer's own session: a viewer from another
+// organization would get their own (empty) scope instead of the sharer's
+// annotations. A public link's read carries none, so this is undefined.
+function getSharedAnnotations(entry) {
+  const block = entry?.shared_annotations || entry?.sharedAnnotations;
+  if (!block) return undefined;
+  return {
+    scores: Array.isArray(block.scores) ? block.scores : [],
+    spanNotes: Array.isArray(block.span_notes) ? block.span_notes : [],
+  };
 }
 
 const SHARED_LINK_ERROR_COPY = {
@@ -42,6 +60,7 @@ const SHARED_LINK_ERROR_COPY = {
 
 export default function SharedView() {
   const { token } = useParams();
+  const { authenticated, loading: authLoading } = useAuthContext();
   const [selectedSpanId, setSelectedSpanId] = useState(null);
   const [leftPanelWidth, setLeftPanelWidth] = useState(35);
 
@@ -67,6 +86,7 @@ export default function SharedView() {
   );
   const isCallExecution = resourceType === "call_execution";
   const isErrorIssue = resourceType === "error_feed_issue";
+  const isSession = resourceType === "session";
   // A shared call resolves to the same payload as the in-app call detail.
   const sharedCall = isCallExecution ? resourceData || null : null;
   const isChatCall =
@@ -77,6 +97,11 @@ export default function SharedView() {
   const spans =
     resourceData?.observationSpans || resourceData?.observation_spans;
   const summary = resourceData?.summary;
+  // A trace too large for the full read comes through its link with its
+  // spans only: no evaluations, no annotations, a span count as its summary.
+  const detailLimited =
+    isTrace &&
+    Boolean(resourceData?.detail_limited || resourceData?.detailLimited);
 
   const selectedSpanData = useMemo(() => {
     if (!selectedSpanId || !spans) return null;
@@ -93,6 +118,11 @@ export default function SharedView() {
     }
     return find(spans);
   }, [selectedSpanId, spans]);
+
+  const selectedSpanAnnotations = useMemo(
+    () => getSharedAnnotations(selectedSpanData),
+    [selectedSpanData],
+  );
 
   const handleSelectSpan = useCallback((spanId) => {
     setSelectedSpanId((prev) => (prev === spanId ? null : spanId));
@@ -125,6 +155,14 @@ export default function SharedView() {
     [leftPanelWidth],
   );
 
+  // The header shows the whole id; this copies it, with the same "Copied"
+  // note as the span id's copy button in the pane below.
+  const handleCopyId = useCallback(async () => {
+    if (await copyToClipboard(resourceId)) {
+      enqueueSnackbar("Copied", { variant: "info", autoHideDuration: 1500 });
+    }
+  }, [resourceId]);
+
   const isLoading = resolving;
 
   // Error states
@@ -137,37 +175,61 @@ export default function SharedView() {
         <Helmet>
           <title>Shared Link</title>
         </Helmet>
-        <AuthSignalLayout mode="login" stepKey={`shared-${status}`}>
-          <Tile>
-            {status === 401
-              ? Ic.lock(20)
-              : status === 403
-                ? Ic.shield(20)
-                : Ic.link(20)}
-          </Tile>
-          <Head
-            title={
-              {
-                401: "Sign in required",
-                403: "Access denied",
-                410: "Link expired",
-                404: "Link not found",
-              }[status] || "Something went wrong"
-            }
-            sub={SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."}
-          />
-          {status === 401 && (
-            <a
-              className="sg-btn primary"
-              href={`/auth/jwt/login?returnTo=${encodeURIComponent(window.location.pathname)}`}
-            >
-              Sign in to continue
-            </a>
-          )}
-        </AuthSignalLayout>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            height: "100vh",
+            bgcolor: "background.default",
+          }}
+        >
+          <Box sx={{ textAlign: "center", maxWidth: 420, p: 4 }}>
+            <Iconify
+              icon={
+                status === 401
+                  ? "solar:lock-linear"
+                  : status === 403
+                    ? "solar:shield-keyhole-linear"
+                    : "solar:link-broken-linear"
+              }
+              width={48}
+              sx={{ color: "text.disabled", mb: 2 }}
+            />
+            <Typography variant="h6" sx={{ mb: 1, color: "text.primary" }}>
+              {status === 401 && "Sign in required"}
+              {status === 403 && "Access denied"}
+              {status === 410 && "Link expired"}
+              {status === 404 && "Link not found"}
+              {![401, 403, 404, 410].includes(status) && "Something went wrong"}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."}
+            </Typography>
+            {status === 401 && (
+              <Typography
+                component="a"
+                href={`/auth/jwt/login?returnTo=${encodeURIComponent(window.location.pathname)}`}
+                sx={{
+                  display: "inline-block",
+                  mt: 2,
+                  color: "primary.main",
+                  fontSize: 12,
+                  fontWeight: 500,
+                }}
+              >
+                Sign in to continue
+              </Typography>
+            )}
+          </Box>
+        </Box>
       </>
     );
   }
+
+  // W4-6: a public dataset link (no app chrome, read-only).
+  if (resourceType === "dataset" && resourceData)
+    return <SharedDatasetView token={token} shared={shared} />;
 
   return (
     <>
@@ -179,6 +241,8 @@ export default function SharedView() {
               ? `Shared Chat — ${resourceId?.substring(0, 8) || "..."}`
               : isErrorIssue
                 ? `Shared Issue — ${resourceData?.issue?.row?.error?.name || resourceId || "..."}`
+                : resourceType === "session"
+                  ? `Shared Session — ${resourceId?.substring(0, 8) || "..."}`
                 : isTrace
                   ? `Shared Trace — ${resourceId?.substring(0, 8) || "..."}`
                   : resourceType === "dashboard"
@@ -208,10 +272,15 @@ export default function SharedView() {
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
+            gap: 2,
             flexShrink: 0,
           }}
         >
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          {/* minWidth 0 lets a long id give way (ellipsis) before the title
+              or View only does; a short one shows whole. */}
+          <Box
+            sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}
+          >
             <Iconify
               icon={
                 isVoiceView
@@ -227,10 +296,15 @@ export default function SharedView() {
                           : "solar:share-linear"
               }
               width={20}
-              sx={{ color: "primary.main" }}
+              sx={{ color: "primary.main", flexShrink: 0 }}
             />
             <Typography
-              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+              sx={{
+                fontSize: 12,
+                fontWeight: 600,
+                color: "text.primary",
+                flexShrink: 0,
+              }}
             >
               {isVoiceView
                 ? "Shared voice call"
@@ -245,23 +319,72 @@ export default function SharedView() {
                         : `Shared ${resourceType || "resource"}`}
             </Typography>
             {resourceId && (
-              <Typography
+              <Box
                 sx={{
-                  fontSize: 12,
-                  fontFamily: "monospace",
-                  color: "text.disabled",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 0.25,
+                  minWidth: 0,
                 }}
               >
-                {resourceId.length > 12
-                  ? `${resourceId.substring(0, 12)}...`
-                  : resourceId}
-              </Typography>
+                <Typography
+                  noWrap
+                  title={resourceId}
+                  sx={{
+                    fontSize: 12,
+                    fontFamily: "monospace",
+                    color: "text.secondary",
+                  }}
+                >
+                  {resourceId}
+                </Typography>
+                <CustomTooltip
+                  show
+                  size="small"
+                  placement="top"
+                  title="Copy ID"
+                >
+                  <IconButton
+                    size="small"
+                    aria-label="Copy ID"
+                    onClick={handleCopyId}
+                    sx={{ p: 0.25, flexShrink: 0, color: "text.secondary" }}
+                  >
+                    <Iconify icon="solar:copy-linear" width={14} />
+                  </IconButton>
+                </CustomTooltip>
+              </Box>
             )}
           </Box>
-          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
+          <Typography
+            sx={{
+              fontSize: 11,
+              color: "text.secondary",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+            }}
+          >
             View only
           </Typography>
         </Box>
+
+        {detailLimited && !isLoading && (
+          <Typography
+            sx={{
+              px: 2,
+              py: 1,
+              fontSize: 12,
+              color: "text.secondary",
+              bgcolor: "background.default",
+              borderBottom: "1px solid",
+              borderColor: "divider",
+              flexShrink: 0,
+            }}
+          >
+            This trace is large, so evaluations and annotations are not included
+            on this link.
+          </Typography>
+        )}
 
         {/* Content */}
         {isLoading ? (
@@ -275,6 +398,8 @@ export default function SharedView() {
           >
             <ContentSkeleton variant="panel" />
           </Box>
+        ) : isSession ? (
+          <SharedSessionView token={token} data={resourceData || {}} />
         ) : isErrorIssue ? (
           <SharedErrorIssueView token={token} data={resourceData} />
         ) : isCallExecution ? (
@@ -300,7 +425,11 @@ export default function SharedView() {
                 flexShrink: 0,
               }}
             >
-              <Box sx={{ flex: 1, overflow: "auto" }}>
+              {/* The page has no sidebar, so this pane meets the window's
+                  left edge. The tree's toolbar and rows inset themselves
+                  8 px; 8 px more puts the Trace Tree label and Search box
+                  on the header's 16 px gutter. */}
+              <Box sx={{ flex: 1, overflow: "auto", pl: 1 }}>
                 <TraceTreeV2
                   spans={spans}
                   selectedSpanId={selectedSpanId}
@@ -359,6 +488,10 @@ export default function SharedView() {
                 <SpanDetailPane
                   entry={selectedSpanData}
                   onClose={() => setSelectedSpanId(null)}
+                  readOnly
+                  annotationsUnavailable={!authenticated}
+                  annotationsPending={Boolean(authLoading)}
+                  sharedAnnotations={selectedSpanAnnotations}
                 />
               ) : (
                 <Box

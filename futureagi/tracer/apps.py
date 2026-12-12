@@ -1,14 +1,35 @@
+import structlog
 from django.apps import AppConfig
+from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
+from django.db import DatabaseError
+
+
+def _encrypt_monitor_webhooks_after_migrate(sender, using="default", **kwargs):
+    """Automatically backfill plaintext UserAlertMonitor webhook URLs during migrate."""
+    from tracer.models.monitor import backfill_encrypted_monitor_webhooks
+
+    try:
+        updated = backfill_encrypted_monitor_webhooks(using=using)
+        if updated:
+            structlog.get_logger(__name__).info(
+                "encrypted_legacy_monitor_webhooks", updated=updated
+            )
+    except (DatabaseError, ImproperlyConfigured, ValueError):
+        structlog.get_logger(__name__).exception(
+            "encrypt_legacy_monitor_webhooks_failed"
+        )
 
 
 class SdkConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "tracer"
+    _warned_unset_id_token_secret = False
 
     def ready(self):
         # Import all model modules so Django discovers them.
         # Required for cross-app FK resolution (model_hub → tracer).
-        from django.db.models.signals import post_save
+        from django.db.models.signals import post_migrate, post_save
 
         from accounts.models.workspace import Workspace
         from tracer.models import (
@@ -53,9 +74,26 @@ class SdkConfig(AppConfig):
             dispatch_uid="tracer.feed_escalation_policy",
             weak=False,
         )
+        post_migrate.connect(
+            _encrypt_monitor_webhooks_after_migrate,
+            sender=self,
+            dispatch_uid="tracer.encrypt_monitor_webhooks_after_migrate",
+            weak=False,
+        )
 
         from tracer.services.derived_metrics.deletion_protocol import (
             register_deletion_hooks,
         )
 
         register_deletion_hooks()
+
+        if not settings.ID_TOKEN_SECRET and settings.FI_REQUIRE_ID_TOKEN_SECRET:
+            raise ImproperlyConfigured(
+                "ID_TOKEN_SECRET is required (FI_REQUIRE_ID_TOKEN_SECRET is true) "
+                "but is empty."
+            )
+        if not settings.ID_TOKEN_SECRET and not self._warned_unset_id_token_secret:
+            structlog.get_logger(__name__).warning(
+                "ID_TOKEN_SECRET is unset; plain entity tokens will be used."
+            )
+            self._warned_unset_id_token_secret = True

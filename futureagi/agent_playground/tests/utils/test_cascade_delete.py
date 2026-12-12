@@ -334,6 +334,67 @@ def test_rolled_back_graph_delete_does_not_cancel_execution(
     assert not running_graph_execution.deleted
 
 
+@pytest.mark.django_db(transaction=True)
+def test_cascade_retires_descendant_executions_of_referenced_graph(
+    graph,
+    graph_execution,
+    node_execution,
+    active_referenced_graph_version,
+    node_template,
+):
+    ref_node = Node.no_workspace_objects.create(
+        graph_version=active_referenced_graph_version,
+        type=NodeType.ATOMIC,
+        name="Referenced Node",
+        node_template=node_template,
+    )
+    child = GraphExecution.no_workspace_objects.create(
+        graph_version=active_referenced_graph_version,
+        status=GraphExecutionStatus.RUNNING,
+        parent_node_execution=node_execution,
+    )
+    child_node_execution = NodeExecution.no_workspace_objects.create(
+        graph_execution=child, node=ref_node, status=NodeExecutionStatus.RUNNING
+    )
+    grandchild = GraphExecution.no_workspace_objects.create(
+        graph_version=active_referenced_graph_version,
+        status=GraphExecutionStatus.RUNNING,
+        parent_node_execution=child_node_execution,
+    )
+    grandchild_node_execution = NodeExecution.no_workspace_objects.create(
+        graph_execution=grandchild, node=ref_node, status=NodeExecutionStatus.RUNNING
+    )
+    unrelated = GraphExecution.no_workspace_objects.create(
+        graph_version=active_referenced_graph_version,
+        status=GraphExecutionStatus.RUNNING,
+    )
+
+    with patch(_CANCEL_EXECUTION) as cancel:
+        with transaction.atomic():
+            cascade_soft_delete_graph(graph)
+            cancel.assert_not_called()
+
+    cancelled = {call.args[0] for call in cancel.call_args_list}
+    assert cancelled == {
+        str(graph_execution.pk),
+        str(child.pk),
+        str(grandchild.pk),
+    }
+    for row in (
+        graph_execution,
+        node_execution,
+        child,
+        child_node_execution,
+        grandchild,
+        grandchild_node_execution,
+    ):
+        row.refresh_from_db(using="default")
+        assert row.deleted
+    for row in (active_referenced_graph_version, ref_node, unrelated):
+        row.refresh_from_db(using="default")
+        assert not row.deleted
+
+
 class TestCascadeSoftDeleteVersionContent:
     """Tests for cascade_soft_delete_version_content function."""
 

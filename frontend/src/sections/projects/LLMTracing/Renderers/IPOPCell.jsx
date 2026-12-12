@@ -23,6 +23,10 @@ const arePropsEqual = (prevProps, nextProps) => {
   return _.isEqual(prevProps.value, nextProps.value);
 };
 
+// Show JSON payloads as JSON text ({"city":"Accra"}), the same text the trace
+// drawer's preview shows, rather than a JS-object-like rendering.
+const toJsonText = (val) => JSON.stringify(val);
+
 const IPOPCell = memo(({ value }) => {
   // valueGetter normalizes objects to JSON strings, so we need to parse them back
   // This ensures stable comparison in AG Grid (strings are compared instead of object references)
@@ -49,7 +53,7 @@ const IPOPCell = memo(({ value }) => {
   // Memoize cell content to prevent recreation
   const cellContent = useMemo(() => {
     if (isObject) {
-      return <RenderJSONString val={parsedValue} />;
+      return <RenderJSONString val={parsedValue} format={toJsonText} />;
     }
     return parsedValue;
   }, [isObject, parsedValue]);

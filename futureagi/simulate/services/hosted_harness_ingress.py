@@ -63,19 +63,55 @@ def _raise_closed(code: str = "ingress_closed") -> None:
     )
 
 
-def _public_base_url(request) -> str:
-    value = str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/")
+_PUBLIC_BASE_URL_DOCS_PATH = "/docs/self-hosting/configuration/reference"
+_PUBLIC_BASE_URL_MISSING_MESSAGE = (
+    "Hosted Simulate environments require a public HTTPS callback URL configured "
+    "by your workspace administrator. Set a public HTTPS API URL in your "
+    "deployment configuration to enable hosted runs and environment design."
+)
+_PUBLIC_BASE_URL_INVALID_MESSAGE = (
+    "The configured Simulate callback URL must use HTTPS with a valid hostname. "
+    "Ask your workspace administrator to update the deployment configuration."
+)
+
+
+def _trusted_self_hosted_https_fallback() -> str:
+    """On a self-hosted deployment (no CLOUD_DEPLOYMENT), fall back to the
+    operator's trusted server-side HTTPS API URL when no dedicated harness
+    callback URL is set. Never reads request headers."""
+    if str(getattr(settings, "CLOUD_DEPLOYMENT", "") or "").strip():
+        return ""
+    for attr in ("FI_API_PUBLIC_URL", "BASE_URL"):
+        candidate = str(getattr(settings, attr, "") or "").strip().rstrip("/")
+        if candidate.startswith("https://") and _hostname(candidate):
+            return candidate
+    return ""
+
+
+def _public_base_url(request, *, status_code: int = 500) -> str:
+    configured = (
+        str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").strip().rstrip("/")
+    )
+    value = configured or _trusted_self_hosted_https_fallback()
     if not value:
         raise HostedHarnessError(
             "public_base_url_missing",
-            "HARNESS_PUBLIC_BASE_URL is required for hosted callback URLs",
-            status_code=500,
+            _PUBLIC_BASE_URL_MISSING_MESSAGE,
+            status_code=status_code,
+            details={
+                "action": "Configure a public HTTPS callback URL for Simulate in your deployment settings.",
+                "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+            },
         )
     if not value.startswith("https://") or not _hostname(value):
         raise HostedHarnessError(
             "public_base_url_invalid",
-            "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
-            status_code=500,
+            _PUBLIC_BASE_URL_INVALID_MESSAGE,
+            status_code=status_code,
+            details={
+                "action": "Update the Simulate callback URL to a valid https:// address.",
+                "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+            },
         )
     del request
     return value

@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
 import { useRefreshScenarioGrid } from "./useRefreshScenarioGrid";
-import DatasetOptions from "src/sections/develop/AddRowDrawer/DatasetOptions";
+import DatasetOptions from "src/sections/develop/AddDatasetDrawer/DatasetOptions";
 import ExistingDatasetModal from "src/sections/develop/AddRowDrawer/ExistingDatasetModal";
 import SetEmptyRow from "src/sections/develop/AddRowDrawer/SetEmptyRow";
 import AddRowUsingAi from "./AddRowUsingAi";

@@ -26,6 +26,7 @@ export const OVERVIEW_COPY = {
     imageDigest: "Image digest",
     inspected: "Inspected",
     runtime: "Runtime",
+    suppliedArtifacts: "Supplied artifacts",
     reinspectImage: "Re-inspect image",
   },
   capabilities: "Capabilities",
@@ -98,6 +99,7 @@ export const CONNECTOR_LABEL = {
   retell: "Retell",
   retell_chat: "Retell (chat)",
   phone: "Phone",
+  cua_endpoint: "Remote CUA endpoint",
   auto: "Auto",
 };
 
@@ -108,6 +110,7 @@ export const SOURCE_LABEL = {
   archive: "Uploaded folder",
   provider: "Hosted platform",
   remote: "Endpoint",
+  public_benchmark: "Public benchmark",
 };
 export const sourceLabel = (source) => {
   if (!source?.kind) return null;
@@ -220,6 +223,10 @@ export const ENV_SHAPE = PropTypes.shape({
     digest: PropTypes.string,
     runtime: PropTypes.string,
     inspectedAt: PropTypes.string,
+    artifactSources: PropTypes.shape({
+      tables: PropTypes.string,
+      tools: PropTypes.string,
+    }),
   }),
   benchmarkRelease: PropTypes.object,
   upstreamUpdate: PropTypes.object,

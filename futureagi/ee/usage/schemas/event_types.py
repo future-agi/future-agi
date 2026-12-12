@@ -47,6 +47,14 @@ class BillingEventType(str, Enum):  # noqa: UP042 - StrEnum changes str() of eve
     # ── Gateway ──
     GATEWAY_REQUEST = "gateway_request"
     GATEWAY_CACHE_HIT = "gateway_cache_hit"
+    # Stored gateway log bytes metered when Gateway Log Storage is ON
+    # (raw_050 @ $0.50/GB or observe_100 @ $1.00/GB). Never emitted when OFF.
+    # Matches billing.yaml `api_call_types.gateway_log_bytes` (divisor 1e9 -> dimension `gateway_logs_gb`).
+    GATEWAY_LOG_BYTES = "gateway_log_bytes"
+    # USD micros billed for managed-model calls, already paid from prepaid
+    # managed credits. Its own dimension: never ai_credits, which would mark
+    # the spend up a second time.
+    GATEWAY_MANAGED_SPEND = "gateway_managed_spend"
 
     # ── Simulation ──
     VOICE_CALL = "voice_call"
@@ -54,3 +62,26 @@ class BillingEventType(str, Enum):  # noqa: UP042 - StrEnum changes str() of eve
 
     # ── Tracing ──
     TRACING_EVENT = "tracing_event"
+
+
+class V2BillingEventType(str, Enum):  # noqa: UP042
+    """Native Pricing V2 metering event types consumed by the V2 usage pipeline."""
+
+    SANDBOX_VCPU_HOURS = "sandbox_vcpu_hours"
+    SANDBOX_RAM_GIB_HOURS = "sandbox_ram_gib_hours"
+    SANDBOX_EGRESS_GB = "sandbox_egress_gb"
+    DEPLOYMENT_VCPU_HOURS = "deployment_vcpu_hours"
+    DEPLOYMENT_RAM_GIB_HOURS = "deployment_ram_gib_hours"
+    DEPLOYMENT_EDGE_REQUESTS = "deployment_edge_requests"
+    OBSERVE_INGEST_BYTES = "observe_ingest_bytes"
+    GATEWAY_LOG_BYTES = "gateway_log_bytes"
+    EVAL_RESULT_BYTES = "eval_result_bytes"
+    SIM_RECORDING_BYTES = "sim_recording_bytes"
+    MCP_BYO_CALLS = "mcp_byo_calls"
+    MCP_MANAGED_CALLS = "mcp_managed_calls"
+    SETUP_HELPER_RUNS = "setup_helper_runs"
+    MEMORY_STORAGE_GB_MONTH = "memory_storage_gb_month"
+    MEMORY_EXTRACTION_TOKENS = "memory_extraction_tokens"
+    MEMORY_DREAMING_TOKENS = "memory_dreaming_tokens"
+    MEMORY_VAULT_TOKENS = "memory_vault_tokens"
+    REAL_CALL_SCORING_MINUTES = "real_call_scoring_minutes"

@@ -221,7 +221,6 @@ const WORKFLOWS = {
     gate: ["e2e-tests", "E2E Tests Pass"],
     heavy: [
       "skill-packages",
-      "application-wheels",
       "lock-wheels",
       "e2e",
       "skills",
@@ -242,6 +241,13 @@ const WORKFLOWS = {
     elsewhere: {
       "queue-pool": "github.event_name == 'merge_group'",
       "queue-forks": "github.event_name == 'merge_group'",
+      // A pull request's legs read the shared layer cache and build their own.
+      ...Object.fromEntries(
+        ["e2e-images", "e2e-images-frontend"].map((id) => [
+          id,
+          `contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name)`,
+        ]),
+      ),
     },
   },
   "frontend-develop.yml": {
@@ -263,7 +269,12 @@ const WORKFLOWS = {
     concurrency: BY_REF,
     notice: true,
     gate: null,
-    heavy: ["standalone-install", "distributed-install", "upgrade"],
+    heavy: [
+      "standalone-install",
+      "distributed-install",
+      "upgrade",
+      "standalone-compose-default-smoke",
+    ],
     light: ["changes", "standalone-unit"],
     derived: {},
     elsewhere: {},

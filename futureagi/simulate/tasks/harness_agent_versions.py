@@ -99,7 +99,9 @@ DESIGN_READING_ATTEMPTS = 2
 DESIGN_READING_DEADLINE_SECONDS = (
     READING_ACTIVITY_TIMEOUT_SECONDS * DESIGN_READING_ATTEMPTS + 300
 )
-_CRASHED_MESSAGE = "Reading the agent stopped before it finished. Build again."
+_CRASHED_MESSAGE = (
+    "Reading the agent stopped before it finished. Retry to read it again."
+)
 
 
 def _retries_left(info) -> bool:
@@ -186,10 +188,21 @@ def schedule_design_reading(job_id: Any):
     max_retries=DESIGN_READING_ATTEMPTS - 1,
     queue="simulation_runner",
 )
-def read_harness_agent_version_contract(version_id: str) -> str:
+def read_harness_agent_version_contract(
+    version_id: str, preparation_id: str | None = None
+) -> str:
     close_old_connections()
     try:
         outcome = _read_contract(version_id)
+        if preparation_id is not None:
+            from simulate.services.ready_agent_reading import finish_ready_agent_reading
+
+            finish_ready_agent_reading(
+                version_id,
+                preparation_id,
+                failed=outcome.status == "failed",
+                message=outcome.message,
+            )
         if outcome.status == "failed":
             logger.warning(
                 "agent_contract_reading_failed",
@@ -202,12 +215,15 @@ def read_harness_agent_version_contract(version_id: str) -> str:
         close_old_connections()
 
 
-def schedule_agent_contract_reading(version_id: Any):
+def schedule_agent_contract_reading(
+    version_id: Any, *, preparation_id: str | None = None
+):
     from temporalio.common import WorkflowIDConflictPolicy
 
     return read_harness_agent_version_contract.apply_async(
-        args=[str(version_id)],
-        task_id=f"harness-agent-contract-{version_id}",
+        args=[str(version_id), preparation_id] if preparation_id else [str(version_id)],
+        task_id=f"harness-agent-contract-{version_id}"
+        + (f"-{preparation_id}" if preparation_id else ""),
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )
 

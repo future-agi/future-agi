@@ -10,7 +10,7 @@ import { readSkillResult } from '../../benchmarks/context-hub/drivers/j4.mjs';
 
 const benchmarkRoot = new URL('../../benchmarks/context-hub/', import.meta.url);
 
-test('all six jobs register existing prerequisite flows without claiming complete qualification', async () => {
+test('every registered job names an existing prerequisite flow without claiming complete qualification', async () => {
   const manifest = JSON.parse(await readFile(new URL('./qualification-contract.json', import.meta.url), 'utf8'));
   assert.deepEqual(manifest.job_integrations.map(({ job }) => job), JOBS.map(({ id }) => id));
   for (const job of JOBS) {
@@ -60,14 +60,22 @@ test('J1 registration fails closed without private cloud configuration in both c
   }
 });
 
-// Every job now registers a driver module; the CLI's not_measured record path
-// applies again as soon as any job's registry entry returns to 'missing'.
-for (const jobId of JOBS.filter(({ integration }) => integration.status === 'missing').map(({ id }) => id)) {
+// Host-load jobs pin every host by profile, exact version and runtime digest, so a
+// well-formed registration for them carries those pins; other jobs need none.
+function dispatchRegistration(job, cohort) {
+  const hosts = job.host_cohort ? { pinned_hosts: job.host_cohort.profiles.slice(0, job.population.pinned_hosts)
+    .map((profile, index) => ({ profile, version: `1.${index}.0`, runtime_sha256: `${index}`.repeat(64) })) } : {};
+  return { job: job.id, cohort, driver_module: '/untrusted/ignored.mjs', ...hosts };
+}
+
+// Jobs whose registry entry is 'missing' take the CLI's not_measured record path.
+for (const job of JOBS.filter(({ integration }) => integration.status === 'missing')) {
+  const jobId = job.id;
   test(`${jobId} dispatcher records unavailable cold/configured runs with null counts and nonzero exit`, async () => {
     const directory = await mkdtemp(join(tmpdir(), 'skills-dispatch-'));
     try {
       for (const cohort of ['cold', 'configured']) {
-        const registration = { job: jobId, cohort, driver_module: '/untrusted/ignored.mjs' };
+        const registration = dispatchRegistration(job, cohort);
         assert.equal(await createRegisteredDriver({ jobId, runId: 'missing', registration }), null);
         const path = join(directory, `${cohort}-input.json`);
         await writeFile(path, JSON.stringify(registration));
@@ -133,7 +141,7 @@ test('J6 registered driver refuses to run without its private owned-stack input 
 });
 
 test('dispatcher refuses unknown jobs instead of resolving preregistration paths', async () => {
-  await assert.rejects(createRegisteredDriver({ jobId: 'J7', runId: 'invalid', registration: {} }), /Unknown benchmark job/);
+  await assert.rejects(createRegisteredDriver({ jobId: 'J8', runId: 'invalid', registration: {} }), /Unknown benchmark job/);
 });
 
 test('J4 independent API observation uses native Fetch boolean status and refuses errors', async (t) => {
