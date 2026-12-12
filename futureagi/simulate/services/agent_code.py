@@ -330,18 +330,29 @@ def read_file(version: AgentVersion, raw_path: str) -> dict[str, Any]:
             "kind": entry.kind,
             "language": language,
         }
-    with tarfile.open(fileobj=io.BytesIO(code.archive), mode="r:gz") as tar:
-        handle = tar.extractfile(_ROOT + path)
-        raw = handle.read() if handle is not None else b""
-    try:
-        content = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return {
-            "path": path,
-            "size": entry.size,
-            "kind": KIND_BINARY,
-            "language": language,
-        }
+    # Keyed by content hash, so an entry never goes stale; hashed so any path is
+    # a safe cache key. A hit skips downloading and unpacking the whole archive.
+    file_key = (
+        "agent-code:file:"
+        + hashlib.sha256(
+            f"{code.identity}\0{path}\0{entry.sha256}".encode()
+        ).hexdigest()
+    )
+    content = cache.get(file_key)
+    if content is None:
+        with tarfile.open(fileobj=io.BytesIO(code.archive), mode="r:gz") as tar:
+            handle = tar.extractfile(_ROOT + path)
+            raw = handle.read() if handle is not None else b""
+        try:
+            content = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return {
+                "path": path,
+                "size": entry.size,
+                "kind": KIND_BINARY,
+                "language": language,
+            }
+        cache.set(file_key, content, _CACHE_SECONDS)
     return {
         "path": path,
         "size": entry.size,
