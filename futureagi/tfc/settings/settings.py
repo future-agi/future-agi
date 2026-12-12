@@ -1778,6 +1778,26 @@ HARNESS_BUILD_QUESTION_WARM_SECONDS = max(
 HARNESS_BUILD_PARK_TTL_DAYS = max(
     1, int(os.getenv("HARNESS_BUILD_PARK_TTL_DAYS", "7") or "7")
 )
+# Per-org rollout flags for ALK build-repair levers (live schema capture, install ladder,
+# observe launch, observe request shape). All default to off; when HARNESS_ALK_FEATURE_ORG_IDS
+# is non-empty, only listed organization IDs receive enabled features.
+HARNESS_ALK_LIVE_SCHEMA_ENABLED = os.getenv(
+    "HARNESS_ALK_LIVE_SCHEMA_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_ALK_INSTALL_LADDER_ENABLED = os.getenv(
+    "HARNESS_ALK_INSTALL_LADDER_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_ALK_OBSERVE_LAUNCH_ENABLED = os.getenv(
+    "HARNESS_ALK_OBSERVE_LAUNCH_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_ALK_OBSERVE_REQUEST_SHAPE_ENABLED = os.getenv(
+    "HARNESS_ALK_OBSERVE_REQUEST_SHAPE_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_ALK_FEATURE_ORG_IDS = frozenset(
+    org_id.strip()
+    for org_id in os.getenv("HARNESS_ALK_FEATURE_ORG_IDS", "").split(",")
+    if org_id.strip()
+)
 # Reading every new code version of an Agents-page agent in the sandbox before its
 # check; only once the sandbox's agent-learning-kit has the read-only mode. Off, a
 # version keeps today's check and its document arrives with its first build.
