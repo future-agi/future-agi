@@ -155,6 +155,7 @@ export function useRequestVolume(filters = {}, window = {}, options = {}) {
       return res.data?.result;
     },
     staleTime: 30000,
+    meta: { errorHandled: true },
     refetchOnWindowFocus: false,
     ...options,
   });

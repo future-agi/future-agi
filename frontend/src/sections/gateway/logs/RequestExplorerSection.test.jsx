@@ -534,7 +534,7 @@ describe("Truthful saved filters", () => {
         { name: "Other tab", query: "provider=other" },
       ];
       window.localStorage.setItem(SAVED_VIEWS_KEY, JSON.stringify(latest));
-      const write = vi.spyOn(window.localStorage, "setItem");
+      const write = vi.spyOn(Storage.prototype, "setItem");
       await user.keyboard("{Enter}");
       const dialog = await screen.findByRole("dialog", {
         name: "Replace saved filter Shared?",
@@ -569,7 +569,7 @@ describe("Truthful saved filters", () => {
     const user = userEvent.setup();
     window.history.pushState({}, "", "/dashboard/gateway/logs?is_error=true");
     render(<Page />);
-    vi.spyOn(window.localStorage, "setItem").mockImplementationOnce(() => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
       throw new Error("Storage full");
     });
     await nameView(user, "Temporary errors");
@@ -619,7 +619,7 @@ describe("Truthful saved filters", () => {
     const clipboard = vi
       .spyOn(navigator.clipboard, "writeText")
       .mockResolvedValue();
-    vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("Blocked");
     });
     window.history.pushState({}, "", "/dashboard/gateway/logs?is_error=true");
@@ -654,7 +654,7 @@ describe("Truthful saved filters", () => {
     first.unmount();
     window.history.pushState({}, "", "/dashboard/gateway/logs?model=new-model");
     render(<Page />);
-    const write = vi.spyOn(window.localStorage, "setItem");
+    const write = vi.spyOn(Storage.prototype, "setItem");
     await nameView(user, "Investigation");
     let dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("Replace saved filter Investigation?");
@@ -680,7 +680,7 @@ describe("Truthful saved filters", () => {
       SAVED_VIEWS_KEY,
       JSON.stringify([{ name: "Errors", query: "is_error=true" }]),
     );
-    vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("Blocked");
     });
     window.history.pushState({}, "", "/dashboard/gateway/logs?is_error=true");

@@ -26,9 +26,6 @@ export const HIDDEN_GATEWAY_PAGES = Object.freeze({
   // Access, data, presets, versions and rollout policies have no views
   // (agentcc/urls_policy.py): the guardrails page is the nearest one.
   policies: Object.freeze({ redirectTo: gw.guardrails.root }),
-  // Runs and integrations routes are not mounted in dashboard.jsx on dev yet.
-  runs: Object.freeze({ redirectTo: gw.logs }),
-  integrations: Object.freeze({ redirectTo: gw.mcp }),
 });
 
 // MCP tabs, by their ?tab= slug. A hidden tab is left out of the tab bar and

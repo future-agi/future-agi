@@ -161,6 +161,7 @@ describe("W07 capabilities and IO matrix", () => {
         credentialVault: false,
         virtualServers: false,
         catalogConnect: false,
+        clientOAuth: false,
       });
     },
   );
@@ -191,6 +192,7 @@ describe("c26 runtime restrictions survive W07 composition", () => {
       credentialVault: false,
       virtualServers: false,
       catalogConnect: false,
+      clientOAuth: false,
     });
   });
   // An unreachable gateway with no retained
@@ -207,6 +209,7 @@ describe("c26 runtime restrictions survive W07 composition", () => {
       credentialVault: true,
       virtualServers: true,
       catalogConnect: true,
+      clientOAuth: false,
     });
   });
   it("retained OFF suppresses reads and a captured mutation after failed refresh", async () => {

@@ -124,6 +124,11 @@ const LIST_HOOKS = [
   ["useMCPPrompts", useMCPPrompts, "mcp-prompts"],
 ];
 
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
+beforeAll(async () => {
+  await loadOpenApiContract();
+}, 30000);
+
 let originalAdapter;
 beforeEach(() => {
   originalAdapter = axiosInstance.defaults.adapter;
