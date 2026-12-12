@@ -31,6 +31,7 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_end_user_id,
     deterministic_trace_session_id,
 )
+from tracer.utils import pii_scrubber
 from tracer.utils.helper import get_default_project_session_config
 from tracer.utils.otel import SpanAttributes, convert_otel_span_to_observation_span
 from tracer.utils.pii_scrubber import (
@@ -117,40 +118,75 @@ def _leads_to_adapter_key(path: str) -> bool:
 _ADAPTER_WALK_MAX_DEPTH = NESTED_KEY_MAX_DEPTH
 
 
-def _scrub_adapter_value(path: str, value: object, depth: int = 0) -> object:
+def _scrub_adapter_value(
+    path: str, value: object, depth: int = 0, cache: ScrubCache | None = None
+) -> object:
     """*value*, sent under *path*, scrubbed strictly when *path* is an adapter
     key. A dict on the way to one, as in ``{"langfuse": {"observation":
     {"input": ...}}}``, has its keys matched the same way, and a list on the way
     has each item matched under the same path; keys and order are kept. Past
     ``_ADAPTER_WALK_MAX_DEPTH`` levels, such a dict or list is scrubbed whole."""
     if _is_adapter_key(path):
-        return scrub_pii_in_value(value, strict=True)
+        return scrub_pii_in_value(value, strict=True, cache=cache)
     if not isinstance(value, dict | list) or not _leads_to_adapter_key(path):
         return value
     if depth >= _ADAPTER_WALK_MAX_DEPTH:
-        return scrub_pii_in_value(value, strict=True)
+        return scrub_pii_in_value(value, strict=True, cache=cache)
     if isinstance(value, list):
-        return [_scrub_adapter_value(path, item, depth + 1) for item in value]
-    scrubbed = {}
+        return [_scrub_adapter_value(path, item, depth + 1, cache) for item in value]
+    scrub_keys = path.lower() == "langfuse" or path.lower().startswith("langfuse.")
+    scrubbed: dict = {}
+    next_suffix: dict[str, int] = {}
     for key, item in value.items():
         if isinstance(key, str):
-            scrubbed[key] = _scrub_adapter_value(f"{path}.{key}", item, depth + 1)
+            out_key = key
+            if scrub_keys:
+                scrubbed_key = pii_scrubber.scrub_langfuse_attribute_key(
+                    f"langfuse.{key}", strict=True, cache=cache
+                )
+                base = scrubbed_key[len("langfuse.") :]
+                if base != key:
+                    suffix = next_suffix.get(base, 2)
+                    out_key = base
+                    while out_key in value or out_key in scrubbed:
+                        out_key = f"{base}_{suffix}"
+                        suffix += 1
+                    next_suffix[base] = suffix
+            scrubbed[out_key] = _scrub_adapter_value(
+                f"{path}.{key}", item, depth + 1, cache
+            )
         else:
             scrubbed[key] = item
     return scrubbed
 
 
-def _scrub_adapter_keys(attributes: dict) -> dict:
+def _scrub_adapter_keys(attributes: dict, cache: ScrubCache | None = None) -> dict:
     """*attributes* with the values of the keys named by
     ``_ADAPTER_CONTENT_KEY_PREFIXES`` scrubbed strictly, matched in any letter
-    case and through nested dicts and lists; the dict is not edited."""
-    scrubbed = {}
+    case and through nested dicts and lists, and with PII scrubbed from
+    ``langfuse.*`` key names; the dict is not edited."""
+    scrubbed: dict = {}
+    next_suffix: dict[str, int] = {}
     for key, value in attributes.items():
         # These aliases follow the same identity rules as user.id and session.id.
-        if key in ("langfuse.user.id", "langfuse.session.id"):
+        if key == "langfuse.session.id" or (
+            isinstance(key, str) and key.lower() == "langfuse.user.id"
+        ):
             scrubbed[key] = value
         elif isinstance(key, str):
-            scrubbed[key] = _scrub_adapter_value(key, value)
+            out_key = key
+            if key.lower().startswith("langfuse."):
+                base = pii_scrubber.scrub_langfuse_attribute_key(
+                    key, strict=True, cache=cache
+                )
+                if base != key:
+                    suffix = next_suffix.get(base, 2)
+                    out_key = base
+                    while out_key in attributes or out_key in scrubbed:
+                        out_key = f"{base}_{suffix}"
+                        suffix += 1
+                    next_suffix[base] = suffix
+            scrubbed[out_key] = _scrub_adapter_value(key, value, cache=cache)
         else:
             scrubbed[key] = value
     return scrubbed
@@ -159,9 +195,11 @@ def _scrub_adapter_keys(attributes: dict) -> dict:
 def _scrub_adapter_content(view: dict) -> None:
     """Scrub the attributes named by ``_ADAPTER_CONTENT_KEY_PREFIXES``."""
     attributes = view["attributes"]
-    if not isinstance(attributes, dict):
-        return
-    view["attributes"] = _scrub_adapter_keys(attributes)
+    if isinstance(attributes, dict):
+        view["attributes"] = _scrub_adapter_keys(attributes)
+    resource_attributes = view.get("resource_attributes")
+    if isinstance(resource_attributes, dict):
+        view["resource_attributes"] = _scrub_adapter_keys(resource_attributes)
 
 
 def _scrub_event_values(view: dict) -> None:
@@ -211,6 +249,17 @@ def scrub_otel_span_fields(
         if name is None or not pii_settings.get(name, False):
             continue
         cache = _batch_cache(caches, name)
+        attrs: object = span.get("attributes")
+        if isinstance(attrs, dict):
+            span["attributes"] = _scrub_adapter_keys(attrs, cache)
+        resource: object = span.get("resource")
+        if isinstance(resource, dict):
+            resource_attrs: object = resource.get("attributes")
+            if isinstance(resource_attrs, dict):
+                span["resource"] = {
+                    **resource,
+                    "attributes": _scrub_adapter_keys(resource_attrs, cache),
+                }
         _scrub_span_fields(span, cache)
         events: object = span.get("events")
         if isinstance(events, list):
@@ -741,6 +790,8 @@ def _scrub_row_field(
             # and the end user's ids and the links' span ids, as the OTLP paths
             # scrub them.
             return _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+        if field == "resource_attributes":
+            return _scrub_end_user_ids(_scrub_adapter_keys(view[key]), sign)
         return view[key]
     if field in _SPAN_ROW_ATTRIBUTE_FIELDS and isinstance(value, dict):
         # The legacy copy of the attributes, which reads fall back to: the same
@@ -756,6 +807,12 @@ _END_USER_ID_ATTRIBUTES = (
     SpanAttributes.USER_ID_HASH,
     "langfuse.user.id",
 )
+_END_USER_ID_ATTRIBUTE_SET = frozenset(_END_USER_ID_ATTRIBUTES)
+
+
+def _leads_to_end_user_id_key(path: str) -> bool:
+    stem = f"{path.lower()}."
+    return any(key.startswith(stem) for key in _END_USER_ID_ATTRIBUTES)
 
 
 def _scrub_end_user_id(key: str, value: object, sign: IdSigner | None) -> object:
@@ -766,23 +823,53 @@ def _scrub_end_user_id(key: str, value: object, sign: IdSigner | None) -> object
     return value if scrubbed == str(value) else scrubbed
 
 
+def _scrub_nested_end_user_ids(
+    path: str, value: object, sign: IdSigner | None, depth: int = 0
+) -> object:
+    lower = path.lower()
+    if lower in _END_USER_ID_ATTRIBUTE_SET:
+        return None if value is None else _scrub_end_user_id(lower, value, sign)
+    if not isinstance(value, dict | list) or not _leads_to_end_user_id_key(path):
+        return value
+    if depth >= _ADAPTER_WALK_MAX_DEPTH:
+        return scrub_pii_in_value(value, strict=True)
+    if isinstance(value, list):
+        return [
+            _scrub_nested_end_user_ids(path, item, sign, depth + 1) for item in value
+        ]
+    return {
+        key: (
+            _scrub_nested_end_user_ids(f"{path}.{key}", item, sign, depth + 1)
+            if isinstance(key, str)
+            else item
+        )
+        for key, item in value.items()
+    }
+
+
 def _scrub_end_user_ids(attributes: dict, sign: IdSigner | None) -> dict:
     """*attributes* with the end user's id attributes scrubbed
-    (``_scrub_end_user_id``); the dict is not edited."""
-    scrubbed = dict(attributes)
-    for key in _END_USER_ID_ATTRIBUTES:
-        if scrubbed.get(key) is not None:
-            scrubbed[key] = _scrub_end_user_id(key, scrubbed[key], sign)
-    return scrubbed
+    (``_scrub_end_user_id``), matched in any letter case and through nested
+    dicts and lists; the dict is not edited."""
+    return {
+        key: (
+            _scrub_nested_end_user_ids(key, value, sign)
+            if isinstance(key, str)
+            else value
+        )
+        for key, value in attributes.items()
+    }
 
 
 def _end_user_id_pairs(sent: dict, stored: dict) -> list[tuple[object, object]]:
     """Each of the end user's id attributes (``_END_USER_ID_ATTRIBUTES``) of
     *sent*, paired with its value in *stored*."""
     return [
-        (sent[key], stored.get(key))
-        for key in _END_USER_ID_ATTRIBUTES
-        if sent.get(key) is not None
+        (value, stored.get(key))
+        for key, value in sent.items()
+        if isinstance(key, str)
+        and key.lower() in _END_USER_ID_ATTRIBUTE_SET
+        and value is not None
     ]
 
 
@@ -799,9 +886,13 @@ def _sent_end_user_ids(row: dict) -> dict[tuple[str, str], object]:
         attributes = row.get(field)
         if not isinstance(attributes, dict):
             continue
-        for key in _END_USER_ID_ATTRIBUTES:
-            if attributes.get(key) is not None:
-                sent[(field, key)] = attributes[key]
+        for key, value in attributes.items():
+            if (
+                isinstance(key, str)
+                and key.lower() in _END_USER_ID_ATTRIBUTE_SET
+                and value is not None
+            ):
+                sent[(field, key)] = value
     return sent
 
 
@@ -1084,6 +1175,9 @@ def _scrub_converted_keyed_ids(parsed: dict, sign: IdSigner | None) -> None:
         elif isinstance(legacy, dict):
             row["eval_attributes"] = _scrub_keyed_ids(legacy, sign)
             pairs.extend(_end_user_id_pairs(legacy, row["eval_attributes"]))
+    resource_attributes = row.get("resource_attributes")
+    if isinstance(resource_attributes, dict):
+        row["resource_attributes"] = _scrub_end_user_ids(resource_attributes, sign)
     end_user = parsed.get("end_user")
     if not isinstance(end_user, dict):
         return
