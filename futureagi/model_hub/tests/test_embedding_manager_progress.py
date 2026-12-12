@@ -15,6 +15,7 @@ survive a mid-batch activity death (e.g. Temporal heartbeat timeout).
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
+from uuid import UUID
 
 import pytest
 
@@ -282,3 +283,31 @@ def test_encode_path_emits_urlsafe_alphabet_only(manager_module):
     encoded = manager.encode_path("https://example.com/cat+dog/?q=1")
     for forbidden in ("+", "/"):
         assert forbidden not in encoded
+
+
+@pytest.mark.parametrize(
+    "file_id", [UUID("00000000-0000-4000-8000-000000000001"), r"notes\Finch's"]
+)
+def test_delete_chunks_binds_all_three_ids(manager_module, file_id):
+    kb_id = UUID("00000000-0000-4000-8000-000000000002")
+    organization_id = UUID("00000000-0000-4000-8000-000000000003")
+    with patch.object(manager_module, "ClickHouseVectorDB") as db:
+        execute = db.return_value.client.execute
+        execute.side_effect = [[(1,)], None]
+        manager_module.EmbeddingManager().delete_chunks(
+            file_id, kb_id, "test_embeddings", organization_id
+        )
+
+    exists_call, delete_call = execute.call_args_list
+    assert exists_call.args == ("EXISTS TABLE test_embeddings",)
+    query, params = delete_call.args
+    assert params == {
+        "kb_id": str(kb_id),
+        "file_id": str(file_id),
+        "organization_id": str(organization_id),
+    }
+    assert all(value not in query for value in params.values())
+    sql = " ".join(query.split())
+    assert "ALTER TABLE test_embeddings DELETE WHERE eval_id = %(kb_id)s" in sql
+    for key in ("file_id", "organization_id"):
+        assert f"indexOf(metadata.key, '{key}')) = %({key})s" in sql
