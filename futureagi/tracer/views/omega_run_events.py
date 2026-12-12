@@ -22,6 +22,7 @@ notice's webhook URL or context, or any header value but the deployment id.
 
 import re
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -236,7 +237,7 @@ def _stored_word(link, event_type: str, data: dict, event_id: str) -> str:
     """The word for a repeated notice, from the stored event: ``targeted`` when it has a target, or when its
     fan-out made at least one delivery; else ``unmatched``. While it still waits for fan-out (or is gone), the
     word comes from today's subscriptions, with no target: the stored event has none, so fan-out will aim at none."""
-    stored: dict[str, Any] | None = (
+    stored: Mapping[str, Any] | None = (
         Event.objects.filter(id=event_id, organization_id=link.organization_id)
         .values("targeted_endpoint_id", "fanout_state")
         .first()

@@ -238,7 +238,7 @@ describe("ConnectedAccountsPage", () => {
       renderPage();
       fireEvent.click(await screen.findByText("Connect OAuth Account"));
       fireEvent.mouseDown(screen.getByLabelText("OAuth Provider"));
-      fireEvent.click(await screen.findByText("Anthropic (OAuth)"));
+      fireEvent.click(await screen.findByText("Google Gemini (OAuth)"));
       expect(await screen.findByText(/served over HTTPS/)).toBeTruthy();
       expect(
         screen.getByText("Continue with OAuth").closest("button").disabled,

@@ -65,6 +65,7 @@ services:
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ../e2e/stack/mock-llm/server.mjs:/srv/server.mjs:ro
+      - ../e2e/stack/mock-llm/wire.mjs:/srv/wire.mjs:ro
     ports:
       - "127.0.0.1:28082:8080"
     restart: "no"

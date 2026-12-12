@@ -572,7 +572,7 @@ function fakeStack(stack: 'standalone' | 'distributed') {
   const port = (url: string) => new URL(url).port;
   const gatewayConfig = repoFile('stack/gateway.e2e.yaml');
   const mock: FakeContainer = { service: 'mock-llm', cmd: ['node', '/srv/server.mjs'], entrypoint: ['docker-entrypoint.sh'],
-    mounts: [[repoFile('stack/mock-llm/server.mjs'), '/srv/server.mjs']] };
+    mounts: [[repoFile('stack/mock-llm/server.mjs'), '/srv/server.mjs'], [repoFile('stack/mock-llm/wire.mjs'), '/srv/wire.mjs']] };
   const mockSlack: FakeContainer = { service: 'mock-slack', cmd: ['node', '/srv/server.mjs'], entrypoint: ['docker-entrypoint.sh'],
     ports: { '8080/tcp': port(E2E.slackMockUrl) },
     mounts: [[repoFile('stack/mock-slack/server.mjs'), '/srv/server.mjs']] };
