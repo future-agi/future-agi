@@ -844,17 +844,15 @@ class LegacyKnowledgeBaseBulkDeleteRequestSerializer(serializers.Serializer):
 class LegacyKnowledgeBaseFileDeleteRequestSerializer(serializers.Serializer):
     """Body of ``DELETE /model-hub/knowledge-base/files/``.
 
-    Every field is optional because the endpoint accepts three shapes: explicit
-    ``file_ids``, explicit ``file_names``, or ``delete_all`` with optional
-    ``excluded_file_ids``. Documentation-only, as above.
+    Every field is optional because the endpoint accepts two shapes: explicit
+    ``file_ids`` or explicit ``file_names``. Documentation-only, as above.
+    Older clients may still send ``delete_all``; the view reads it from
+    ``request.data`` and refuses ``delete_all=true`` with 400, so it is not
+    part of the published request.
     """
 
     kb_id = serializers.UUIDField(required=False, allow_null=True)
-    delete_all = serializers.BooleanField(required=False, default=False)
     file_ids = serializers.ListField(
-        child=serializers.UUIDField(), required=False, default=list
-    )
-    excluded_file_ids = serializers.ListField(
         child=serializers.UUIDField(), required=False, default=list
     )
     file_names = serializers.ListField(
@@ -999,6 +997,7 @@ class LegacyKnowledgeBaseFilesResultSerializer(serializers.Serializer):
     status = serializers.CharField()
     status_count = serializers.IntegerField()
     total_rows = serializers.IntegerField()
+    matching_file_ids = serializers.ListField(child=serializers.UUIDField())
 
 
 class LegacyKnowledgeBaseFilesResponseSerializer(serializers.Serializer):

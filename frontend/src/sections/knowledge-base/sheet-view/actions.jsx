@@ -12,9 +12,7 @@ import { useAuthContext } from "src/auth/hooks";
 export default function Actions({
   sx,
   selectedFiles,
-  setSelectedFiles,
-  setSelectedAll,
-  gridRef,
+  onClearSelection,
   setOpenDeleteDialog,
   setSearchQuery,
   searchQuery,
@@ -33,11 +31,7 @@ export default function Actions({
   const handleActionClick = (action) => {
     switch (action) {
       case "Cancel":
-        if (gridRef.current) {
-          gridRef.current.api.deselectAll();
-          setSelectedFiles([]);
-          setSelectedAll(false);
-        }
+        onClearSelection();
         break;
       case "Delete":
         setOpenDeleteDialog(true);
@@ -66,6 +60,8 @@ export default function Actions({
   const count = selectedAll
     ? totalRows - excludingIds?.length
     : selectedFiles.length;
+  // A select-all lists its files only when every match was loaded.
+  const selectionListed = !selectedAll || selectedFiles?.length === count;
 
   return (
     <Stack
@@ -92,8 +88,8 @@ export default function Actions({
             {
               label: "Use in Environment",
               icon: "solar:folder-with-files-linear",
-              disabled: selectedAll || !selectionReady,
-              tooltip: selectedAll
+              disabled: !selectionListed || !selectionReady,
+              tooltip: !selectionListed
                 ? "Clear Select all and choose exact files"
                 : !selectionReady
                   ? "Choose files that have finished processing"
@@ -178,9 +174,7 @@ export default function Actions({
 Actions.propTypes = {
   sx: PropTypes.object,
   selectedFiles: PropTypes.array,
-  setSelectedFiles: PropTypes.array,
-  gridRef: PropTypes.object.isRequired,
-  setSelectedAll: PropTypes.func,
+  onClearSelection: PropTypes.func.isRequired,
   setOpenDeleteDialog: PropTypes.func,
   setSearchQuery: PropTypes.func,
   searchQuery: PropTypes.func,
