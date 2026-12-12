@@ -23,7 +23,6 @@ import asyncio
 import json
 import traceback
 from functools import partial
-from itertools import chain
 from uuid import uuid4
 
 import structlog
@@ -34,6 +33,7 @@ from django.utils import timezone
 from temporalio import activity
 
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+from model_hub.utils.eval_input_validation import MissingEvalInputError
 from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
@@ -46,7 +46,10 @@ from simulate.temporal.types.activities import (
     RunToolCallEvaluationOutput,
 )
 from simulate.utils.eval_summary import derive_kpi_output_type
-from simulate.utils.processing_outcomes import build_skipped_eval_output_payload
+from simulate.utils.processing_outcomes import (
+    build_skipped_eval_output_payload,
+    record_missing_eval_input,
+)
 from simulate.utils.recording_sources import RECORDING_KEYS, RECORDING_URL_FIELDS
 from simulate.utils.stored_transcript_roles import call_actor_label
 from simulate.utils.test_execution_utils import (
@@ -845,13 +848,20 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         mapping = effective_simulation_mapping(eval_template, eval_config.mapping or {})
 
         # Get scenario column order
-        scenario_ids = call_execution.test_execution.scenario_ids
+        scenario_ids = call_execution.test_execution.scenario_ids or []
         scenario_column_order_qs = (
             Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
             .select_related("dataset")
             .values_list("dataset__column_order", flat=True)
+            if scenario_ids
+            else ()
         )
-        scenario_column_order_list = list(chain.from_iterable(scenario_column_order_qs))
+        scenario_column_order_list = [
+            col
+            for order in scenario_column_order_qs
+            if isinstance(order, (list, tuple))
+            for col in order
+        ]
 
         # Get agent_version with fallback
         # Prefer test_execution.agent_definition, fallback to run_test.agent_definition
@@ -901,8 +911,8 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
 
         # Batch-fetch cells for scenario columns
         cells_by_column = {}
-        metadata = call_execution.call_metadata
-        row_id = metadata.get("row_id") if metadata else None
+        metadata = call_execution.call_metadata or {}
+        row_id = getattr(call_execution, "row_id", None) or metadata.get("row_id")
         if row_id and cell_column_ids:
             for cell in Cell.objects.filter(
                 row=row_id, column__in=cell_column_ids, deleted=False
@@ -927,10 +937,14 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
                 scenario_by_dataset[scn.dataset_id] = scn
 
         # Pre-fetch test scenario names (used in mismatch error messages)
-        test_scenarios = list(
-            Scenarios.objects.filter(id__in=scenario_ids, deleted=False).values_list(
-                "name", flat=True
+        test_scenarios = (
+            list(
+                Scenarios.objects.filter(
+                    id__in=scenario_ids, deleted=False
+                ).values_list("name", flat=True)
             )
+            if scenario_ids
+            else []
         )
         test_scenarios_str = (
             ", ".join(test_scenarios) if test_scenarios else "unknown scenarios"
@@ -1164,6 +1178,15 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
     except EvaluationDenied as denial:
         record_evaluation_denial(call_execution, eval_config, denial)
         raise
+    except MissingEvalInputError as missing:
+        # An empty input on this call: not graded, and not an error.
+        record_missing_eval_input(call_execution, eval_config, missing)
+        logger.info(
+            "simulate_eval_input_missing",
+            call_execution_id=str(call_execution.id),
+            eval_config_id=str(eval_config.id),
+            fields=list(missing.fields),
+        )
     except Exception as e:
         # The judge's text can quote a provider's reply: log the class only.
         logger.error(

@@ -250,11 +250,103 @@ describe("UsageSummaryV2", () => {
 
     expect(await screen.findByText("$76.80")).toBeInTheDocument();
   });
+
+  it("renders server-authoritative projected_total_usd, plural addon_fees_usd, and Plan & add-on fees row without hardcoded client math", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+
+    // Uses non-default catalog add-on fees ($275 Security Pack + $225 Warm Pool = $500)
+    // matching exact ee#320 usage_overview_v2_overlay plural addon_fees_usd shape.
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "business",
+      plan_display_name: "Business",
+      is_pricing_v2: true,
+      plan_minimum_usd: 150,
+      security_pack_enabled: true,
+      warm_pool_packs: 1,
+      total_estimated_cost: 42,
+      total_with_platform: 650,
+      projected_total_usd: 715.5,
+      addon_fees_usd: 500,
+      platform_fee: 608,
+      addons: [
+        {
+          key: "security_pack",
+          display_name: "Security Pack",
+          quantity: 1,
+          monthly_usd: 275,
+        },
+        {
+          key: "dedicated_warm_pool",
+          display_name: "Dedicated Warm Pool",
+          quantity: 1,
+          monthly_usd: 225,
+        },
+      ],
+      dimensions: [],
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect(await screen.findByText("$650.00")).toBeInTheDocument();
+    expect(screen.getByTestId("usage-projected-total")).toHaveTextContent(
+      "Projected $715.50",
+    );
+    expect(screen.getByTestId("usage-addon-fee")).toHaveTextContent(
+      "Includes $500.00 add-on fees",
+    );
+    const feeRow = screen.getByTestId("usage-plan-and-addon-fees-row");
+    expect(feeRow).toHaveTextContent("Plan & add-on fees");
+    expect(feeRow).toHaveTextContent("$608.00");
+    expect(feeRow).toHaveTextContent("Security Pack ($275.00)");
+    expect(feeRow).toHaveTextContent("Dedicated Warm Pool ($225.00)");
+  });
 });
 
 describe("WorkspaceBreakdown", () => {
   it("should be importable", async () => {
     const module = await import("../WorkspaceBreakdown");
     expect(module.default).toBeDefined();
+  });
+
+
+  it("shows em-dash when plan is missing and auto-expands tier breakdown for paid usage", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/usage-overview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              plan: "",
+              plan_display_name: "",
+              period: "2026-12",
+              total_estimated_cost: 12.5,
+              dimensions: [
+                {
+                  key: "observe_ingest_gb",
+                  display_name: "Observe Trace Ingest",
+                  display_unit: "GB",
+                  current_usage: 26,
+                  projected_usage: 30,
+                  free_allowance: 1,
+                  estimated_cost: 12.5,
+                  tier_breakdown: [
+                    { range: "0 to 1 GB", rate: "$0.00", cost: 0 },
+                    { range: "1 to 26 GB", rate: "$0.50", cost: 12.5 },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: { banners: [], series: [], workspaces: [] } } });
+    });
+
+    const UsageSummaryV2 = (await import("../UsageSummaryV2")).default;
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect((await screen.findAllByText("Observe Trace Ingest")).length).toBeGreaterThan(0);
+    expect(screen.getByText("1 to 26 GB")).toBeInTheDocument();
+    expect(screen.getByText("Hide pricing tiers")).toBeInTheDocument();
   });
 });

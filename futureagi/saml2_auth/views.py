@@ -3,6 +3,7 @@ import binascii
 import hashlib
 import secrets
 import traceback
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 import jwt
@@ -91,6 +92,7 @@ from saml2_auth.services import (
     validate_next_path,
     verify_assertion_bindings,
 )
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.settings.settings import (
     AUTH0_CALLBACK_URL,
     AUTH0_CLIENT_ID,
@@ -208,6 +210,38 @@ def _saml_denial_redirect(reason):
         b"SAML is not enabled for your organization. Please contact your Administrator"
     )
     return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
+
+
+def _require_saml_sso_entitlement(org_id):
+    """Gate Cloud SAML IdP management and ACS on Security Pack (has_saml_sso).
+
+    Self-hosted OSS/EE deployments are allowed via the two-tier capability
+    registry (`oss_locked=False`). On Cloud, an org without `has_saml_sso`
+    receives HTTP 402 with an 'Add Security Pack' upgrade CTA.
+    """
+    if org_id is None:
+        return
+    try:
+        check_ee_feature(EEFeature.SAML_SSO, org_id=str(org_id))
+    except FeatureUnavailable as exc:
+        detail = str(getattr(exc, "detail", "") or "")
+        if "Security Pack" not in detail:
+            detail = (
+                "SAML SSO requires the Security Pack. "
+                "Add Security Pack to enable SAML SSO for your organization."
+            )
+        cta = exc.upgrade_cta or {
+            "label": "Add Security Pack",
+            "addon": "security_pack",
+            "feature": EEFeature.SAML_SSO.value,
+        }
+        raise FeatureUnavailable(
+            EEFeature.SAML_SSO,
+            detail=detail,
+            code=getattr(exc, "error_code", None),
+            upgrade_cta=cta,
+            metadata=getattr(exc, "metadata", None),
+        ) from exc
 
 
 OAUTH_DENIED_WORK_EMAIL = "work_email_required"
@@ -435,6 +469,51 @@ def _code_refused(response):
     return isinstance(body, dict) and body.get("error") == "invalid_grant"
 
 
+def _saml_sso_entitled() -> bool:
+    """True when SAML SSO is permitted on this deployment.
+
+    Cloud deployments manage per-org SAML IdPs via admin onboarding.
+    Self-hosted Community OSS (no active Enterprise license) denies SAML SSO,
+    matching Error Feed and other Enterprise Security Pack features.
+    """
+    from tfc.capabilities import service as capability_service
+    from tfc.ee_gating import is_oss
+    from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
+
+    if capability_service.is_configured():
+        if capability_service.get_deployment_location() == DeploymentLocation.CLOUD:
+            return True
+        if capability_service.get_deployment_flavor() == DeploymentFlavor.OSS:
+            return False
+        snapshot = capability_service.get_license_snapshot()
+        return snapshot is not None and snapshot.is_usable
+    return not is_oss()
+
+
+if TYPE_CHECKING:
+    _SamlMixinBase = APIView
+else:
+    _SamlMixinBase = object
+
+
+class SamlSSOLicenseRequired(_SamlMixinBase):
+    """Mixin denying SAML SSO management APIs without an Enterprise license.
+
+    Raises FeatureUnavailable (HTTP 402 ENTITLEMENT_DENIED) on Community OSS
+    or unlicensed self-hosted deployments, matching ErrorFeedLicenseRequired.
+    """
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if not _saml_sso_entitled():
+            from tfc.ee_gating import FeatureUnavailable
+
+            raise FeatureUnavailable(
+                "saml_sso",
+                detail="SAML SSO needs an Enterprise license.",
+            )
+
+
 class ACSView(APIView):
     _gm = GeneralMethods()
     parser_classes = [FormParser, MultiPartParser]
@@ -449,7 +528,7 @@ class ACSView(APIView):
     )
     def post(self, request, *args, **kwargs):
         try:
-            if not settings.SAML_LOGIN_ENABLED:
+            if not settings.SAML_LOGIN_ENABLED or not _saml_sso_entitled():
                 raise SamlDenied("idp_unavailable")
             content_length = request.META.get("CONTENT_LENGTH")
             if (
@@ -476,6 +555,7 @@ class ACSView(APIView):
             ).first()
             if attempt is None:
                 raise SamlDenied("attempt_unavailable")
+            _require_saml_sso_entitlement(attempt.idp.organization_id)
             candidate = store_candidate(attempt=attempt, payload=payload)
             response = HttpResponseRedirect(
                 f"/saml2_auth/complete/?{urlencode({'c': candidate.candidate_key})}"
@@ -501,7 +581,7 @@ class CompleteView(APIView):
         cookie_name = None
         claimed_attempt_id = None
         try:
-            if not settings.SAML_LOGIN_ENABLED:
+            if not settings.SAML_LOGIN_ENABLED or not _saml_sso_entitled():
                 raise SamlDenied("idp_unavailable")
             candidate = SamlResponseCandidate.objects.only("attempt_id").get(
                 candidate_key=candidate_key
@@ -586,7 +666,7 @@ class IDPLoginView(APIView):
         msg = "SSO is not enabled for your organisation. Please contact to your administration."
         stale_cookie_names = []
         try:
-            if not settings.SAML_LOGIN_ENABLED:
+            if not settings.SAML_LOGIN_ENABLED or not _saml_sso_entitled():
                 raise SamlDenied("idp_unavailable")
             stale_cookie_names = stale_binder_cookies(request.COOKIES)
             work_email = request.validated_query_data.get("email", "")
@@ -675,7 +755,7 @@ class AvailableIDPs(APIView):
             return self._gm.bad_request(f"error: {e}")
 
 
-class IDPUploadViews(viewsets.ModelViewSet):
+class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
     form = IDPUploadForm
     _gm = GeneralMethods()
     parser_classes = (FormParser, MultiPartParser)
@@ -837,8 +917,10 @@ class IDPUploadViews(viewsets.ModelViewSet):
         },
     )
     def create(self, request, *args, **kwargs):
-        data, error = self._request_data(request)
         organization = get_request_organization(request)
+        if organization is not None:
+            _require_saml_sso_entitlement(organization.id)
+        data, error = self._request_data(request)
         if data is None or organization is None:
             return self._gm.bad_request(error or "Please select a XML file.")
         if SAMLMetadataModel.objects.filter(
@@ -889,6 +971,7 @@ class IDPUploadViews(viewsets.ModelViewSet):
     )
     def destroy(self, request, *args, **kwargs):
         obj = self.get_object()
+        _require_saml_sso_entitlement(obj.organization_id)
         with transaction.atomic():
             obj = self.get_queryset().select_for_update().get(id=obj.id)
             obj.deleted = True
@@ -918,6 +1001,7 @@ class IDPUploadViews(viewsets.ModelViewSet):
     )
     def update(self, request, *args, **kwargs):
         original = self.get_object()
+        _require_saml_sso_entitlement(original.organization_id)
         data, error = self._request_data(request)
         if data is None:
             return self._gm.bad_request(error)

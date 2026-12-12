@@ -316,6 +316,17 @@ def vertex_location(config):
     return None
 
 
+def _validated_aws_region(region):
+    import re
+
+    if not isinstance(region, str):
+        return None
+    cleaned = region.strip()
+    if not re.fullmatch(r"[a-z]{2,4}(?:-gov|-iso[a-z]*)?-[a-z]+-\d+", cleaned):
+        raise ValueError("Invalid AWS region name.")
+    return cleaned
+
+
 def aws_credential_kwargs(config, provider):
     """The caller's own AWS credentials from a saved config, as LiteLLM kwargs.
 
@@ -329,13 +340,18 @@ def aws_credential_kwargs(config, provider):
         if is_filled_secret(api_key):
             kwargs = {"api_key": api_key}
             if is_filled_secret(config.get("aws_region_name")):
-                kwargs["aws_region_name"] = config["aws_region_name"]
+                kwargs["aws_region_name"] = _validated_aws_region(
+                    config["aws_region_name"]
+                )
             return kwargs
-    return {
+    kwargs = {
         field: config[field]
         for field in _AWS_STATIC_FIELDS
         if is_filled_secret(config.get(field))
     }
+    if "aws_region_name" in kwargs:
+        kwargs["aws_region_name"] = _validated_aws_region(kwargs["aws_region_name"])
+    return kwargs
 
 
 def literal_azure_ad_token(config):
