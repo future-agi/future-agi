@@ -1363,7 +1363,7 @@ def _score_and_finish(
         unjudged_keys = [
             key
             for key in dict.fromkeys(short_keys)
-            if key not in cand_by_key or cand_by_key[key].passed is None
+            if _in_most_trials(cand_by_key.get(key)) is None
         ]
         dominant_error = dominant_unjudged_failure(check_run, unjudged_keys)
         floor_pct = round(MIN_VALID_SHARE * 100)

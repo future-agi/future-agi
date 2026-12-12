@@ -309,10 +309,15 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
     locked_test = (
         locked_version.test_keys if locked_version is not None else frozenset()
     )
+    # Must-pass reads the gate's rule: a case the baseline passed in most of its trials,
+    # and not a failing target.
     protected_keys = [
         r.key
         for r in ran
-        if r.passed is True and r.key not in held_set and r.key not in locked_test
+        if in_most_trials.get(r.key) is True
+        and r.key not in failing_by_scenario
+        and r.key not in held_set
+        and r.key not in locked_test
     ]
     return VerifySplit(
         total_count=len(ran),

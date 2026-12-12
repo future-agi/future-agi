@@ -607,14 +607,19 @@ class TestVerifyRepeatedTrials:
         return fix_run, check_run
 
     def test_check_run_repeats_each_scenario_on_the_baseline_seed(
-        self, environment, source_run, user
+        self, environment, user
     ):
-        fix_run, check_run = self._check_run(environment, source_run, user)
+        # A baseline the user ran on its own seed: a check run without one would take
+        # the environment's instead.
+        seeded = _run(environment, key="seeded-baseline", seed=424242)
+        _receipts(seeded, {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}})
+        assert seeded.seed == 424242 != environment.seed
+        fix_run, check_run = self._check_run(environment, seeded, user)
 
         assert VERIFY_TRIALS == 3
         assert fix_run.plan["repeats"] == VERIFY_TRIALS
         assert check_run.scenario_executions.count() == len(KEYS) * VERIFY_TRIALS
-        assert check_run.seed == source_run.seed
+        assert check_run.seed == 424242
         # The credit estimate holds every trial, not one.
         assert Decimal(str(fix_run.request["budget_usd"])) == (
             _estimated_verify_budget_usd(environment, len(KEYS), runs=VERIFY_TRIALS)
