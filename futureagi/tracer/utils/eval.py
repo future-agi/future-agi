@@ -1338,11 +1338,38 @@ def _emit_eval_billing(
         ):
             return
         billing_config = BillingConfig.get()
-        _llm_cost = (result.cost or {}).get("total_cost", 0)
+        _cost_dict = result.cost or {}
+        _raw_llm_cost = _cost_dict.get("total_cost")
+        _llm_cost = _raw_llm_cost or 0
+        _cost_unknown = (
+            _raw_llm_cost is None
+            and _cost_dict.get("pricing_source") == "unknown"
+        )
+        if _cost_unknown:
+            logger.warning(
+                "eval_unknown_model_pricing",
+                source="tracer" if not feedback_id else "feedback",
+                model=custom_eval_config.model or "",
+                pricing_source="unknown",
+            )
         _per_run_fee = billing_config.get_eval_per_run_fee()
         _actual_cost = _llm_cost + _per_run_fee
         _token_usage = result.token_usage or {}
         credits = billing_config.calculate_ai_credits(_actual_cost)
+
+        _props = {
+            "source": "tracer" if not feedback_id else "feedback",
+            "source_id": source_id,
+            "model": custom_eval_config.model or "",
+            "workspace_id": ws_id or "",
+            "log_id": str(api_call_log_row.log_id) if api_call_log_row else "",
+            "target_type": target_type,
+            **token_usage_properties(_token_usage),
+        }
+        if _cost_unknown:
+            _props["pricing_source"] = "unknown"
+        else:
+            _props["raw_cost_usd"] = str(_actual_cost)
 
         emit(
             UsageEvent(
@@ -1353,16 +1380,7 @@ def _emit_eval_billing(
                     getattr(custom_eval_config, "model", None),
                 ),
                 amount=credits,
-                properties={
-                    "source": "tracer" if not feedback_id else "feedback",
-                    "source_id": source_id,
-                    "model": custom_eval_config.model or "",
-                    "workspace_id": ws_id or "",
-                    "log_id": str(api_call_log_row.log_id) if api_call_log_row else "",
-                    "raw_cost_usd": str(_actual_cost),
-                    "target_type": target_type,
-                    **token_usage_properties(_token_usage),
-                },
+                properties=_props,
             )
         )
     except Exception:

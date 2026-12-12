@@ -1063,13 +1063,7 @@ def _resolve_text_call_tokens(call: object) -> int:
                 and (prompt_t + comp_t) > 0
             ):
                 return int(prompt_t + comp_t)
-    transcript = getattr(call, "transcript", None)
-    if isinstance(transcript, str) and transcript.strip():
-        return max(1, len(transcript) // 4)
-    if isinstance(transcript, list) and transcript:
-        chars = sum(len(str(item)) for item in transcript)
-        if chars > 0:
-            return max(1, chars // 4)
+    # Never bill estimated tokens from transcript character length.
     return 0
 
 
@@ -1084,7 +1078,6 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
     Timeout: 1 minute
     Queue: tasks_l
     """
-    import math
     from uuid import NAMESPACE_URL, uuid5
 
     close_old_connections()
@@ -1113,26 +1106,36 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         except ImportError:
             return
 
+        from simulate.services.harness_usage import (
+            voice_billable_minutes,
+            voice_billable_seconds,
+        )
+
         org_id = str(call.test_execution.run_test.organization_id)
         is_voice = call.simulation_call_type == CallExecution.SimulationCallType.VOICE
-        duration_minutes = math.ceil(call.duration_seconds / 60)
 
         # One event per call execution and workflow run: activity retries share
         # it, and a rerun that reuses the row gets its own.
         run_id = activity.info().workflow_run_id
-        event_id = str(uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}"))
         if is_voice:
-            emitted_amount = max(1, duration_minutes)
+            billable_secs = voice_billable_seconds(call.duration_seconds)
+            billable_mins = voice_billable_minutes(call.duration_seconds)
+            if billable_secs <= 0 or billable_mins <= 0:
+                return
+            event_id = str(
+                uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}")
+            )
             emit(
                 UsageEvent(
                     event_id=event_id,
                     org_id=org_id,
                     event_type=BillingEventType.VOICE_CALL,
-                    amount=emitted_amount,
+                    amount=float(billable_mins),
                     properties={
                         "source": "simulate",
                         "source_id": str(call.id),
                         "duration_seconds": call.duration_seconds,
+                        "billable_seconds": billable_secs,
                     },
                 )
             )
@@ -1143,9 +1146,14 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                     f"No token count for text_call {input.call_id}, skipping usage emit"
                 )
                 return
+            # Reuse TestExecutor's deterministic TEXT_CALL event id so a text call
+            # reaching both paths can never be double-charged.
+            from simulate.services.test_executor import text_call_usage_event_id
+
+            text_event_id = text_call_usage_event_id(call)
             emit(
                 UsageEvent(
-                    event_id=event_id,
+                    event_id=text_event_id,
                     org_id=org_id,
                     event_type=BillingEventType.TEXT_CALL,
                     amount=emitted_amount,

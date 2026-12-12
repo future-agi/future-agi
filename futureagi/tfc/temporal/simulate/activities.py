@@ -241,18 +241,28 @@ async def generate_synthetic_data_activity(
                 except ImportError:
                     emit = None
 
-                actual_cost = agent.llm.cost.get("total_cost", 0)
+                cost_dict = getattr(agent.llm, "cost", None) or {}
+                raw_cost = cost_dict.get("total_cost")
+                actual_cost = raw_cost or 0
+                cost_unknown = (
+                    raw_cost is None
+                    and cost_dict.get("pricing_source") == "unknown"
+                )
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
+                act_props = {
+                    "source": "simulate_scenario_generation",
+                    **token_usage_properties(agent.llm.token_usage),
+                }
+                if cost_unknown:
+                    act_props["pricing_source"] = "unknown"
+                else:
+                    act_props["raw_cost_usd"] = str(actual_cost)
                 emit(
                     UsageEvent(
                         org_id=input.organization_id,
                         event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
                         amount=credits,
-                        properties={
-                            "source": "simulate_scenario_generation",
-                            "raw_cost_usd": str(actual_cost),
-                            **token_usage_properties(agent.llm.token_usage),
-                        },
+                        properties=act_props,
                     )
                 )
             except Exception:

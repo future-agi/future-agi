@@ -67,6 +67,8 @@ class BillingEventType(str, Enum):  # noqa: UP042 - StrEnum changes str() of eve
 class V2BillingEventType(str, Enum):  # noqa: UP042
     """Native Pricing V2 metering event types consumed by the V2 usage pipeline."""
 
+    SANDBOX_VCPU_SECONDS = "sandbox_vcpu_seconds"
+    SANDBOX_RAM_GIB_SECONDS = "sandbox_ram_gib_seconds"
     SANDBOX_VCPU_HOURS = "sandbox_vcpu_hours"
     SANDBOX_RAM_GIB_HOURS = "sandbox_ram_gib_hours"
     SANDBOX_EGRESS_GB = "sandbox_egress_gb"

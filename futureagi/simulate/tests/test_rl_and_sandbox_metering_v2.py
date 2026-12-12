@@ -59,24 +59,37 @@ def test_record_sandbox_runtime_emits_only_canonical_second_events_with_watermar
             id=job_id,
             organization_id=org_id,
             workspace_id=ws_id,
-            payload={"sandbox": {"vcpus": 4, "ram_gib": 8}},
+            payload={"runtime": {"cpu_units": 4, "memory_mb": 8192}},
         ),
         sandbox_runtime={"started_at": start_ts.isoformat()},
         save=MagicMock(),
     )
+    current.job_id = job_id
+    current.terminal_failure = None
+    current.failure_attribution = None
     qs = MagicMock()
+    qs.select_for_update.return_value.select_related.return_value.get.return_value = current
     qs.select_for_update.return_value.get.return_value = current
+    qs.select_related.return_value.filter.return_value.first.return_value = current
     emitted = []
+
+    def _capture_emit(ev):
+        emitted.append(ev)
+        return True
 
     with (
         patch.object(harness_usage, "is_cloud_billing_active", return_value=True),
         patch.object(harness_usage.transaction, "atomic"),
+        patch.object(harness_usage.transaction, "on_commit", side_effect=lambda fn: fn()),
+        patch.object(
+            harness_usage, "_enforce_run_credit_cap_after_sandbox_tick", return_value=False
+        ),
         patch.object(
             harness_usage.HostedHarnessAttempt,
             "no_workspace_objects",
             qs,
         ),
-        patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+        patch("ee.usage.services.emitter.emit", side_effect=_capture_emit),
     ):
         with patch.object(harness_usage.timezone, "now", return_value=mid_ts):
             harness_usage.record_sandbox_runtime(current)

@@ -1479,14 +1479,16 @@ class EvaluationRunner:
             billing_config = None
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
-            eval_cost = getattr(eval_instance, "cost", {})
-            llm_cost = eval_cost.get("total_cost", 0)
+            eval_cost = getattr(eval_instance, "cost", None) or {}
+            raw_llm_cost = eval_cost.get("total_cost")
+            llm_cost = raw_llm_cost or 0
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
 
             # Also compute fallback cost for comparison logging
             _fallback_cost = 0
+            _fallback_pricing_source = ""
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -1494,9 +1496,21 @@ class EvaluationRunner:
 
                 _model = self.user_eval_metric.model or "unknown"
                 _fallback = calculate_total_cost(_model, _token_usage)
-                _fallback_cost = _fallback.get("total_cost", 0)
+                _fallback_cost = _fallback.get("total_cost") or 0
+                _fallback_pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
+
+            _pricing_source = (
+                eval_cost.get("pricing_source") or _fallback_pricing_source or ""
+            )
+            if raw_llm_cost is None and _pricing_source == "unknown":
+                logger.warning(
+                    "eval_unknown_model_pricing",
+                    eval_id=str(self.user_eval_metric.id),
+                    model=self.user_eval_metric.model,
+                    pricing_source="unknown",
+                )
 
             logger.info(
                 "eval_cost_breakdown",
@@ -1558,27 +1572,28 @@ class EvaluationRunner:
                         else f"{self.replace_column_id}:{row.id}"
                     ),
                 ):
+                    event_props = {
+                        "source": self.source,
+                        "source_id": str(
+                            self.source_id
+                            or (
+                                str(self.user_eval_metric.template.id)
+                                if self.user_eval_metric
+                                else ""
+                            )
+                        ),
+                        **token_usage_properties(_token_usage),
+                    }
+                    if raw_llm_cost is None and _pricing_source == "unknown":
+                        event_props["pricing_source"] = "unknown"
+                    else:
+                        event_props["raw_cost_usd"] = str(actual_cost)
                     emit(
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
-                            amount=1,
-                            properties={
-                                "source": self.source,
-                                "source_id": str(
-                                    self.source_id
-                                    or (
-                                        str(self.user_eval_metric.template.id)
-                                        if self.user_eval_metric
-                                        else ""
-                                    )
-                                ),
-                                "unit": "check" if _is_code_eval else "run",
-                                "count_is_runs": True,
-                                "legacy_credits": str(credits),
-                                "raw_cost_usd": str(actual_cost),
-                                **token_usage_properties(_token_usage),
-                            },
+                            amount=credits,
+                            properties=event_props,
                         )
                     )
         except Exception:
