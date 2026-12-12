@@ -1182,6 +1182,54 @@ def test_review_the_design_reads_the_ready_world_and_the_pairing(
     assert body["check"] == {"total": 4, "scorable": 3}
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_failed_adaptation_offers_the_request_that_starts_it_again(
+    auth_client, organization, retail, shopmate, fitted
+):
+    """TH-14896: a builder that stalled fails the adaptation; its design says why and carries
+    the create request for the same ready environment, agent version and pairing."""
+    from simulate.serializers.harness_release import (
+        HarnessReleaseAgentRequestSerializer,
+    )
+
+    job = _reviewed(organization, retail, shopmate, pairing={"cancel_order": None})
+    body = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/").json()
+    assert body.get("result", body)["retry"] is None
+
+    stalled = {
+        "domain": "environment",
+        "stage": "adapting",
+        "code": "build_stalled",
+        "message": "The build made no progress in three turns, so it stopped",
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.FAILED, failure=stalled
+    )
+    response = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/")
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    body = body.get("result", body)
+    assert body["state"] == "failed"
+    assert body["failure"]["message"] == stalled["message"]
+    retry = body["retry"]
+    assert retry["suite_id"] == str(retail.id)
+    assert retry["agent_version_id"] == str(shopmate.id)
+    assert retry["pairing"] == {"cancel_order": None}
+    assert retry["mode"] == "review"
+    request = HarnessReleaseAgentRequestSerializer(
+        data={**retry, "idempotency_key": f"retry:{job.id}"}
+    )
+    assert request.is_valid(), request.errors
+
+    # An ending the person chose in the chat is not retried.
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        failure={**stalled, "code": "adaptation_declined"}
+    )
+    body = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/").json()
+    assert body.get("result", body)["retry"] is None
+
+
 @pytest.mark.django_db
 def test_design_remains_readable_after_agent_version_discard(
     auth_client, organization, retail, shopmate, fitted

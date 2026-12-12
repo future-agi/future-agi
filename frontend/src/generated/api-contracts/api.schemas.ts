@@ -31115,6 +31115,8 @@ export type HarnessAdaptationDesignApiFailure = {
   [key: string]: unknown;
 } | null;
 
+export type HarnessAdaptationDesignApiRetry = { [key: string]: unknown } | null;
+
 export type HarnessAdaptationDesignApiRecovery = {
   [key: string]: unknown;
 } | null;
@@ -31242,6 +31244,7 @@ export interface HarnessAdaptationDesignApi {
   /** checking: the mapping is still being checked on every case; awaiting_approval: Approve and build may be pressed; building: approved; ready: the environment exists. */
   state: HarnessAdaptationDesignApiState;
   failure: HarnessAdaptationDesignApiFailure;
+  retry?: HarnessAdaptationDesignApiRetry;
   composition_id: string | null;
   recovery?: HarnessAdaptationDesignApiRecovery;
   /** Ready release to use for a fresh adaptation with a revised agent or pairing. */
