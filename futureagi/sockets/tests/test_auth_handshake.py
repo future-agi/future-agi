@@ -30,7 +30,7 @@ async def test_new_and_legacy_handshakes_deliver_the_same_scope(
         await send({"type": "websocket.accept"})
 
     middleware = JWTAuthMiddleware(consumer)
-    validate = AsyncMock(return_value=(user, identity, "padded=="))
+    validate = AsyncMock(return_value=(user, identity, identity.token_id, 3))
     monkeypatch.setattr(middleware, "get_user_from_token", validate)
     for protocols, query, selected in (
         ([], "workspace_id=w&token=padded%3D%3D", None),
@@ -47,6 +47,7 @@ async def test_new_and_legacy_handshakes_deliver_the_same_scope(
         assert scopes[-1]["user"] is user
         assert scopes[-1]["auth_scope"] is identity
         assert scopes[-1]["auth_token_id"] == "id"
+        assert scopes[-1]["credential_generation"] == 3
         assert scopes[-1]["query_string"] == query.encode()
 
 

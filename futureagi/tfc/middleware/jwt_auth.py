@@ -8,8 +8,9 @@ from django.db import close_old_connections, connection
 from accounts.authentication import (
     INFRASTRUCTURE_ERRORS,
     bearer_is_support_session,
-    decode_token,
+    decode_socket_token,
 )
+from accounts.services.credential_generation import CREDENTIAL_GENERATION_SCOPE_KEY
 from sockets.exceptions import (
     WebsocketSendAfterClose,
     is_transport_disconnect,
@@ -179,12 +180,17 @@ class JWTAuthMiddleware:
             )
             return
 
-        user, auth_scope, bearer = auth_result
-        # An error here closes the socket through the guard in ``__call__``.
-        support_session = await self.is_support_bearer(user, bearer)
+        user, auth_scope, token_id, generation = auth_result
+        # ``token`` is the bearer just accepted. An error here closes the
+        # socket through the guard in ``__call__``.
+        support_session = await self.is_support_bearer(user, token)
         scope["user"] = user
         scope["auth_scope"] = auth_scope
-        scope["auth_token_id"] = getattr(auth_scope, "token_id", None)
+        # The socket carries the sign-in row it was opened with and the
+        # user's credential generation. Its guard reads both again for every
+        # frame and push, and closes the socket once either has ended.
+        scope["auth_token_id"] = token_id
+        scope[CREDENTIAL_GENERATION_SCOPE_KEY] = generation
         # Whether the bearer is a session support started for the user.
         scope["support_session"] = support_session
         return await self.inner(scope, receive, reply)
@@ -199,7 +205,7 @@ class JWTAuthMiddleware:
 
     @database_sync_to_async
     def get_user_from_token(self, token):
-        """Validate the token and return ``(user, auth_scope, token)``.
+        """Validate the token; return ``(user, auth_scope, token_id, generation)``.
 
         Returns ``None`` when the credential is refused and ``_AUTH_UNAVAILABLE``
         when it could not be checked, for example while the database is down.
@@ -208,8 +214,7 @@ class JWTAuthMiddleware:
             close_old_connections()
             with connection.cursor():
                 try:
-                    user, token, auth_scope = decode_token(token, transport="websocket")
-                    return user, auth_scope, token
+                    return decode_socket_token(token)
                 except INFRASTRUCTURE_ERRORS as e:
                     logger.error(
                         "websocket_auth_unavailable",

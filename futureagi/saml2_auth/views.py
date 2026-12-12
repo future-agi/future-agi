@@ -35,6 +35,7 @@ from accounts.models.auth_token import (
 )
 from accounts.models.user import User
 from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
+from accounts.services.credential_generation import recheck_open_sockets
 from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
 from analytics.utils import (
     MixpanelEvents,
@@ -716,11 +717,19 @@ class IDPUploadViews(viewsets.ModelViewSet):
 
     @staticmethod
     def _revoke_idp_tokens(idp):
-        """Revoke every live SAML credential issued through this IdP."""
+        """Revoke every live SAML credential issued through this IdP.
 
-        AuthToken.no_workspace_objects.filter(origin_idp=idp, is_active=True).update(
-            is_active=False
-        )
+        The caller has locked the IdP row, as issuing a credential through it
+        does, so the users read here are all the users whose credentials are
+        revoked. After commit, each one's open sockets check their sign-in at
+        once, and those opened with a revoked credential close with 4001.
+        """
+
+        tokens = AuthToken.no_workspace_objects.filter(origin_idp=idp, is_active=True)
+        user_ids = set(tokens.values_list("user_id", flat=True))
+        tokens.update(is_active=False)
+        for user_id in user_ids:
+            recheck_open_sockets(user_id)
 
     def _log_config_denied(self, request, target_id, reason):
         security_logger.warning(

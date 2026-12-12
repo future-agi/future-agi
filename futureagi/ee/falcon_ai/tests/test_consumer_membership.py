@@ -17,15 +17,23 @@ from accounts.services.token_service import issue_tokens
 from ee.falcon_ai.consumers import FalconAIConsumer
 from sockets.tests.test_membership_revalidation import (
     MEMBERSHIP_CLOSE_CODE,
+    SIGN_IN_ENDED_CLOSE_CODE,
     FakeClock,
     WebsocketCommunicator,
     closed,
     create_member,
     create_organization,
     deactivate_membership_rows,
+    end_membership,
     frames,
     outputs,
     remove_member,
+)
+from sockets.tests.test_sign_in_generation import (
+    JoinGate,
+    connect_through_gate,
+    kinds,
+    reset_password,
 )
 from tfc.middleware.jwt_auth import JWTAuthMiddleware
 
@@ -163,7 +171,7 @@ def test_falcon_socket_rechecks_membership_after_the_default_interval(
 def test_falcon_socket_for_a_remaining_membership_stays_open(falcon_environment):
     from sockets.tests.test_membership_revalidation import add_membership
 
-    org, owner, workspace, _ = create_organization()
+    org, _, workspace, _ = create_organization()
     elsewhere, _, elsewhere_workspace, _ = create_organization()
     member = create_member(org, workspace)
     add_membership(member, elsewhere, elsewhere_workspace)
@@ -172,7 +180,8 @@ def test_falcon_socket_for_a_remaining_membership_stays_open(falcon_environment)
         remaining = await open_falcon_socket(member, elsewhere_workspace)
         try:
             agent_run = await start_agent_run(remaining, falcon_environment)
-            await sync_to_async(remove_member)(owner, member)
+            # Only the membership in ``org`` ends; the sign-in stays live.
+            await sync_to_async(end_membership)(member, org)
             assert await remaining.receive_nothing(timeout=0.5)
             assert not agent_run.done()
             await remaining.send_json_to({"type": "ping"})
@@ -181,6 +190,69 @@ def test_falcon_socket_for_a_remaining_membership_stays_open(falcon_environment)
             for task in falcon_environment:
                 task.cancel()
             await remaining.disconnect()
+
+    asyncio.run(run())
+
+
+def test_open_falcon_socket_closes_and_ends_its_run_after_a_password_reset(
+    falcon_environment,
+):
+    org, owner, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+
+    async def run():
+        own = await open_falcon_socket(owner, workspace)
+        reset = await open_falcon_socket(member, workspace)
+        try:
+            reset_run = await start_agent_run(reset, falcon_environment)
+            own_run = await start_agent_run(own, falcon_environment)
+
+            # The membership is untouched; the reset ends every sign-in.
+            await sync_to_async(reset_password)(member)
+            events = await outputs(reset)
+            assert (frames(events), closed(events)) == ([], [SIGN_IN_ENDED_CLOSE_CODE])
+            await wait_until_done(reset_run)
+            assert reset_run.done()
+
+            # Another user's socket and run are unaffected.
+            assert not own_run.done()
+            await own.send_json_to({"type": "ping"})
+            assert await own.receive_json_from(timeout=10) == {"type": "pong"}
+        finally:
+            for task in falcon_environment:
+                task.cancel()
+            await own.disconnect()
+            await reset.disconnect()
+
+    asyncio.run(run())
+
+
+def test_a_reset_during_the_handshake_closes_the_falcon_socket_before_any_frame(
+    falcon_environment,
+):
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    token = issue_tokens(member)["access"]
+
+    async def run():
+        gate = JoinGate(member)
+        with gate.installed():
+            socket = await connect_through_gate(
+                gate,
+                f"/ws/falcon-ai/?token={token}&workspace_id={workspace.pk}",
+                APPLICATION,
+            )
+            try:
+                # The reset commits before the socket joins the user's group,
+                # so its notice reaches no socket, and the client sends nothing.
+                await sync_to_async(reset_password)(member)
+                gate.release.set()
+                events = await outputs(socket)
+            finally:
+                await socket.disconnect()
+        # Refused at connect: never accepted, and no frame was sent.
+        assert kinds(events) == [("websocket.close", SIGN_IN_ENDED_CLOSE_CODE)]
+        assert falcon_environment == []
 
     asyncio.run(run())
 

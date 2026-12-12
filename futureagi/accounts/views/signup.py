@@ -71,6 +71,10 @@ from accounts.services.auth_security_rate import (
     clear_signin_pair,
     login_attempt_keys,
 )
+from accounts.services.credential_generation import (
+    advance_credential_generation,
+    recheck_open_sockets,
+)
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -618,6 +622,9 @@ def user_logout(request):
         auth_token_obj.is_active = False
         auth_token_obj.save()
         cache.delete(f"access_token_{token_id}")
+        # A socket opened with this sign-in closes now. The account's other
+        # sign-ins, and the sockets opened with them, stay open.
+        recheck_open_sockets(auth_token_obj.user_id)
 
         # The session's refresh credential, when the client sends it, ends with
         # it. Only a refresh row of this same account is retired, so other
@@ -1018,6 +1025,9 @@ def reset_password_confirm(request, uidb64, token):
                 ).values_list("id", flat=True)
             )
             AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+            # Open sockets end with the sessions: each closes at its next
+            # check, and the notice sent after commit makes idle ones check.
+            advance_credential_generation(user.pk)
 
             # Once the reset commits, this peer signs in to the account again
             # at once: its admission sign-in pair for the email is cleared.

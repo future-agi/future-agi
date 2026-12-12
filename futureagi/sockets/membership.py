@@ -7,6 +7,10 @@ revalidate; a socket that no longer belongs to its organization closes itself.
 ``MembershipSocketGuard`` also revalidates before delivery on a short interval,
 which covers changes made without a notification (bulk updates, other
 processes).
+
+The same group carries sign-in notices (``recheck_sign_ins``): when one or all
+of a user's sign-ins end, every socket of the user checks its own sign-in at
+once, even with no traffic.
 """
 
 from __future__ import annotations
@@ -33,6 +37,10 @@ logger = structlog.get_logger(__name__)
 MEMBERSHIP_CLOSE_CODE = 4002
 WORKSPACE_ACCESS_CLOSE_CODE = 4403
 MEMBERSHIP_CHANGED_EVENT = "membership.changed"
+# Set on a membership notice that is about the user's sign-ins. Such a notice
+# names no organization, so every socket of the user handles it; a consumer
+# that predates this field rechecks its membership instead, which is harmless.
+SIGN_IN_CHANGED_FIELD = "session_changed"
 DEFAULT_REVALIDATE_SECONDS = 10
 TEMPLATE_REVALIDATE_SECONDS = 1
 TEMPLATE_REVALIDATE_FRAMES = 64
@@ -53,26 +61,41 @@ def close_sockets_for_membership(user_id, organization_id=None) -> None:
     active changes nothing. Never raises into the caller.
     """
 
+    organization_id = str(organization_id) if organization_id is not None else None
+    _notify_after_commit(user_id, {"organization_id": organization_id})
+
+
+def recheck_sign_ins(user_id) -> None:
+    """After commit, ask every socket of the user to check its own sign-in.
+
+    One or all of the user's sign-ins have ended. A socket whose sign-in still
+    stands stays open; the others close with 4001. Never raises into the
+    caller.
+    """
+
+    _notify_after_commit(
+        user_id, {"organization_id": None, SIGN_IN_CHANGED_FIELD: True}
+    )
+
+
+def _notify_after_commit(user_id, fields: dict) -> None:
     if user_id is None:
         return
-    organization_id = str(organization_id) if organization_id is not None else None
+    event = {"type": MEMBERSHIP_CHANGED_EVENT, **fields}
     try:
         transaction.on_commit(
-            partial(_notify_user_sockets, str(user_id), organization_id), robust=True
+            partial(_notify_user_sockets, str(user_id), event), robust=True
         )
     except Exception as exc:  # noqa: BLE001 - membership changes must not fail on this
         logger.warning("socket_membership_notify_failed", error_type=type(exc).__name__)
 
 
-def _notify_user_sockets(user_id: str, organization_id: str | None) -> None:
+def _notify_user_sockets(user_id: str, event: dict) -> None:
     try:
         layer = get_channel_layer()
         if layer is None:
             return
-        async_to_sync(layer.group_send)(
-            user_socket_group(user_id),
-            {"type": MEMBERSHIP_CHANGED_EVENT, "organization_id": organization_id},
-        )
+        async_to_sync(layer.group_send)(user_socket_group(user_id), event)
     except Exception as exc:  # noqa: BLE001 - delivery revalidation still applies
         logger.warning("socket_membership_notify_failed", error_type=type(exc).__name__)
 

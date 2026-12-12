@@ -24,6 +24,11 @@ from asgiref.sync import sync_to_async
 from django.core.exceptions import ValidationError
 
 from accounts.authentication import WORKSPACE_WRITE_DENIED
+from accounts.services.credential_generation import (
+    CREDENTIAL_GENERATION_SCOPE_KEY,
+    SignInState,
+)
+from sockets.membership import MEMBERSHIP_CHANGED_EVENT, SIGN_IN_CHANGED_FIELD
 from sockets.prompt_stream_consumer import (
     WS_CLOSE_CODE_NOT_FOUND,
     WS_CLOSE_CODE_PERMISSION_DENIED,
@@ -67,6 +72,130 @@ def test_close_code_constants_match_the_ws_contract():
     assert WS_CLOSE_CODE_UNAUTHENTICATED == 4001
     assert WS_CLOSE_CODE_PERMISSION_DENIED == 4003
     assert WS_CLOSE_CODE_NOT_FOUND == 4004
+
+
+def test_frame_checked_while_a_notice_arrives_is_checked_again_before_sending():
+    consumer = PromptStreamConsumer()
+    consumer.scope = {"type": "websocket"}
+    consumer.base_send = AsyncMock()
+    frame_checks = []
+
+    async def run():
+        notice_checking = asyncio.Event()
+        release = asyncio.Event()
+        handlers = []
+
+        async def check(*, inbound):
+            if inbound:
+                # The notice's own check, which reads the sign-in after commit.
+                notice_checking.set()
+                await release.wait()
+                return False
+            frame_checks.append(inbound)
+            if len(frame_checks) == 1:
+                # This frame's first check is in flight when the notice arrives.
+                notice = {
+                    "type": MEMBERSHIP_CHANGED_EVENT,
+                    "organization_id": None,
+                    SIGN_IN_CHANGED_FIELD: True,
+                }
+                handlers.append(
+                    asyncio.create_task(consumer.membership_changed(notice))
+                )
+                await notice_checking.wait()
+                return True
+            # The check that begins after the notice finds the sign-in ended.
+            return False
+
+        consumer._guard.ensure_live = check
+        await consumer.send_json({"type": "chunk", "text": "synthetic"})
+        release.set()
+        await handlers[0]
+
+    asyncio.run(run())
+
+    assert len(frame_checks) == 2
+    consumer.base_send.assert_not_awaited()
+
+
+SIGN_IN_NOTICE = {
+    "type": MEMBERSHIP_CHANGED_EVENT,
+    "organization_id": None,
+    SIGN_IN_CHANGED_FIELD: True,
+}
+
+
+def _signed_in_socket(monkeypatch, state):
+    """A socket opened with an ordinary sign-in, as JWTAuthMiddleware records
+    it; each read of the sign-in finds ``read.return_value``."""
+    read = MagicMock(return_value=state)
+    monkeypatch.setattr("sockets.saml_guard.database_sync_to_async", sync_to_async)
+    monkeypatch.setattr("sockets.saml_guard.ordinary_sign_in_state", read)
+    consumer = PromptStreamConsumer()
+    consumer.scope = {
+        "type": "websocket",
+        "user": MagicMock(is_authenticated=True, pk="synthetic-user"),
+        "auth_scope": None,
+        "auth_token_id": "synthetic-row",
+        CREDENTIAL_GENERATION_SCOPE_KEY: 0,
+    }
+    consumer.base_send = AsyncMock()
+    consumer.channel_layer = AsyncMock()
+    consumer.channel_name = "synthetic-channel"
+    return consumer, read
+
+
+def _close_codes(consumer):
+    return [
+        call.args[0].get("code")
+        for call in consumer.base_send.await_args_list
+        if call.args[0]["type"] == "websocket.close"
+    ]
+
+
+def test_a_socket_refused_at_connect_sends_no_second_close(monkeypatch):
+    consumer, read = _signed_in_socket(monkeypatch, SignInState.CURRENT)
+
+    async def refuse(socket):
+        # As refuse_marked_socket does: accept, then close through base_send.
+        await socket.accept()
+        await socket.base_send({"type": "websocket.close", "code": 4002})
+        return True
+
+    monkeypatch.setattr("sockets.prompt_stream_consumer.mark_socket", AsyncMock())
+    monkeypatch.setattr("sockets.prompt_stream_consumer.refuse_marked_socket", refuse)
+    consumer._socket_organization = AsyncMock(return_value=None)
+
+    async def run():
+        await consumer.connect()
+        # The sign-in ends after the refusal. Nothing that follows may close
+        # the socket again: a notice, a frame or a push.
+        read.return_value = SignInState.ENDED
+        await consumer.membership_changed(SIGN_IN_NOTICE)
+        await consumer.receive_json({"type": "synthetic_probe"})
+        await consumer.send_json({"type": "chunk", "text": "synthetic"})
+
+    asyncio.run(run())
+
+    assert _close_codes(consumer) == [4002]
+    consumer.channel_layer.group_add.assert_not_awaited()
+
+
+def test_an_ended_sign_in_sends_its_one_close(monkeypatch):
+    consumer, _ = _signed_in_socket(monkeypatch, SignInState.ENDED)
+
+    async def run():
+        await consumer.membership_changed(SIGN_IN_NOTICE)
+        # A second notice, a frame and a push after the close send nothing.
+        await consumer.membership_changed(SIGN_IN_NOTICE)
+        await consumer.receive_json({"type": "synthetic_probe"})
+        await consumer.send_json({"type": "chunk", "text": "synthetic"})
+
+    asyncio.run(run())
+
+    assert _close_codes(consumer) == [WS_CLOSE_CODE_UNAUTHENTICATED]
+    sent = [call.args[0]["type"] for call in consumer.base_send.await_args_list]
+    assert sent == ["websocket.close"]
 
 
 # ---------------------------------------------------------------------------

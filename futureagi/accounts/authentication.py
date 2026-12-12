@@ -50,6 +50,7 @@ from accounts.saml_credential import SamlCredentialInvalid, validate_saml_creden
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.services.auth_security_rate import admission_route, admit
 from accounts.services.client_usage import record_client_seen
+from accounts.services.credential_generation import credential_generation
 from accounts.services.default_workspace import get_or_create_default_workspace
 from accounts.services.scope_selection import (
     credential_organization_id,
@@ -1700,6 +1701,28 @@ def decode_token(token: str, *, transport: str = "http"):
                 component="access_token_cache",
                 outcome=outcome,
             )
+
+
+def decode_socket_token(token: str):
+    """Validate a socket handshake's credential exactly as ``decode_token`` does.
+
+    Returns ``(user, auth_scope, token_id, generation)``: the access row the
+    socket is bound to, and the user's credential generation. The generation
+    is read before the credential is validated, so an event that ends the
+    user's sessions in between either refuses this handshake or has already
+    changed the generation the socket checks on its first frame.
+    """
+
+    try:
+        claims = decrypt_message(token) if token else {}
+    except AuthenticationFailed:
+        # decode_token refuses it below, with its own log event.
+        claims = {}
+    user_id = claims.get("user_id")
+    generation = credential_generation(user_id) if user_id else 0
+    user, _token, auth_scope = decode_token(token, transport="websocket")
+    token_id = auth_scope.token_id if auth_scope is not None else claims.get("id")
+    return user, auth_scope, token_id, generation
 
 
 def _pydantic_error_response(exc):

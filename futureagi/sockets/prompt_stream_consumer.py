@@ -14,6 +14,7 @@ from model_hub.utils.async_improve_prompt_runner import improve_prompt_async
 from model_hub.utils.async_prompt_runner import run_template_async
 from model_hub.utils.websocket_direct_manager import WebSocketDirectManager
 from model_hub.views.prompt_template import replace_ids_with_column_name_async
+from sockets.membership import SIGN_IN_CHANGED_FIELD, user_socket_group
 from sockets.no_workspace import (
     mark_socket,
     refuse_marked_socket,
@@ -53,8 +54,15 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         super().__init__(*args, **kwargs)
         self.session_uuid = None
         self.workspace_id = None
+        self.user_group_name = None
         self._guard = SamlSocketGuard(self)
         self._tasks = set()
+        # Set once a close has been sent, so no later check sends another.
+        self._close_sent = False
+
+    async def close(self, *args, **kwargs):
+        self._close_sent = True
+        await super().close(*args, **kwargs)
 
     async def connect(self):
         self.user = self.scope.get("user")
@@ -71,6 +79,20 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
 
         await mark_socket(self.scope, self.user, await self._socket_organization())
         if await refuse_marked_socket(self):
+            # The refusal sent its close without close(); no frame is answered.
+            self._close_sent = True
+            return
+
+        # The per-user group lets a sign-in that ends close this socket even
+        # while no frame is sent.
+        self.user_group_name = user_socket_group(self.user.id)
+        await self.channel_layer.group_add(self.user_group_name, self.channel_name)
+        # Read the sign-in once more now that the socket hears its notices.
+        if not await self._guard.ensure_session(connecting=True):
+            await self.channel_layer.group_discard(
+                self.user_group_name, self.channel_name
+            )
+            self.user_group_name = None
             return
 
         logger.info(
@@ -80,8 +102,17 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         await self.accept()
 
     async def send_json(self, content, close=False):
-        if not await self._guard.ensure_live(inbound=False):
+        if self._close_sent:
+            # Closed already, with the code of the check that ended it.
             return
+        while True:
+            notices = self._guard.generation
+            if not await self._guard.ensure_live(inbound=False):
+                return
+            if self._guard.generation == notices:
+                break
+            # A notice arrived while this frame was checked; check it again,
+            # so the frame is sent only after a check that began after it.
         try:
             await super().send_json(content, close=close)
         except Exception as e:
@@ -89,19 +120,42 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 f"Failed to send WebSocket message (connection likely closed): {e}"
             )
 
+    async def membership_changed(self, event):
+        """Read this socket's sign-in now if one of the user's sign-ins ended.
+
+        Workspace access is read for every frame, so a membership notice only
+        makes the next frame check the sign-in again.
+        """
+
+        if self._close_sent or self._guard.revoked or self._guard.closed:
+            # Closed already, with the code of the check that ended it.
+            return
+        # Called before any await, so a frame being checked meanwhile is
+        # checked again before it is sent (see send_json).
+        self._guard.expire()
+        if event.get(SIGN_IN_CHANGED_FIELD):
+            await self._guard.ensure_live(inbound=True)
+
     async def disconnect(self, close_code):
         self._guard.stop()
         logger.info(
             f"PromptStream connection closed: session={self.session_uuid}, code={close_code}"
         )
         # A dropped socket must not lose a paid-for run: the runner saves its
-        # output after the loop and the UI polls for it. Only a revoked SAML
-        # session stops its work.
+        # output after the loop and the UI polls for it. Only a sign-in that
+        # was refused or has ended ends its runs.
         if self._guard.revoked:
             for task in tuple(self._tasks):
                 task.cancel()
+        if self.user_group_name:
+            await self.channel_layer.group_discard(
+                self.user_group_name, self.channel_name
+            )
 
     async def receive_json(self, content):
+        if self._close_sent:
+            # A frame sent before the client read the close is not answered.
+            return
         if not await self._guard.ensure_live(inbound=True):
             return
         message_type = content.get("type")

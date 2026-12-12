@@ -65,6 +65,7 @@ from accounts.serializers.workspace import (
     WorkspaceListRequestSerializer,
     WorkspaceListSerializer,
 )
+from accounts.services.credential_generation import advance_credential_generation
 from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _enforce_not_last_owner,
@@ -173,6 +174,10 @@ def clear_user_redis_cache(user_id):
 
         # Deactivate all tokens in database
         user_tokens.update(is_active=False)
+        # The user's open sockets end with these sessions. In a savepoint of
+        # its own: if this fails, the caller's transaction stays usable.
+        with transaction.atomic():
+            advance_credential_generation(user_id)
 
         logger.info(f"Cleared Redis cache for user {user_id}")
         return True
@@ -2776,15 +2781,24 @@ class ManageTeamView(APIView):
                         f"Member is not part of workspace '{workspace.name}'"
                     )
             else:
-                # Remove from all workspaces and organization (full removal)
-                WorkspaceMembership.no_workspace_objects.filter(
-                    user=member, workspace__organization=organization
-                ).update(is_active=False)
+                # Remove from all workspaces and organization (full removal),
+                # in one transaction that locks the account row first, as
+                # every other path that ends its sessions or deletes it does,
+                # so none of its rows changes before that lock is held.
+                with transaction.atomic():
+                    list(
+                        User.objects.select_for_update()
+                        .filter(pk=member.pk)
+                        .values_list("pk", flat=True)
+                    )
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=member, workspace__organization=organization
+                    ).update(is_active=False)
 
-                # Clear Redis cache for immediate logout before deleting user
-                clear_user_redis_cache(member.id)
+                    # Clear Redis cache for immediate logout before deleting user
+                    clear_user_redis_cache(member.id)
 
-                member.delete()
+                    member.delete()
                 return self._gm.success_response(
                     {
                         "message": "Member removed from all workspaces and organization successfully.",

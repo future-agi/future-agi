@@ -383,7 +383,8 @@ def relay_on_socket(state, data, delivered):
 
 def authenticated_socket(inner):
     app = JWTAuthMiddleware(inner)
-    app.get_user_from_token = AsyncMock(return_value=(object(), None, None))
+    # (user, auth_scope, token_id, credential generation)
+    app.get_user_from_token = AsyncMock(return_value=(object(), None, None, 0))
     return app
 
 
@@ -643,8 +644,11 @@ def test_send_data_after_granian_peer_disconnect(tmp_path, inbound_frame):
 def synthetic_listener(*, transport=None):
     consumer = DataConsumer()
     consumer.organization_id = ORG
-    consumer._guard = AsyncMock()
-    consumer._membership = AsyncMock()
+    # An open socket whose sign-in and membership checks pass.
+    consumer._guard = AsyncMock(revoked=False, closed=False)
+    consumer._guard.ensure_live.return_value = True
+    consumer._membership = AsyncMock(closed=False)
+    consumer._membership.ensure_member.return_value = True
     consumer._pending_subscription_frames = []
     if transport is None:
         consumer.send_json = AsyncMock()

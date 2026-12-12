@@ -20,6 +20,9 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         from accounts.models import User
         from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.services.credential_generation import (
+            advance_credential_generation,
+        )
 
         email = (options["email"] or input("Email: ")).strip().lower()
         password = options["password"] or getpass.getpass("New password: ")
@@ -51,6 +54,8 @@ class Command(BaseCommand):
         except Exception:
             pass
         AuthToken.objects.filter(id__in=token_ids).update(is_active=False)
+        # Open sockets end with those sessions.
+        advance_credential_generation(user.pk)
 
         self.stdout.write(self.style.SUCCESS(f"Password updated for '{user.email}'."))
         self.stdout.write("Existing sessions have been signed out.")

@@ -8,7 +8,11 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.db import DatabaseError
 
 from sockets.exceptions import WebsocketSendAfterClose, live_update_send
-from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.membership import (
+    SIGN_IN_CHANGED_FIELD,
+    MembershipSocketGuard,
+    user_socket_group,
+)
 from sockets.no_workspace import mark_socket, refuse_marked_socket
 from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
@@ -72,6 +76,13 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             # The per-user group lets membership changes close this socket.
             self.user_group_name = user_socket_group(self.user.id)
             await self.channel_layer.group_add(self.user_group_name, self.channel_name)
+            # Read the sign-in once more now that the socket hears its notices.
+            if not await self._guard.ensure_session(connecting=True):
+                await self.channel_layer.group_discard(
+                    self.user_group_name, self.channel_name
+                )
+                self.user_group_name = None
+                return
             await self.channel_layer.group_add(self.room_group_name, self.channel_name)
             self._membership.mark_validated(resolved_at)
             await self.accept()
@@ -458,6 +469,9 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         """
         data = event.get("data", {})
 
+        if self._socket_closed():
+            # Closed already, with the code of the check that ended it.
+            return
         if not await self._guard.ensure_live(inbound=False):
             return
         if self._pending_subscription_frames:
@@ -491,14 +505,21 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             live_update_send.reset(token)
 
     async def membership_changed(self, event):
-        """Revalidate now; one of this user's memberships has changed."""
+        """Revalidate now; one of this user's memberships or sign-ins changed."""
 
         organization_id = event.get("organization_id")
         if organization_id is not None and organization_id != self.organization_id:
             return
+        if self._socket_closed():
+            # Closed already, with the code of the check that ended it.
+            return
         # A SAML socket must not reuse its cached credential check either.
         self._guard.expire()
-        if not await self._membership.ensure_member(force=True):
+        if event.get(SIGN_IN_CHANGED_FIELD):
+            # One or all of the user's sign-ins ended: read this socket's own.
+            if not await self._guard.ensure_live(inbound=True):
+                return
+        elif not await self._membership.ensure_member(force=True):
             return
         if self._pending_subscription_frames and await self._guard.ensure_live(
             inbound=False

@@ -3237,6 +3237,34 @@ class TestManageTeamViewDelete:
         response = auth_client.delete(f"/accounts/team/users/{member_user.id}/")
         assert response.status_code == status.HTTP_200_OK
 
+    def test_full_removal_locks_the_account_before_its_rows_change(
+        self, auth_client, member_user
+    ):
+        """The member's account row is locked before any of its rows change,
+        as every other path that ends its sessions or deletes it takes it."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as captured:
+            response = auth_client.delete(f"/accounts/team/users/{member_user.id}/")
+        assert response.status_code == status.HTTP_200_OK
+        assert not User.objects.filter(pk=member_user.pk).exists()
+
+        statements = [query["sql"] for query in captured.captured_queries]
+        users = f'"{User._meta.db_table}"'
+        seats = f'"{WorkspaceMembership._meta.db_table}"'
+
+        def first(predicate):
+            return next(
+                (index for index, sql in enumerate(statements) if predicate(sql)), None
+            )
+
+        locked = first(lambda sql: "FOR UPDATE" in sql and f"FROM {users}" in sql)
+        seated = first(lambda sql: sql.startswith(f"UPDATE {seats}"))
+        assert locked is not None, statements
+        assert seated is not None, statements
+        assert locked < seated
+
     def test_delete_team_member_as_admin_forbidden(self, admin_client, member_user):
         """Admin cannot delete team members (owner only)."""
         response = admin_client.delete(f"/accounts/team/users/{member_user.id}/")

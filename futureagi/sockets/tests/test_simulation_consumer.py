@@ -12,11 +12,13 @@ Tests cover:
 - Malformed query strings
 """
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from sockets.membership import MEMBERSHIP_CHANGED_EVENT, SIGN_IN_CHANGED_FIELD
 from sockets.simulation_consumer import SimulationUpdateConsumer
 
 
@@ -220,6 +222,59 @@ class TestSimulationUpdateConsumer:
         await consumer._subscribe_redis()
 
         consumer.send_json.assert_called_once_with(message_data)
+
+    @patch("sockets.simulation_consumer.aioredis")
+    async def test_update_checked_while_a_notice_arrives_is_discarded(
+        self,
+        mock_aioredis,
+    ):
+        """An update whose check is in flight when a sign-in notice arrives is
+        not sent; the notice's own check decides for the socket."""
+        message_data = {"type": "simulation_update", "data": {"marker": "x"}}
+
+        mock_redis = AsyncMock()
+        mock_pubsub = AsyncMock()
+        mock_pubsub.listen = MagicMock(
+            return_value=_async_iter_messages(
+                [{"type": "message", "data": json.dumps(message_data)}]
+            )
+        )
+        mock_redis.pubsub = MagicMock(return_value=mock_pubsub)
+        mock_aioredis.from_url.return_value = mock_redis
+
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        consumer = _make_consumer(user=user)
+        consumer.test_id = "run-123"
+        consumer.user = user
+        consumer.organization_id = "org-123"
+        consumer._membership.mark_validated()
+        notice_checking = asyncio.Event()
+        release = asyncio.Event()
+        handlers = []
+
+        async def check(*, inbound):
+            if inbound:
+                # The notice's own check, which reads the sign-in after commit.
+                notice_checking.set()
+                await release.wait()
+                return True
+            # This update's check is in flight when the notice arrives.
+            notice = {
+                "type": MEMBERSHIP_CHANGED_EVENT,
+                "organization_id": None,
+                SIGN_IN_CHANGED_FIELD: True,
+            }
+            handlers.append(asyncio.create_task(consumer.membership_changed(notice)))
+            await notice_checking.wait()
+            return True
+
+        consumer._guard.ensure_live = check
+
+        await consumer._subscribe_redis()
+        release.set()
+        await handlers[0]
+
+        consumer.send_json.assert_not_called()
 
     # --- Cleanup ---
 
