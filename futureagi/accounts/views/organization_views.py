@@ -3,14 +3,13 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from rest_framework import status
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from accounts.authentication import allows_no_organization, allows_no_workspace
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AdditionalOrganizationCreateResponseSerializer,
@@ -20,11 +19,9 @@ from accounts.serializers.contracts import (
     OrganizationUpdateRequestSerializer,
     OrganizationUpdateResponseSerializer,
 )
-from accounts.services.default_workspace import provision_default_workspace
-from accounts.services.hard_erase_lifecycle import identity_keys, lifecycle_lock
-from accounts.services.identity_issuance import _exists, issue_membership
 from accounts.services.scope_selection import credential_organization_id
-from accounts.utils import process_post_registration, resolve_org_role
+from accounts.services.workspace_membership import create_workspace_membership
+from accounts.utils import process_post_registration
 from tfc.constants.email import default_organization_name
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -48,7 +45,6 @@ def _provision_default_subscription(organization):
     return create_organization_subscription_if_not_exists(organization)
 
 
-@allows_no_organization
 class OrganizationCreateAPIView(APIView):
     """
     POST /accounts/organizations/create/
@@ -86,12 +82,9 @@ class OrganizationCreateAPIView(APIView):
         if not org_name:
             org_name = default_organization_name(user.email)
 
-        organization = Organization(name=org_name)
-        with lifecycle_lock(
-            keys=identity_keys(organizations=[organization.pk], people=[user.pk])
-        ):
-            _exists(User, user.pk, "default")
-            organization.save(force_insert=True)
+        with transaction.atomic():
+            # 1. Create Organization
+            organization = Organization.objects.create(name=org_name)
 
             # Safety net: set legacy FK so request.user.organization works
             user.organization = organization
@@ -99,9 +92,7 @@ class OrganizationCreateAPIView(APIView):
             user.save(update_fields=["organization", "organization_role"])
 
             # 2. Create OrganizationMembership
-            org_membership, _ = issue_membership(
-                OrganizationMembership.objects,
-                "get_or_create",
+            org_membership, _ = OrganizationMembership.objects.get_or_create(
                 user=user,
                 organization=organization,
                 defaults={
@@ -111,9 +102,30 @@ class OrganizationCreateAPIView(APIView):
                 },
             )
 
-            # 4-5. Default Workspace, with the creator as its admin
-            workspace = provision_default_workspace(
-                organization, user, organization_membership=org_membership
+            # 4. Create default Workspace
+            workspace = Workspace.objects.create(
+                name="Default Workspace",
+                display_name="Default Workspace",
+                description="Default workspace for the organization",
+                organization=organization,
+                is_default=True,
+                created_by=user,
+            )
+
+            # 5. Create WorkspaceMembership
+            create_workspace_membership(
+                workspace=workspace,
+                user=user,
+                role=OrganizationRoles.WORKSPACE_ADMIN,
+                level=Level.WORKSPACE_ADMIN,
+                organization_membership=org_membership,
+                manager=WorkspaceMembership.objects,
+            )
+
+            # 6. Create system API key
+            OrgApiKey.no_workspace_objects.create(
+                organization=organization,
+                type="system",
             )
 
             # 7. Set user config
@@ -175,7 +187,7 @@ class OrganizationUpdateAPIView(APIView):
         if not org:
             return self._gm.bad_request("No organization context.")
 
-        user_role = resolve_org_role(request.user, org)
+        user_role = request.user.get_organization_role(org)
         if user_role not in [
             OrganizationRoles.OWNER.value,
             OrganizationRoles.ADMIN.value,
@@ -218,11 +230,8 @@ class CreateAdditionalOrganizationView(APIView):
     Does NOT change user.organization FK (primary org stays the same).
     """
 
-    # Creates a new organization, not data in the caller's current workspace.
-    # Keep the active-organization requirement; only a workspace may be absent.
     permission_classes = [IsAuthenticated]
 
-    @allows_no_workspace("POST")
     @validated_request(
         request_serializer=OrganizationCreateRequestSerializer,
         responses={
@@ -238,15 +247,6 @@ class CreateAdditionalOrganizationView(APIView):
                 "An independent user session is required to create an organization."
             )
         user = request.user
-
-        # A scoped session cannot enter a newly created organization. Refuse
-        # before constructing/provisioning it, rather than failing the switch.
-        if getattr(request, "auth_scope", None) is not None:
-            raise PermissionDenied(
-                "This session is limited to the organization that signed you in. "
-                "To create another organization, sign in separately with an eligible account.",
-                code="saml_scope_conflict",
-            )
 
         org_name = (request.validated_data.get("name") or "").strip()
         display_name = (request.validated_data.get("display_name") or "").strip()
@@ -285,21 +285,7 @@ class CreateAdditionalOrganizationView(APIView):
                     "Too many organizations created recently. Please try again later.",
                 )
 
-        organization = Organization(
-            name=org_name, display_name=display_name or org_name
-        )
-        # Additional organizations created by an existing user never mint
-        # another one-time signup promo credit.
-        organization._skip_signup_credit = True
-        organization._created_by_user_id = str(user.pk)
-
-        with (
-            transaction.atomic(),
-            lifecycle_lock(
-                keys=identity_keys(organizations=[organization.pk], people=[user.pk])
-            ),
-        ):
-            _exists(User, user.pk, "default")
+        with transaction.atomic():
             if not is_superuser and max_orgs_per_user > 0:
                 owned_count = OrganizationMembership.no_workspace_objects.filter(
                     user=user,
@@ -319,6 +305,13 @@ class CreateAdditionalOrganizationView(APIView):
                         f"Organization limit reached (maximum {max_orgs_per_user} organizations per user). Contact support to request an increase.",
                     )
 
+            # 1. Create Organization (skip one-time signup promo credit on additional orgs)
+            organization = Organization(
+                name=org_name,
+                display_name=display_name or org_name,
+            )
+            organization._skip_signup_credit = True  # type: ignore[attr-defined]
+            organization._created_by_user_id = str(user.pk)  # type: ignore[attr-defined]
             organization.save(force_insert=True)
 
             # Safety net: set legacy FK only if user doesn't already belong to an org
@@ -328,9 +321,7 @@ class CreateAdditionalOrganizationView(APIView):
                 user.save(update_fields=["organization", "organization_role"])
 
             # 2. Create OrganizationMembership (user is Owner)
-            org_membership = issue_membership(
-                OrganizationMembership.no_workspace_objects,
-                "create",
+            org_membership = OrganizationMembership.no_workspace_objects.create(
                 user=user,
                 organization=organization,
                 role=OrganizationRoles.OWNER,
@@ -338,19 +329,30 @@ class CreateAdditionalOrganizationView(APIView):
                 is_active=True,
             )
 
-            # 3-4. Default Workspace, with the creator as its admin
-            workspace = provision_default_workspace(
-                organization, user, organization_membership=org_membership
+            # 3. Create default Workspace
+            workspace = Workspace.objects.create(
+                name="Default Workspace",
+                display_name="Default Workspace",
+                description="Default workspace for the organization",
+                organization=organization,
+                is_default=True,
+                created_by=user,
             )
 
-        _provision_default_subscription(organization)
+            # 4. Create WorkspaceMembership
+            create_workspace_membership(
+                workspace=workspace,
+                user=user,
+                role=OrganizationRoles.WORKSPACE_ADMIN,
+                level=Level.WORKSPACE_ADMIN,
+                organization_membership=org_membership,
+            )
 
-        if not is_superuser and rate_limit_per_hour > 0:
-            try:
-                if not cache.add(rate_key, 1, timeout=rate_window_seconds):
-                    cache.incr(rate_key)
-            except Exception:
-                pass
+            # 5. Create system API key
+            OrgApiKey.no_workspace_objects.create(
+                organization=organization,
+                type="system",
+            )
 
         _provision_default_subscription(organization)
 
