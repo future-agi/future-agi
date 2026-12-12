@@ -7,6 +7,7 @@ agent prompt optimiser and dataset optimization HTTP endpoints without
 forwarding raw provider error text.
 """
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -454,15 +455,31 @@ def test_direct_evaluator_execution_failure_persists_neutral_not_measured_over_h
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("failure", "expected_reason"),
+    [
+        ("provider", "provider credentials rejected"),
+        ("function", "evaluation failed"),
+    ],
+)
 def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http(
-    monkeypatch, jwt_client, organization, workspace, dataset_run_case
+    monkeypatch,
+    jwt_client,
+    organization,
+    workspace,
+    dataset_run_case,
+    failure,
+    expected_reason,
 ):
     import agentic_eval.core_evals.fi_evals as fi_evals
     from ee.agenthub.fix_your_agent.direct_evaluator import DirectEvaluator
 
-    perm_err = _permission_denied_error(f"User: {SYNTHETIC_ARN} is not authorized")
+    if failure == "provider":
+        error = _permission_denied_error(f"User: {SYNTHETIC_ARN} is not authorized")
+    else:
+        error = ValueError(f"function input: {SYNTHETIC_ARN}")
     fallback_eval = MagicMock()
-    fallback_eval.return_value.run.side_effect = perm_err
+    fallback_eval.return_value.run.side_effect = error
     monkeypatch.setattr(fi_evals, "LlmEvaluator", fallback_eval, raising=False)
     monkeypatch.setattr(
         "tfc.ee_gating.check_ee_feature",
@@ -489,7 +506,7 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
             "_run_eval_with_config",
             _run_eval_closing_connection,
         ),
-        patch("model_hub.views.utils.evals.run_eval_func", side_effect=perm_err),
+        patch("model_hub.views.utils.evals.run_eval_func", side_effect=error),
         patch.object(
             DirectEvaluator,
             "_call_llm_async",
@@ -499,7 +516,7 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
         results = evaluator.evaluate([{"agent_prompt": PROMPT, "input": {"q": "hi"}}])
 
     assert results[0].measured is True
-    assert results[0].reason == "provider credentials rejected"
+    assert results[0].reason == expected_reason
     assert SYNTHETIC_ARN not in results[0].reason
     assert SYNTHETIC_ARN not in repr(results[0].metadata)
 
@@ -517,7 +534,7 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
     )
 
     item = DatasetOptimizationTrialItem.objects.get(trial=trial, row_id="row-1")
-    assert item.reason == "provider credentials rejected"
+    assert item.reason == expected_reason
     assert SYNTHETIC_ARN not in (item.reason or "")
     assert SYNTHETIC_ARN not in repr(item.metadata)
 
@@ -526,7 +543,7 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
         eval_metric=dataset_run_case.metric,
     )
     assert item_eval.score == 0.0
-    assert item_eval.reason == "provider credentials rejected"
+    assert item_eval.reason == expected_reason
     assert SYNTHETIC_ARN not in (item_eval.reason or "")
 
     scenarios_resp = jwt_client.get(
@@ -548,3 +565,113 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
     assert eval_table[0]["id"] == str(dataset_run_case.metric.id)
     assert eval_table[0]["score"] == 0.0
     assert SYNTHETIC_ARN not in evals_resp.content.decode("utf-8")
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("stage", "expected_reason", "score"),
+    [
+        ("component", "provider credentials rejected", 0.0),
+        ("batch", "evaluation failed", 0.5),
+        ("scenario", "evaluation failed", 0.0),
+        ("activity", "evaluation failed", 0.0),
+        ("collection", "evaluation failed", 0.0),
+    ],
+)
+def test_temporal_simulation_stores_only_neutral_failure_reasons(
+    monkeypatch, agent_run_case, stage, expected_reason, score
+):
+    """Run the actual activity and trial writer with in-process dispatch."""
+    import agentic_eval.core_evals.fi_evals as fi_evals
+    from structlog.testing import capture_logs
+
+    from ee.agenthub.fix_your_agent.fix_your_agent import SimulationEvaluator
+    from simulate.models import ComponentEvaluation, TrialItemResult
+    from simulate.utils.agent_prompt_optimiser import store_single_trial as save_trial
+    from tfc.temporal.agent_prompt_optimiser import eval_activities
+
+    marker = "synthetic-failed-eval-input"
+
+    class FailingEval:
+        def __init__(self, **config):
+            pass
+
+        def run(self, **inputs):
+            raise _permission_denied_error(marker)
+
+    def unexpected(*args, **kwargs):
+        raise ValueError(marker)
+
+    monkeypatch.setattr(fi_evals, "LlmEvaluator", FailingEval, raising=False)
+    monkeypatch.setattr(
+        SimulationEvaluator,
+        "_optimiser_eval_template",
+        staticmethod(lambda held: SimpleNamespace(template=held, built_from_row=False)),
+    )
+    if stage == "batch":
+        monkeypatch.setattr(SimulationEvaluator, "_run_eval_with_config", unexpected)
+    elif stage == "scenario":
+        monkeypatch.setattr(SimulationEvaluator, "_run_evals_batch", unexpected)
+    elif stage == "activity":
+        monkeypatch.setattr(eval_activities, "_reconstruct_evaluator", unexpected)
+
+    history = {}
+
+    def dispatch(scenario, config):
+        result = eval_activities.evaluate_scenario_task(scenario, config)
+        workflow_id = scenario["call_execution_id"]
+        history[workflow_id] = json.loads(json.dumps(result))
+        return SimpleNamespace(id=workflow_id)
+
+    def collect(workflow_id, *, timeout):
+        if stage == "collection":
+            raise ValueError(marker)
+        return {"result": {"result": history[workflow_id], "status": "completed"}}
+
+    monkeypatch.setattr(eval_activities.evaluate_scenario_task, "delay", dispatch)
+    monkeypatch.setattr(eval_activities, "get_workflow_result_sync", collect)
+    evaluator = SimulationEvaluator(
+        user_eval_configs=[agent_run_case.eval_config],
+        initial_agent_prompt=PROMPT,
+        use_synthetic=False,
+        use_temporal_evaluation=True,
+    )
+    # The optimiser dispatches to Temporal only for a multi-scenario batch.
+    inputs = [
+        {
+            "agent_prompt": PROMPT,
+            "existing_transcript": "synthetic conversation",
+            "call_execution_id": call_id,
+        }
+        for call_id in (agent_run_case.call_id, "second-scenario")
+    ]
+    with capture_logs() as logs:
+        result, _ = evaluator.evaluate(inputs)
+    assert len(history) == 2
+    assert marker not in repr(history)
+    assert marker not in repr(logs)
+    assert result.score == score
+    trial = save_trial(
+        prompt_optimiser_run=agent_run_case.run,
+        trial_data={
+            "prompt": PROMPT,
+            "average_score": result.score,
+            "individual_results": {agent_run_case.call_id: result.dict()},
+        },
+        trial_number=0,
+        stepper_state={},
+        is_baseline=True,
+    )
+    item = TrialItemResult.objects.get(prompt_trial=trial)
+    assert marker not in (item.reason or "")
+    assert marker not in repr(item.metadata)
+    activity = history[agent_run_case.call_id]
+    if stage in ("component", "batch"):
+        component = activity["component_evals"][str(agent_run_case.eval_config.id)]
+        assert component == {"score": score, "reason": expected_reason}
+        stored = ComponentEvaluation.objects.get(trial_item_result=item)
+        assert stored.reason == expected_reason
+    else:
+        if stage != "collection":
+            assert activity["reason"] == expected_reason
+        assert item.reason == expected_reason

@@ -34,7 +34,35 @@ class _FakeRunStep:
 
 
 class AccessDeniedException(Exception):
-    pass
+    """Stand in for a dynamically generated provider SDK exception."""
+
+    __module__ = "botocore.errorfactory"
+
+
+def test_application_denials_are_not_provider_errors():
+    from django.core.exceptions import PermissionDenied
+    from rest_framework.exceptions import PermissionDenied as APIPermissionDenied
+
+    from tfc.utils.optimiser_errors import (
+        classify_provider_error,
+        error_log_fields,
+        neutral_provider_error_reason,
+    )
+
+    class Unauthorized(Exception):
+        pass
+
+    for error_type in (PermissionDenied, APIPermissionDenied, Unauthorized):
+        try:
+            raise error_type("private input from the application")
+        except Exception as exc:
+            assert classify_provider_error(exc) is None
+            assert neutral_provider_error_reason(exc, "evaluation failed") == (
+                "evaluation failed"
+            )
+            fields = error_log_fields(exc)
+        assert fields["error_trace"][0]["frames"]
+        assert "private input" not in repr(fields)
 
 
 def _make_steps(monkeypatch):

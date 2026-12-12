@@ -4,6 +4,8 @@ import logging
 import re
 import unicodedata
 
+from tfc.utils.optimiser_errors import error_log_fields
+
 logger = logging.getLogger(__name__)
 
 
@@ -183,7 +185,7 @@ def repair_template_variables(
             return repaired
 
         except Exception as e:
-            logger.error(f"LLM repair with {attempt_model} failed: {e}")
+            logger.error("LLM template repair failed", extra=error_log_fields(e))
             continue
 
     logger.warning(
