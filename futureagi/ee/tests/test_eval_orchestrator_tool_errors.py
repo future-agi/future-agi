@@ -126,8 +126,7 @@ def test_mcp_tool_exception_sends_fixed_message_to_model_and_logs_detail():
     assert marker not in serialized_to_model
     assert _TOOL_CALL_ERROR_MESSAGE in serialized_to_model
     assert any(
-        marker in str(call.kwargs.get("error", ""))
-        for call in error_log.call_args_list
+        marker in str(call.kwargs.get("error", "")) for call in error_log.call_args_list
     )
 
 
@@ -159,8 +158,7 @@ def test_dispatcher_tool_exception_sends_fixed_message_to_model_and_logs_detail(
     assert marker not in serialized_to_model
     assert _TOOL_CALL_ERROR_MESSAGE in serialized_to_model
     assert any(
-        marker in str(call.kwargs.get("error", ""))
-        for call in error_log.call_args_list
+        marker in str(call.kwargs.get("error", "")) for call in error_log.call_args_list
     )
 
 
@@ -184,8 +182,7 @@ def test_search_data_exception_hides_marker_from_model_and_logs_detail():
     assert marker not in serialized_to_model
     assert _TOOL_CALL_ERROR_MESSAGE in serialized_to_model
     assert any(
-        marker in str(call.kwargs.get("error", ""))
-        for call in error_log.call_args_list
+        marker in str(call.kwargs.get("error", "")) for call in error_log.call_args_list
     )
 
 
@@ -212,8 +209,7 @@ def test_search_kb_exception_hides_marker_from_model_and_logs_detail():
     assert marker not in serialized_to_model
     assert _TOOL_CALL_ERROR_MESSAGE in serialized_to_model
     assert any(
-        marker in str(call.kwargs.get("error", ""))
-        for call in error_log.call_args_list
+        marker in str(call.kwargs.get("error", "")) for call in error_log.call_args_list
     )
 
 
@@ -243,8 +239,7 @@ def test_formalize_criteria_exception_hides_marker_from_model_and_logs_detail():
     assert marker not in serialized_to_model
     assert "Formalization failed; using raw criteria." in serialized_to_model
     assert any(
-        marker in str(call.kwargs.get("error", ""))
-        for call in error_log.call_args_list
+        marker in str(call.kwargs.get("error", "")) for call in error_log.call_args_list
     )
 
 
@@ -276,6 +271,5 @@ def test_run_eval_exception_hides_marker_from_model_and_logs_detail():
     assert marker not in serialized_to_model
     assert _TOOL_CALL_ERROR_MESSAGE in serialized_to_model
     assert any(
-        marker in str(call.kwargs.get("error", ""))
-        for call in error_log.call_args_list
+        marker in str(call.kwargs.get("error", "")) for call in error_log.call_args_list
     )
