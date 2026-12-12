@@ -38,23 +38,24 @@ def _generate_cluster_dict_by_eval(eval_reasons_by_config):
     per_config: dict[str, Any] = {}
 
     for call_exec_id, evals_for_call in eval_reasons_by_config.items():
-        for config_name, data in evals_for_call.items():
+        for data in evals_for_call.values():
             eval_template_name = data["eval_template_name"]
             eval_template_criteria = data["eval_template_criteria"]
             eval_config_id = data["eval_config_id"]
             eval_template_id = data["eval_template_id"]
 
-            if config_name not in per_config:
-                per_config[config_name] = {
+            # Group by config id: two configs may share a name.
+            if eval_config_id not in per_config:
+                per_config[eval_config_id] = {
                     "eval_template_name": eval_template_name,
                     "eval_template_criteria": eval_template_criteria,
                     "eval_config_id": eval_config_id,
                     "eval_template_id": eval_template_id,
-                    "config_name": config_name,
+                    "config_name": data["config_name"],
                     "explanations": [],
                 }
 
-            per_config[config_name]["explanations"].append(
+            per_config[eval_config_id]["explanations"].append(
                 {
                     "id": call_exec_id,
                     "call_execution_id": call_exec_id,
@@ -63,7 +64,14 @@ def _generate_cluster_dict_by_eval(eval_reasons_by_config):
                 }
             )
 
-    for config_name, config_data in per_config.items():
+    name_counts: dict[str, int] = {}
+    for config_data in per_config.values():
+        name_counts[config_data["config_name"]] = (
+            name_counts.get(config_data["config_name"], 0) + 1
+        )
+
+    for config_data in per_config.values():
+        config_name = config_data["config_name"]
         explanations = config_data["explanations"]
         eval_name = config_data["eval_template_name"]
         eval_criteria = config_data["eval_template_criteria"]
@@ -94,7 +102,12 @@ def _generate_cluster_dict_by_eval(eval_reasons_by_config):
             cluster["eval_template_id"] = eval_template_id
             cluster["eval_name"] = eval_name
 
-        cluster_dict_by_eval[config_name] = clusters
+        # Only colliding names get a suffix, so unique names keep their key.
+        output_key = config_name
+        if name_counts[config_name] > 1:
+            output_key = f"{config_name} ({eval_config_id[:8]})"
+
+        cluster_dict_by_eval[output_key] = clusters
 
     return cluster_dict_by_eval
 
@@ -211,7 +224,7 @@ def _collect_eval_data_by_call_execution(eval_configs, call_executions):
                     continue
 
                 # Add this eval config's data to the call execution
-                eval_data_by_call_execution[call_exec_id][eval_config.name] = {
+                eval_data_by_call_execution[call_exec_id][eval_config_id] = {
                     "eval_reason": eval_data.get("reason", ""),
                     "eval_value": eval_data.get("output"),
                     "eval_template_id": str(eval_template.id),
