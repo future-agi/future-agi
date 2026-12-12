@@ -1565,10 +1565,10 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
         detect_source_credentials,
     )
 
-    # Remote/provider targets have no source tree to acquire. Provider metadata
+    # Remote/provider/website targets have no source tree to acquire. Provider metadata
     # is checked through its authenticated target lookup below, not by invoking
     # the repository source scanner with a synthetic source.
-    if payload["source"]["kind"] in {"remote", "provider"}:
+    if payload["source"]["kind"] in {"remote", "provider", "website"}:
         return [], [], 0, [], [], []
     probe = HostedHarnessJob(
         organization=organization, workspace_id=workspace_id, payload=payload
@@ -1929,7 +1929,7 @@ def _preflight_checks(
     from simulate.services.agent_version_steps import format_missing_credentials
 
     checks = []
-    if source_kind in {"remote", "provider"}:
+    if source_kind in {"remote", "provider", "website"}:
         checks.append(
             _check(
                 "source",
@@ -2785,7 +2785,10 @@ def _mint_sandbox_values(request, minted: list | None = None) -> Response | None
     """Store submitted values as the sandbox server's refs, in place of the names-only
     ones seeded for them; refused without an organization. ``minted`` collects the
     stored rows' (organization, key) so a caller that only checks can remove them."""
-    from simulate.services.harness_credentials import mint_secret_refs
+    from simulate.services.harness_credentials import (
+        infer_credential_purpose,
+        mint_secret_refs,
+    )
 
     data = request.validated_data
     secret_values = {
@@ -2801,15 +2804,27 @@ def _mint_sandbox_values(request, minted: list | None = None) -> Response | None
             {"detail": "an organization is required"},
             status=status.HTTP_400_BAD_REQUEST,
         )
+    existing_refs = data["agent"].get("secret_refs") or {}
+    grouped: dict[str, dict[str, str]] = {}
+    for alias, secret_value in secret_values.items():
+        existing_ref = existing_refs.get(alias)
+        purpose = (
+            existing_ref.get("purpose")
+            if isinstance(existing_ref, dict) and existing_ref.get("purpose")
+            else infer_credential_purpose(alias, data)
+        )
+        grouped.setdefault(str(purpose), {})[alias] = secret_value
     keys: list = []
+    refs: dict[str, dict[str, str]] = {}
     try:
-        refs = mint_secret_refs(organization, secret_values, keys)
+        for purpose, values in grouped.items():
+            refs.update(mint_secret_refs(organization, values, keys, purpose=purpose))
     finally:
         # Recorded as each row is stored, so a value that fails part way still
         # leaves the earlier rows removable.
         if minted is not None:
             minted.extend((organization, key) for key in keys)
-    data["agent"]["secret_refs"] = {**data["agent"]["secret_refs"], **refs}
+    data["agent"]["secret_refs"] = {**existing_refs, **refs}
     return None
 
 
@@ -4242,7 +4257,10 @@ class HostedHarnessProvider:
         # enforces; the ``effective_parallelism`` echo reflects the clamped value
         # (never the requested value) whenever admission would clamp, so the FE
         # is never promised a W the platform will refuse.
-        from simulate.services.harness_capacity import configured_capacity
+        from simulate.services.harness_capacity import (
+            InsufficientSandboxResourcesError,
+            configured_capacity,
+        )
 
         try:
             capacity = configured_capacity(payload)
@@ -4252,6 +4270,12 @@ class HostedHarnessProvider:
                     "scenario_count": max(2, payload.get("scenario_count", 1)),
                     "runtime": {**runtime, "parallelism": 2},
                 }
+            )
+        except InsufficientSandboxResourcesError as exc:
+            # The caller's own sizing is the cause, not a platform outage.
+            return Response(
+                build_error_envelope(str(exc), status_code=400),
+                status=400,
             )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=503)
@@ -6528,6 +6552,14 @@ class SandboxHarnessProvider:
                 flat["github_installation_id"] = source["installation_id"]
         elif kind == "archive":
             flat["source_id"] = str(source["archive_artifact_id"])
+        elif kind == "website":
+            from simulate.services import url_gym
+
+            flat["website"] = dict(source.get("website") or {})
+            flat["metadata"] = {
+                **flat["metadata"],
+                **url_gym.dispatch_metadata(data),
+            }
         else:  # remote — the sandbox server has no external-target mode
             raise _SandboxMappingError(
                 f"source kind {kind!r} is not supported by the sandbox provider"

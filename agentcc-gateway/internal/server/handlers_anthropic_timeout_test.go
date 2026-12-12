@@ -147,26 +147,19 @@ func TestMessagesTimeoutIsATimeoutError(t *testing.T) {
 
 // Errors that are not timeouts keep the types they had.
 func TestMessagesOtherErrorsKeepTheirTypes(t *testing.T) {
-	// An upstream 429, per route, as dev already answers it: a native response
-	// is forwarded as the upstream sent it; a native stream that cannot start
-	// is the gateway's 502; a translated request is the gateway's 429.
+	// Native responses report provider refusals in the gateway's own words.
+	// A stream refused at startup reports the provider's status, as a
+	// non-streaming request does.
 	rejections := []struct {
 		route      streamRoute
 		wantStatus int
 		wantType   string
-		wantBody   string // the whole body, when it must pass through untouched
-		provider   bool   // the line's provider error: provider_429, with the provider's message
+		wantCode   string
 	}{
-		// DEV CHANGE NOT KEPT: dev forwards a native upstream error raw. The
-		// line answers it in its own Anthropic error, with the same status and
-		// type, the provider_429 code and the provider's details.
-		{nonStreaming(nativeRoute), http.StatusTooManyRequests, "rate_limit_error", "", true},
-		// DEV CHANGE NOT KEPT: dev answers a native stream that cannot start
-		// with the gateway's 502. The line answers the upstream's status, as
-		// for the non-streamed request.
-		{nativeRoute, http.StatusTooManyRequests, "rate_limit_error", "", true},
-		{nonStreaming(translatedRoute), http.StatusTooManyRequests, "rate_limit_error", "", false},
-		{translatedRoute, http.StatusTooManyRequests, "rate_limit_error", "", false},
+		{nonStreaming(nativeRoute), http.StatusTooManyRequests, "rate_limit_error", "provider_429"},
+		{nativeRoute, http.StatusTooManyRequests, "rate_limit_error", "provider_429"},
+		{nonStreaming(translatedRoute), http.StatusTooManyRequests, "rate_limit_error", ""},
+		{translatedRoute, http.StatusTooManyRequests, "rate_limit_error", ""},
 	}
 	for _, tc := range rejections {
 		t.Run(tc.route.name+", upstream 429", func(t *testing.T) {
@@ -181,15 +174,9 @@ func TestMessagesOtherErrorsKeepTheirTypes(t *testing.T) {
 			if payload := decodeAnthropicError(t, body); payload.Error.Type != tc.wantType {
 				t.Errorf("error.type = %q, want %q\n%s", payload.Error.Type, tc.wantType, body)
 			}
-			if tc.wantBody != "" && body != tc.wantBody {
-				t.Errorf("body = %s, want the upstream's own %s", body, tc.wantBody)
-			}
-			if tc.provider {
-				if payload := decodeAnthropicError(t, body); payload.Error.Code == nil || *payload.Error.Code != "provider_429" {
-					t.Errorf("error.code = %v, want provider_429\n%s", payload.Error.Code, body)
-				}
-				if !strings.Contains(body, `"provider_message":"slow down"`) {
-					t.Errorf("body = %s, want the provider's message in its metadata", body)
+			if tc.wantCode != "" {
+				if payload := decodeAnthropicError(t, body); payload.Error.Code == nil || *payload.Error.Code != tc.wantCode {
+					t.Errorf("error.code = %v, want %s\n%s", payload.Error.Code, tc.wantCode, body)
 				}
 			}
 		})
