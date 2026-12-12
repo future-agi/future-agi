@@ -1746,17 +1746,24 @@ class EvaluationRunner:
             # below. Downgrade only those to warning so genuine errors keep
             # creating Sentry issues.
             refusal = input_too_large_refusal(e)
+            row_id = getattr(row, "id", None)
+            metric_id = getattr(self.user_eval_metric, "id", None)
             if refusal is not None:
                 # Refused before any model call: the input's size, not a bug.
                 logger.warning(
                     "Error in evaluation of row: input too large to grade",
                     error_code=INPUT_TOO_LARGE_NOT_SENT,
+                    row_id=row_id,
+                    metric_id=metric_id,
                 )
             elif str(e).startswith("No input received") or str(e) == get_error_message(
                 "EVALUATION_NOT_FOR_ERROR_CELL"
             ):
                 logger.warning(
-                    "Error in evaluation of row", error_type=type(e).__name__
+                    "Error in evaluation of row",
+                    error_type=type(e).__name__,
+                    row_id=row_id,
+                    metric_id=metric_id,
                 )
             else:
                 # The judge's text can quote a provider's reply: log the class
@@ -1764,6 +1771,8 @@ class EvaluationRunner:
                 logger.error(
                     "Error in evaluation of row",
                     error_type=type(e).__name__,
+                    row_id=row_id,
+                    metric_id=metric_id,
                     exception_traceback=sanitized_exception_traceback(e),
                 )
 
@@ -1792,7 +1801,10 @@ class EvaluationRunner:
                     reason_text = (
                         str(refusal)
                         if refusal is not None
-                        else "No reasoning available. Please rerun the evaluation."
+                        else (
+                            error_message
+                            or "No reasoning available. Please rerun the evaluation."
+                        )
                     )
                     self._create_reason_cell(
                         self.dataset,
