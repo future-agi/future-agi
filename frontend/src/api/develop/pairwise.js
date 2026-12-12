@@ -1,10 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthContext } from "src/auth/hooks";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
-import {
-  getModelHubExperimentsV2PairwiseCreateUrl as pairwiseUrl,
-  getModelHubExperimentsV2PairwiseSummaryListUrl as summaryUrl,
-} from "src/generated/api-contracts/api";
+import * as generatedApi from "src/generated/api-contracts/api";
+const pairwiseUrl = (...args) => {
+  if (typeof generatedApi.getModelHubExperimentsV2PairwiseCreateUrl !== "function") {
+    throw new Error("Endpoint getModelHubExperimentsV2PairwiseCreateUrl is not available in this backend contract.");
+  }
+  return generatedApi.getModelHubExperimentsV2PairwiseCreateUrl(...args);
+};
+const summaryUrl = (...args) => {
+  if (typeof generatedApi.getModelHubExperimentsV2PairwiseSummaryListUrl !== "function") {
+    throw new Error("Endpoint getModelHubExperimentsV2PairwiseSummaryListUrl is not available in this backend contract.");
+  }
+  return generatedApi.getModelHubExperimentsV2PairwiseSummaryListUrl(...args);
+};
 import axios from "src/utils/axios";
 
 export function usePairwise(experimentId, runIds = []) {
