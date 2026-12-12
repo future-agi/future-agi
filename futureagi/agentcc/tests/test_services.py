@@ -367,6 +367,29 @@ class TestAuthBridge:
         assert result.status == AgentccAPIKey.REVOKED
         assert gateway_failed is True
 
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_revoke_key_marks_local_row_before_gateway_call(
+        self, mock_get_client, organization, workspace
+    ):
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-order",
+            name="revoke-order",
+            organization=organization,
+            workspace=workspace,
+        )
+        seen = []
+
+        def _gateway_revoke(_gateway_key_id):
+            seen.append(AgentccAPIKey.no_workspace_objects.get(pk=key.pk).status)
+
+        mock_client = MagicMock()
+        mock_client.revoke_key.side_effect = _gateway_revoke
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.revoke_key(key)
+
+        assert seen == [AgentccAPIKey.REVOKED]
+
 
 class TestAuthBridgeKeyIdsAndSync:
     """Gateway key IDs that repeat across restarts, and Sync restoring keys."""

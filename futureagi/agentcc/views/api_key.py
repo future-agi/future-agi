@@ -19,6 +19,7 @@ from tfc.utils.base_viewset import (
     for_request_organization,
 )
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 
@@ -142,6 +143,24 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except Exception as e:
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
+
+    def destroy(self, request, *args, **kwargs):
+        try:
+            api_key = self.get_object()
+            # Retire the key first (stored record, then gateway) so it stops
+            # working and a later Sync cannot restore it as active.
+            auth_bridge.revoke_key(api_key)
+            api_key.delete()
+            return self._gm.success_response({"deleted": True})
+        except Http404:
+            return self._gm.not_found("API key not found")
+        except Exception as e:  # noqa: BLE001 - fixed reply, safe log
+            logger.error(
+                "api_key_destroy_error",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            return self._gm.bad_request("The API key could not be deleted")
 
     @action(detail=True, methods=["post"])
     def revoke(self, request, pk=None):

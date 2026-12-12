@@ -224,12 +224,16 @@ def revoke_key(api_key):
     """
     Revoke an API key on the Go gateway and mark it locally as revoked.
 
-    Django is always marked REVOKED (security-first). If the gateway is
-    unreachable, ``gateway_failed`` is returned as True so the caller
+    Django is marked REVOKED first, so a sync pull that runs while the
+    gateway call is in flight never sees the key as active. If the gateway
+    is unreachable, ``gateway_failed`` is returned as True so the caller
     can surface a warning to the user.
 
     Returns (AgentccAPIKey, gateway_failed: bool).
     """
+    api_key.status = AgentccAPIKey.REVOKED
+    api_key.save(update_fields=["status", "updated_at"])
+
     gateway_failed = False
     try:
         client = get_gateway_client()
@@ -241,8 +245,6 @@ def revoke_key(api_key):
         )
         gateway_failed = True
 
-    api_key.status = AgentccAPIKey.REVOKED
-    api_key.save(update_fields=["status", "updated_at"])
     return api_key, gateway_failed
 
 
@@ -277,14 +279,16 @@ def sync_keys(org=None):
             continue
         org_gateway_keys.append(gk)
 
-    # Bulk-fetch all local keys in one query instead of N+1
+    # Bulk-fetch all local keys in one query instead of N+1. Soft-deleted
+    # rows are included (the base manager applies no filters) so a deleted
+    # key stays revoked instead of being re-created as active.
     all_gw_ids = [gk["id"] for gk in org_gateway_keys if gk.get("id")]
-    existing_keys = {
-        k.gateway_key_id: k
-        for k in AgentccAPIKey.no_workspace_objects.filter(
-            gateway_key_id__in=all_gw_ids,
-        )
-    }
+    # A live row wins over a deleted one with the same gateway ID.
+    existing_keys: dict[str, AgentccAPIKey] = {}
+    for k in AgentccAPIKey._base_manager.filter(
+        gateway_key_id__in=all_gw_ids,
+    ).order_by("deleted", "-created_at"):
+        existing_keys.setdefault(k.gateway_key_id, k)
 
     for gk in org_gateway_keys:
         gateway_key_id = gk.get("id", "")
@@ -312,10 +316,16 @@ def sync_keys(org=None):
             # gateway revoked a key that Django still considers active
             # (gateway-initiated revoke). Never un-revoke: if Django
             # says REVOKED, keep it REVOKED regardless of Go state.
-            if local_key.status == AgentccAPIKey.ACTIVE and gw_status == "revoked":
+            # A deleted key counts as revoked whatever its stored status.
+            retired = local_key.deleted or local_key.status == AgentccAPIKey.REVOKED
+            if (
+                not retired
+                and local_key.status == AgentccAPIKey.ACTIVE
+                and gw_status == "revoked"
+            ):
                 local_key.status = AgentccAPIKey.REVOKED
                 update_fields.append("status")
-            elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
+            elif retired and gw_status == "active":
                 # A revoke the gateway missed (it was unreachable at the time).
                 client.revoke_key(gateway_key_id)
             if org and local_key.organization_id != org.id:
@@ -339,7 +349,7 @@ def sync_keys(org=None):
                 )
                 continue  # Skip — can't create without org
 
-            AgentccAPIKey.no_workspace_objects.update_or_create(
+            AgentccAPIKey._base_manager.update_or_create(
                 gateway_key_id=gateway_key_id,
                 defaults={
                     "organization": gw_org,
