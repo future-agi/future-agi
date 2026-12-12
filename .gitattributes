@@ -53,3 +53,6 @@ futureagi/.ci/clickhouse-storage-policy.xml text eol=lf
 futureagi/config/peerdb/temporal-dynamicconfig.yaml text eol=lf
 futureagi/scripts/property_catalog_oss/** text eol=lf
 futureagi/tracer/services/clickhouse/v2/observed_catalog/** text eol=lf
+
+# Historical benchmark inputs are verified by their exact byte hashes.
+futureagi/tracer/tests/fixtures/feed_member_ab/*.txt -text
