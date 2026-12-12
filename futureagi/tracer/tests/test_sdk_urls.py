@@ -77,6 +77,71 @@ class TestSdkUrls:
 
         assert sdk_api_url() == "https://api.futureagi.com"
 
+    def test_non_prod_cloud_exposes_api_url_and_drops_localhost_collector(
+        self, cloud, settings
+    ):
+        settings.CLOUD_DEPLOYMENT = "DEV"
+        settings.FI_API_PUBLIC_URL = "https://dev.api.futureagi.com/"
+        settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4318"
+
+        assert sdk_urls() == {
+            "api_url": "https://dev.api.futureagi.com",
+            "traces_url": "",
+        }
+        assert sdk_api_url() == "https://dev.api.futureagi.com"
+        assert (
+            sdk_base_url_export()
+            == '# export FI_BASE_URL="https://dev.api.futureagi.com"\n'
+        )
+        assert (
+            sdk_url_lines("Python")
+            == 'os.environ["FI_BASE_URL"] = "https://dev.api.futureagi.com"\n'
+        )
+        assert (
+            sdk_url_lines("TypeScript")
+            == 'process.env.FI_BASE_URL = "https://dev.api.futureagi.com";\n'
+        )
+
+    def test_non_prod_cloud_keeps_explicit_public_collector(self, cloud, settings):
+        settings.CLOUD_DEPLOYMENT = "DEV"
+        settings.FI_API_PUBLIC_URL = "https://dev.api.futureagi.com"
+        settings.FI_COLLECTOR_PUBLIC_URL = "https://dev-otel.futureagi.com/"
+
+        assert sdk_urls() == {
+            "api_url": "https://dev.api.futureagi.com",
+            "traces_url": "https://dev-otel.futureagi.com",
+        }
+        assert "FI_TRACES_URL" in sdk_url_lines("Python")
+
+    def test_non_prod_cloud_with_prod_api_url_uses_sdk_defaults(self, cloud, settings):
+        settings.CLOUD_DEPLOYMENT = "DEV"
+        settings.FI_API_PUBLIC_URL = "https://api.futureagi.com"
+        settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4318"
+
+        assert sdk_urls() is None
+
+    def test_local_dev_keeps_both_localhost_urls(self, cloud, settings):
+        settings.CLOUD_DEPLOYMENT = "DEV"
+        settings.FI_API_PUBLIC_URL = "http://localhost:8000"
+        settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4318"
+
+        assert sdk_urls() == {
+            "api_url": "http://localhost:8000",
+            "traces_url": "http://localhost:4318",
+        }
+
+    def test_serializer_accepts_blank_traces_url_and_requires_api_url(self):
+        from tfc.utils.api_serializers import SdkUrlsSerializer
+
+        valid = SdkUrlsSerializer(
+            data={"api_url": "https://dev.api.futureagi.com", "traces_url": ""}
+        )
+        assert valid.is_valid(), valid.errors
+
+        missing_api = SdkUrlsSerializer(data={"api_url": "", "traces_url": ""})
+        assert not missing_api.is_valid()
+        assert "api_url" in missing_api.errors
+
 
 @pytest.mark.unit
 class TestSdkUrlSnippets:

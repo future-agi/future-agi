@@ -110,13 +110,24 @@ export const NameCell = ({ row }) => {
 };
 NameCell.propTypes = { row: PropTypes.object };
 
+const RAW_SIMULATION_SLUG_RE = /^simulation-[0-9a-f]{6,}$/i;
+
 export const AgentCell = ({ row }) => {
   const agent = row?.original?.agent;
-  if (isMissing(agent) || !agent.name) return <Dash />;
+  if (isMissing(agent)) return <Dash />;
+  const rawName = agent?.display_name || agent?.label || agent?.name || "";
+  if (!rawName) return <Dash />;
+  const displayName =
+    RAW_SIMULATION_SLUG_RE.test(rawName) &&
+    (agent?.display_name || row?.original?.testSubject?.name)
+      ? agent?.display_name || row?.original?.testSubject?.name
+      : rawName;
   return (
-    <Typography noWrap sx={{ ...VALUE_SX, minWidth: 0 }}>
-      {agent.name}
-    </Typography>
+    <CustomTooltip show size="small" arrow title={displayName}>
+      <Typography noWrap sx={{ ...VALUE_SX, minWidth: 0 }}>
+        {displayName}
+      </Typography>
+    </CustomTooltip>
   );
 };
 AgentCell.propTypes = { row: PropTypes.object };

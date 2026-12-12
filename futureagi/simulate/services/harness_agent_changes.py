@@ -701,13 +701,7 @@ def _observe_one(
     # The GitHub App installation the repository was connected through: a private
     # source is read through it, and without it a fix on the new version cannot open
     # a pull request.
-    access = (
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=parent.id
-        )
-        .values_list("agent_payload__source_access", flat=True)
-        .first()
-    ) or {}
+    access = _parent_source_access(environment, parent)
     installation_id = access.get("installation_id")
     # Only the revision moves with a push: everything else the parent's source names
     # (the folder of a repository holding several agents, say) is kept.
@@ -737,18 +731,36 @@ def _observe_one(
     return ("created" if version.version_number >= first_new else "reused"), version
 
 
+def _parent_facts(environment: HostedHarnessJob, parent: AgentVersion | None) -> Any:
+    """The facts ``parent`` stands for in ``environment``'s runs, or None. A shared
+    legacy row records the first environment's facts: this reads the environment's
+    own."""
+    from simulate.services.harness_versioning.backfill import effective_runtime
+
+    if parent is None:
+        return None
+    return effective_runtime(environment, _side_row(parent.id), version=parent)
+
+
+def _parent_source_access(
+    environment: HostedHarnessJob, parent: AgentVersion | None
+) -> dict[str, Any]:
+    """How ``parent``'s source is reached in ``environment``'s runs (visibility and
+    the app installation), read from the same facts as its source; empty when they
+    record none, so another environment's access is never taken."""
+    facts = _parent_facts(environment, parent)
+    if facts is None:
+        return {}
+    return dict((facts.agent_payload or {}).get("source_access") or {})
+
+
 def _parent_github_source(
     environment: HostedHarnessJob, parent: AgentVersion | None, repository: str
 ) -> dict[str, Any]:
     """The source facts ``parent`` stands for in ``environment``'s runs, when it is
     a GitHub source on ``repository``; empty otherwise, so nothing of another
     repository's source is carried over."""
-    from simulate.services.harness_versioning.backfill import effective_runtime
-
-    if parent is None:
-        return {}
-    # A shared legacy row records the first environment's facts: read this one's.
-    facts = effective_runtime(environment, _side_row(parent.id), version=parent)
+    facts = _parent_facts(environment, parent)
     if facts is None or facts.source_kind != SourceKind.GITHUB:
         return {}
     source = dict(facts.source or {})

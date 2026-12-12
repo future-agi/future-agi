@@ -206,15 +206,23 @@ class WiringTest(unittest.TestCase):
     def test_only_the_first_fresh_migrate_is_observed_and_the_key_is_untouched(self):
         actions = ROOT / ".github/actions/backend-test-packages/database"
         producer = (actions / "producer.sh").read_text()
+        action_yml = (actions / "action.yml").read_text()
         self.assertEqual(producer.count("-p migrate_inputs"), 1)
         first = producer.index("--create-db")
         self.assertIn(
-            'CI_PRESEED_DIGEST="$fresh/preseed" CI_PRESEED_DUMP="$fresh/fresh.sql.gz" \\\n'
-            '  CI_MIGRATE_INPUTS="$RUNNER_TEMP/migrate-inputs" PYTHONPATH=.ci \\\n'
-            "  uv run pytest -p migrate_inputs .ci/migrated_db.py --create-db -q\n",
+            "if [[ ${RECORD_INPUTS:-true} == true ]]; then\n"
+            '  CI_PRESEED_DIGEST="$fresh/preseed" CI_PRESEED_DUMP="$fresh/fresh.sql.gz" \\\n'
+            '    CI_MIGRATE_INPUTS="$RUNNER_TEMP/migrate-inputs" PYTHONPATH=.ci \\\n'
+            "    uv run pytest -p migrate_inputs .ci/migrated_db.py --create-db -q\n"
+            "else\n"
+            '  CI_PRESEED_DIGEST="$fresh/preseed" CI_PRESEED_DUMP="$fresh/fresh.sql.gz" \\\n'
+            "    uv run pytest .ci/migrated_db.py --create-db -q\n"
+            "fi\n",
             producer,
         )
         self.assertLess(producer.index("-p migrate_inputs"), first)
+        self.assertIn("record-inputs:", action_yml)
+        self.assertIn("RECORD_INPUTS: ${{ inputs.record-inputs }}", action_yml)
         for name in ("key.sh", "verify-record.sh"):
             self.assertNotIn("migrate_inputs", (actions / name).read_text())
         self.assertNotIn(
@@ -226,6 +234,12 @@ class WiringTest(unittest.TestCase):
         job = workflow.split("\n  migrated-database:\n", 1)[1].split(
             "\n  agentic-eval:", 1
         )[0]
+        # Observation audit hook runs on dev pushes; PR/merge_group skip its
+        # sys.addaudithook overhead while still running the full control compare.
+        self.assertIn(
+            "record-inputs: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
+            job,
+        )
         step = job.split(
             "      - name: Upload the files the fresh migrate touched (observation only)\n",
             1,

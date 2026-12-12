@@ -7,6 +7,7 @@ from rest_framework import serializers
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
     builtin_config_error,
+    colliding_check_names,
     duplicate_check_identity,
 )
 from agentcc.models import AgentccAPIKey
@@ -38,15 +39,30 @@ def _extract_secrets(checks):
     sanitized = copy.deepcopy(checks)
     secrets = {}
     for check in sanitized:
+        if not isinstance(check, dict):
+            continue
         name = check.get("name")
-        cfg = check.get("config")
-        if not name or not isinstance(cfg, dict):
+        if not name:
             continue
         check_secrets = {}
-        for key in list(cfg.keys()):
-            if key in SENSITIVE_KEYS and cfg[key] and cfg[key] != ENCRYPTED_SENTINEL:
-                check_secrets[key] = cfg[key]
-                cfg[key] = ENCRYPTED_SENTINEL
+        cfg = check.get("config")
+        if isinstance(cfg, dict):
+            for key in list(cfg.keys()):
+                if (
+                    key in SENSITIVE_KEYS
+                    and cfg[key]
+                    and cfg[key] != ENCRYPTED_SENTINEL
+                ):
+                    check_secrets[key] = cfg[key]
+                    cfg[key] = ENCRYPTED_SENTINEL
+        for key in list(check.keys()):
+            if (
+                key in SENSITIVE_KEYS
+                and check[key]
+                and check[key] != ENCRYPTED_SENTINEL
+            ):
+                check_secrets[key] = check[key]
+                check[key] = ENCRYPTED_SENTINEL
         if check_secrets:
             secrets[name] = check_secrets
     return sanitized, secrets
@@ -137,6 +153,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         self._validate_reserved_transition(attrs)
         self._validate_stored_checks_before_running(attrs)
+        self._validate_one_entry_per_global_check(attrs)
         if "checks" in attrs:
             self._validate_builtin_checks_before_running(attrs, attrs["checks"])
         if self.instance is not None and not ({"scope", "applied_keys"} & attrs.keys()):
@@ -218,6 +235,42 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"checks": self._stored_checks_message(reasons)}
             ) from e
+
+    def _validate_one_entry_per_global_check(self, attrs):
+        # The global sync merges checks by their raw name, so a later entry of
+        # the same check in one policy would silently replace an earlier one
+        # before any collision is seen. Refuse it here instead. Across
+        # different global policies the later policy still wins, as the sync
+        # documents.
+        instance = self.instance
+        scope = attrs.get("scope", instance.scope if instance else "global")
+        if scope != AgentccGuardrailPolicy.SCOPE_GLOBAL or self._is_org_config_row():
+            return
+        if "checks" in attrs:
+            checks = attrs["checks"]
+        elif instance is not None and attrs.get("is_active", instance.is_active):
+            checks = instance.checks
+        else:
+            return
+        if not isinstance(checks, list):
+            return
+        pairs = colliding_check_names(
+            check.get("name") for check in checks if isinstance(check, dict)
+        )
+        if not pairs:
+            return
+        named = "; ".join(
+            f"'{first}'" if first == later else f"'{first}' and '{later}'"
+            for first, later in pairs
+        )
+        raise serializers.ValidationError(
+            {
+                "checks": (
+                    f"A policy names one check twice ({named}). "
+                    "Keep one entry per check."
+                )
+            }
+        )
 
     def _stored_checks_message(self, reasons):
         # Apply only accepts assignments, so checks must be saved separately.

@@ -6,8 +6,10 @@ through here so that every mint leaves a record.
 This is a convention, not an invariant. `issue_sos_tokens` remains callable
 directly, so a future caller could mint a pair with no audit line; the ruff
 banned-api rule on that import is what keeps the convention honest in CI.
-Making it unforgeable needs the provenance on the row itself (an `is_sos` /
-`issued_by` column on AuthToken), which is tracked as follow-up work.
+Both rows of a pair carry `SOS_ORIGIN`, so the session never adds a sign-in
+factor, mints a key or approves a connected app. The rows do not record who
+minted them: making the audit unforgeable needs an `issued_by` column on
+AuthToken, which is tracked as follow-up work.
 """
 
 from typing import TypedDict
@@ -18,7 +20,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 
 from accounts.models.user import User
-from accounts.services.token_service import issue_sos_tokens
+from accounts.services.token_service import CredentialStateChanged, issue_sos_tokens
 
 logger = structlog.get_logger(__name__)
 
@@ -70,10 +72,20 @@ def build_sos_handoff_url(
     except (User.DoesNotExist, ValidationError, ValueError):
         return None, "Active user not found."
 
+    if (
+        operator is not None
+        and not operator.is_superuser
+        and (target.is_superuser or target.is_staff)
+    ):
+        return None, "Only superusers may impersonate staff or superuser accounts."
+
     if not settings.APP_BASE_URL:
         return None, "APP_URL is not configured — cannot build the SOS handoff URL."
 
-    tokens = start_sos_session(target, source=source, operator=operator)
+    try:
+        tokens = start_sos_session(target, source=source, operator=operator)
+    except CredentialStateChanged:
+        return None, "This user's sign-in state just changed. Search again and retry."
 
     params = urlencode({"access": tokens["access"], "refresh": tokens["refresh"]})
     return f"{settings.APP_BASE_URL}/sos?{params}", None

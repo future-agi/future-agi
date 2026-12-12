@@ -3,24 +3,59 @@ import {
   Alert,
   Box,
   Button,
-  Chip,
   CircularProgress,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import {
   BENCHMARK_COPY,
-  benchmarkJobStatusLabelOf,
   parityProgressCopyOf,
   paritySummaryOf,
   subsetNoticeOf,
   verificationModeLabelOf,
 } from "./benchmarkCopy";
+import StatusBadge from "src/components/status-badge/StatusBadge";
+import { BenchmarkJobStatusBadge, ParityResult } from "./BenchmarkStatusBadges";
 import GraderDeterminismCallout from "./GraderDeterminismCallout";
 import VerificationModeValue from "./VerificationModeValue";
 
 const RESULT_LABEL = { pass: "Pass", fail: "Fail" };
+
+// The live line while the parity job runs: spinner, what it's doing, and the
+// job's stage as a status badge. Same panel the Lock step uses.
+function ParityProgress({ message, jobStatus, sx }) {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1.25}
+      role="status"
+      aria-live="polite"
+      sx={{
+        px: 1.5,
+        py: 1,
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: "8px",
+        bgcolor: "action.hover",
+        ...sx,
+      }}
+    >
+      <CircularProgress size={16} aria-label="Running score parity check" />
+      <Typography sx={{ typography: "s2", color: "text.primary" }}>
+        {message}
+      </Typography>
+      <BenchmarkJobStatusBadge status={jobStatus} />
+    </Stack>
+  );
+}
+ParityProgress.propTypes = {
+  message: PropTypes.node,
+  jobStatus: PropTypes.string,
+  sx: PropTypes.object,
+};
 
 function FactRow({ label, children }) {
   return (
@@ -70,9 +105,9 @@ export default function ParityCheckStep({
   onRerunCheck,
   onRetryPoll = null,
   onApplyFix,
+  children = null,
 }) {
   const parityJobStatus = importDetail?.parityJobStatus || null;
-  const parityJobStatusLabel = benchmarkJobStatusLabelOf(parityJobStatus);
   const parityProgressMessage = parityProgressCopyOf(parityJobStatus);
 
   if (checking && !importDetail?.parity) {
@@ -96,28 +131,31 @@ export default function ParityCheckStep({
             {error}
           </Alert>
         )}
-        <Stack
-          alignItems="center"
-          justifyContent="center"
-          spacing={1.5}
-          role="status"
-          aria-live="polite"
-          sx={{ py: 6 }}
-        >
-          <CircularProgress size={24} aria-label="Running score parity check" />
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              {parityProgressMessage}
-            </Typography>
-            {parityJobStatusLabel && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label={parityJobStatusLabel}
-              />
+        <ParityProgress
+          message={parityProgressMessage}
+          jobStatus={parityJobStatus}
+        />
+        {importDetail?.upstream && (
+          <Box
+            sx={{
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: "8px",
+            }}
+          >
+            <FactRow label="Upstream">
+              {importDetail.upstreamRevision
+                ? `${importDetail.upstream} @ ${importDetail.upstreamRevision}`
+                : importDetail.upstream}
+            </FactRow>
+            {importDetail.graderLabel && (
+              <FactRow label="Grader">{importDetail.graderLabel}</FactRow>
             )}
-          </Stack>
-        </Stack>
+            <FactRow label="Score parity">
+              <StatusBadge status="checking" variant="badge" size="sm" />
+            </FactRow>
+          </Box>
+        )}
       </Stack>
     );
   }
@@ -226,20 +264,12 @@ export default function ParityCheckStep({
         </FactRow>
         <FactRow label="Score parity">
           {parity ? (
-            <>
-              <Box
-                component="span"
-                sx={{
-                  fontWeight: 600,
-                  color: isMatched ? "status.success.fg" : "status.danger.fg",
-                }}
-              >
-                {isMatched ? "Matched" : "Not matched"}
-              </Box>
-              {` — ${paritySummaryOf(parity)}`}
-            </>
+            <ParityResult
+              isMatched={isMatched}
+              detail={paritySummaryOf(parity)}
+            />
           ) : (
-            "Not checked yet"
+            <StatusBadge status="not_started" label="Not checked yet" />
           )}
         </FactRow>
         {verificationLabel && (
@@ -329,6 +359,9 @@ export default function ParityCheckStep({
         </Alert>
       )}
 
+      {/* The Lock section, once parity matches (the import drawer passes it). */}
+      {children}
+
       {!parity &&
         !checking &&
         !isParityJobFailed &&
@@ -351,34 +384,11 @@ export default function ParityCheckStep({
       {parity && (
         <Box>
           {checking && (
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={1.25}
-              role="status"
-              aria-live="polite"
-              sx={{
-                px: 1.5,
-                py: 1,
-                mb: 1.25,
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: "8px",
-                bgcolor: "action.hover",
-              }}
-            >
-              <CircularProgress size={16} aria-label="Running parity check" />
-              <Typography sx={{ typography: "s2", color: "text.primary" }}>
-                {parityProgressMessage}
-              </Typography>
-              {parityJobStatusLabel && (
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  label={parityJobStatusLabel}
-                />
-              )}
-            </Stack>
+            <ParityProgress
+              message={parityProgressMessage}
+              jobStatus={parityJobStatus}
+              sx={{ mb: 1.25 }}
+            />
           )}
           <Stack
             direction="row"
@@ -408,28 +418,30 @@ export default function ParityCheckStep({
             >
               <Box component="thead">
                 <Box component="tr">
-                  {["Task", "Upstream grader", "Hosted here", "Match"].map(
-                    (heading, index) => (
-                      <Box
-                        component="th"
-                        key={heading}
-                        sx={{
-                          ...cellSx,
-                          typography: "s3",
-                          color: "text.tertiary",
-                          fontWeight: 500,
-                          textAlign: index === 3 ? "right" : "left",
-                        }}
-                      >
-                        {heading}
-                      </Box>
-                    ),
-                  )}
+                  {["Task", "Parity"].map((heading, index) => (
+                    <Box
+                      component="th"
+                      key={heading}
+                      sx={{
+                        ...cellSx,
+                        typography: "s3",
+                        color: "text.tertiary",
+                        fontWeight: 500,
+                        textAlign: index === 1 ? "right" : "left",
+                      }}
+                    >
+                      {heading}
+                    </Box>
+                  ))}
                 </Box>
               </Box>
               <Box component="tbody">
                 {rows.map((row) => {
                   const off = !row.match;
+                  const upstreamLabel =
+                    RESULT_LABEL[row.upstream] || row.upstream;
+                  const hostedLabel = RESULT_LABEL[row.hosted] || row.hosted;
+                  const parityTooltip = `Upstream: ${upstreamLabel} · Hosted here: ${hostedLabel}`;
                   return (
                     <Box component="tr" key={row.task}>
                       <Box
@@ -456,28 +468,74 @@ export default function ParityCheckStep({
                       </Box>
                       <Box
                         component="td"
-                        sx={{ ...cellSx, color: "text.secondary" }}
-                      >
-                        {RESULT_LABEL[row.upstream] || row.upstream}
-                      </Box>
-                      <Box
-                        component="td"
-                        sx={{
-                          ...cellSx,
-                          color: off ? "status.danger.fg" : "text.secondary",
-                        }}
-                      >
-                        {RESULT_LABEL[row.hosted] || row.hosted}
-                      </Box>
-                      <Box
-                        component="td"
                         sx={{
                           ...cellSx,
                           textAlign: "right",
-                          color: off ? "status.danger.fg" : "text.secondary",
+                          whiteSpace: "nowrap",
                         }}
                       >
-                        {off ? "No" : "Yes"}
+                        <Tooltip
+                          title={parityTooltip}
+                          describeChild
+                          arrow
+                          placement="top"
+                        >
+                          {off ? (
+                            <Stack
+                              component="span"
+                              direction="row"
+                              alignItems="center"
+                              justifyContent="flex-end"
+                              spacing={0.5}
+                              aria-label={`Mismatch (${parityTooltip})`}
+                              sx={{
+                                display: "inline-flex",
+                                color: "status.danger.fg",
+                                verticalAlign: "middle",
+                              }}
+                            >
+                              <Iconify
+                                icon="solar:close-circle-linear"
+                                width={16}
+                                sx={{
+                                  color: "status.danger.fg",
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <Typography
+                                component="span"
+                                sx={{
+                                  typography: "s3",
+                                  color: "status.danger.fg",
+                                }}
+                              >
+                                {`${upstreamLabel} → ${hostedLabel}`}
+                              </Typography>
+                            </Stack>
+                          ) : (
+                            <Box
+                              component="span"
+                              role="img"
+                              aria-label={`Matched (${parityTooltip})`}
+                              sx={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "flex-end",
+                                color: "status.success.fg",
+                                verticalAlign: "middle",
+                              }}
+                            >
+                              <Iconify
+                                icon="solar:check-circle-linear"
+                                width={16}
+                                sx={{
+                                  color: "status.success.fg",
+                                  display: "block",
+                                }}
+                              />
+                            </Box>
+                          )}
+                        </Tooltip>
                       </Box>
                     </Box>
                   );
@@ -505,4 +563,5 @@ ParityCheckStep.propTypes = {
   onRerunCheck: PropTypes.func.isRequired,
   onRetryPoll: PropTypes.func,
   onApplyFix: PropTypes.func.isRequired,
+  children: PropTypes.node,
 };

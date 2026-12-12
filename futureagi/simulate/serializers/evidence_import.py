@@ -662,6 +662,20 @@ class EvidenceCaseIdsSerializer(serializers.Serializer):
         return list(dict.fromkeys(value))
 
 
+class EvidenceImportRefusalSerializer(serializers.Serializer):
+    """A refused change to an import's cases; nothing of the request was applied."""
+
+    error = serializers.CharField(
+        help_text=(
+            "case_copy_promoted: a rejection made another import's copy of a case"
+            " the one to draft, so it can't be undone; evidence_case_not_reviewable:"
+            " a case changed since it was read."
+        )
+    )
+    message = serializers.CharField()
+    retryable = serializers.BooleanField()
+
+
 class EvidenceImportRejectSerializer(EvidenceCaseIdsSerializer):
     reason = serializers.CharField(
         min_length=1,
