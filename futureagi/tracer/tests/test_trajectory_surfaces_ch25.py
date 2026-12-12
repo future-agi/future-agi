@@ -1228,11 +1228,14 @@ def _relation_scoped_in_where(side, scope):
     suffix = f"\n              AND ({scope})"
     inline = f"AND NOT {trajectory_sql.side_is_inline_sql(side)}"
     items = "(project_id, scope_id, toString(item_hash)) IN ("
-    prewhere_items = f"PREWHERE (project_id = %(pid)s)\n                AND {items}"
+    typed = trajectory_sql._TYPED_ITEM_KEYS_OPEN
+    prewhere_items = f"PREWHERE (project_id = %(pid)s)\n                AND {typed}"
     where_items = f"PREWHERE project_id = %(pid)s\n                WHERE {items}"
+    typed_close = f"\n                {trajectory_sql._TYPED_ITEM_KEYS_CLOSE}\n"
     assert sql.count(suffix) == sql.count(inline) == 2
-    assert sql.count(prewhere_items) == 1
+    assert sql.count(prewhere_items) == sql.count(typed_close) == 1
     sql = sql.replace(suffix, "").replace(inline, inline + suffix)
+    sql = sql.replace(typed_close, "\n                )\n")
     return sql.replace(prewhere_items, where_items)
 
 

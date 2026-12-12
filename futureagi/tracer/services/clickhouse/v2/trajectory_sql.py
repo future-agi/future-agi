@@ -443,6 +443,18 @@ def _slot_rows_sql(
         LEFT ARRAY JOIN arrayEnumerate(lc_refs) AS lc_pos, lc_refs AS lc_ref"""
 
 
+# The scoped items read's key filter around ``_referenced_items_sql``: the
+# referenced (project, scope, hash) as the items key types it (item_hash is
+# FixedString(32)). A hash of any other length can match no item, through
+# toString(item_hash) as here, so leaving it out of the set changes nothing.
+_TYPED_ITEM_KEYS_OPEN = (
+    "(project_id, scope_id, item_hash) IN (SELECT lc_r.1, lc_r.2, "
+    "toFixedString(substring(lc_r.3, 1, 32), 32) "
+    "FROM (SELECT tuple(*) AS lc_r FROM ("
+)
+_TYPED_ITEM_KEYS_CLOSE = ")) WHERE length(lc_r.3) = 32)"
+
+
 def _referenced_items_sql(
     side: LogicalSide, *, project_sql: str, table: str, span_scope_sql: str = ""
 ) -> str:
@@ -503,12 +515,22 @@ def logical_content_relation_sql(
     referenced = _referenced_items_sql(
         side, project_sql=project_sql, table=table, span_scope_sql=span_scope_sql
     )
-    # Unscoped, the items SQL stays as it was.
-    items_filter = (
-        f"PREWHERE ({project_sql})\n                AND"
-        if span_scope_sql
-        else f"PREWHERE {project_sql}\n                WHERE"
-    )
+    # Unscoped, the items SQL stays as it was. Scoped, the referenced set is
+    # matched on the items key as typed, so the primary key selects only the
+    # granules that hold a referenced item: through toString(item_hash) every
+    # granule of the project's items is selected, and the content of one that
+    # shares rows with nothing referenced can still be read.
+    if span_scope_sql:
+        items_filter = (
+            f"PREWHERE ({project_sql})\n                AND {_TYPED_ITEM_KEYS_OPEN}"
+        )
+        items_close = _TYPED_ITEM_KEYS_CLOSE
+    else:
+        items_filter = (
+            f"PREWHERE {project_sql}\n                WHERE "
+            "(project_id, scope_id, toString(item_hash)) IN ("
+        )
+        items_close = ")"
     return f"""
     SELECT
         lc_project_id,
@@ -546,9 +568,9 @@ def logical_content_relation_sql(
                     argMax(content, persisted_at) AS lc_content,
                     toUInt8(1) AS lc_present
                 FROM {items_table}
-                {items_filter} (project_id, scope_id, toString(item_hash)) IN (
+                {items_filter}
                     {referenced}
-                )
+                {items_close}
                 GROUP BY project_id, scope_id, item_hash
             ) AS lc_items
               ON lc_rows.lc_project_id = lc_items.lc_item_project_id
