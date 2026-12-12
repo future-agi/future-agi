@@ -525,6 +525,80 @@ func TestGenAIStreamRedirectStatusWithRegisteredValueIsWithheld(t *testing.T) {
 	assertGenAIFailure(t, w.Code, w.Body.String(), status, true)
 }
 
+// redirectQuotingNoCredential is the body of a 302 the provider did not
+// follow, quoting no credential.
+const redirectQuotingNoCredential = `{"error":{"message":"key was refused; ` + withheldMarker + `"}}`
+
+// redirectNoCredentialMessage is the message the caller gets for
+// redirectQuotingNoCredential, answered as the provider's failure with the
+// upstream's status (nativeStatusFailure): the upstream's text, named for a
+// provider the request does not name.
+const redirectNoCredentialMessage = "The provider returned HTTP 302: key was refused; " + withheldMarker
+
+// A native Anthropic stream whose upstream answers its open with a redirect
+// the provider did not follow, 302 with no Location, whose body quotes no
+// credential. No stream is started: the caller gets the upstream's 302, not a
+// 200, coded with it, as an Anthropic error in JSON with the upstream's text,
+// and no withheld error is logged. The request is still finalised.
+func TestMessagesStreamRedirectStatusWithoutCredentialIsAnswered(t *testing.T) {
+	models.AddConfigSecrets(withheldFixtureValue)
+	const status = http.StatusFound
+	logged := captureErrorLogs(t, withheldLogMessage)
+	capture := &capturePlugin{}
+	h := &Handlers{engine: pipeline.NewEngine(capture)}
+	rc := orgKeyRequest(t, "anthropic_messages", false)
+	rc.IsStream = true
+	w := httptest.NewRecorder()
+
+	h.handleAnthropicStream(context.Background(), w, rc, upstreamErrorProvider{status: status, body: redirectQuotingNoCredential}, anthropicView(nativeRoute.body), nil)
+
+	assertErrorStatusFinalized(t, capture, w)
+	assertWithheldLogged(t, logged(withheldLogMessage), false, rc, status)
+	assertAnthropicFailure(t, w.Code, w.Body.String(), status, false)
+	if message := decodeAnthropicError(t, w.Body.String()).Error.Message; message != redirectNoCredentialMessage {
+		t.Errorf("message = %q, want %q", message, redirectNoCredentialMessage)
+	}
+}
+
+// A native GenAI stream whose upstream answers its open with a redirect that
+// quotes no credential, as the Anthropic one above: the caller is answered
+// alike, in Google's error format, with the code in its ErrorInfo reason, and
+// the request is still finalised.
+func TestGenAIStreamRedirectStatusWithoutCredentialIsAnswered(t *testing.T) {
+	models.AddConfigSecrets(withheldFixtureValue)
+	const status = http.StatusFound
+	logged := captureErrorLogs(t, withheldLogMessage)
+	capture := &capturePlugin{}
+	h := &Handlers{engine: pipeline.NewEngine(capture)}
+	rc := orgKeyRequest(t, "genai_stream", false)
+	rc.IsStream = true
+	w := httptest.NewRecorder()
+
+	h.handleGenAIStream(context.Background(), w, rc, upstreamErrorProvider{status: status, body: redirectQuotingNoCredential}, "gemini-3.7-flash", genaiView(genaiNativeRoute.body, "gemini-3.7-flash", true), nil)
+
+	assertErrorStatusFinalized(t, capture, w)
+	assertWithheldLogged(t, logged(withheldLogMessage), false, rc, status)
+	assertGenAIFailure(t, w.Code, w.Body.String(), status, false)
+	var payload struct {
+		Error struct {
+			Message string `json:"message"`
+			Details []struct {
+				Reason string `json:"reason"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("not a Google error body: %v\n%s", err, w.Body.String())
+	}
+	if payload.Error.Message != redirectNoCredentialMessage {
+		t.Errorf("message = %q, want %q", payload.Error.Message, redirectNoCredentialMessage)
+	}
+	wantCode := fmt.Sprintf("provider_%d", status)
+	if len(payload.Error.Details) != 1 || payload.Error.Details[0].Reason != wantCode {
+		t.Errorf("details = %+v, want one ErrorInfo with reason %q", payload.Error.Details, wantCode)
+	}
+}
+
 // An Assistants answer with an error status and its body, as the relay writes
 // it (writeAssistantsAnswer). The OpenAI provider reports an error status as
 // an error before the relay, so no upstream answer takes this branch; the
@@ -1741,10 +1815,10 @@ func TestAssistantsTransportFailureLeavesOutTheBaseURL(t *testing.T) {
 // says what could not be read, then exactly one of the fixed texts, and the
 // answer holds no piece of the base URL, address of the connection, or text
 // of the read error. No line logged during the call holds a piece of the
-// base URL's path; on a route without a stream, none holds an address of the
-// connection or the read error's own text either. A stream's operator log
-// records the read error as every request error is recorded, with its
-// credentials removed, so it keeps the connection's addresses. A call made
+// base URL's path or the password of its userinfo; on a route without a
+// stream, none holds an address of the connection or the read error's own
+// text either. A stream's operator log records the read error as every
+// request error is recorded, with its credentials removed. A call made
 // through the pipeline records the failure as a 502.
 func TestNativeBodyReadFailureNamesTheKindOnly(t *testing.T) {
 	for _, route := range nativeErrorRoutes() {
@@ -1761,7 +1835,7 @@ func TestNativeBodyReadFailureNamesTheKindOnly(t *testing.T) {
 			assertFailureKind(t, w.Body.String(), " could not be read: ", common.RelayConnectionReset)
 			logPieces := cutBodyPieces
 			if rc.IsStream {
-				logPieces = []string{baseURLPathSegment, baseURLPathKey}
+				logPieces = []string{baseURLPathSegment, baseURLPathKey, misreadPassword}
 			}
 			assertNoPieces(t, w.Body.String(), "", cutBodyPieces...)
 			assertNoPieces(t, "", logs(), logPieces...)
@@ -1781,9 +1855,12 @@ func TestNativeBodyReadFailureNamesTheKindOnly(t *testing.T) {
 // head. A call answered 200 without a stream gets a 502; a run started with
 // a stream and answered 200 gets an error event in its stream; one refused
 // with a 400 gets a 502. Each error says what could not be read, then exactly
-// one of the fixed texts, and neither the answer nor any line logged during
-// the call holds a piece of the base URL, an address of the connection, or
-// the read error's own text.
+// one of the fixed texts, and the answer holds no piece of the base URL,
+// address of the connection, or text of the read error. On a call that gets a
+// 502, no line logged during the call holds any of them either. A streamed
+// run's operator log records the read error as every request error is
+// recorded, with its credentials removed, and no line holds a piece of the
+// base URL's path or the password of its userinfo.
 func TestAssistantsBodyReadFailureNamesTheKindOnly(t *testing.T) {
 	type bodyReadCase struct {
 		name           string
@@ -1813,7 +1890,20 @@ func TestAssistantsBodyReadFailureNamesTheKindOnly(t *testing.T) {
 				t.Errorf("status = %d, want %d", status, tc.wantStatus)
 			}
 			assertFailureKind(t, body, tc.said, common.RelayConnectionReset)
-			assertNoPieces(t, body, logs(), cutBodyPieces...)
+			assertNoPieces(t, body, "", cutBodyPieces...)
+			logged := logs()
+			if tc.wantStatus != http.StatusOK {
+				assertNoPieces(t, "", logged, cutBodyPieces...)
+				return
+			}
+			// The stream's operator log line keeps the read error without its
+			// connection addresses; the error event above names the kind only.
+			for _, want := range []string{"error reading assistants stream", "read tcp: ", "connection reset by peer"} {
+				if !strings.Contains(logged, want) {
+					t.Errorf("the log has no line for the stream's read error with %q:\n%s", want, logged)
+				}
+			}
+			assertNoPieces(t, "", logged, baseURLPathSegment, baseURLPathKey, misreadPassword)
 		})
 	}
 }
@@ -1974,6 +2064,24 @@ func TestRelayStreamReadErrorNamesTheKindOnly(t *testing.T) {
 // *models.APIError such as the 503 the computer-use gate ends a stream with,
 // bare or wrapped, is reported as that error itself: its status, type, code
 // and message, not a 502 for a failed read.
+// The operator log keeps a stream read error's diagnosis but not a connection
+// error's addresses, where a misread base URL puts its password.
+func TestOperatorReadErrorLeavesOutConnectionAddresses(t *testing.T) {
+	got := operatorReadError(fmt.Errorf("anthropic stream: %w", misreadReadError)).Error()
+	if strings.Contains(got, misreadPassword) || strings.Contains(got, "192.0.2.7") {
+		t.Errorf("operator read error kept a connection address: %q", got)
+	}
+	for _, want := range []string{"anthropic stream: ", "read tcp: ", "connection reset by peer"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("operator read error %q lost %q", got, want)
+		}
+	}
+	plain := errors.New("upstream reset the stream after 3 chunks")
+	if got := operatorReadError(plain); got != plain {
+		t.Errorf("operator read error changed a plain error: %v", got)
+	}
+}
+
 func TestRelayStreamReadErrorKeepsTheGatewaysOwnError(t *testing.T) {
 	own := computerUseUnavailable()
 	want := computerUseUnavailable()

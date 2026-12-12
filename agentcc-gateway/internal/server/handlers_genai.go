@@ -624,7 +624,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			// client gets names the kind of failure only: a read error's own
 			// text names the connection's addresses.
 			relayErr := relayStreamReadError(readErr, "genai stream")
-			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, readErr))
+			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", rc.LoggedError(operatorReadError(readErr)))
 			nativeReason = capbudget.NativeProviderDisconnected
 			fail(relayErr)
 			return

@@ -805,7 +805,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			// client gets names the kind of failure only: a read error's own
 			// text names the connection's addresses.
 			relayErr := relayStreamReadError(readErr, "anthropic stream")
-			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, readErr))
+			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", rc.LoggedError(operatorReadError(readErr)))
 			nativeReason = capbudget.NativeProviderDisconnected
 			// A stream the request's deadline cut ends with the gateway
 			// timeout's error event, never as a stream that finished; one

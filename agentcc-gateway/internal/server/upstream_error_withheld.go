@@ -3,6 +3,8 @@ package server
 import (
 	"errors"
 	"log/slog"
+	"net"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
@@ -76,6 +78,20 @@ func relayStreamReadFailure(err error) string {
 		return streaming.ErrEventTooLarge.Error()
 	}
 	return common.RelayReadFailure(err)
+}
+
+// operatorReadError is the stream read error an operator log records: the
+// error's own text, except that a connection error's local and remote
+// addresses are left out. A base URL whose user information was read as a
+// host and port puts that text into the remote address. The operation, the
+// network and the cause stay, so the log keeps its diagnosis.
+func operatorReadError(err error) error {
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || opErr.Err == nil || (opErr.Source == nil && opErr.Addr == nil) {
+		return err
+	}
+	withoutAddrs := opErr.Op + " " + opErr.Net + ": " + opErr.Err.Error()
+	return errors.New(strings.Replace(err.Error(), opErr.Error(), withoutAddrs, 1))
 }
 
 // relayStreamReadError is the error for err, a failure to read the next

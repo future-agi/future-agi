@@ -336,9 +336,9 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the
 			// error event, it would hide that event from the client's parser.
-			// The log and the event name the kind of failure only: a read
-			// error's own text names the connection's addresses.
-			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", relayStreamReadFailure(readErr))
+			// The client event names the kind of failure only; the operator
+			// log keeps the read error with request credentials removed.
+			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", rc.LoggedError(operatorReadError(readErr)))
 			failAssistantsStream(w, flusher, ctx, rc, relayStreamReadError(readErr, "assistants stream"))
 			return
 		}
