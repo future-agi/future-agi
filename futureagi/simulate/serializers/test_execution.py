@@ -501,7 +501,6 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     source_scenario_key = serializers.SerializerMethodField()
     harness_outcome_status = serializers.SerializerMethodField()
     trial_index = serializers.SerializerMethodField()
-    persona_attribution = serializers.SerializerMethodField()
 
     # New fields for simulator and agent definition used in this execution
     simulator_agent_name = serializers.CharField(
@@ -596,7 +595,6 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "source_scenario_key",
             "trial_index",
             "harness_outcome_status",
-            "persona_attribution",
             "scenario_graph",
             "scenario_graph_id",
             # Conversation metrics fields
@@ -664,10 +662,6 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     def get_trial_index(self, obj):
         return (obj.call_metadata or {}).get("harness_trial_index")
-
-    def get_persona_attribution(self, obj):
-        metadata = obj.call_metadata if isinstance(obj.call_metadata, dict) else {}
-        return metadata.get("persona_attribution")
 
     def get_session_id(self, obj):
         """
