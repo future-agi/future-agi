@@ -103,7 +103,7 @@ test('SKILLS-E2E-133: an MCP agent previews, publishes and is refused, and the M
   const actor = scopeActors.ownerB;
   const credentials = scopeActors.owners[1];
   expect(credentials.workspaceId).toBe(actor.workspaceId);
-  const prefix = `e2e-skills132-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+  const prefix = `e2e-skills133-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const name = `${prefix}-audit`;
   const refusedName = `${prefix}-refused`;
   const bulkNames = Array.from({ length: PARALLEL }, (_, index) => `${prefix}-bulk-${index}`);
