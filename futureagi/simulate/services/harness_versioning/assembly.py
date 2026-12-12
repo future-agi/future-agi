@@ -98,6 +98,14 @@ _RESET = {
     "built_by_attempt": None,
     "error": None,
 }
+_LAUNCH_MEMO_KEYS = (
+    "outcome",
+    "cached",
+    "archive_key",
+    "source_digest",
+    "bundle_object_key",
+    "notice",
+)
 
 
 def certify_enabled() -> bool:
@@ -1704,13 +1712,16 @@ def certify_job_payload(
 
 
 def source_check_command(source_digest: str | None) -> str:
-    """Refuse to replay a cached bundle against other agent source; exit 78 if it differs."""
+    """Refuse to replay a cached bundle against other agent source; exit 78 if it differs. A digest made by ALK's fingerprint before it skipped secret-looking files (local_build_fingerprint) still matches."""
     if not source_digest or not _SOURCE_DIGEST.fullmatch(source_digest):
         return ""
     code = (
         "import sys; from fi.alk.harness.provision import source_fingerprint; "
+        "import fi.alk.harness.provision as p; "
         "e = sys.argv[1]; a = source_fingerprint('/work/source'); "
-        "a == e or (sys.stderr.write('bundle_source_mismatch: the cached environment "
+        "o = getattr(p, 'local_build_fingerprint', None); "
+        "a == e or (o is not None and o('/work/source') == e) or "
+        "(sys.stderr.write('bundle_source_mismatch: the cached environment "
         "bundle was built from other agent source (expected %s, found %s)\\n' % (e, a)), "
         "sys.exit(78))"
     )
@@ -2250,8 +2261,8 @@ def mark_failed(
 ) -> None:
     """A rejected certify leaves its row failed with the actions it failed, so the next
     run rebuilds; a validation job's failure is marked as the validation's. A hit whose
-    source check failed puts its row back to pending, so the next run certifies again or
-    falls back.
+    source check failed puts its row back to pending and forgets the job's memoised
+    launch, so the next attempt, a Resume included, certifies again or falls back.
     """
     from simulate.services.harness_versioning.validation import (
         FAILURE_SOURCE,
@@ -2268,6 +2279,22 @@ def mark_failed(
         rows.filter(object_key=assembly.get("bundle_object_key")).update(
             **_RESET, updated_at=timezone.now()
         )
+        with transaction.atomic():
+            locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=job.id
+            )
+            payload = dict(locked.payload or {})
+            metadata = dict(payload.get("metadata") or {})
+            memo = {
+                k: v
+                for k, v in (metadata.get("assembly") or {}).items()
+                if k not in _LAUNCH_MEMO_KEYS
+            }
+            metadata["assembly"] = memo
+            payload["metadata"] = metadata
+            locked.payload = payload
+            locked.save(update_fields=["payload", "updated_at"])
+        job.payload = locked.payload
         outcome = "reset"
     elif certify_only(job) and platform_failure(failure, failed_actions):
         # A check that failed on our side settles as unavailable, never failed.

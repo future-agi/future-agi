@@ -30,6 +30,7 @@ from simulate.services.harness_versioning.read import locked_version_ref
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     AUTHORING_FAILED,
+    BUNDLE_SOURCE_STALE,
     RUNTIME_VALIDATION_FAILED,
     UNKNOWN_FAILURE_CAUSE,
     FailureCause,
@@ -211,6 +212,7 @@ START_TIMEOUT_LINE = (
 _FAILURE_LABELS = {
     "authoring_runtime_validation_failed": RUNTIME_VALIDATION_FAILED,
     "authoring_failed": AUTHORING_FAILED,
+    "bundle_source_mismatch": BUNDLE_SOURCE_STALE,
     START_TIMEOUT_CODE: START_TIMEOUT_LINE,
 }
 # What each cause means and what to do next, in plain words; the stable code stays beside it.
