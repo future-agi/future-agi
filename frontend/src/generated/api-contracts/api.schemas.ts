@@ -26681,10 +26681,8 @@ export type AgentVersionCheckFailureApi = {
 } | null;
 
 export type AgentVersionReadingEnvironmentApi = {
-  /** @minLength 1 */
-  readonly id?: string;
-  /** @minLength 1 */
-  readonly name?: string;
+  id?: string | null;
+  name?: string | null;
 } | null;
 
 export type AgentVersionSourceApi = {

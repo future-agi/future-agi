@@ -67,7 +67,9 @@ export const stillCheckingText = (label, checkStep) =>
   `${label} is still being ${checkStep === "reading" ? "read" : "checked"}. This updates on its own.`;
 
 export const readByEnvironmentText = (label, environmentName) =>
-  `${label} is still being read for the environment "${environmentName}". This updates on its own.`;
+  environmentName
+    ? `${label} is still being read for the environment "${environmentName}". This updates on its own.`
+    : `${label} is still being read for another environment in your organization. This updates on its own.`;
 
 function versionFix(check, ctx) {
   const { versionId, version, newVersion, hasOtherVersion } = ctx;
