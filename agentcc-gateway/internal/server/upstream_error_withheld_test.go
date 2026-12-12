@@ -478,6 +478,53 @@ func TestGenAIStreamErrorStatusWithRegisteredValueIsWithheld(t *testing.T) {
 	}
 }
 
+// redirectQuotingRegisteredValue is the body of a 302 the provider did not
+// follow, quoting the registered value.
+var redirectQuotingRegisteredValue = `{"error":{"message":"key ` + withheldFixtureValue + ` was refused; ` + withheldMarker + `"}}`
+
+// A native Anthropic stream whose upstream answers its open with a redirect
+// the provider did not follow, 302 with no Location, whose body quotes a
+// registered value. No stream is started: the caller gets the upstream's
+// 302, coded with it, as an Anthropic error in JSON, with the fixed message
+// and none of the upstream's text, and the operator log records the 302. The
+// request is still finalised.
+func TestMessagesStreamRedirectStatusWithRegisteredValueIsWithheld(t *testing.T) {
+	models.AddConfigSecrets(withheldFixtureValue)
+	const status = http.StatusFound
+	logged := captureErrorLogs(t, withheldLogMessage)
+	capture := &capturePlugin{}
+	h := &Handlers{engine: pipeline.NewEngine(capture)}
+	rc := orgKeyRequest(t, "anthropic_messages", false)
+	rc.IsStream = true
+	w := httptest.NewRecorder()
+
+	h.handleAnthropicStream(context.Background(), w, rc, upstreamErrorProvider{status: status, body: redirectQuotingRegisteredValue}, anthropicView(nativeRoute.body), nil)
+
+	assertErrorStatusFinalized(t, capture, w)
+	assertWithheldLogged(t, logged(withheldLogMessage), true, rc, status)
+	assertAnthropicFailure(t, w.Code, w.Body.String(), status, true)
+}
+
+// A native GenAI stream whose upstream answers its open with a redirect, as
+// the Anthropic one above: the caller is answered alike, in Google's error
+// format, and the request is still finalised.
+func TestGenAIStreamRedirectStatusWithRegisteredValueIsWithheld(t *testing.T) {
+	models.AddConfigSecrets(withheldFixtureValue)
+	const status = http.StatusFound
+	logged := captureErrorLogs(t, withheldLogMessage)
+	capture := &capturePlugin{}
+	h := &Handlers{engine: pipeline.NewEngine(capture)}
+	rc := orgKeyRequest(t, "genai_stream", false)
+	rc.IsStream = true
+	w := httptest.NewRecorder()
+
+	h.handleGenAIStream(context.Background(), w, rc, upstreamErrorProvider{status: status, body: redirectQuotingRegisteredValue}, "gemini-3.7-flash", genaiView(genaiNativeRoute.body, "gemini-3.7-flash", true), nil)
+
+	assertErrorStatusFinalized(t, capture, w)
+	assertWithheldLogged(t, logged(withheldLogMessage), true, rc, status)
+	assertGenAIFailure(t, w.Code, w.Body.String(), status, true)
+}
+
 // An Assistants answer with an error status and its body, as the relay writes
 // it (writeAssistantsAnswer). The OpenAI provider reports an error status as
 // an error before the relay, so no upstream answer takes this branch; the

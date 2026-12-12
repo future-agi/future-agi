@@ -549,12 +549,15 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		h.recordAccountPoolOutcome(rc, outcomeErr)
 	}
 
-	// If upstream returned an error status, read and forward. Still finalised:
-	// the non-streaming path records a 4xx through Process, and a streamed one
-	// that skipped it would be missing from the log and the trace.
-	if statusCode >= 400 {
+	// If upstream answered with a status of 300 or above, an error status or a
+	// redirect the provider did not follow, read the body and answer it as the
+	// provider's failure with that status (nativeStreamOpenFailure); no stream
+	// is started. Still finalised: the non-streaming path records a 4xx through
+	// Process, and a streamed one that skipped it would be missing from the log
+	// and the trace.
+	if statusCode >= http.StatusMultipleChoices {
 		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
-		failure := withheldNativeFailure(rc, statusCode, errBody)
+		failure := nativeStreamOpenFailure(rc, statusCode, errBody)
 		if failure != nil {
 			rc.AddError(failure)
 		}

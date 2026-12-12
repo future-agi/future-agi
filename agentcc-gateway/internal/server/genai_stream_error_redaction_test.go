@@ -11,14 +11,18 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // A streamed GenAI answer (streamGenerateContent, alt=sse) whose provider
-// fails with a plain transport error naming a keyed URL keeps the diagnosis
-// (the host) and never the key, whether the failure comes before the stream
-// opens (a JSON error body) or after it has (an error chunk in the stream),
-// and whether the answer is translated from a canonical provider or passed
-// through from a native Gemini one. The fixtures are those of
+// fails with a plain transport error naming a keyed URL never carries the
+// key, whether the failure comes before the stream opens (a JSON error body)
+// or after it has (an error chunk in the stream), and whether the answer is
+// translated from a canonical provider or passed through from a native Gemini
+// one. Each keeps the diagnosis (the host) but the error chunk of a native
+// stream that fails to read after it opened: that chunk names the kind of
+// failure only (relayStreamReadError), and the operator log records the read
+// error with its credentials removed. The fixtures are those of
 // translated_error_redaction_test.go.
 
 // Model the native Gemini fixture serves.
@@ -127,15 +131,22 @@ func newGenAIStreamFailureServer(t *testing.T, err error, midStream bool) *Serve
 
 func TestGenAIStreamErrorsRedactTransportCredentials(t *testing.T) {
 	failure := keyedTransportFailure()
+	// The error chunk a native stream's failed read ends with: the kind of
+	// failure common.RelayReadError gives the fixture's error, which is no
+	// timeout and none of the kinds told apart, and none of its text.
+	kindOnly := "genai stream could not be read: " + common.RelayResponseIncomplete
+	// readFailure marks the case whose error chunk names the kind of failure
+	// only.
 	for _, tc := range []struct {
-		name      string
-		model     string
-		midStream bool
+		name        string
+		model       string
+		midStream   bool
+		readFailure bool
 	}{
-		{"translated/open", redactionTranslatedModel, false},
-		{"translated/mid-stream", redactionTranslatedModel, true},
-		{"native/open", redactionGenAINativeModel, false},
-		{"native/mid-stream", redactionGenAINativeModel, true},
+		{"translated/open", redactionTranslatedModel, false, false},
+		{"translated/mid-stream", redactionTranslatedModel, true, false},
+		{"native/open", redactionGenAINativeModel, false, false},
+		{"native/mid-stream", redactionGenAINativeModel, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newGenAIStreamFailureServer(t, failure, tc.midStream)
@@ -143,7 +154,19 @@ func TestGenAIStreamErrorsRedactTransportCredentials(t *testing.T) {
 				`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, nil)
 			raw := w.Body.String()
 			t.Logf("status=%d content-type=%q body=%s", w.Code, w.Header().Get("Content-Type"), raw)
-			expectRedactedDiagnostic(t, raw)
+			if tc.readFailure {
+				if strings.Contains(raw, redactionTestKey) {
+					t.Errorf("error chunk holds the provider's API key: %s", raw)
+				}
+				if !strings.Contains(raw, `"message":"`+kindOnly+`"`) {
+					t.Errorf("stream = %s, want an error chunk with the message %q", raw, kindOnly)
+				}
+				if strings.Contains(raw, redactionUpstreamHost) {
+					t.Errorf("error chunk names the upstream host %q, want the kind of failure only: %s", redactionUpstreamHost, raw)
+				}
+			} else {
+				expectRedactedDiagnostic(t, raw)
+			}
 			for name, values := range w.Header() {
 				for _, v := range values {
 					if strings.Contains(v, redactionTestKey) {
