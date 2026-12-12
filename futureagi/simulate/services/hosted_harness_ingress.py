@@ -63,8 +63,16 @@ def _raise_closed(code: str = "ingress_closed") -> None:
     )
 
 
-def _public_base_url(request: object = None, *, error_status: int = 500) -> str:
-    value = str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/")
+def _public_base_url(
+    request: object = None,
+    *,
+    error_status: int = 500,
+    raw: str | None = None,
+) -> str:
+    configured = (
+        getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") if raw is None else raw
+    )
+    value = str(configured or "").strip().rstrip("/")
     if not value:
         raise HostedHarnessError(
             "public_base_url_missing",

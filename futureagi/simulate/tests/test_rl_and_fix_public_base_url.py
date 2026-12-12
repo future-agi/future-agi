@@ -1,14 +1,34 @@
-"""RL runs, hosted evaluations, and fix sandboxes require HARNESS_PUBLIC_BASE_URL."""
+"""Hosted callbacks and collector fallback require an HTTPS HARNESS_PUBLIC_BASE_URL."""
 
 import json
+import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 
-from simulate.models import HostedHarnessJob, HostedHarnessSecret, RlEvaluation
-from simulate.services import agent_fix_sandbox, rl_evaluations
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.models import (
+    HostedHarnessConversation,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+    HostedHarnessSecret,
+    RlEvaluation,
+)
+from simulate.services import (
+    agent_fix_engine,
+    agent_fix_sandbox,
+    agent_fix_verify,
+    evidence_reproduce,
+    harness_releases,
+    harness_verify,
+    hosted_harness_gateway,
+    rl_evaluations,
+)
+from simulate.services.harness_versioning import validation as harness_validation
+from simulate.services.hosted_harness import HostedHarnessError, run_idempotency_key
+from simulate.services.hosted_harness_conversation import start_conversation_run
 from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.tests.test_rl_front_door import BASE, ENV, trainer_client
 from simulate.tests.test_rl_path_b import chat_agent as _chat_agent_fixture
@@ -254,3 +274,235 @@ def test_public_base_url_status_codes(settings, configured, error):
         public_base_url(error_status=503)
     assert custom_err.value.status_code == 503
     assert custom_err.value.code == error
+
+
+def _queued_job(user, workspace, *, idempotency_key: str, payload: dict | None = None):
+    return HostedHarnessJob.no_workspace_objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=idempotency_key,
+        request_digest="sha256:" + "0" * 64,
+        schema_version="1.0",
+        payload=payload
+        or {
+            "retry": {
+                "max_infrastructure_attempts": 3,
+                "initial_backoff_seconds": 10,
+                "max_backoff_seconds": 120,
+            }
+        },
+        state=HostedHarnessJob.State.QUEUED,
+        seed=1,
+        scenario_count=1,
+        artifact_level="full",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+    )
+
+
+@pytest.mark.parametrize("configured", [value for value, _ in UNUSABLE])
+def test_agent_fix_dispatch_refuses_unusable_public_base_url(
+    user, workspace, settings, configured
+):
+    settings.HARNESS_PUBLIC_BASE_URL = configured
+    engine_run = _queued_job(user, workspace, idempotency_key=f"eng-{uuid.uuid4()}")
+    verify_run = _queued_job(user, workspace, idempotency_key=f"ver-{uuid.uuid4()}")
+
+    with patch.object(
+        agent_fix_engine, "start_hosted_harness_gateway_workflow"
+    ) as start_engine:
+        agent_fix_engine.dispatch_run(engine_run)
+
+    start_engine.assert_not_called()
+    engine_run.refresh_from_db()
+    assert engine_run.state == HostedHarnessJob.State.FAILED
+
+    with patch.object(
+        agent_fix_verify, "start_hosted_harness_gateway_workflow"
+    ) as start_verify:
+        agent_fix_verify._dispatch_check_run(verify_run)
+
+    start_verify.assert_not_called()
+    verify_run.refresh_from_db()
+    assert verify_run.state == HostedHarnessJob.State.FAILED
+
+
+@pytest.mark.parametrize(("configured", "error"), UNUSABLE)
+def test_check_dispatch_sites_refuse_unusable_public_base_url(
+    user, workspace, settings, configured, error
+):
+    settings.HARNESS_PUBLIC_BASE_URL = configured
+
+    repro_run = _queued_job(user, workspace, idempotency_key=f"repro-{uuid.uuid4()}")
+    with (
+        patch.object(
+            evidence_reproduce, "start_hosted_harness_gateway_workflow"
+        ) as start_repro,
+        pytest.raises(HostedHarnessError) as repro_err,
+    ):
+        evidence_reproduce._dispatch_run(repro_run)
+    assert repro_err.value.code == error
+    start_repro.assert_not_called()
+
+    environment = _queued_job(user, workspace, idempotency_key=f"env-{uuid.uuid4()}")
+    adapt_job = _queued_job(
+        user,
+        workspace,
+        idempotency_key=f"adapt-{uuid.uuid4()}",
+        payload={"metadata": {"adaptation_result": {}}},
+    )
+    adapt_retry = _queued_job(
+        user,
+        workspace,
+        idempotency_key=f"adapt-retry-{uuid.uuid4()}",
+        payload={"metadata": {"adaptation_result": {}}},
+    )
+    queued_adapt_run = _queued_job(
+        user,
+        workspace,
+        idempotency_key=run_idempotency_key(
+            environment, f"adaptation-run:{adapt_retry.id}"
+        ),
+    )
+    suite = SimpleNamespace(manifest={"scenarios": [{"key": "s1"}]})
+    with (
+        patch.object(
+            harness_releases,
+            "held_composition",
+            return_value={"suite": {"digest": "sha256:s"}},
+        ),
+        patch.object(harness_releases, "_visible", return_value=suite),
+        patch.object(harness_releases, "adaptation_of", return_value={}),
+        patch("simulate.services.harness_usage.require_harness_call_usage"),
+        patch(
+            "simulate.services.hosted_harness.create_selected_harness_run"
+        ) as create_run,
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start_release,
+    ):
+        harness_releases._run_measurable(adapt_job, str(environment.id))
+        harness_releases._run_measurable(adapt_retry, str(environment.id))
+
+    create_run.assert_not_called()
+    start_release.assert_not_called()
+    adapt_job.refresh_from_db()
+    assert adapt_job.payload["metadata"]["adaptation_result"]["run_failure"] == {
+        "code": error,
+        "message": repro_err.value.message,
+    }
+    adapt_retry.refresh_from_db()
+    assert (
+        adapt_retry.payload["metadata"]["adaptation_result"]["run_failure"]["code"]
+        == error
+    )
+    queued_adapt_run.refresh_from_db()
+    assert queued_adapt_run.state == HostedHarnessJob.State.FAILED
+
+    verify_run = _queued_job(user, workspace, idempotency_key=f"hver-{uuid.uuid4()}")
+    with patch.object(
+        harness_verify, "start_hosted_harness_gateway_workflow"
+    ) as start_hverify:
+        harness_verify._dispatch(verify_run)
+    start_hverify.assert_not_called()
+    verify_run.refresh_from_db()
+    assert verify_run.state == HostedHarnessJob.State.FAILED
+
+    val_job = _queued_job(user, workspace, idempotency_key=f"val-{uuid.uuid4()}")
+    with (
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start_val,
+        patch.object(harness_validation, "finish_validation") as finish_val,
+    ):
+        harness_validation._dispatch(val_job.id)
+    start_val.assert_not_called()
+    val_job.refresh_from_db()
+    assert val_job.state == HostedHarnessJob.State.FAILED
+    finish_val.assert_called_once_with(val_job.id)
+
+
+@pytest.mark.parametrize(("configured", "error"), UNUSABLE)
+def test_conversation_run_dispatch_refuses_unusable_public_base_url(
+    user, workspace, settings, configured, error
+):
+    settings.HARNESS_PUBLIC_BASE_URL = configured
+    environment = _queued_job(user, workspace, idempotency_key=f"conv-{uuid.uuid4()}")
+    conversation = HostedHarnessConversation.no_workspace_objects.create(
+        job=environment,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    HostedHarnessScenario.no_workspace_objects.create(
+        job=environment,
+        scenario_key="scenario-1",
+        number=1,
+        name="Scenario 1",
+    )
+
+    with (
+        patch("simulate.services.harness_usage.require_harness_call_usage"),
+        patch(
+            "simulate.services.hosted_harness.create_selected_harness_run"
+        ) as create_run,
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start_conv,
+        pytest.raises(HostedHarnessError) as conv_err,
+    ):
+        start_conversation_run(conversation, numbers=[1], ranges=[], trials=1)
+
+    assert conv_err.value.code == error
+    create_run.assert_not_called()
+    start_conv.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "configured",
+    ["http://platform.example", "https://", "https:///callback"],
+)
+def test_gateway_collector_refuses_http_or_hostless_public_base_url(
+    monkeypatch, configured
+):
+    monkeypatch.delenv("ALK_HOSTED_FI_BASE_URL", raising=False)
+    monkeypatch.delenv("FI_BASE_URL", raising=False)
+    monkeypatch.setenv("HARNESS_PUBLIC_BASE_URL", configured)
+
+    with pytest.raises(HostedHarnessError) as collector_err:
+        hosted_harness_gateway._sandbox_collector_url()
+    assert collector_err.value.code == "public_base_url_invalid"
+
+    with pytest.raises(HostedHarnessError) as material_err:
+        hosted_harness_gateway._platform_simulator_material()
+    assert material_err.value.code == "public_base_url_invalid"
+
+
+def test_gateway_export_refuses_http_public_base_url_before_issuing_credentials(
+    organization, workspace, user, settings, monkeypatch
+):
+    from simulate.tests.test_hosted_harness_gateway import _ExportWorld
+
+    world = _ExportWorld(
+        organization,
+        workspace,
+        user,
+        settings,
+        monkeypatch,
+        tag="http-public-base",
+        instrumentation="traceai",
+        collector=None,
+    )
+    monkeypatch.setenv("HARNESS_PUBLIC_BASE_URL", "http://platform.example.test")
+
+    plan = hosted_harness_gateway._plan_observability_export(
+        world.job,
+        world.job.payload,
+        selected_snapshot=world.gateway.snapshot,
+        allowed_domains=(),
+        max_egress_domains=None,
+    )
+
+    assert plan.export is None
+    assert plan.collector_url is None
+    assert world.credential_calls == []

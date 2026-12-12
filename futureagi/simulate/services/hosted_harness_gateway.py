@@ -1572,15 +1572,18 @@ def _noise_catalogue_setting() -> str:
 
 def _sandbox_collector_url() -> str:
     """The collector address a sandbox can reach, as configured; empty when none is."""
-    return str(
-        os.environ.get("ALK_HOSTED_FI_BASE_URL")
-        # The harness callback URL is already required to be sandbox-reachable. It is a
-        # safer fallback than FI_BASE_URL, which commonly names an internal Compose/K8s
-        # service (for example ``http://backend:80``) that cannot resolve from E2B.
-        or os.environ.get("HARNESS_PUBLIC_BASE_URL")
-        or os.environ.get("FI_BASE_URL")
-        or ""
-    ).strip()
+    explicit = str(os.environ.get("ALK_HOSTED_FI_BASE_URL") or "").strip()
+    if explicit:
+        return explicit
+    # The harness callback URL is already required to be sandbox-reachable. It is a
+    # safer fallback than FI_BASE_URL, which commonly names an internal Compose/K8s
+    # service (for example ``http://backend:80``) that cannot resolve from E2B.
+    raw_public = str(os.environ.get("HARNESS_PUBLIC_BASE_URL") or "").strip()
+    if raw_public:
+        from simulate.services.hosted_harness_ingress import public_base_url
+
+        return public_base_url(raw=raw_public)
+    return str(os.environ.get("FI_BASE_URL") or "").strip()
 
 
 def platform_model_gateway(for_sandbox: bool = False) -> tuple[str, str]:
