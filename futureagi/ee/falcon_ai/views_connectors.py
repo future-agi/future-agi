@@ -468,10 +468,16 @@ class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
             return _gm.bad_request(client_refusal)
         changes = {**changes, **client_changes}
 
-        # A connector moved to another address keeps none of the old sign-in;
-        # a credential sent with the move is the one kept.
+        # A connector moved to another address keeps none of the old sign-in,
+        # nor the tools found there; a credential sent with the move is kept.
         if moved:
-            changes = {**_cleared_sign_in(), **changes}
+            changes = {
+                **_cleared_sign_in(),
+                "discovered_tools": [],
+                "enabled_tool_names": [],
+                "last_discovery_at": None,
+                **changes,
+            }
 
         if changes:
             save_connector(connector, changes)

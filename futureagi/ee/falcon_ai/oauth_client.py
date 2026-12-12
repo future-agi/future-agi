@@ -278,7 +278,9 @@ def _build_authorization_url(connector, redirect_uri: str) -> str:
         previous = metadata if isinstance(metadata, dict) else {}
         metadata = discover_oauth_metadata(connector.server_url)
         connector.oauth_server_metadata = metadata
-        if _authorization_server_changed(previous, metadata):
+        # With nothing cached before, this is the first discovery, not a move:
+        # a client the owner entered for this connector is kept.
+        if previous and _authorization_server_changed(previous, metadata):
             # A different authorization server: the client registration and
             # any grant came from the previous one, so start both again.
             connector.oauth_client_id = ""
@@ -291,6 +293,8 @@ def _build_authorization_url(connector, redirect_uri: str) -> str:
                 "oauth_refresh_token",
                 "oauth_token_expires_at",
             ]
+            # The client ID was just cleared: register one with the new server.
+            needs_registration = True
 
     # The sign-in link opens in the person's browser; no link is built on an
     # address that is not allowed for it, and nothing is registered or saved.

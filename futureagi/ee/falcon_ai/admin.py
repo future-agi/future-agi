@@ -2,7 +2,9 @@ import hashlib
 import json
 
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.db import router, transaction
+from django.http import HttpResponseRedirect
 
 from ee.falcon_ai.models import (
     Conversation,
@@ -171,6 +173,8 @@ class MCPConnectorAdminForm(forms.ModelForm):
 
 @admin.register(MCPConnector)
 class MCPConnectorAdmin(admin.ModelAdmin):
+    # Refuses a page loaded before another edit of the connector.
+    form = MCPConnectorAdminForm
     exclude = (
         "auth_header_value",
         "oauth_client_secret",
@@ -213,6 +217,7 @@ class MCPConnectorAdmin(admin.ModelAdmin):
         "is_verified",
     )
     # Readonly credential columns are NOT rendered either (including ciphertext).
+    # The page version is a hidden field: the page must post it back.
     fields = (
         "id",
         "name",
@@ -221,6 +226,7 @@ class MCPConnectorAdmin(admin.ModelAdmin):
         "is_verified",
         "created_at",
         "updated_at",
+        PAGE_VERSION_FIELD,
     )
 
     def has_add_permission(self, request):
@@ -233,15 +239,43 @@ class MCPConnectorAdmin(admin.ModelAdmin):
 
         if not change:
             raise PermissionDenied("Connector creation requires the connector API")
-        save_connector(
-            obj,
-            {
-                name: getattr(obj, name)
-                for name in ("name", "is_active")
-                if name in form.changed_data
-            },
-            fresh_metadata=True,
-        )
+        # The edit was made for the server the page showed: a repoint landing
+        # after the form check is not saved over. Other credential writes in
+        # between are fine, as only name and is_active are written.
+        target = (obj.server_url, obj.transport)
+        alias = router.db_for_write(MCPConnector)
+        with transaction.atomic(using=alias):
+            locked = (
+                MCPConnector._base_manager.using(alias)
+                .select_for_update()
+                .filter(pk=obj.pk)
+                .first()
+            )
+            if locked is not None and (locked.server_url, locked.transport) != target:
+                obj._page_stale = True
+                self.message_user(request, CONNECTOR_PAGE_STALE, level=messages.ERROR)
+                return
+            save_connector(
+                obj,
+                {
+                    name: getattr(obj, name)
+                    for name in ("name", "is_active")
+                    if name in form.changed_data
+                },
+                fresh_metadata=True,
+            )
+
+    def log_change(self, request, obj, message):
+        # Nothing was saved: no "changed" entry in the admin history.
+        if getattr(obj, "_page_stale", False):
+            return None
+        return super().log_change(request, obj, message)
+
+    def response_change(self, request, obj):
+        # Nothing was saved: back to the change page with the error only.
+        if getattr(obj, "_page_stale", False):
+            return HttpResponseRedirect(request.path)
+        return super().response_change(request, obj)
 
     def delete_queryset(self, request, queryset):
         from ee.falcon_ai.disconnect import disconnect_mcp
