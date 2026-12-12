@@ -159,6 +159,11 @@ def _shared_trace(
         "_get_shared_trace_project_id",
         lambda *_: str(context.observe_project.id),
     )
+    # The evidence read of every stored row of the trace, run for each link,
+    # is stood in as naming nothing: the rows served decide.
+    context.monkeypatch.setattr(
+        shared_link, "_shared_trace_version_evidence", lambda *_: ((), False)
+    )
     context.monkeypatch.setattr(
         CHSpanReader, "to_django_dict", staticmethod(lambda span: span.served)
     )
