@@ -843,6 +843,8 @@ export default function ApprovalsTab({ gatewayId }) {
             direction="row"
             spacing={1}
             alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
             sx={{ mt: 1.5 }}
           >
             {!row.call && (

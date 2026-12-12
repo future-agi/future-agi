@@ -88,7 +88,9 @@ def _url_refused(url):
     the operator listed, and loopback and private addresses unless an entry
     of the list matches them. A host that does not resolve here is the
     gateway's to report. ``BLOCKED_PORTS`` is refused as well, a rule of this
-    backend's URL checks that the gateway's guard does not have.
+    backend's URL checks that the gateway's guard does not have; it applies to
+    the URL as sent, and redirects the gateway follows are held to the
+    gateway's egress guard, which has no port rule.
     """
     try:
         check_destination(url)

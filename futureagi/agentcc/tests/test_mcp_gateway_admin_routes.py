@@ -520,38 +520,23 @@ def test_approvals_list_without_a_gateway_reply_is_502(auth_client):
 
 
 @pytest.mark.parametrize("role", ["owner", "admin"])
-def test_decision_approves_with_the_shown_arguments(
-    role, auth_client, user, organization, role_client
+def test_decision_refuses_to_approve_without_shown_arguments(
+    role, auth_client, role_client
 ):
-    client, actor = (
-        (auth_client, user)
+    payload = {"decision": "approve", "args_hash": ARGS_HASH.upper()}
+    # No call arguments are recorded on this deployment, so no reviewer has
+    # seen them: approving is refused before the gateway is asked.
+    client = (
+        auth_client
         if role == "owner"
-        else role_client(OrganizationRoles.ADMIN, Level.ADMIN)
+        else role_client(OrganizationRoles.ADMIN, Level.ADMIN)[0]
     )
-    decided = _approval(
-        organization,
-        status="approved",
-        decided_by=str(actor.pk),
-        decided_at="2026-12-12T10:01:00Z",
-    )
-    with _gateway("mcp_approval_decision", returns=(200, decided)) as decide:
-        response = client.post(
-            DECISION,
-            {"decision": "approve", "args_hash": ARGS_HASH.upper()},
-            format="json",
-        )
-    assert _body(response, 200) == {
-        "status": True,
-        "result": _named(decided, decided_by_name=actor.name),
-    }
+    with _gateway("mcp_approval_decision", returns=(200, {})) as decide:
+        response = client.post(DECISION, payload, format="json")
+    body = _body(response, 409)
+    assert body["code"] == "approval_args_not_shown"
     assert response["Cache-Control"] == "no-store"
-    _, org_id, approval_id, decision = decide.call_args.args
-    assert (org_id, approval_id, decision) == (
-        str(organization.id),
-        APPROVAL_ID,
-        "approve",
-    )
-    assert decide.call_args.kwargs == {"actor": str(actor.pk), "args_hash": ARGS_HASH}
+    decide.assert_not_called()
 
 
 def test_decision_denies_without_arguments(auth_client, user, organization):
@@ -664,9 +649,7 @@ def test_decision_on_a_malformed_approval_id_is_not_found(auth_client):
 )
 def test_decision_maps_gateway_errors(reply, status, code, auth_client):
     with _gateway("mcp_approval_decision", returns=reply) as decide:
-        response = auth_client.post(
-            DECISION, {"decision": "approve", "args_hash": ARGS_HASH}, format="json"
-        )
+        response = auth_client.post(DECISION, {"decision": "deny"}, format="json")
     assert _body(response, status)["code"] == code
     decide.assert_called_once()
 

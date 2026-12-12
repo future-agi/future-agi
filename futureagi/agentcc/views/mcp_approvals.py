@@ -245,6 +245,15 @@ class MCPApprovalDecisionView(_ApprovalView):
         if not _APPROVAL_ID_FORM.fullmatch(approval_id):
             return self._gm.not_found(APPROVAL_NOT_FOUND)
         data = request.validated_data
+        # The arguments of a held call are not recorded on this deployment, so
+        # no reviewer has seen them: approving is refused here and only a
+        # denial reaches the gateway.
+        if data["decision"] == "approve":
+            return self._gm.custom_error_response(
+                409,
+                APPROVAL_CONFLICTS["approval_args_not_shown"],
+                code="approval_args_not_shown",
+            )
         try:
             status, body = get_gateway_client().mcp_approval_decision(
                 str(request.organization.id),
