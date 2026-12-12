@@ -41,8 +41,8 @@ func newTwoHostFallbackServer(t *testing.T, stream, orgChains, cacheOn bool) (*S
 	return newTwoHostFallbackServerWithChain(t, stream, orgChains, cacheOn, []string{"fallback", "allowed-fallback"})
 }
 
-// recordingUpstream answers with the model it was sent, and records it.
-func recordingUpstream(t *testing.T, stream bool) (*httptest.Server, *fallbackUpstream) {
+// fallbackRecordingUpstream answers with the model it was sent, and records it.
+func fallbackRecordingUpstream(t *testing.T, stream bool) (*httptest.Server, *fallbackUpstream) {
 	t.Helper()
 	up := &fallbackUpstream{}
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,8 +73,8 @@ func newTwoHostFallbackServerWithChain(t *testing.T, stream, orgChains, cacheOn 
 // hook that adjusts the gateway config before the server is built.
 func newTwoHostFallbackServerWith(t *testing.T, stream, orgChains, cacheOn bool, chain []string, adjust func(*config.Config)) (*Server, *httptest.Server, *fallbackUpstream, *fallbackUpstream) {
 	t.Helper()
-	firstServer, first := recordingUpstream(t, stream)
-	sharedServer, shared := recordingUpstream(t, stream)
+	firstServer, first := fallbackRecordingUpstream(t, stream)
+	sharedServer, shared := fallbackRecordingUpstream(t, stream)
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
 	t.Cleanup(primary.Close)
 
@@ -386,7 +386,7 @@ const routedHost = "routed"
 // routed records each model routedHost is sent.
 func newRoutedFallbackServer(t *testing.T, stream, orgChains bool, chain []string, adjust func(*config.Config)) (srv *Server, gateway *httptest.Server, first, shared, routed *fallbackUpstream) {
 	t.Helper()
-	routedServer, routed := recordingUpstream(t, stream)
+	routedServer, routed := fallbackRecordingUpstream(t, stream)
 	srv, gateway, first, shared = newTwoHostFallbackServerWith(t, stream, orgChains, false, chain, func(cfg *config.Config) {
 		cfg.Providers[routedHost] = config.ProviderConfig{BaseURL: routedServer.URL, APIFormat: "openai", Models: []string{"routed-model"}}
 		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{

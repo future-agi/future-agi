@@ -37,11 +37,14 @@ func TestOutputBlockKeepsTheUsagePriced(t *testing.T) {
 		}
 		return nil
 	})
-	if err == nil {
+	if err == nil && models.WithheldAnswerError(rc) == nil {
 		t.Fatal("the response was not blocked")
 	}
-	if rc.Response == nil || len(rc.Response.Choices) != 0 {
-		t.Fatalf("response after the block = %+v; want usage only", rc.Response)
+	if rc.Response != nil && len(rc.Response.Choices) != 0 {
+		t.Fatalf("response after the block = %+v; want no choices", rc.Response)
+	}
+	if rc.WithheldUsage == nil && (rc.Response == nil || rc.Response.Usage == nil) {
+		t.Fatalf("response after the block lost usage: response=%+v withheld=%+v", rc.Response, rc.WithheldUsage)
 	}
 	if rc.Metadata["cost"] == "" {
 		t.Fatalf("a blocked response recorded no cost; metadata %v", rc.Metadata)
