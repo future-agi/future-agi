@@ -178,6 +178,17 @@ def private_allow() -> tuple[_AllowEntry, ...]:
     return tuple(entries)
 
 
+def check_destination(url: str) -> None:
+    """Check ``url``'s host as ``fetch`` does before it dials, without
+    connecting: an http(s) URL with a host, never a metadata host, and every
+    address the host resolves to public or matched by an entry of
+    ``private_allow()``. Raises ``EgressRefused`` (``invalid_url``,
+    ``forbidden``, ``not_allowed`` or ``unresolvable``). The https rule is
+    not checked here."""
+    _scheme, host, port, _target = _split(url)
+    _resolve_checked(host, port, private_allow())
+
+
 def fetch(
     url: str,
     *,

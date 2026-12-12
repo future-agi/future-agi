@@ -123,6 +123,11 @@ const UNCONFIRMED =
 // Why a pending request offers Deny only.
 const NO_APPROVE =
   "This request can't be approved here because its arguments are not shown.";
+// A request that comes with no stored call at all: this version keeps no
+// record of a held call's arguments, so approving can't be offered whatever
+// the capture settings. Shown where Approve would be, beside Deny.
+const APPROVE_UNAVAILABLE =
+  "Approving isn't available in this version yet, so this request can only be denied.";
 const FINGERPRINT = /^[a-f0-9]{64}$/i;
 // Approve is offered only while the arguments the approval binds are shown in
 // full: the stored call is recorded and matched, every line is text, nothing
@@ -254,7 +259,9 @@ function CallSummary({
   willSend = false,
 }) {
   const call = row?.call;
-  if (!call) return <NotShown text={NO_ARGUMENTS} pending={pending} />;
+  // Why it offers Deny only is said beside Deny (APPROVE_UNAVAILABLE), not
+  // here: missing arguments are not what holds approving back.
+  if (!call) return <NotShown text={NO_ARGUMENTS} />;
   if (!call.recorded)
     return (
       <NotShown text={REASONS[call.reason] || NOT_RECORDED} pending={pending} />
@@ -832,7 +839,19 @@ export default function ApprovalsTab({ gatewayId }) {
           <UsedCall used={row.used_call} toolCalls={toolCallExplorer} />
         )}
         {pending && (
-          <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+            sx={{ mt: 1.5 }}
+          >
+            {!row.call && (
+              <Typography typography="s2" color="text.secondary">
+                {APPROVE_UNAVAILABLE}
+              </Typography>
+            )}
             {argumentsShown(row) && (
               <Button
                 variant="contained"

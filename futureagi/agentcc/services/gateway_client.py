@@ -1,5 +1,6 @@
 import json
 import os
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -17,6 +18,8 @@ from tfc.ee_loader import is_cloud_env
 logger = structlog.get_logger(__name__)
 
 DEFAULT_TIMEOUT = 10.0
+# The gateway gives a probe up to 15 seconds; this leaves it room to answer.
+MCP_PROBE_TIMEOUT = 20.0
 
 
 def resolve_gateway_public_url():
@@ -64,6 +67,20 @@ class GatewayClientError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
+
+
+def gateway_error_code(body):
+    """The error code of a gateway error reply, or "".
+
+    The admin API sends either ``{"error": "<code>"}`` or
+    ``{"error": {"code": "<code>", ...}}``.
+    """
+    if not isinstance(body, dict):
+        return ""
+    error = body.get("error")
+    if isinstance(error, dict):
+        error = error.get("code")
+    return error if isinstance(error, str) else ""
 
 
 class GatewayClient:
@@ -305,6 +322,92 @@ class GatewayClient:
     def mcp_prompts(self):
         """Get all registered MCP prompts."""
         return self._request("GET", "/-/mcp/prompts")
+
+    # --- MCP admin, scoped to one organization ---
+
+    def _mcp_admin_request(
+        self, method, path, *, params=None, json_body=None, timeout=DEFAULT_TIMEOUT
+    ):
+        """Send one org-scoped MCP admin call and return ``(status, body)``.
+
+        ``body`` is the decoded JSON reply, or None when there is none. Any
+        status is returned as it is, so the caller can tell the gateway's
+        error codes apart (see ``gateway_error_code``). A call that gets no
+        reply raises ``GatewayClientError``: 504 on a timeout, else 502.
+        """
+        url = f"{self.base_url}{path}"
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                resp = client.request(
+                    method,
+                    url,
+                    headers=self._headers(),
+                    params=params,
+                    json=json_body,
+                )
+        except httpx.TimeoutException as e:
+            raise GatewayClientError(
+                "Gateway request timed out",
+                status_code=504,
+                error_code="timeout",
+            ) from e
+        except httpx.HTTPError as e:
+            raise GatewayClientError(
+                f"Gateway request failed: {type(e).__name__}",
+                status_code=502,
+                error_code="gateway_unavailable",
+            ) from e
+        try:
+            body = resp.json() if resp.content else None
+        except ValueError:
+            body = None
+        return resp.status_code, body
+
+    def mcp_served_tools(self, org_id, vs="", key_id="", server_id=""):
+        """The tools the gateway serves ``org_id``, optionally narrowed to one
+        virtual server, key or upstream server: ``(status, body)``."""
+        params = {"org_id": org_id}
+        for name, value in (("vs", vs), ("key_id", key_id), ("server_id", server_id)):
+            if value:
+                params[name] = value
+        return self._mcp_admin_request("GET", "/-/mcp/served-tools", params=params)
+
+    def mcp_approvals(self, org_id, status="", cursor="", limit=None):
+        """``org_id``'s MCP approvals: ``(status, body)``."""
+        params = {"org_id": org_id}
+        if status:
+            params["status"] = status
+        if cursor:
+            params["cursor"] = cursor
+        if limit is not None:
+            params["limit"] = str(limit)
+        return self._mcp_admin_request("GET", "/-/mcp/approvals", params=params)
+
+    def mcp_approval_decision(self, org_id, approval_id, decision, actor, args_hash=""):
+        """Approve or deny one of ``org_id``'s pending approvals:
+        ``(status, body)``. The gateway answers 404 for an approval of
+        another organization."""
+        body = {"org_id": org_id, "decision": decision, "actor": actor}
+        if args_hash:
+            body["args_hash"] = args_hash
+        return self._mcp_admin_request(
+            "POST",
+            f"/-/mcp/approvals/{quote(approval_id, safe='')}/decision",
+            json_body=body,
+        )
+
+    def mcp_probe(self, org_id, probe):
+        """Test an upstream MCP URL for ``org_id``: ``(status, body)``.
+
+        ``probe`` holds the url, transport, auth, catalog_ref and
+        part_values to send. Nothing is stored by the gateway.
+        """
+        return self._mcp_admin_request(
+            "POST",
+            "/-/mcp/probe",
+            json_body={**probe, "org_id": org_id},
+            timeout=MCP_PROBE_TIMEOUT,
+        )
 
     # --- Account Pools (Connected Accounts) ---
 

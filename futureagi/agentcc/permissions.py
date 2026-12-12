@@ -11,6 +11,7 @@ from tfc.constants.levels import Level
 GATEWAY_ADMIN_MESSAGE = (
     "Only an organization Owner or Admin can change the gateway's configuration."
 )
+MEMBERSHIP_REQUIRED = "Organization membership is required."
 
 
 def may_change_gateway(user, organization) -> bool:
@@ -35,6 +36,20 @@ class IsOrgGatewayAdmin(BasePermission):
 
     def has_permission(self, request, view):
         return is_gateway_admin(request)
+
+
+class IsOrgMember(BasePermission):
+    """Allow active members of ``request.organization``, Viewer and up."""
+
+    message = MEMBERSHIP_REQUIRED
+
+    def has_permission(self, request, view):
+        user = getattr(request, "user", None)
+        organization = getattr(request, "organization", None)
+        if user is None or not user.is_authenticated or organization is None:
+            return False
+        level = user.get_membership_level(organization)
+        return level is not None and level >= Level.VIEWER
 
 
 class IsAdminToken(BasePermission):

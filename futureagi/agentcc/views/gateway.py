@@ -41,6 +41,7 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
+from agentcc.permissions import IsOrgMember
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -73,6 +74,10 @@ from agentcc.serializers.contracts import (
     GatewayProvidersResponseSerializer,
     GatewayProviderUpdateRequestSerializer,
     GatewayToggleGuardrailRequestSerializer,
+)
+from agentcc.serializers.mcp_gateway_admin import (
+    GatewayMCPServedToolsQuerySerializer,
+    GatewayMCPServedToolsResponseSerializer,
 )
 from agentcc.serializers.org_config import (
     MissingEvalId,
@@ -128,6 +133,7 @@ from agentcc.services.credential_manager import (
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
     GatewayClientError,
+    gateway_error_code,
     get_gateway_client,
 )
 from agentcc.services.org_config_secrets import (
@@ -269,6 +275,20 @@ GATEWAY_BAD_REQUEST_OR_NOT_FOUND_RESPONSES = {
     **GATEWAY_BAD_REQUEST_RESPONSES,
     **GATEWAY_NOT_FOUND_RESPONSES,
 }
+MCP_SERVED_TOOLS_ERROR_RESPONSES = dict.fromkeys(
+    (400, 401, 403, 404, 502), AgentccErrorResponseSerializer
+)
+
+# The gateway's not-found codes for a served-tools read: the org has no MCP
+# configuration, or the virtual server, key or upstream server named is not
+# one of the org's. Any other refusal means the runtime could not answer.
+MCP_SERVED_TOOLS_NOT_FOUND = {
+    "org_not_found": "This organization has no MCP configuration on the gateway.",
+    "virtual_server_not_found": "The virtual server was not found.",
+    "key_not_found": "The API key was not found.",
+    "server_not_found": "The MCP server was not found.",
+}
+MCP_RUNTIME_UNAVAILABLE = "The gateway's MCP runtime could not answer. Retry shortly."
 
 _BUDGET_LEVEL_KEY_ALIASES = {
     "orgLimit": "org_limit",
@@ -2313,6 +2333,58 @@ class AgentccGatewayViewSet(ViewSet):
     @action(detail=True, methods=["get"], url_path="mcp-tools")
     def mcp_tools(self, request, pk=None):
         return self._gm.success_response([])
+
+    @validated_request(
+        query_serializer=GatewayMCPServedToolsQuerySerializer,
+        responses={
+            200: GatewayMCPServedToolsResponseSerializer,
+            **MCP_SERVED_TOOLS_ERROR_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="mcp-served-tools",
+        permission_classes=[IsAuthenticated, IsOrgMember],
+    )
+    def mcp_served_tools(self, request, pk=None):
+        """The tools the gateway's MCP runtime serves this organization.
+
+        Any active member, Viewer and up, as for the other MCP reads. ``vs``,
+        ``key_id`` and ``server_id`` narrow the list; the organization is the
+        caller's own.
+        """
+        query = request.validated_query_data
+        try:
+            status, body = get_gateway_client().mcp_served_tools(
+                self._current_org_id(request),
+                vs=query.get("vs", ""),
+                key_id=query.get("key_id", ""),
+                server_id=query.get("server_id", ""),
+            )
+        except GatewayClientError as e:
+            log_failure(logger, "mcp_served_tools_gateway_error", e)
+            return self._gm.custom_error_response(
+                502, MCP_RUNTIME_UNAVAILABLE, code="gateway_unavailable"
+            )
+        if status == 200 and isinstance(body, dict):
+            tools = body.get("tools") or []
+            if isinstance(tools, list):
+                return self._gm.success_response(tools)
+        code = gateway_error_code(body)
+        if status == 404 and code in MCP_SERVED_TOOLS_NOT_FOUND:
+            return self._gm.custom_error_response(
+                404, MCP_SERVED_TOOLS_NOT_FOUND[code], code=code
+            )
+        logger.warning(
+            "mcp_served_tools_gateway_refused",
+            gateway_status=status,
+            gateway_code=code,
+        )
+        return self._gm.custom_error_response(
+            502, MCP_RUNTIME_UNAVAILABLE, code="gateway_unavailable"
+        )
 
     @validated_request(
         request_serializer=GatewayMCPServerUpdateRequestSerializer,
