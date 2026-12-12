@@ -10,6 +10,7 @@ from typing import Any
 HARNESS_BINDING_TOKEN_KEY = "harness_binding_token"
 HARNESS_TRACE_IDS_KEY = "harness_trace_ids"
 HARNESS_PROVIDER_CALL_IDS_KEY = "harness_provider_call_ids"
+HARNESS_TOOL_TRACE_EXECUTION_KEY = "harness_tool_trace_execution_key"
 
 
 class ToolCallIdentifierKind(StrEnum):
@@ -203,6 +204,7 @@ def build_call_tool_trace_identity(
     resolved_execution_keys = _collect_strings(
         (
             execution_key,
+            call_metadata.get(HARNESS_TOOL_TRACE_EXECUTION_KEY),
             call_metadata.get("harness_execution_key"),
         )
     )

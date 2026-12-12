@@ -65,9 +65,11 @@ from simulate.services.public_benchmark_runtime.grading import (
 from simulate.services.tool_call_ownership import (
     HARNESS_BINDING_TOKEN_KEY,
     HARNESS_PROVIDER_CALL_IDS_KEY,
+    HARNESS_TOOL_TRACE_EXECUTION_KEY,
     HARNESS_TRACE_IDS_KEY,
     CallToolTraceIdentity,
     build_call_tool_trace_identity,
+    clean_identifier,
     extract_transcript_identifiers,
     filter_tool_calls_for_call,
 )
@@ -1234,6 +1236,11 @@ def _apply_receipt_to_call(
     # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
     # The case this call ran, stored once for every reader (a receipt's `scenario_key` names the execution).
     metadata[SCENARIO_KEY] = metadata.get(SCENARIO_KEY) or case_key(allocation)
+    cleaned_execution_key = clean_identifier(scenario_key)
+    if cleaned_execution_key is not None:
+        metadata[HARNESS_TOOL_TRACE_EXECUTION_KEY] = cleaned_execution_key
+    else:
+        metadata.pop(HARNESS_TOOL_TRACE_EXECUTION_KEY, None)
     unverified = unverified_checks(job, metadata[SCENARIO_KEY])
     if unverified:
         metadata[UNVERIFIED_KEY] = unverified
@@ -1368,17 +1375,6 @@ def _apply_receipt_to_call(
             call.recording_available = True
             update_fields.append("recording_available")
 
-        transcript = next(
-            (item for item in artifacts if item.kind == "transcript"), None
-        )
-        base_time = None
-        if transcript is not None:
-            base_time = _ingest_hosted_transcript(call, transcript, metadata)
-            chat_stored = (
-                call.simulation_call_type == CallExecution.SimulationCallType.TEXT
-            )
-            call.transcript_available = True
-            update_fields.append("transcript_available")
         connected_provider_call_ids = sorted(
             _connected_provider_call_ids(job, scenario_key)
         )
@@ -1386,11 +1382,27 @@ def _apply_receipt_to_call(
             metadata[HARNESS_PROVIDER_CALL_IDS_KEY] = connected_provider_call_ids
         else:
             metadata.pop(HARNESS_PROVIDER_CALL_IDS_KEY, None)
+        transcript = next(
+            (item for item in artifacts if item.kind == "transcript"), None
+        )
+        base_time = None
+        if transcript is not None:
+            base_time = _ingest_hosted_transcript(
+                call,
+                transcript,
+                metadata,
+                execution_key=cleaned_execution_key,
+            )
+            chat_stored = (
+                call.simulation_call_type == CallExecution.SimulationCallType.TEXT
+            )
+            call.transcript_available = True
+            update_fields.append("transcript_available")
         call_identity = build_call_tool_trace_identity(
             call,
             metadata=metadata,
             receipt_body=body,
-            execution_key=scenario_key,
+            execution_key=cleaned_execution_key,
             provider_call_ids=connected_provider_call_ids,
         )
         tool_trace, tool_calls = _select_and_read_hosted_tool_trace(
@@ -2933,6 +2945,8 @@ def _ingest_hosted_transcript(
     call: CallExecution,
     artifact: HostedHarnessArtifact,
     metadata: dict[str, Any] | None = None,
+    *,
+    execution_key: str | None = None,
 ) -> float | None:
     """Materialize the sealed transcript artifact into the normal call transcript model.
 
@@ -2971,7 +2985,9 @@ def _ingest_hosted_transcript(
             else:
                 metadata.pop(HARNESS_TRACE_IDS_KEY, None)
             transcript_identity = build_call_tool_trace_identity(
-                call, metadata=metadata
+                call,
+                metadata=metadata,
+                execution_key=execution_key,
             )
             record = _call_actor_record(
                 payload.get("call_actors") if isinstance(payload, dict) else None

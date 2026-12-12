@@ -41,6 +41,7 @@ from simulate.services.call_provider import (
     call_agent_provider,
     call_agent_provider_expression,
 )
+from simulate.services.tool_call_ownership import HARNESS_TOOL_TRACE_EXECUTION_KEY
 from simulate.tests.test_agent_setup_service import source_agent
 from tracer.services.simulation_project import ensure_simulation_project
 
@@ -164,7 +165,8 @@ def _allocate_chat_call(
     trial_index: int = 1,
     started_at: datetime | None = None,
     ended_at: datetime | None = None,
-) -> tuple[CallExecution, HostedHarnessExecution]:
+    as_scenario_registration: bool = False,
+) -> tuple[CallExecution, HostedHarnessExecution | HostedHarnessScenario]:
     call = CallExecution.objects.create(
         test_execution=test_execution,
         scenario=scenario,
@@ -179,6 +181,8 @@ def _allocate_chat_call(
         scenario=scenario,
         call_execution=call,
     )
+    if as_scenario_registration:
+        return call, source_scenario
     allocation = HostedHarnessExecution.no_workspace_objects.create(
         job=job,
         source_scenario=source_scenario,
@@ -197,28 +201,40 @@ def _transcript_payload(
     agent_at: float,
     agent_attempted: int,
     extra: dict | None = None,
+    world_actions: list[dict] | None = None,
+    state_changes: list[dict] | None = None,
+    agent_tool_calls: list[dict] | None = None,
 ) -> dict:
+    assistant_message: dict = {
+        "role": "assistant",
+        "content": agent_text,
+        "at": agent_at,
+    }
+    if agent_tool_calls is not None:
+        assistant_message["tool_calls"] = agent_tool_calls
+    if state_changes is None:
+        state_changes = [
+            {
+                "who": "agent",
+                "name": "the agent",
+                "attempted": agent_attempted,
+                "read": agent_attempted,
+                "committed": 0,
+                "faulted": 0,
+                "refused": 0,
+                "duplicate": 0,
+                "no_change": agent_attempted == 0,
+            }
+        ]
     payload: dict = {
         "messages": [
             {"role": "user", "content": customer_text, "at": customer_at},
-            {"role": "assistant", "content": agent_text, "at": agent_at},
+            assistant_message,
         ],
         "world_actors": {
             "door": True,
-            "actions": [],
-            "state_changes": [
-                {
-                    "who": "agent",
-                    "name": "the agent",
-                    "attempted": agent_attempted,
-                    "read": agent_attempted,
-                    "committed": 0,
-                    "faulted": 0,
-                    "refused": 0,
-                    "duplicate": 0,
-                    "no_change": agent_attempted == 0,
-                }
-            ],
+            "actions": world_actions or [],
+            "state_changes": state_changes,
             "records": {"changes": [], "skipped": [], "truncated": 0},
         },
     }
@@ -254,7 +270,13 @@ def _receipt_body(
 
 @pytest.mark.parametrize(
     "identifier_mode",
-    ["call_execution_id", "binding_token", "trace_id", "provider_call_id"],
+    [
+        "call_execution_id",
+        "binding_token",
+        "trace_id",
+        "provider_call_id",
+        "execution_key",
+    ],
 )
 def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
     auth_client, organization, workspace, storage, identifier_mode
@@ -271,6 +293,7 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
         test_execution=test_execution,
         scenario=scenario,
         scenario_key="scenario-beta",
+        as_scenario_registration=identifier_mode == "execution_key",
     )
 
     # Overlapping timing: both calls run simultaneously during 1700000000..1700000022.
@@ -294,7 +317,7 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
         beta_extra = {"trace_ids": ["trace-beta-02"]}
         alpha_tag = {"trace_id": "trace-alpha-01"}
         beta_tag = {"trace_id": "trace-beta-02"}
-    else:
+    elif identifier_mode == "provider_call_id":
         alpha_metrics = {"provider_call_id": "prov-alpha-01"}
         HostedHarnessEvent.no_workspace_objects.create(
             event_id=f"ev-{uuid.uuid4().hex[:12]}",
@@ -312,6 +335,66 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
         )
         alpha_tag = {"provider_call_id": "prov-alpha-01"}
         beta_tag = {"provider_call_id": "prov-beta-02"}
+    else:
+        alpha_tag = {"execution_key": "scenario-alpha"}
+        beta_tag = {"execution_key": "scenario-beta"}
+
+    interleaved_world_actions = [
+        {
+            "actor_id": "warehouse",
+            "actor_name": "Warehouse",
+            "name": "pack_order",
+            "outcome": "committed",
+            "at": alpha_start + 5.0,
+            **alpha_tag,
+        },
+        {
+            "actor_id": "billing",
+            "actor_name": "Billing",
+            "name": "cancel_invoice",
+            "outcome": "committed",
+            "at": beta_start + 6.0,
+            **beta_tag,
+        },
+    ]
+    interleaved_state_changes = [
+        {
+            "who": "agent",
+            "name": "the agent",
+            "attempted": 2,
+            "read": 2,
+            "committed": 0,
+            "faulted": 0,
+            "refused": 0,
+            "duplicate": 0,
+            "no_change": False,
+            **alpha_tag,
+        },
+        {
+            "who": "agent",
+            "name": "the agent",
+            "attempted": 1,
+            "read": 1,
+            "committed": 0,
+            "faulted": 0,
+            "refused": 0,
+            "duplicate": 0,
+            "no_change": False,
+            **beta_tag,
+        },
+    ]
+    interleaved_message_tool_calls = [
+        {
+            "name": "lookup_order",
+            "arguments": {"id": "A-100"},
+            **alpha_tag,
+        },
+        {
+            "name": "lookup_subscription",
+            "arguments": {"id": "B-200"},
+            **beta_tag,
+        },
+    ]
 
     alpha_transcript = _put_artifact(
         storage,
@@ -326,6 +409,9 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
                 agent_at=alpha_start + 12.0,
                 agent_attempted=2,
                 extra=alpha_extra,
+                world_actions=interleaved_world_actions,
+                state_changes=interleaved_state_changes,
+                agent_tool_calls=interleaved_message_tool_calls,
             )
         ).encode("utf-8"),
     )
@@ -342,6 +428,9 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
                 agent_at=beta_start + 14.0,
                 agent_attempted=1,
                 extra=beta_extra,
+                world_actions=list(reversed(interleaved_world_actions)),
+                state_changes=list(reversed(interleaved_state_changes)),
+                agent_tool_calls=list(reversed(interleaved_message_tool_calls)),
             )
         ).encode("utf-8"),
     )
@@ -404,6 +493,15 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
             ),
         )
 
+    call_alpha.refresh_from_db()
+    call_beta.refresh_from_db()
+    alpha_metadata = call_alpha.call_metadata
+    beta_metadata = call_beta.call_metadata
+    assert "harness_execution_key" not in alpha_metadata
+    assert "harness_execution_key" not in beta_metadata
+    assert alpha_metadata[HARNESS_TOOL_TRACE_EXECUTION_KEY] == "scenario-alpha"
+    assert beta_metadata[HARNESS_TOOL_TRACE_EXECUTION_KEY] == "scenario-beta"
+
     alpha_response = auth_client.get(CALL_DETAIL_URL.format(call_alpha.id))
     beta_response = auth_client.get(CALL_DETAIL_URL.format(call_beta.id))
     assert alpha_response.status_code == status.HTTP_200_OK, alpha_response.data
@@ -412,33 +510,54 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
     alpha_data = alpha_response.json()
     beta_data = beta_response.json()
 
+    alpha_agent_calls = [
+        item for item in alpha_data["function_calls"] if item["kind"] == "agent_call"
+    ]
+    alpha_world_actions = [
+        item
+        for item in alpha_data["function_calls"]
+        if item["kind"] == "world_actor_action"
+    ]
+    alpha_reply_tools = alpha_data["transcript"][1]["content"][0]["tool_calls"]
+    alpha_state_changes = alpha_data["trial_state"]["state_changes"]
     assert [turn["speaker_role"] for turn in alpha_data["transcript"]] == [
         "user",
         "assistant",
     ]
     assert [turn["start_time_ms"] for turn in alpha_data["transcript"]] == [0, 12000]
-    assert [item["name"] for item in alpha_data["function_calls"]] == [
+    assert [item["name"] for item in alpha_reply_tools] == ["lookup_order"]
+    assert [item["name"] for item in alpha_agent_calls] == [
         "lookup_order",
         "check_shipment",
     ]
-    assert [item["start_time_ms"] for item in alpha_data["function_calls"]] == [
-        3000,
-        7500,
-    ]
+    assert [item["start_time_ms"] for item in alpha_agent_calls] == [3000, 7500]
+    assert [item["name"] for item in alpha_world_actions] == ["pack_order"]
+    assert [item["start_time_ms"] for item in alpha_world_actions] == [5000]
     assert alpha_data["tool_call_count"] == 2
-    assert alpha_data["trial_state"]["state_changes"][0]["attempted"] == 2
+    assert [item["attempted"] for item in alpha_state_changes] == [2]
 
+    beta_agent_calls = [
+        item for item in beta_data["function_calls"] if item["kind"] == "agent_call"
+    ]
+    beta_world_actions = [
+        item
+        for item in beta_data["function_calls"]
+        if item["kind"] == "world_actor_action"
+    ]
+    beta_reply_tools = beta_data["transcript"][1]["content"][0]["tool_calls"]
+    beta_state_changes = beta_data["trial_state"]["state_changes"]
     assert [turn["speaker_role"] for turn in beta_data["transcript"]] == [
         "user",
         "assistant",
     ]
     assert [turn["start_time_ms"] for turn in beta_data["transcript"]] == [0, 14000]
-    assert [item["name"] for item in beta_data["function_calls"]] == [
-        "lookup_subscription"
-    ]
-    assert [item["start_time_ms"] for item in beta_data["function_calls"]] == [4000]
+    assert [item["name"] for item in beta_reply_tools] == ["lookup_subscription"]
+    assert [item["name"] for item in beta_agent_calls] == ["lookup_subscription"]
+    assert [item["start_time_ms"] for item in beta_agent_calls] == [4000]
+    assert [item["name"] for item in beta_world_actions] == ["cancel_invoice"]
+    assert [item["start_time_ms"] for item in beta_world_actions] == [6000]
     assert beta_data["tool_call_count"] == 1
-    assert beta_data["trial_state"]["state_changes"][0]["attempted"] == 1
+    assert [item["attempted"] for item in beta_state_changes] == [1]
 
 
 def test_deduped_shared_tool_trace_artifact_isolates_concurrent_chat_calls(
@@ -1558,3 +1677,72 @@ def test_backfill_call_tool_calls_respects_empty_recorded_trace_on_rerun(
     call_newest.refresh_from_db()
     assert call_recorded.provider_call_data["livekit"]["tool_calls"] == []
     assert call_newest.provider_call_data["livekit"]["tool_calls"] == []
+
+
+def test_backfill_persists_dedicated_execution_key_for_scenario_registration_read(
+    auth_client, organization, workspace, storage
+):
+    _, test_execution, job, attempt, scenario = _make_chat_run(
+        organization, workspace, scenario_count=1
+    )
+    base_dt = datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
+    base_epoch = base_dt.timestamp()
+    call, registration = _allocate_chat_call(
+        job=job,
+        test_execution=test_execution,
+        scenario=scenario,
+        scenario_key="bf-scenario-only",
+        started_at=base_dt,
+        as_scenario_registration=True,
+    )
+    mixed_rows = [
+        {
+            "name": "own_exec_tool",
+            "at": base_epoch + 2.0,
+            "execution_key": "bf-scenario-only",
+        },
+        {
+            "name": "foreign_exec_tool",
+            "at": base_epoch + 3.0,
+            "execution_key": "other-scenario",
+        },
+    ]
+    call.status = CallExecution.CallStatus.COMPLETED
+    call.provider_call_data = {"livekit": {"tool_calls": list(mixed_rows)}}
+    call.call_metadata = {}
+    call.save(update_fields=["status", "provider_call_data", "call_metadata"])
+
+    _put_artifact(
+        storage,
+        job,
+        scenario_key="bf-scenario-only",
+        kind="tool_trace",
+        payload_bytes=_jsonl_bytes(mixed_rows),
+        content_type="application/x-ndjson",
+    )
+    HostedHarnessReceipt.no_workspace_objects.create(
+        job=job,
+        attempt=attempt,
+        scenario=registration,
+        execution=None,
+        attempt_number=1,
+        digest="sha256:" + uuid.uuid4().hex + uuid.uuid4().hex,
+        status="passed",
+        body={"status": "passed", "call": {}},
+    )
+
+    apply_stdout = io.StringIO()
+    call_command(
+        "backfill_call_tool_calls", "--job", str(job.id), "--apply", stdout=apply_stdout
+    )
+    assert "updated=1" in apply_stdout.getvalue()
+
+    call.refresh_from_db()
+    assert "harness_execution_key" not in call.call_metadata
+    assert call.call_metadata[HARNESS_TOOL_TRACE_EXECUTION_KEY] == "bf-scenario-only"
+
+    response = auth_client.get(CALL_DETAIL_URL.format(call.id))
+    assert response.status_code == status.HTTP_200_OK, response.data
+    detail = response.json()
+    assert [item["name"] for item in detail["function_calls"]] == ["own_exec_tool"]
+    assert detail["tool_call_count"] == 1

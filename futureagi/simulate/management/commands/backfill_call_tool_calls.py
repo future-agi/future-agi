@@ -44,8 +44,10 @@ from simulate.services.hosted_harness_validation import storable_jsonb_strings
 from simulate.services.tool_call_ownership import (
     HARNESS_BINDING_TOKEN_KEY,
     HARNESS_PROVIDER_CALL_IDS_KEY,
+    HARNESS_TOOL_TRACE_EXECUTION_KEY,
     HARNESS_TRACE_IDS_KEY,
     build_call_tool_trace_identity,
+    clean_identifier,
     extract_transcript_identifiers,
     filter_tool_calls_for_call,
 )
@@ -399,6 +401,12 @@ def _rebuild_call_tool_calls(
             HARNESS_PROVIDER_CALL_IDS_KEY
         ):
             locked_metadata[HARNESS_PROVIDER_CALL_IDS_KEY] = connected_provider_call_ids
+            metadata_changed = True
+        cleaned_execution_key = clean_identifier(scenario_key)
+        if cleaned_execution_key and not locked_metadata.get(
+            HARNESS_TOOL_TRACE_EXECUTION_KEY
+        ):
+            locked_metadata[HARNESS_TOOL_TRACE_EXECUTION_KEY] = cleaned_execution_key
             metadata_changed = True
         if metadata_changed:
             locked_call.call_metadata = locked_metadata
