@@ -19,7 +19,7 @@ from mcp_server.generated_registry import GeneratedTool, GeneratedToolRegistry
 from mcp_server.response_limits import bounded_response
 from model_hub.models.skills_hub import HubSkill, HubSkillUsageDaily, HubSkillVersion
 from model_hub.services.skills_hub.types import Actor
-from model_hub.services.skills_hub.versions import publish_by_name
+from model_hub.services.skills_hub.versions import create_skill, publish_by_name
 
 SKILL_READS = {
     "list_skills",
@@ -472,6 +472,225 @@ def test_publish_skill_dry_run_and_stale_head_write_nothing(
         assert error.value.status_code == 409, extra
     assert skill_versions.count() == 2
     assert HubSkill.no_workspace_objects.filter(workspace=workspace).count() == 1
+
+
+FIRST_SKILL_CONTENT = (
+    "---\nname: first-skill\n"
+    "description: Use when a workspace needs reusable instructions for reviewing a request.\n"
+    "---\n\nRead the request.\n"
+)
+
+
+@pytest.mark.django_db
+def test_first_skill_playbook_sequence_through_executor(user, organization, workspace):
+    """The tool calls the first-skill playbook makes, in its order."""
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    publish = required_tool(registry, "publish_skill")
+    files = [{"path": "SKILL.md", "content": FIRST_SKILL_CONTENT}]
+
+    who = executor.execute_sync(required_tool(registry, "whoami"), {}, context)
+    assert who["organization"]["id"] == str(organization.id)
+    assert who["default_workspace_id"] == str(workspace.id)
+
+    preview = executor.execute_sync(publish, {"files": files, "dry_run": True}, context)
+    assert preview["action"] == "create" and preview["next_version"] == 1
+    assert not HubSkill.no_workspace_objects.filter(workspace=workspace).exists()
+
+    pushed = executor.execute_sync(
+        publish,
+        {"files": files, "expected_head_version": None, "expected_head_digest": None},
+        context,
+    )
+    assert pushed["unchanged"] is False and pushed["version"]["number"] == 1
+    assert pushed["version"]["labels"] == []
+    skill = HubSkill.no_workspace_objects.get(workspace=workspace)
+    assert str(skill.pk) == pushed["skill"]["id"]
+    assert not skill.labels.exists()
+
+    listed = executor.execute_sync(
+        required_tool(registry, "list_skill_versions"),
+        {"skill_id": str(skill.pk), "page_size": 1},
+        context,
+    )
+    assert listed["results"][0]["number"] == pushed["version"]["number"]
+    assert listed["results"][0]["digest"] == pushed["version"]["digest"]
+    assert not HubSkillUsageDaily.objects.exists()
+
+    rerun = executor.execute_sync(publish, {"files": files, "dry_run": True}, context)
+    assert rerun["action"] == "unchanged"
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            publish,
+            {
+                "files": [
+                    {"path": "SKILL.md", "content": FIRST_SKILL_CONTENT + "\nMore.\n"}
+                ],
+                "expected_head_version": None,
+                "expected_head_digest": None,
+            },
+            context,
+        )
+    assert error.value.status_code == 409
+    assert error.value.data["code"] == "stale_base"
+    assert HubSkillVersion.objects.filter(skill=skill).count() == 1
+
+
+@pytest.mark.django_db
+def test_first_skill_stop_rule_on_draft_only_identity(user, organization, workspace):
+    """A name held by a draft-only identity is not a create, so the agent stops."""
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=Actor(user=user, api_key=None),
+        name="first-skill",
+        description="Use when a workspace needs reusable instructions for reviewing a request.",
+        tags=[],
+    )
+    skill = HubSkill.no_workspace_objects.get(workspace=workspace)
+    assert not HubSkillVersion.objects.filter(skill=skill).exists()
+    preview = executor.execute_sync(
+        required_tool(registry, "publish_skill"),
+        {
+            "files": [{"path": "SKILL.md", "content": FIRST_SKILL_CONTENT}],
+            "dry_run": True,
+            "expected_head_version": None,
+            "expected_head_digest": None,
+        },
+        context,
+    )
+    assert preview["head_version"] is None
+    assert preview["action"] == "publish"
+    assert not HubSkillVersion.objects.filter(skill=skill).exists()
+
+
+@pytest.mark.django_db
+def test_first_skill_dry_run_needs_write_access(user, organization, workspace):
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    viewer = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+        org_level=Level.VIEWER,
+        ws_role=OrganizationRoles.WORKSPACE_VIEWER,
+        ws_level=Level.WORKSPACE_VIEWER,
+        prefix="skills-viewer",
+    )
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=viewer, organization=organization, workspace=workspace
+    )
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(
+            required_tool(registry, "publish_skill"),
+            {
+                "files": [{"path": "SKILL.md", "content": FIRST_SKILL_CONTENT}],
+                "dry_run": True,
+            },
+            context,
+        )
+    assert error.value.status_code == 403
+    assert not HubSkill.no_workspace_objects.filter(workspace=workspace).exists()
+
+
+@pytest.mark.django_db
+def test_first_skill_warning_branch(user, organization, workspace):
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    publish = required_tool(registry, "publish_skill")
+    files = [
+        {"path": "SKILL.md", "content": FIRST_SKILL_CONTENT},
+        {"path": "references/empty.md", "content": ""},
+    ]
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(publish, {"files": files, "dry_run": True}, context)
+    assert error.value.status_code == 422
+    assert error.value.data["code"] == "warnings_unacknowledged"
+    items = error.value.data["detail"]["items"]
+    assert "file_empty" in {item["code"] for item in items}
+    acknowledged = executor.execute_sync(
+        publish,
+        {"files": files, "dry_run": True, "acknowledge_warnings": True},
+        context,
+    )
+    assert acknowledged["action"] == "create"
+    assert not HubSkill.no_workspace_objects.filter(workspace=workspace).exists()
+
+
+@pytest.mark.django_db
+def test_first_skill_workspace_guard_turns_away_another_workspace(
+    user, organization, workspace
+):
+    """whoami names the workspace a publish would go to, and no other is allowed.
+
+    The playbook stops when whoami's default_workspace_id is not the workspace
+    the user is looking at. The server side of that guard: a connection bound
+    to one workspace reports it, and cannot publish, dry-run or read in a
+    workspace its user is not a member of.
+    """
+    from mcp_server.tests.test_runtime_regressions import (
+        _org_member_with_own_workspace,
+    )
+
+    member, own_workspace, _, _ = _org_member_with_own_workspace(
+        organization, "playbook-member"
+    )
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    own = MCPRequestContext(
+        user=member, organization=organization, workspace=own_workspace
+    )
+    elsewhere = MCPRequestContext(
+        user=member, organization=organization, workspace=workspace
+    )
+    publish = required_tool(registry, "publish_skill")
+    files = [{"path": "SKILL.md", "content": FIRST_SKILL_CONTENT}]
+
+    who = executor.execute_sync(required_tool(registry, "whoami"), {}, own)
+    assert who["organization"]["id"] == str(organization.id)
+    assert who["default_workspace_id"] == str(own_workspace.id)
+    assert who["default_workspace_id"] != str(workspace.id)
+    allowed = executor.execute_sync(publish, {"files": files, "dry_run": True}, own)
+    assert allowed["action"] == "create"
+
+    for tool, arguments in (
+        (required_tool(registry, "whoami"), {}),
+        (publish, {"files": files, "dry_run": True}),
+        (publish, {"files": files}),
+    ):
+        with pytest.raises(APIExecutionError) as error:
+            executor.execute_sync(tool, arguments, elsewhere)
+        assert error.value.status_code == 403, tool.name
+    assert not HubSkill.no_workspace_objects.filter(organization=organization).exists()
+
+    # The workspace whoami named is the one a real publish lands in.
+    executor.execute_sync(publish, {"files": files}, own)
+    skill = HubSkill.no_workspace_objects.get(organization=organization)
+    assert str(skill.workspace_id) == who["default_workspace_id"]
+    assert not HubSkill.no_workspace_objects.filter(workspace=workspace).exists()
+
+    # Reads of the published skill are turned away from the other workspace too.
+    versions = required_tool(registry, "list_skill_versions")
+    listed = executor.execute_sync(versions, {"skill_id": str(skill.pk)}, own)
+    assert [row["number"] for row in listed["results"]] == [1]
+    with pytest.raises(APIExecutionError) as error:
+        executor.execute_sync(versions, {"skill_id": str(skill.pk)}, elsewhere)
+    assert error.value.status_code == 403
 
 
 @pytest.mark.django_db

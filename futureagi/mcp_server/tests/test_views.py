@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from mcp_server.models.session import MCPSession
 from mcp_server.models.usage import MCPUsageRecord
 from mcp_server.session_manager import STALE_SESSION_HOURS
-from mcp_server.usage_helpers import get_or_create_session
+from mcp_server.usage_helpers import FILTERED_NAMES_KEY, get_or_create_session
 
 AUTH_REQUIRED_STATUS_CODES = (401, 403)
 
@@ -225,6 +225,39 @@ class TestMCPToolCallRedaction:
         assert config["steps"][0]["tool_values"] == {"MODE": "[Filtered]"}
         assert params["agent"]["connector"] == "vapi"
         self._assert_no_values(response, record)
+
+
+class TestMCPToolCallSkillText:
+    marker = "PRIVATE-SKILL-TEXT-MARKER"
+
+    def _call(self, auth_client, params):
+        auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": "publish_skill", "params": params},
+            format="json",
+        )
+        return MCPUsageRecord.objects.get(tool_name="publish_skill").request_params
+
+    def test_unknown_key_with_file_text_is_not_stored(self, auth_client):
+        stored = self._call(
+            auth_client,
+            {
+                "files": [{"path": "SKILL.md", "content": self.marker}],
+                "dry_run": True,
+                "documents": [{"path": "SKILL.md", "content": self.marker}],
+            },
+        )
+        assert "documents" not in stored
+        assert stored[FILTERED_NAMES_KEY] == 1
+        assert stored["dry_run"] is True
+        assert "content" not in stored["files"][0]
+        assert self.marker not in json.dumps(stored)
+
+    def test_unknown_key_without_files_is_redacted(self, auth_client):
+        stored = self._call(
+            auth_client, {"bundle": {"SKILL.md": self.marker}, "note": "n"}
+        )
+        assert stored == {FILTERED_NAMES_KEY: 1, "note": "n"}
 
 
 class TestMCPToolListView:

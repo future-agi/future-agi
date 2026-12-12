@@ -1,3 +1,4 @@
+import hashlib
 import json
 import time
 from contextlib import asynccontextmanager
@@ -12,6 +13,7 @@ from django.core.cache import cache
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import OAuthClientInformationFull
+from structlog.testing import capture_logs
 
 from accounts.models.user import OrgApiKey
 from mcp_server import mcp_app
@@ -24,6 +26,7 @@ from mcp_server.oauth_provider import (
     FutureAGIAuthorizationCode,
     FutureAGIOAuthProvider,
 )
+from mcp_server.usage_helpers import FILTERED_NAMES_KEY
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.middleware.workspace_context import get_current_workspace
 from tracer.models.dashboard import Dashboard
@@ -632,6 +635,150 @@ async def test_streamable_http_keeps_env_values_out_of_usage_records(
         assert database_url not in stored
         assert '"x"' not in stored
     assert database_url not in connected.content[0].text
+
+
+async def test_streamable_http_keeps_skill_text_out_of_usage_records(
+    protocol_client, user
+):
+    marker = "Quote the customer request back before answering."
+    text = (
+        "---\nname: transport-skill\n"
+        "description: Use when a workspace needs reusable instructions for reviewing a request.\n"
+        f"---\n\n{marker}\n"
+    )
+    files = [{"path": "SKILL.md", "content": text}]
+    async with protocol_client() as client:
+        preview = await client.call_tool(
+            "publish_skill", {"files": files, "dry_run": True}
+        )
+        published = await client.call_tool("publish_skill", {"files": files})
+
+    assert not preview.isError, preview
+    assert preview.structuredContent["action"] == "create"
+    assert not published.isError, published
+    records = await sync_to_async(
+        lambda: list(
+            MCPUsageRecord.objects.filter(
+                session__user=user, tool_name="publish_skill"
+            ).order_by("called_at")
+        )
+    )()
+    assert len(records) == 2
+    for record in records:
+        assert record.request_params["files"] == [
+            {
+                "path": "SKILL.md",
+                "size_bytes": len(text.encode()),
+                "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            }
+        ]
+        assert marker not in json.dumps(record.request_params) + record.error_message
+    assert records[0].request_params["dry_run"] is True
+
+
+async def test_streamable_http_redacts_unknown_keys_of_publish_calls(
+    protocol_client, user
+):
+    marker = "Quote the customer request back before answering."
+    document = [{"path": "SKILL.md", "content": marker}]
+    async with protocol_client() as client:
+        # The SDK does not validate these, so the executor sees them first.
+        with_files = await client.call_tool(
+            "publish_skill",
+            {"files": document, "documents": document, "dry_run": True},
+        )
+        without_files = await client.call_tool(
+            "publish_skill", {"bundle": {"SKILL.md": marker}, "note": "n"}
+        )
+
+    assert without_files.isError is True
+    assert with_files.isError is True
+    records = await sync_to_async(
+        lambda: list(
+            MCPUsageRecord.objects.filter(
+                session__user=user, tool_name="publish_skill"
+            ).order_by("called_at")
+        )
+    )()
+    assert len(records) == 2
+    assert "documents" not in records[0].request_params
+    assert records[0].request_params[FILTERED_NAMES_KEY] == 1
+    assert records[0].request_params["dry_run"] is True
+    assert records[1].request_params == {FILTERED_NAMES_KEY: 1, "note": "n"}
+    for record in records:
+        assert marker not in json.dumps(record.request_params) + record.error_message
+
+
+async def test_streamable_http_stores_and_logs_no_unknown_publish_argument_name(
+    protocol_client, user
+):
+    # A 32-hex key, as an organization API key is, starting with a letter: no
+    # secret pattern knows its shape.
+    key_like = "f" + uuid4().hex[1:]
+    with capture_logs() as logs:
+        async with protocol_client() as client:
+            result = await client.call_tool(
+                "publish_skill",
+                {"files": [{"path": "SKILL.md", "content": "x"}], key_like: 1},
+            )
+
+    assert result.isError is True
+    record = await sync_to_async(
+        lambda: MCPUsageRecord.objects.get(
+            session__user=user, tool_name="publish_skill"
+        )
+    )()
+    assert record.request_params[FILTERED_NAMES_KEY] == 1
+    assert key_like not in json.dumps(record.request_params) + record.error_message
+    assert key_like not in repr(logs)
+
+
+async def test_streamable_http_stores_generic_text_for_server_errors(
+    protocol_client, user
+):
+    detail = "database exploded: PRIVATE-DETAIL"
+    with patch.object(mcp_app.executor, "execute", side_effect=RuntimeError(detail)):
+        async with protocol_client() as client:
+            result = await client.call_tool("whoami", {})
+
+    assert result.isError is True
+    record = await sync_to_async(MCPUsageRecord.objects.get)(
+        session__user=user, tool_name="whoami"
+    )
+    assert record.error_message == "Tool execution failed"
+    assert "PRIVATE-DETAIL" not in record.error_message
+
+
+async def test_whoami_names_the_workspace_the_credential_publishes_to(
+    protocol_client, oauth_protocol_client, user, workspace
+):
+    """The first-skill playbook compares whoami with the ids it was copied with.
+
+    A key or token bound to a non-default workspace must report that workspace,
+    not the user's default, or the comparison could pass for the wrong one.
+    """
+    from accounts.models.workspace import Workspace
+
+    elsewhere = await sync_to_async(Workspace.objects.create)(
+        name="Playbook workspace",
+        organization=user.organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    assert elsewhere.id != workspace.id
+    for connect, bound in (
+        (protocol_client, {"key_workspace": elsewhere}),
+        (oauth_protocol_client, {"token_workspace": elsewhere}),
+    ):
+        async with connect(**bound) as client:
+            result = await client.call_tool("whoami", {})
+        assert not result.isError, result
+        assert result.structuredContent["organization"]["id"] == str(
+            user.organization.id
+        )
+        assert result.structuredContent["default_workspace_id"] == str(elsewhere.id)
+        assert result.structuredContent["default_workspace_id"] != str(workspace.id)
 
 
 async def test_streamable_http_hands_the_api_key_to_the_executor(

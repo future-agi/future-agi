@@ -1,3 +1,5 @@
+import hashlib
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -159,6 +161,352 @@ def test_usage_still_filters_token_names_with_unexpected_values(mcp_session):
     assert record.request_params["candidate_id"] == "[Filtered]"
     assert record.request_params["access_token"] == "[Filtered]"
     assert "sk-live-secret" not in record.error_message
+
+
+@pytest.mark.django_db
+def test_usage_keeps_only_path_size_and_sha256_of_published_skill_files(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    text = "---\nname: usage-skill\n---\n\nPRIVATE-SKILL-TEXT-MARKER 雪\n"
+    files = [
+        {"path": "SKILL.md", "content": text},
+        {"path": "references/empty.md", "content": ""},
+    ]
+    for dry_run in (True, False):
+        record_usage(
+            mcp_session,
+            "publish_skill",
+            "skills",
+            {"files": files, "dry_run": dry_run, "note": "first version"},
+            "success",
+            "",
+            10,
+        )
+    dry, real = mcp_session.usage_records.order_by("called_at")
+    expected = [
+        {
+            "path": "SKILL.md",
+            "size_bytes": len(text.encode()),
+            "sha256": hashlib.sha256(text.encode()).hexdigest(),
+        },
+        {
+            "path": "references/empty.md",
+            "size_bytes": 0,
+            "sha256": hashlib.sha256(b"").hexdigest(),
+        },
+    ]
+    for record, dry_run in ((dry, True), (real, False)):
+        assert record.request_params["files"] == expected
+        assert record.request_params["dry_run"] is dry_run
+        assert record.request_params["note"] == "first version"
+        assert "PRIVATE-SKILL-TEXT-MARKER" not in json.dumps(record.request_params)
+    assert files[0]["content"] == text
+
+
+@pytest.mark.django_db
+def test_usage_filters_malformed_publish_files_and_argument_errors(
+    mcp_session, user, organization, workspace
+):
+    from mcp_server.usage_helpers import record_usage
+
+    marker = "PRIVATE-SKILL-TEXT-MARKER"
+    # The message is the one the executor itself raises for these arguments.
+    with pytest.raises(APIExecutionError) as refused:
+        executor.execute_sync(
+            registry.get("publish_skill"),
+            {"files": marker},
+            MCPRequestContext(
+                user=user, organization=organization, workspace=workspace
+            ),
+        )
+    assert refused.value.status_code == 400
+    assert marker in str(refused.value)
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {"files": marker},
+        "error",
+        str(refused.value),
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {
+            "files": [
+                marker,
+                {"path": 7, "content": {"text": marker}, "extra": marker},
+            ]
+        },
+        "error",
+        "Review and acknowledge the warnings before publishing.",
+        10,
+    )
+    malformed, odd = mcp_session.usage_records.order_by("called_at")
+    assert malformed.request_params["files"] == "[Filtered]"
+    assert marker not in malformed.error_message
+    assert odd.request_params["files"] == ["[Filtered]", {"path": "[Filtered]"}]
+    assert marker not in json.dumps(odd.request_params)
+    # Errors the publish endpoint raises hold no file text and stay readable.
+    assert odd.error_message == "Review and acknowledge the warnings before publishing."
+
+
+def _publish_schema_fields():
+    properties = registry.get("publish_skill").input_schema["properties"]
+    return set(properties) - {"files"}
+
+
+def test_publish_skill_allowlist_is_the_tools_own_non_file_fields():
+    from mcp_server.usage_helpers import _file_text_tool_keys
+
+    assert _file_text_tool_keys("publish_skill") == _publish_schema_fields()
+    assert _publish_schema_fields() == {
+        "note",
+        "labels",
+        "tags",
+        "dry_run",
+        "acknowledge_warnings",
+        "expected_digest",
+        "expected_release_revision",
+        "evidence_run_id",
+        "expected_head_version",
+        "expected_head_digest",
+    }
+
+
+@pytest.mark.django_db
+def test_usage_redacts_unknown_publish_keys_with_or_without_files(mcp_session):
+    from mcp_server.usage_helpers import FILTERED_NAMES_KEY, record_usage
+
+    marker = "PRIVATE-SKILL-TEXT-MARKER"
+    digest = "sha256:" + "0" * 64
+    kept = {
+        "note": "first version",
+        "labels": ["prod"],
+        "tags": ["a"],
+        "dry_run": True,
+        "acknowledge_warnings": False,
+        "expected_digest": digest,
+        "expected_release_revision": 0,
+        "evidence_run_id": str(uuid.uuid4()),
+        "expected_head_version": None,
+        "expected_head_digest": digest,
+    }
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {
+            **kept,
+            "files": [{"path": "SKILL.md", "content": marker}],
+            "file": marker,
+            "documents": [{"path": "SKILL.md", "content": marker}],
+        },
+        "success",
+        "",
+        10,
+    )
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {"bundle": {"SKILL.md": marker}},
+        "success",
+        "",
+        10,
+    )
+    with_files, without_files = mcp_session.usage_records.order_by("called_at")
+    stored = with_files.request_params
+    for key, value in kept.items():
+        assert stored[key] == value
+    # Unknown names are only counted, never stored.
+    assert "file" not in stored
+    assert "documents" not in stored
+    assert stored[FILTERED_NAMES_KEY] == 2
+    assert stored["files"][0]["path"] == "SKILL.md"
+    assert without_files.request_params == {FILTERED_NAMES_KEY: 1}
+    for record in (with_files, without_files):
+        assert marker not in json.dumps(record.request_params)
+
+
+@pytest.mark.django_db
+def test_usage_keeps_only_publish_paths_the_skills_api_accepts(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+    from model_hub.services.skills_hub.limits import MAX_PATH
+
+    secret = "AKIA" + "Q" * 16
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {
+            "files": [
+                {"path": "a" * MAX_PATH, "content": "x"},
+                {"path": "a" * (MAX_PATH + 1), "content": "x"},
+                {"path": "a" * 10_000, "content": "x"},
+                {"path": "../SKILL.md", "content": "x"},
+                {"path": "/SKILL.md", "content": "x"},
+                {"path": "scripts\\run.sh", "content": "x"},
+                {"path": f"references/{secret}.md", "content": "x"},
+            ]
+        },
+        "success",
+        "",
+        10,
+    )
+    stored = mcp_session.usage_records.get().request_params["files"]
+    assert [item["path"] for item in stored] == [
+        "a" * MAX_PATH,
+        "[Filtered]",
+        "[Filtered]",
+        "[Filtered]",
+        "[Filtered]",
+        "[Filtered]",
+        "references/[redacted, 20 chars].md",
+    ]
+    assert secret not in json.dumps(stored)
+
+
+@pytest.mark.django_db
+def test_usage_keeps_publish_file_summaries_up_to_the_file_cap(
+    mcp_session, monkeypatch
+):
+    from mcp_server.usage_helpers import record_usage
+    from model_hub.services.skills_hub import limits
+
+    monkeypatch.setattr(limits, "MAX_FILES", 3)
+    files = [{"path": f"f{n}.md", "content": "x"} for n in range(5)]
+    record_usage(
+        mcp_session, "publish_skill", "skills", {"files": files}, "success", "", 10
+    )
+    stored = mcp_session.usage_records.get().request_params["files"]
+    assert [item["path"] for item in stored[:3]] == ["f0.md", "f1.md", "f2.md"]
+    assert stored[3:] == ["[Filtered]"]
+
+
+@pytest.mark.django_db
+def test_usage_stores_no_unknown_publish_argument_name(mcp_session):
+    from mcp_server.usage_helpers import FILTERED_NAMES_KEY, record_usage
+
+    marker = "PRIVATE-SKILL-TEXT-MARKER"
+    secret = "AKIA" + "Q" * 16
+    # A 32-hex key, as an organization API key is, starting with a letter.
+    key_like = "f" + uuid.uuid4().hex[1:]
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {
+            "files": [{"path": "SKILL.md", "content": "x"}],
+            "note": "n",
+            f"---\nname: first-skill\n---\n\n{marker}": 1,
+            "n" * 65: 1,
+            secret: 1,
+            key_like: 1,
+            "extra_name": 1,
+        },
+        "error",
+        "",
+        10,
+    )
+    stored = mcp_session.usage_records.get().request_params
+    assert set(stored) == {"files", "note", FILTERED_NAMES_KEY}
+    assert stored[FILTERED_NAMES_KEY] == 5
+    text = json.dumps(stored)
+    for name in (marker, "n" * 65, secret, key_like, "extra_name"):
+        assert name not in text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("note", "PRIVATE-SKILL-TEXT-MARKER" + "x" * 2001),
+        ("labels", ["Not A Label PRIVATE-SKILL-TEXT-MARKER"]),
+        ("expected_digest", "PRIVATE-SKILL-TEXT-MARKER"),
+        ("expected_head_digest", "sha256:PRIVATE-SKILL-TEXT-MARKER"),
+        ("dry_run", "PRIVATE-SKILL-TEXT-MARKER"),
+        ("evidence_run_id", "PRIVATE-SKILL-TEXT-MARKER"),
+    ],
+)
+def test_usage_redacts_publish_values_that_fail_their_schema(mcp_session, key, value):
+    from mcp_server.usage_helpers import record_usage
+
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {"files": [{"path": "SKILL.md", "content": "x"}], key: value},
+        "error",
+        "Invalid arguments",
+        10,
+    )
+    stored = mcp_session.usage_records.get().request_params
+    assert stored[key] == "[Filtered]"
+    assert "PRIVATE-SKILL-TEXT-MARKER" not in json.dumps(stored)
+
+
+@pytest.mark.django_db
+def test_usage_redacts_publish_values_when_the_schema_cannot_be_evaluated(
+    mcp_session, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from mcp_server.usage_helpers import record_usage
+
+    broken = SimpleNamespace(
+        input_schema={
+            "properties": {
+                "note": {"$ref": "#/definitions/missing"},
+                "labels": {"type": 5},
+            }
+        }
+    )
+    monkeypatch.setattr(registry, "get", lambda name: broken)
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {"note": "PRIVATE-SKILL-TEXT-MARKER", "labels": ["x"]},
+        "error",
+        "",
+        10,
+    )
+    stored = mcp_session.usage_records.get().request_params
+    assert stored == {"note": "[Filtered]", "labels": "[Filtered]"}
+
+
+@pytest.mark.django_db
+def test_usage_keeps_publish_values_that_fit_their_schema(mcp_session):
+    from mcp_server.usage_helpers import record_usage
+
+    digest = "sha256:" + "a" * 64
+    sent = {
+        "note": "n" * 2000,
+        "labels": ["prod", "stable-1"],
+        "tags": ["a.b"],
+        "dry_run": False,
+        "acknowledge_warnings": True,
+        "expected_digest": digest,
+        "expected_release_revision": 3,
+        "evidence_run_id": str(uuid.uuid4()),
+        "expected_head_version": 2,
+        "expected_head_digest": digest,
+    }
+    record_usage(
+        mcp_session,
+        "publish_skill",
+        "skills",
+        {**sent, "files": [{"path": "SKILL.md", "content": "x"}]},
+        "success",
+        "",
+        10,
+    )
+    stored = mcp_session.usage_records.get().request_params
+    for key, value in sent.items():
+        assert stored[key] == value
 
 
 def test_minimal_dataset_request_has_a_valid_model_type():
