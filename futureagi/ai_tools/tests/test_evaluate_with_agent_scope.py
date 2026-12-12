@@ -176,8 +176,13 @@ def _make_kb(organization, workspace, name):
         workspace=workspace,
         created_by="Test User",
     )
+    if workspace is None:
+        # The post-save hook can fill in the ambient default workspace.
+        KnowledgeBaseFile.no_workspace_objects.filter(pk=kb.pk).update(workspace=None)
     kb.refresh_from_db()
     assert kb.organization_id == organization.id
+    if workspace is None:
+        assert kb.workspace_id is None
     assert kb.workspace == workspace
     return kb
 
