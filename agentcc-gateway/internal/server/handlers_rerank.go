@@ -76,6 +76,12 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 	}
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
+
 	// Resolve provider.
 	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
@@ -96,6 +102,9 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 		if shouldApplyOrgProviderOverride(rc) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
 	}
 
 	// Type-assert to RerankProvider.
