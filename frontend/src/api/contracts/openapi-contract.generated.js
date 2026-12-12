@@ -740,6 +740,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/accounts/handoff/redeem/": {
+      post: {
+        operationId: "accounts_handoff_redeem_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HandoffRedeemRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HandoffRedeemResponse",
+          },
+          400: {
+            $ref: "#/definitions/HandoffRefusedResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/handoff/ws-ticket/": {
+      post: {
+        operationId: "accounts_handoff_ws-ticket_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WebSocketTicketRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebSocketTicketResponse",
+          },
+          400: {
+            $ref: "#/definitions/HandoffRefusedResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/accounts/key/delete_secret_key/": {
       delete: {
         operationId: "accounts_key_delete_secret_key",
@@ -89148,6 +89192,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HandoffRedeemRequest: {
+      required: ["code", "kind"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["aws_marketplace", "saml", "sos", "sso"],
+        },
+      },
+    },
+    HandoffRedeemResponse: {
+      required: ["access", "refresh"],
+      type: "object",
+      properties: {
+        access: {
+          title: "Access",
+          type: "string",
+          minLength: 1,
+        },
+        refresh: {
+          title: "Refresh",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    HandoffRefusedResponse: {
+      required: ["error", "message"],
+      type: "object",
+      properties: {
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     HarnessAcceptedResponse: {
       required: ["accepted", "duplicate"],
       type: "object",
@@ -126707,6 +126800,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           "x-nullable": true,
+        },
+      },
+    },
+    WebSocketTicketRequest: {
+      required: ["path"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        query: {
+          title: "Query",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    WebSocketTicketResponse: {
+      required: ["ticket"],
+      type: "object",
+      properties: {
+        ticket: {
+          title: "Ticket",
+          type: "string",
+          minLength: 1,
         },
       },
     },

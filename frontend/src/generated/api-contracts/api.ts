@@ -697,6 +697,9 @@ import type {
   GroupingOutboxAckApi,
   GroupingOutboxRequestApi,
   GroupingOutboxResponseApi,
+  HandoffRedeemRequestApi,
+  HandoffRedeemResponseApi,
+  HandoffRefusedResponseApi,
   HarnessAcceptedResponseApi,
   HarnessActorLimitsWriteApi,
   HarnessActorListApi,
@@ -2212,6 +2215,8 @@ import type {
   ViewerReadOnlyErrorApi,
   WalletBalanceResponseApi,
   WebAuthnCredentialApi,
+  WebSocketTicketRequestApi,
+  WebSocketTicketResponseApi,
   WebhookIngestResponseApi,
   WebhookLogsRequestApi,
   WhyChangePointsRequestApi,
@@ -4129,6 +4134,110 @@ export const accountsGetUserProfileDetailsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type accountsHandoffRedeemCreateResponse200 = {
+  data: HandoffRedeemResponseApi;
+  status: 200;
+};
+
+export type accountsHandoffRedeemCreateResponse400 = {
+  data: HandoffRefusedResponseApi;
+  status: 400;
+};
+
+export type accountsHandoffRedeemCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type accountsHandoffRedeemCreateResponseSuccess =
+  accountsHandoffRedeemCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsHandoffRedeemCreateResponseError = (
+  | accountsHandoffRedeemCreateResponse400
+  | accountsHandoffRedeemCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsHandoffRedeemCreateResponse =
+  | accountsHandoffRedeemCreateResponseSuccess
+  | accountsHandoffRedeemCreateResponseError;
+
+export const getAccountsHandoffRedeemCreateUrl = () => {
+  return `/accounts/handoff/redeem/`;
+};
+
+/**
+ * Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SOS or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.
+ */
+export const accountsHandoffRedeemCreate = async (
+  handoffRedeemRequestApi: HandoffRedeemRequestApi,
+  options?: RequestInit,
+): Promise<accountsHandoffRedeemCreateResponse> => {
+  return apiMutator<accountsHandoffRedeemCreateResponse>(
+    getAccountsHandoffRedeemCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(handoffRedeemRequestApi),
+    },
+  );
+};
+
+export type accountsHandoffWsTicketCreateResponse200 = {
+  data: WebSocketTicketResponseApi;
+  status: 200;
+};
+
+export type accountsHandoffWsTicketCreateResponse400 = {
+  data: HandoffRefusedResponseApi;
+  status: 400;
+};
+
+export type accountsHandoffWsTicketCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type accountsHandoffWsTicketCreateResponseSuccess =
+  accountsHandoffWsTicketCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsHandoffWsTicketCreateResponseError = (
+  | accountsHandoffWsTicketCreateResponse400
+  | accountsHandoffWsTicketCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsHandoffWsTicketCreateResponse =
+  | accountsHandoffWsTicketCreateResponseSuccess
+  | accountsHandoffWsTicketCreateResponseError;
+
+export const getAccountsHandoffWsTicketCreateUrl = () => {
+  return `/accounts/handoff/ws-ticket/`;
+};
+
+/**
+ * Mint a single-use socket ticket, valid for at most 60 seconds, using a Bearer header.
+ */
+export const accountsHandoffWsTicketCreate = async (
+  webSocketTicketRequestApi: WebSocketTicketRequestApi,
+  options?: RequestInit,
+): Promise<accountsHandoffWsTicketCreateResponse> => {
+  return apiMutator<accountsHandoffWsTicketCreateResponse>(
+    getAccountsHandoffWsTicketCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(webSocketTicketRequestApi),
     },
   );
 };

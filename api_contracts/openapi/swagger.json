@@ -1500,6 +1500,91 @@
             },
             "parameters": []
         },
+        "/accounts/handoff/redeem/": {
+            "post": {
+                "operationId": "accounts_handoff_redeem_create",
+                "description": "Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SOS or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HandoffRedeemRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HandoffRedeemResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HandoffRefusedResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "security": [],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/accounts/handoff/ws-ticket/": {
+            "post": {
+                "operationId": "accounts_handoff_ws-ticket_create",
+                "description": "Mint a single-use socket ticket, valid for at most 60 seconds, using a Bearer header.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WebSocketTicketRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WebSocketTicketResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HandoffRefusedResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/key/delete_secret_key/": {
             "delete": {
                 "operationId": "accounts_key_delete_secret_key",
@@ -120556,6 +120641,103 @@
                     "title": "Org name",
                     "type": "string",
                     "x-nullable": true
+                }
+            }
+        },
+        "HandoffRedeemRequest": {
+            "required": [
+                "code",
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "aws_marketplace",
+                        "saml",
+                        "sos",
+                        "sso"
+                    ]
+                }
+            }
+        },
+        "HandoffRedeemResponse": {
+            "required": [
+                "access",
+                "refresh"
+            ],
+            "type": "object",
+            "properties": {
+                "access": {
+                    "title": "Access",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "refresh": {
+                    "title": "Refresh",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HandoffRefusedResponse": {
+            "required": [
+                "error",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "WebSocketTicketRequest": {
+            "required": [
+                "path"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "query": {
+                    "title": "Query",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "WebSocketTicketResponse": {
+            "required": [
+                "ticket"
+            ],
+            "type": "object",
+            "properties": {
+                "ticket": {
+                    "title": "Ticket",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },

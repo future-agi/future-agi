@@ -491,6 +491,33 @@ export const AccountsGetUserProfileDetailsListResponse = zod.object({
   org_name: zod.string(),
 });
 
+/**
+ * Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SOS or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.
+ */
+
+export const AccountsHandoffRedeemCreateBody = zod.object({
+  code: zod.string().min(1),
+  kind: zod.enum(["aws_marketplace", "saml", "sos", "sso"]),
+});
+
+export const AccountsHandoffRedeemCreateResponse = zod.object({
+  access: zod.string().min(1),
+  refresh: zod.string().min(1),
+});
+
+/**
+ * Mint a single-use socket ticket, valid for at most 60 seconds, using a Bearer header.
+ */
+
+export const AccountsHandoffWsTicketCreateBody = zod.object({
+  path: zod.string().min(1),
+  query: zod.record(zod.string(), zod.string().min(1)).optional(),
+});
+
+export const AccountsHandoffWsTicketCreateResponse = zod.object({
+  ticket: zod.string().min(1),
+});
+
 export const AccountsKeyDeleteSecretKeyBody = zod.object({
   key_id: zod.string().uuid(),
 });
