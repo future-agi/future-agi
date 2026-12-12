@@ -208,7 +208,7 @@ export function getFeatureGroups(formatCompact) {
 // Keys to skip when building the dialog feature list
 export const SKIP_FEATURE_PREFIXES = ["free", "retention", "api", "ingestion"];
 
-// Canonical in-app rate card rows (Pricing V2, OME-1838)
+// Canonical in-app rate card rows (Pricing V2)
 export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
   Object.freeze({
     key: "sandboxes_deployments",
@@ -222,14 +222,14 @@ export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
     surface: "AI Gateway (Direct Model Usage)",
     rate: "0.0% markup (1.0×)",
     allowance: "$0 / req unlogged proxy",
-    rule: "Provider list price on BYOK & Managed AI Gateway calls · outside monthly minimum",
+    rule: "Provider direct rate on BYOK & Managed AI Gateway calls · outside monthly minimum",
   }),
   Object.freeze({
     key: "rl_environments",
-    surface: "RL Environments (1.2× model usage)",
-    rate: "1.2× model usage + active compute",
+    surface: "RL Environments & Simulate",
+    rate: "Active sandbox compute + model credits + Evals",
     allowance: "Active sandbox compute rates",
-    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + 1.2× managed RL environment model usage ($0 model fee on BYOK) + Evals",
+    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits ($0 model fee on BYOK) + Evals",
   }),
   Object.freeze({
     key: "voice_simulation",
