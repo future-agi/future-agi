@@ -725,6 +725,166 @@ class TestAuthBridgeKeyIdsAndSync:
         )
         assert plain.expires_at is None
 
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_does_not_restore_a_key_deleted_while_the_push_is_built(
+        self, mock_get_client, organization, workspace
+    ):
+        kept = AgentccAPIKey.objects.create(
+            gateway_key_id="key_kept",
+            name="kept",
+            organization=organization,
+            workspace=workspace,
+            key_hash="4" * 64,
+        )
+        gone = AgentccAPIKey.objects.create(
+            gateway_key_id="key_gone",
+            name="deleted-mid-sync",
+            organization=organization,
+            workspace=workspace,
+            key_hash="5" * 64,
+        )
+        build_payload = auth_bridge.gateway_key_payload
+
+        def payload_while_a_delete_lands(key):
+            # The key is deleted after the push's keys were read, before it is sent.
+            if key.gateway_key_id == "key_gone":
+                gone.delete()
+            return build_payload(key)
+
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {"data": []}
+        mock_client.import_keys.return_value = {"received": 1, "loaded": 1}
+        mock_get_client.return_value = mock_client
+
+        with patch.object(
+            auth_bridge, "gateway_key_payload", payload_while_a_delete_lands
+        ):
+            auth_bridge.sync_keys(org=organization)
+
+        (pushed,), _ = mock_client.import_keys.call_args
+        assert [entry["id"] for entry in pushed] == [kept.gateway_key_id]
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_goes_on_past_a_revoke_the_gateway_does_not_confirm(
+        self, mock_get_client, organization, workspace
+    ):
+        for key_id, prefix in (("key_refused", "sk-r..."), ("key_revoked", "sk-v...")):
+            AgentccAPIKey.objects.create(
+                gateway_key_id=key_id,
+                name=key_id,
+                organization=organization,
+                workspace=workspace,
+                key_hash=hashlib.sha256(key_id.encode()).hexdigest(),
+                key_prefix=prefix,
+                status=AgentccAPIKey.REVOKED,
+            )
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": key_id,
+                    "key_prefix": prefix,
+                    "status": "active",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+                for key_id, prefix in (
+                    ("key_refused", "sk-r..."),
+                    ("key_revoked", "sk-v..."),
+                )
+            ]
+        }
+
+        def revoke(key_id):
+            if key_id == "key_refused":
+                raise GatewayClientError("Gateway returned 502", status_code=502)
+
+        mock_client.revoke_key.side_effect = revoke
+        mock_get_client.return_value = mock_client
+
+        with structlog.testing.capture_logs() as logs:
+            auth_bridge.sync_keys(org=organization)
+
+        assert sorted(c.args[0] for c in mock_client.revoke_key.call_args_list) == [
+            "key_refused",
+            "key_revoked",
+        ]
+        (unconfirmed,) = [
+            log for log in logs if log["event"] == "sync_keys_revokes_unconfirmed"
+        ]
+        assert unconfirmed["gateway_key_ids"] == ["key_refused"]
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_retire_key_counts_a_key_the_gateway_lacks_as_revoked(
+        self, mock_get_client, organization, workspace
+    ):
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="key_not_on_gateway",
+            name="not-on-gateway",
+            organization=organization,
+            workspace=workspace,
+        )
+        mock_client = MagicMock()
+        mock_client.revoke_key.side_effect = GatewayClientError(
+            "Gateway returned 404: not found", status_code=404
+        )
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.retire_key(key)
+
+        stored = AgentccAPIKey._base_manager.get(id=key.id)
+        assert stored.status == AgentccAPIKey.REVOKED
+        assert stored.deleted is True
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_revokes_and_never_loads_a_deleted_workspace_s_keys(
+        self, mock_get_client, organization, workspace, user
+    ):
+        closed = Workspace.no_workspace_objects.create(
+            name="Deleted workspace",
+            organization=organization,
+            is_default=False,
+            is_active=False,
+            created_by=user,
+        )
+        held = AgentccAPIKey.objects.create(
+            gateway_key_id="key_held_by_gateway",
+            name="held",
+            organization=organization,
+            workspace=closed,
+            key_hash="6" * 64,
+            key_prefix="sk-h...",
+        )
+        AgentccAPIKey.objects.create(
+            gateway_key_id="key_lost_by_gateway",
+            name="lost",
+            organization=organization,
+            workspace=closed,
+            key_hash="7" * 64,
+        )
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_held_by_gateway",
+                    "key_prefix": "sk-h...",
+                    "status": "active",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        mock_client.revoke_key.assert_called_once_with("key_held_by_gateway")
+        held.refresh_from_db()
+        assert held.status == AgentccAPIKey.REVOKED
+        # Neither key is pushed back to the gateway or offered to its startup pull.
+        mock_client.import_keys.assert_not_called()
+        assert not auth_bridge.gateway_loadable_keys(organization).filter(
+            workspace=closed
+        ).exists()
+
 
 @pytest.mark.integration
 class TestLogIngestion:

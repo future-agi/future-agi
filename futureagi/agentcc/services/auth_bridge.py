@@ -29,11 +29,16 @@ class GatewayKeyIdCollision(Exception):
 
 
 def _live_keys(org: "Organization | None" = None) -> QuerySet[AgentccAPIKey]:
-    """Active, not deleted and not expired; the org's only, when given."""
-    qs = AgentccAPIKey.no_workspace_objects.filter(
-        status=AgentccAPIKey.ACTIVE,
-        deleted=False,
-    ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
+    """Active, not deleted, not expired and not in a deleted workspace; the
+    org's only, when given."""
+    qs = (
+        AgentccAPIKey.no_workspace_objects.filter(
+            status=AgentccAPIKey.ACTIVE,
+            deleted=False,
+        )
+        .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
+        .exclude(workspace__is_active=False)
+    )
     if org:
         qs = qs.filter(organization=org)
     return qs
@@ -336,8 +341,11 @@ def sync_keys(org=None):
         k.gateway_key_id: k
         for k in AgentccAPIKey.no_workspace_objects.filter(
             gateway_key_id__in=all_gw_ids,
-        )
+        ).select_related("workspace")
     }
+    # Gateway key ids whose revoke the gateway did not confirm; the sync goes on
+    # with the other keys and reports these at the end.
+    unconfirmed = []
     # Keys deleted in Django stay deleted: Sync never stores them again.
     deleted_keys = {
         k.gateway_key_id: k
@@ -375,9 +383,21 @@ def sync_keys(org=None):
             if local_key.status == AgentccAPIKey.ACTIVE and gw_status == "revoked":
                 local_key.status = AgentccAPIKey.REVOKED
                 update_fields.append("status")
+            elif (
+                local_key.status == AgentccAPIKey.ACTIVE
+                and local_key.workspace is not None
+                and not local_key.workspace.is_active
+            ):
+                # A key of a deleted workspace: it is revoked on the gateway and
+                # recorded revoked once the gateway confirms it.
+                if gw_status == "revoked" or _revoke_on_gateway(
+                    client, gateway_key_id, unconfirmed
+                ):
+                    local_key.status = AgentccAPIKey.REVOKED
+                    update_fields.append("status")
             elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
                 # A revoke the gateway missed (it was unreachable at the time).
-                client.revoke_key(gateway_key_id)
+                _revoke_on_gateway(client, gateway_key_id, unconfirmed)
             if org and local_key.organization_id != org.id:
                 local_key.organization = org
                 update_fields.append("organization")
@@ -389,7 +409,7 @@ def sync_keys(org=None):
         ):
             # Deleted in Django: revoke it on the gateway if still active.
             if gk.get("status", "active") != "revoked":
-                client.revoke_key(gateway_key_id)
+                _revoke_on_gateway(client, gateway_key_id, unconfirmed)
         else:
             gw_org = org
             gk_org_id = (gk.get("metadata") or {}).get("org_id", "")
@@ -427,7 +447,26 @@ def sync_keys(org=None):
                 },
             )
 
+    if unconfirmed:
+        logger.warning(
+            "sync_keys_revokes_unconfirmed",
+            gateway_key_ids=unconfirmed,
+            hint="the next sync revokes them again",
+        )
     return org_key_count + _restore_missing_keys(client, org, gateway_key_ids)
+
+
+def _revoke_on_gateway(client, gateway_key_id, unconfirmed):
+    """Revoke ``gateway_key_id`` on the gateway and return whether it is gone
+    there. A gateway that does not hold it (404) counts as revoked; any other
+    gateway error is added to ``unconfirmed`` instead of stopping the sync."""
+    try:
+        client.revoke_key(gateway_key_id)
+    except GatewayClientError as e:
+        if e.status_code != 404:
+            unconfirmed.append(gateway_key_id)
+            return False
+    return True
 
 
 def _gateway_expires_at(gateway_key):
@@ -470,6 +509,15 @@ def _restore_missing_keys(client, org, gateway_key_ids):
             count=unrecoverable,
             hint="no key hash is stored for these keys; revoke them and create new ones",
         )
+    if payload:
+        # Read again right before the push: a key deleted or revoked while the
+        # payload was built is not restored to the gateway.
+        still_loadable = set(
+            gateway_loadable_keys(org)
+            .filter(gateway_key_id__in=[entry["id"] for entry in payload])
+            .values_list("gateway_key_id", flat=True)
+        )
+        payload = [entry for entry in payload if entry["id"] in still_loadable]
     if not payload:
         return 0
 
