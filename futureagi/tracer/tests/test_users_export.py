@@ -9,6 +9,8 @@ import pytest
 from django.http import StreamingHttpResponse
 from rest_framework import status
 
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.tests._asgi_stream import asgi_bodies
 from tfc.utils.error_codes import get_error_message
 from tracer.serializers.trace import UsersTableRowSerializer
 from tracer.services.clickhouse.query_builders.user_list import (
@@ -173,6 +175,36 @@ class TestUsersExport:
             page_wall=False,
         )
         export_csv.assert_called_once_with(cursor_read=cursor_read)
+
+    def test_open_export_stops_once_the_member_is_removed(
+        self, auth_client, user, organization, workspace, observe_project, settings
+    ):
+        settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+
+        def remove_member():
+            OrganizationMembership.no_workspace_objects.filter(
+                user=user, organization=organization
+            ).update(is_active=False)
+
+        with (
+            patch.object(
+                UsersListManager,
+                "iter_export_csv",
+                return_value=iter(["User ID\r\n", "user-1\r\n", "user-2\r\n"]),
+            ),
+            patch.object(
+                UsersListManager,
+                "list_cursor_payload",
+                return_value=MagicMock(spec=UserCursorRead),
+            ),
+        ):
+            response = auth_client.get(
+                "/tracer/users/",
+                {"project_id": str(observe_project.id), "export": "true"},
+            )
+            assert response.status_code == status.HTTP_200_OK
+            # Sent through Django's ASGI handler, as production serves it.
+            assert asgi_bodies(response, remove_member) == [b"User ID\r\n"]
 
     def test_export_read_failure_is_a_typed_503_before_csv_starts(
         self, auth_client, organization, workspace, observe_project

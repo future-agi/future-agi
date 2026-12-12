@@ -1,0 +1,1518 @@
+"""Exit-76 parking, resume_parked_build, stopping guard, and 7-day expiry tests (PLAT-3 §6.3, §6.4, §6.9)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import tarfile
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+import pytest
+from django.utils import timezone
+
+from simulate.models import (
+    HostedHarnessAttempt,
+    HostedHarnessConversation,
+    HostedHarnessJob,
+)
+from simulate.services.harness_build_questions import (
+    answer_build_question,
+    expire_parked_builds,
+    open_warm_question,
+)
+from simulate.services.harness_build_retry import (
+    resumable_parked_build,
+    resume_parked_build,
+    resume_point,
+    retryable,
+)
+from simulate.services.harness_failure_attribution import Attribution, public_failure
+from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_gateway import (
+    HostedHarnessGateway,
+    prepare_dispatch_payload,
+)
+
+pytestmark = pytest.mark.django_db
+
+
+def _authoring_tarball() -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        body = b'{"scenarios": []}'
+        info = tarfile.TarInfo(name="world.json")
+        info.size = len(body)
+        tar.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
+
+
+class _FakeParkSandbox:
+    def __init__(self, tarball: bytes):
+        self.id = "sbx-park-1"
+        self.tarball = tarball
+        self.process = self
+        self.fs = self
+        self.exec_commands: list[str] = []
+
+    def exec(self, command: str, timeout: int = 180):
+        self.exec_commands.append(command)
+        return SimpleNamespace(exit_code=0, result="")
+
+    def download_file(self, path: str, _timeout: int = 300) -> bytes:
+        assert path == "/tmp/parked-build.tar.gz"
+        return self.tarball
+
+
+class _FakeParkClient:
+    name = "e2b"
+
+    def __init__(self, sandbox: _FakeParkSandbox):
+        self.sandbox = sandbox
+        self.deleted: list[str] = []
+        self.renewed: list[int] = []
+
+    def get(self, _ref: str, **_kwargs):
+        return self.sandbox
+
+    def delete(self, sandbox, **_kwargs) -> bool:
+        self.deleted.append(sandbox.id)
+        return True
+
+    def renew_ttl(self, _sandbox, ttl_seconds: int) -> None:
+        self.renewed.append(ttl_seconds)
+
+
+def _make_running_job_and_attempt(organization, workspace, *, with_capability=True):
+    now = timezone.now()
+    metadata = (
+        {"input_requests": {"version": 1, "warm_seconds": 600}}
+        if with_capability
+        else {}
+    )
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=uuid4().hex,
+        request_digest=uuid4().hex,
+        schema_version="1.6",
+        state=HostedHarnessJob.State.RUNNING,
+        current_stage="validating_environment",
+        current_attempt_number=1,
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=now + timedelta(hours=1),
+        scenario_count=1,
+        payload={
+            "source": {"kind": "github", "repository": "acme/bot"},
+            "agent": {"connector": "chat", "secret_refs": {}},
+            "runtime": {"max_duration_seconds": 600, "parallelism": 1},
+            "retry": {
+                "max_infrastructure_attempts": 3,
+                "initial_backoff_seconds": 5,
+                "max_backoff_seconds": 60,
+            },
+            "metadata": metadata,
+        },
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=1,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=now + timedelta(minutes=10),
+        state=HostedHarnessAttempt.State.RUNNING,
+        provider_ref="sbx-park-1",
+    )
+    return job, attempt
+
+
+def _open_sample_question(job, attempt, sandbox, client):
+    question = {
+        "schema_version": 2,
+        "source": "build",
+        "kind": "build_question",
+        "question_id": "q_0123456789abcdef",
+        "type": "choose_entrypoint",
+        "subject": "entrypoint",
+        "secret": False,
+        "multi": False,
+        "options": ["agent/a.py", "agent/b.py"],
+        "options_only": True,
+        "evidence": [],
+        "title": "Which file starts your agent?",
+        "body": "We found more than one way to start it.",
+        "primary_label": "Continue",
+        "warm_until": None,
+        "parked": False,
+        "expires_at": None,
+    }
+    open_warm_question(job, attempt, question, sandbox, sandbox_provider=client)
+    return question
+
+
+def test_exit_76_with_open_question_packs_stores_deletes_and_parks(
+    organization, workspace, user, settings, monkeypatch
+):
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    settings.HARNESS_BUILD_PARK_TTL_DAYS = 7
+
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    tarball = _authoring_tarball()
+    sandbox = _FakeParkSandbox(tarball)
+    client = _FakeParkClient(sandbox)
+    _open_sample_question(job, attempt, sandbox, client)
+
+    stored_calls: list[tuple[bytes, bool]] = []
+
+    def _fake_store(target_job, body, *, advance_lifecycle=True):
+        stored_calls.append((body, advance_lifecycle))
+        meta = dict(target_job.payload.get("metadata") or {})
+        meta["authoring_object_key"] = "harness-authoring/test/abc.tar.gz"
+        target_job.payload = {**target_job.payload, "metadata": meta}
+        target_job.save(update_fields=["payload", "updated_at"])
+        return meta["authoring_object_key"]
+
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = client
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _attempt: {"exit_code": 76, "logs": "", "process_logs": ""},
+    )
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        _fake_store,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_usage.schedule_usage_seal",
+        lambda _id: True,
+    )
+
+    result_job = gateway.reconcile_completed(attempt)
+
+    assert len(stored_calls) == 1
+    assert stored_calls[0][1] is False  # advance_lifecycle=False
+    assert client.deleted == ["sbx-park-1"]
+
+    attempt.refresh_from_db()
+    assert attempt.cleanup_verified_at is not None
+    assert attempt.failure_attribution is None
+
+    result_job.refresh_from_db()
+    assert result_job.state == HostedHarnessJob.State.PARKED
+    assert result_job.current_stage == HostedHarnessJob.State.PARKED
+    assert resume_point(result_job) == "checks"
+    assert retryable(result_job) is False
+    assert resumable_parked_build(result_job) is True
+
+    parked_meta = result_job.payload["metadata"]["build_parked"]
+    assert parked_meta["question_id"] == "q_0123456789abcdef"
+    assert parked_meta["attempt_number"] == 1
+    assert parked_meta["expires_at"] is not None
+
+    conv = HostedHarnessConversation.no_workspace_objects.get(job=result_job)
+    assert conv.blocking_input is not None
+    assert conv.blocking_input["parked"] is True
+    assert conv.blocking_input["warm_until"] is None
+    assert conv.blocking_input["expires_at"] == parked_meta["expires_at"]
+
+    # Answering while parked resumes with resume_point="checks" and build_inputs in job.json.
+    with patch(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+    ) as start_wf:
+        answer_build_question(
+            conv,
+            question_id="q_0123456789abcdef",
+            value="agent/b.py",
+            user=user,
+            base_url="https://api.futureagi.test",
+        )
+        assert start_wf.called
+
+    result_job.refresh_from_db()
+    assert result_job.state == HostedHarnessJob.State.QUEUED
+    assert result_job.payload["metadata"]["resume_point"] == "checks"
+    dispatched = prepare_dispatch_payload(result_job.payload, {}, job=result_job)
+    assert dispatched["metadata"]["build_inputs"]["q_0123456789abcdef"] == {
+        "type": "choose_entrypoint",
+        "subject": "entrypoint",
+        "value": "agent/b.py",
+        "secret_ref_alias": None,
+    }
+
+
+def test_exit_76_without_admitted_question_is_platform_internal_never_parked(
+    organization, workspace, settings, monkeypatch
+):
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    sandbox = _FakeParkSandbox(_authoring_tarball())
+    client = _FakeParkClient(sandbox)
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = client
+
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _attempt: {"exit_code": 76, "logs": "forged exit", "process_logs": ""},
+    )
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_usage.schedule_usage_seal",
+        lambda _id: True,
+    )
+
+    with patch("tfc.logging.sentry.capture_message"):
+        result_job = gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    result_job.refresh_from_db()
+    assert result_job.state == HostedHarnessJob.State.FAILED
+    assert result_job.state != HostedHarnessJob.State.PARKED
+    assert attempt.failure_attribution == Attribution.PLATFORM_INTERNAL
+    assert attempt.terminal_failure["code"] == "unexpected_exit_76"
+    assert attempt.terminal_failure["evidence_source"] == "guest"
+    assert attempt.incident_ref and attempt.incident_ref.startswith("HX-")
+    pf = public_failure(result_job)
+    assert pf is not None
+    assert pf["attribution"] == "platform_internal"
+    assert pf["charge_waived"] is False
+
+
+def test_resume_blocked_while_parked_attempt_stopping(organization, workspace):
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    job.state = HostedHarnessJob.State.PARKED
+    job.current_stage = HostedHarnessJob.State.PARKED
+    job.payload["metadata"]["authoring_object_key"] = "harness-authoring/k.tar.gz"
+    job.payload["metadata"]["build_parked"] = {
+        "question_id": "q_0123456789abcdef",
+        "parked_at": timezone.now().isoformat(),
+        "expires_at": (timezone.now() + timedelta(days=7)).isoformat(),
+        "attempt_number": attempt.attempt_number,
+    }
+    job.save(update_fields=["state", "current_stage", "payload", "updated_at"])
+
+    # cleanup_verified_at is still None -> resume MUST be refused with 409.
+    assert attempt.cleanup_verified_at is None
+    with pytest.raises(HostedHarnessError) as exc_info:
+        resume_parked_build(job, base_url="https://api.futureagi.test")
+    assert exc_info.value.code == "build_still_stopping"
+    assert exc_info.value.status_code == 409
+
+
+def test_expire_parked_builds_fails_with_question_unanswered(
+    organization, workspace, settings
+):
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    now = timezone.now()
+    job.state = HostedHarnessJob.State.PARKED
+    job.current_stage = HostedHarnessJob.State.PARKED
+    job.payload["metadata"]["build_parked"] = {
+        "question_id": "q_0123456789abcdef",
+        "parked_at": (now - timedelta(days=8)).isoformat(),
+        "expires_at": (now - timedelta(hours=1)).isoformat(),
+        "attempt_number": 1,
+    }
+    job.save(update_fields=["state", "current_stage", "payload", "updated_at"])
+    conv = HostedHarnessConversation.no_workspace_objects.create(
+        job=job,
+        organization=organization,
+        workspace=workspace,
+        state=HostedHarnessConversation.State.WAITING_FOR_USER,
+        blocking_input={
+            "schema_version": 2,
+            "source": "build",
+            "kind": "build_question",
+            "question_id": "q_0123456789abcdef",
+            "parked": True,
+        },
+    )
+
+    expired = expire_parked_builds(now=now)
+    assert expired == 1
+
+    job.refresh_from_db()
+    conv.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.FAILED
+    assert conv.blocking_input is None
+
+    pf = public_failure(job)
+    assert pf is not None
+    assert pf["attribution"] == "user_actionable"
+    assert pf["code"] == "question_unanswered"
+    assert "7 days" in pf["message"]
+
+
+def test_parked_expiry_task_registered_in_temporal_schedule():
+    from simulate.tasks import hosted_harness_parked as parked_tasks
+    from tfc.temporal.common import registry
+    from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
+
+    assert "simulate.tasks.hosted_harness_parked" in registry.TEMPORAL_ACTIVITY_MODULES
+    assert hasattr(parked_tasks, "expire_parked_hosted_harness_builds")
+    schedules = [
+        s
+        for s in SIMULATE_SCHEDULES
+        if s.activity_name == "expire_parked_hosted_harness_builds"
+    ]
+    assert len(schedules) == 1
+
+
+def test_cancel_during_exit_76_settles_canceled_not_failed(
+    organization, workspace, settings, monkeypatch
+):
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    sandbox = _FakeParkSandbox(_authoring_tarball())
+    client = _FakeParkClient(sandbox)
+    _open_sample_question(job, attempt, sandbox, client)
+
+    job.cancel_requested_at = timezone.now()
+    job.cancel_reason = "user_canceled"
+    job.save(update_fields=["cancel_requested_at", "cancel_reason"])
+
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = client
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _attempt: {"exit_code": 76, "logs": "", "process_logs": ""},
+    )
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_usage.schedule_usage_seal",
+        lambda _id: True,
+    )
+
+    result_job = gateway.reconcile_completed(attempt)
+    result_job.refresh_from_db()
+    assert result_job.state == HostedHarnessJob.State.CANCELED
+    assert result_job.failure is None
+
+
+def test_cancel_parked_build_clears_blocking_input(organization, workspace):
+    from simulate.services.hosted_harness import request_cancellation
+
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    attempt.cleanup_verified_at = timezone.now()
+    attempt.save(update_fields=["cleanup_verified_at"])
+    job.state = HostedHarnessJob.State.PARKED
+    job.current_stage = HostedHarnessJob.State.PARKED
+    job.payload["metadata"]["build_parked"] = {
+        "question_id": "q_0123456789abcdef",
+        "parked_at": timezone.now().isoformat(),
+        "expires_at": (timezone.now() + timedelta(days=7)).isoformat(),
+        "attempt_number": 1,
+    }
+    job.save(update_fields=["state", "current_stage", "payload"])
+    conv = HostedHarnessConversation.no_workspace_objects.create(
+        job=job,
+        organization=organization,
+        workspace=workspace,
+        state=HostedHarnessConversation.State.WAITING_FOR_USER,
+        blocking_input={
+            "schema_version": 2,
+            "source": "build",
+            "kind": "build_question",
+            "question_id": "q_0123456789abcdef",
+            "parked": True,
+        },
+    )
+
+    canceled = request_cancellation(job, "user_canceled")
+    conv.refresh_from_db()
+    assert canceled.state == HostedHarnessJob.State.CANCELED
+    assert "build_parked" not in canceled.payload["metadata"]
+    assert conv.blocking_input is None
+
+
+def test_failed_resume_restores_parked_state_and_blocking_input(
+    organization, workspace, user
+):
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    attempt.cleanup_verified_at = timezone.now()
+    attempt.save(update_fields=["cleanup_verified_at"])
+    job.state = HostedHarnessJob.State.PARKED
+    job.current_stage = HostedHarnessJob.State.PARKED
+    job.payload["metadata"]["authoring_object_key"] = "harness-authoring/k.tar.gz"
+    job.payload["metadata"]["build_questions"] = {
+        "q_0123456789abcdef": {
+            "question_id": "q_0123456789abcdef",
+            "type": "choose_entrypoint",
+            "subject": "entrypoint",
+            "secret": False,
+            "multi": False,
+            "options": ["agent/a.py", "agent/b.py"],
+            "options_only": True,
+        }
+    }
+    job.payload["metadata"]["build_parked"] = {
+        "question_id": "q_0123456789abcdef",
+        "parked_at": timezone.now().isoformat(),
+        "expires_at": (timezone.now() + timedelta(days=7)).isoformat(),
+        "attempt_number": 1,
+    }
+    job.save(update_fields=["state", "current_stage", "payload"])
+    conv = HostedHarnessConversation.no_workspace_objects.create(
+        job=job,
+        organization=organization,
+        workspace=workspace,
+        state=HostedHarnessConversation.State.WAITING_FOR_USER,
+        blocking_input={
+            "schema_version": 2,
+            "source": "build",
+            "kind": "build_question",
+            "question_id": "q_0123456789abcdef",
+            "parked": True,
+        },
+    )
+
+    with patch(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        side_effect=RuntimeError("temporal down"),
+    ):
+        with pytest.raises(HostedHarnessError) as exc_info:
+            answer_build_question(
+                conv,
+                question_id="q_0123456789abcdef",
+                value="agent/a.py",
+                user=user,
+                base_url="https://api.futureagi.test",
+            )
+    assert exc_info.value.code == "scheduler_unavailable"
+    assert exc_info.value.status_code == 503
+
+    job.refresh_from_db()
+    conv.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.PARKED
+    assert "q_0123456789abcdef" not in (
+        job.payload["metadata"].get("build_inputs") or {}
+    )
+    assert conv.blocking_input is not None
+    assert conv.blocking_input["question_id"] == "q_0123456789abcdef"
+
+
+def test_cancel_during_exit_76_pack_and_during_sandbox_delete_both_settle_canceled(
+    organization, workspace, settings, monkeypatch
+):
+    from simulate.services.hosted_harness import request_cancellation
+
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+
+    # Window A: Stop lands while packing/downloading before park_build_for_input runs.
+    job_a, attempt_a = _make_running_job_and_attempt(organization, workspace)
+    sandbox_a = _FakeParkSandbox(_authoring_tarball())
+    client_a = _FakeParkClient(sandbox_a)
+    _open_sample_question(job_a, attempt_a, sandbox_a, client_a)
+
+    def _store_with_mid_pack_cancel(target_job, body, *, advance_lifecycle=True):
+        request_cancellation(target_job, "user_canceled")
+        return "harness-authoring/test/a.tar.gz"
+
+    gateway_a = HostedHarnessGateway(require_provider=False)
+    gateway_a.client = client_a
+    monkeypatch.setattr(
+        gateway_a,
+        "inspect",
+        lambda _attempt: {"exit_code": 76, "logs": "", "process_logs": ""},
+    )
+    monkeypatch.setattr(gateway_a, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        _store_with_mid_pack_cancel,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_usage.schedule_usage_seal",
+        lambda _id: True,
+    )
+
+    res_a = gateway_a.reconcile_completed(attempt_a)
+    res_a.refresh_from_db()
+    assert res_a.state == HostedHarnessJob.State.CANCELED
+    assert res_a.failure is None
+
+    # Window B: Stop lands AFTER park_build_for_input commits, BEFORE sandbox delete finishes.
+    job_b, attempt_b = _make_running_job_and_attempt(organization, workspace)
+    sandbox_b = _FakeParkSandbox(_authoring_tarball())
+
+    class _CancelMidDeleteClient(_FakeParkClient):
+        def delete(self, sandbox, **_kwargs) -> bool:
+            request_cancellation(job_b, "user_canceled")
+            return super().delete(sandbox, **_kwargs)
+
+    client_b = _CancelMidDeleteClient(sandbox_b)
+    _open_sample_question(job_b, attempt_b, sandbox_b, client_b)
+
+    def _store_b(target_job, body, *, advance_lifecycle=True):
+        meta = dict(target_job.payload.get("metadata") or {})
+        meta["authoring_object_key"] = "harness-authoring/test/b.tar.gz"
+        target_job.payload = {**target_job.payload, "metadata": meta}
+        target_job.save(update_fields=["payload", "updated_at"])
+        return meta["authoring_object_key"]
+
+    gateway_b = HostedHarnessGateway(require_provider=False)
+    gateway_b.client = client_b
+    monkeypatch.setattr(
+        gateway_b,
+        "inspect",
+        lambda _attempt: {"exit_code": 76, "logs": "", "process_logs": ""},
+    )
+    monkeypatch.setattr(gateway_b, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        _store_b,
+    )
+
+    res_b = gateway_b.reconcile_completed(attempt_b)
+    res_b.refresh_from_db()
+    assert res_b.state == HostedHarnessJob.State.CANCELED
+    assert res_b.failure is None
+
+    # Window B2: Stop lands IMMEDIATELY after park_build_for_input returns, before _delete_and_record.
+    job_c, attempt_c = _make_running_job_and_attempt(organization, workspace)
+    sandbox_c = _FakeParkSandbox(_authoring_tarball())
+    client_c = _FakeParkClient(sandbox_c)
+    _open_sample_question(job_c, attempt_c, sandbox_c, client_c)
+
+    from simulate.services import harness_build_questions as qmod
+
+    real_park = qmod.park_build_for_input
+
+    def _park_then_immediate_cancel(target_job, target_attempt, target_sandbox=None):
+        parked = real_park(target_job, target_attempt, target_sandbox)
+        request_cancellation(parked, "user_canceled")
+        return parked
+
+    gateway_c = HostedHarnessGateway(require_provider=False)
+    gateway_c.client = client_c
+    monkeypatch.setattr(
+        gateway_c,
+        "inspect",
+        lambda _attempt: {"exit_code": 76, "logs": "", "process_logs": ""},
+    )
+    monkeypatch.setattr(gateway_c, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(qmod, "park_build_for_input", _park_then_immediate_cancel)
+
+    res_c = gateway_c.reconcile_completed(attempt_c)
+    res_c.refresh_from_db()
+    assert res_c.state == HostedHarnessJob.State.CANCELED
+    assert res_c.failure is None
+
+
+def test_failed_exit_76_auto_resume_clears_stale_answer_so_user_can_retry(
+    organization, workspace, user, settings, monkeypatch
+):
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    sandbox = _FakeParkSandbox(_authoring_tarball())
+    client = _FakeParkClient(sandbox)
+    _open_sample_question(job, attempt, sandbox, client)
+
+    # Simulate an answer that raced in right before exit 76.
+    meta = dict(job.payload["metadata"])
+    meta["build_inputs"] = {
+        "q_0123456789abcdef": {
+            "type": "choose_entrypoint",
+            "subject": "entrypoint",
+            "value": "agent/a.py",
+            "secret_ref_alias": None,
+        }
+    }
+    job.payload = {**job.payload, "metadata": meta}
+    job.save(update_fields=["payload"])
+
+    def _store(target_job, body, *, advance_lifecycle=True):
+        m = dict(target_job.payload.get("metadata") or {})
+        m["authoring_object_key"] = "harness-authoring/test/r.tar.gz"
+        target_job.payload = {**target_job.payload, "metadata": m}
+        target_job.save(update_fields=["payload", "updated_at"])
+        return m["authoring_object_key"]
+
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = client
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _attempt: {"exit_code": 76, "logs": "", "process_logs": ""},
+    )
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        _store,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_usage.schedule_usage_seal",
+        lambda _id: True,
+    )
+
+    with patch(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        side_effect=RuntimeError("temporal down"),
+    ):
+        result_job = gateway.reconcile_completed(attempt)
+
+    result_job.refresh_from_db()
+    conv = HostedHarnessConversation.no_workspace_objects.get(job=result_job)
+    assert result_job.state == HostedHarnessJob.State.PARKED
+    assert "q_0123456789abcdef" not in (
+        result_job.payload["metadata"].get("build_inputs") or {}
+    )
+    assert conv.blocking_input is not None
+
+    # User can now cleanly retry answering the parked question.
+    with patch(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+    ) as start_wf:
+        answer_build_question(
+            conv,
+            question_id="q_0123456789abcdef",
+            value="agent/b.py",
+            user=user,
+            base_url="https://api.futureagi.test",
+        )
+        assert start_wf.called
+    result_job.refresh_from_db()
+    assert result_job.state == HostedHarnessJob.State.QUEUED
+
+
+class _LaunchFakeFS:
+    def __init__(self) -> None:
+        self.uploads: dict[str, bytes] = {}
+
+    def upload_file(self, content: bytes, path: str) -> None:
+        self.uploads[path] = content
+
+
+class _LaunchFakeProcess:
+    def __init__(self) -> None:
+        self.sessions: list[str] = []
+        self.exec_calls: list[str] = []
+        self.session_request = None
+
+    def exec(self, command: str, timeout: int = 120):
+        self.exec_calls.append(command)
+        return SimpleNamespace(exit_code=0, result="")
+
+    def create_session(self, session_id: str) -> None:
+        self.sessions.append(session_id)
+
+    def execute_session_command(self, _session_id: str, request):
+        self.session_request = request
+        return SimpleNamespace(cmd_id="cmd-resume-1")
+
+
+class _LaunchFakeSandbox:
+    def __init__(self) -> None:
+        self.id = "sbx-resume-1"
+        self.fs = _LaunchFakeFS()
+        self.process = _LaunchFakeProcess()
+
+
+class _LaunchFakeClient:
+    name = "e2b"
+    runtime_name = "alk-hosted-v1"
+    runtime_digest = "sha256:" + "a" * 64
+    max_egress_domains = 20
+    create_timeout_seconds = 300
+    supports_adjustments = True
+
+    def __init__(self) -> None:
+        self.sandbox = _LaunchFakeSandbox()
+
+    def create(self, _params, **_kwargs):
+        return self.sandbox
+
+    def renew_ttl(self, _sandbox, _ttl_seconds: int) -> None:
+        return None
+
+    def get(self, _ref: str, **_kwargs):
+        return self.sandbox
+
+    def delete(self, _sandbox, **_kwargs) -> bool:
+        return True
+
+
+def _authoring_tarball_with_contract(*, include_finished: bool = True) -> bytes:
+    buf = io.BytesIO()
+    files: dict[str, bytes] = {
+        "contract.json": b'{"agent":{"name":"demo"},"modality":"chat"}\n',
+        "scenarios.json": b'[{"key":"s1"}]\n',
+    }
+    if include_finished:
+        files[".futureagi-build-finished.json"] = b"{}\n"
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, body in files.items():
+            info = tarfile.TarInfo(name=name)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
+
+
+def _make_launch_job(
+    organization,
+    workspace,
+    *,
+    resume_point_value: str | None = "checks",
+    simulation_only: bool = False,
+) -> HostedHarnessJob:
+    now = timezone.now()
+    metadata: dict[str, object] = {
+        "generic_harness_v1": True,
+        "authoring_object_key": "harness-authoring/test/parked.tar.gz",
+        "build_inputs": {
+            "q_0123456789abcdef": {
+                "type": "supply_missing_env_var",
+                "subject": "STRIPE_API_KEY",
+                "value": None,
+                "secret_ref_alias": "STRIPE_API_KEY",
+            }
+        },
+    }
+    if resume_point_value is not None:
+        metadata["resume_point"] = resume_point_value
+    if simulation_only:
+        metadata["simulation_only"] = True
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=uuid4().hex,
+        request_digest=uuid4().hex,
+        schema_version="1.6",
+        state=HostedHarnessJob.State.QUEUED,
+        current_stage="queued",
+        current_attempt_number=1 if resume_point_value == "checks" else 0,
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=now + timedelta(hours=1),
+        scenario_count=1,
+        payload={
+            "source": {
+                "kind": "remote",
+                "endpoint": "https://agent.example.com",
+                "visibility": "public",
+            },
+            "agent": {"connector": "chat", "secret_refs": {}},
+            "runtime": {"max_duration_seconds": 600, "parallelism": 1},
+            "security": {"allowed_egress_domains": []},
+            "retry": {
+                "max_infrastructure_attempts": 3,
+                "initial_backoff_seconds": 5,
+                "max_backoff_seconds": 60,
+            },
+            "metadata": metadata,
+        },
+    )
+    if resume_point_value == "checks":
+        HostedHarnessAttempt.objects.create(
+            job=job,
+            attempt_number=1,
+            token_hash="t" * 64,
+            fence_hash="f" * 64,
+            expires_at=now + timedelta(minutes=10),
+            state=HostedHarnessAttempt.State.COMPLETED,
+            terminal_stage="completed",
+            cleanup_verified_at=now,
+            provider_ref="sbx-parked-1",
+        )
+    return job
+
+
+def _run_shell_with_stub_python(
+    command: str, authoring_dir: Path, tmp_path: Path, *, python_exit: int = 0
+) -> tuple[int, str]:
+    """Execute the generated POSIX sh authoring step against a temporary authoring dir."""
+    stub_dir = tmp_path / f"bin-{uuid4().hex[:8]}"
+    stub_dir.mkdir(parents=True, exist_ok=True)
+    log_path = tmp_path / f"py-{uuid4().hex[:8]}.log"
+    stub = stub_dir / "python"
+    stub.write_text(
+        f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log_path}\nexit {python_exit}\n",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    rewritten = command.replace("/work/authoring", str(authoring_dir))
+    env = {**os.environ, "PATH": f"{stub_dir}:{os.environ.get('PATH', '')}"}
+    proc = subprocess.run(
+        ["sh", "-c", rewritten],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    recorded = log_path.read_text(encoding="utf-8") if log_path.exists() else ""
+    return proc.returncode, recorded
+
+
+def test_parked_build_resume_launch_runs_authoring_entrypoint_despite_existing_contract(
+    organization, workspace, settings, monkeypatch, tmp_path
+):
+    from simulate.services.harness_capacity import SandboxCapacity
+
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+
+    job = _make_launch_job(
+        organization, workspace, resume_point_value="checks", simulation_only=False
+    )
+    archive = _authoring_tarball_with_contract(include_finished=True)
+    client = _LaunchFakeClient()
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = client
+
+    ask_builder_calls: list[object] = []
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._authoring_archive_for",
+        lambda _job: archive,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {"ALK_HARNESS": "vertex-gemini"},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._ask_harness_to_build",
+        lambda *args, **kwargs: ask_builder_calls.append((args, kwargs)),
+    )
+
+    selected_capacity = SandboxCapacity(
+        "alk-hosted-v1", 4, 8192, 20, 1, snapshot_digest="sha256:" + "a" * 64
+    )
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=selected_capacity,
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    assert "/work/authoring.tar.gz" in client.sandbox.fs.uploads
+    assert ask_builder_calls == []
+
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    assert dispatched["metadata"]["input_requests"]["version"] == 1
+    assert "q_0123456789abcdef" in dispatched["metadata"]["build_inputs"]
+
+    request = client.sandbox.process.session_request
+    assert request is not None
+    step0 = request.steps[0]
+    assert step0.harness is True
+    assert not step0.command.startswith("if [ ! -f /work/authoring/contract.json ]")
+    assert "[ ! -f /work/authoring/runtime-validation.json ]" in step0.command
+    assert "python -m fi.alk.harness.hosted_authoring_entrypoint " in step0.command
+    assert any(
+        "bundle_author_v2" in s.command and not s.harness for s in request.steps[1:-1]
+    )
+    assert request.steps[-1].harness is True
+    assert request.steps[-1].command.startswith(
+        "python -m fi.alk.harness.hosted_entrypoint "
+    )
+
+    # State A: parked builder attempt (contract.json + scenarios.json + .futureagi-build-finished.json,
+    # NO runtime-validation.json) MUST invoke hosted_authoring_entrypoint --await-harness and
+    # preserve both exit 0 and exit 76 (2nd build question).
+    dir_a = tmp_path / "state-a"
+    dir_a.mkdir()
+    (dir_a / "contract.json").write_text('{"modality":"chat"}\n', encoding="utf-8")
+    (dir_a / "scenarios.json").write_text("[]\n", encoding="utf-8")
+    (dir_a / ".futureagi-build-finished.json").write_text("{}\n", encoding="utf-8")
+    (dir_a / "failure.json").write_text('{"stale":true}\n', encoding="utf-8")
+
+    rc0, log0 = _run_shell_with_stub_python(
+        step0.command, dir_a, tmp_path, python_exit=0
+    )
+    assert rc0 == 0
+    assert "fi.alk.harness.hosted_authoring_entrypoint" in log0
+    assert "--await-harness" in log0
+    assert not (dir_a / "failure.json").exists()
+
+    rc76, log76 = _run_shell_with_stub_python(
+        step0.command, dir_a, tmp_path, python_exit=76
+    )
+    assert rc76 == 76
+    assert "fi.alk.harness.hosted_authoring_entrypoint" in log76
+
+    # State B: parked non-builder _auto attempt (contract.json + scenarios.json, no finished marker)
+    # creates .futureagi-build-finished.json and runs hosted_authoring_entrypoint --await-harness.
+    dir_b = tmp_path / "state-b"
+    dir_b.mkdir()
+    (dir_b / "contract.json").write_text('{"modality":"chat"}\n', encoding="utf-8")
+    (dir_b / "scenarios.json").write_text("[]\n", encoding="utf-8")
+
+    rc_b, log_b = _run_shell_with_stub_python(
+        step0.command, dir_b, tmp_path, python_exit=0
+    )
+    assert rc_b == 0
+    assert (dir_b / ".futureagi-build-finished.json").is_file()
+    assert "--await-harness" in log_b
+
+    # State C: partial authoring before scenarios existed clears the dir and runs --adjustments.
+    dir_c = tmp_path / "state-c"
+    dir_c.mkdir()
+    (dir_c / "contract.json").write_text('{"modality":"chat"}\n', encoding="utf-8")
+
+    rc_c, log_c = _run_shell_with_stub_python(
+        step0.command, dir_c, tmp_path, python_exit=0
+    )
+    assert rc_c == 0
+    assert not (dir_c / "contract.json").exists()
+    assert "--adjustments" in log_c
+    assert "--await-harness" not in log_c
+
+    # State D: already certified (runtime-validation.json exists) skips authoring cleanly.
+    dir_d = tmp_path / "state-d"
+    dir_d.mkdir()
+    (dir_d / "contract.json").write_text('{"modality":"chat"}\n', encoding="utf-8")
+    (dir_d / "runtime-validation.json").write_text(
+        '{"status":"passed"}\n', encoding="utf-8"
+    )
+
+    rc_d, log_d = _run_shell_with_stub_python(
+        step0.command, dir_d, tmp_path, python_exit=0
+    )
+    assert rc_d == 0
+    assert log_d == ""
+
+
+def test_simulation_only_launch_with_authoring_archive_keeps_contract_skip_guard(
+    organization, workspace, settings, monkeypatch
+):
+    from simulate.services.harness_capacity import SandboxCapacity
+
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+
+    job = _make_launch_job(
+        organization, workspace, resume_point_value=None, simulation_only=True
+    )
+    archive = _authoring_tarball_with_contract(include_finished=True)
+    client = _LaunchFakeClient()
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = client
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._authoring_archive_for",
+        lambda _job: archive,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {"ALK_HARNESS": "vertex-gemini"},
+    )
+
+    selected_capacity = SandboxCapacity(
+        "alk-hosted-v1", 4, 8192, 20, 1, snapshot_digest="sha256:" + "a" * 64
+    )
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=selected_capacity,
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    step0 = client.sandbox.process.session_request.steps[0]
+    assert step0.harness is True
+    assert step0.command.startswith("if [ ! -f /work/authoring/contract.json ]; then ")
+
+
+def test_retry_after_parked_build_expires_still_runs_authoring_entrypoint(
+    organization, workspace, user, settings, monkeypatch
+):
+    """P1 regression: parking stamps authoring_uncertified so Retry after expiry/Stop
+    (which does not set resume_point) still runs hosted_authoring_entrypoint instead
+    of skipping on contract.json and failing with certification_missing."""
+    from simulate.services.harness_build_retry import retry_failed_build
+    from simulate.services.harness_capacity import SandboxCapacity
+
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    settings.HARNESS_BUILD_PARK_TTL_DAYS = 7
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    job.payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job.payload["security"] = {"allowed_egress_domains": []}
+    job.save(update_fields=["payload"])
+
+    tarball = _authoring_tarball_with_contract(include_finished=True)
+    park_sandbox = _FakeParkSandbox(tarball)
+    park_client = _FakeParkClient(park_sandbox)
+    _open_sample_question(job, attempt, park_sandbox, park_client)
+
+    def _fake_store(target_job, body, *, advance_lifecycle=True):
+        meta = dict(target_job.payload.get("metadata") or {})
+        meta["authoring_object_key"] = "harness-authoring/test/parked-expired.tar.gz"
+        target_job.payload = {**target_job.payload, "metadata": meta}
+        target_job.save(update_fields=["payload", "updated_at"])
+        return meta["authoring_object_key"]
+
+    park_gw = HostedHarnessGateway(require_provider=False)
+    park_gw.client = park_client
+    monkeypatch.setattr(
+        park_gw,
+        "inspect",
+        lambda _a: {"exit_code": 76, "logs": "", "process_logs": ""},
+    )
+    monkeypatch.setattr(park_gw, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        _fake_store,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_usage.schedule_usage_seal",
+        lambda _id: True,
+    )
+
+    parked_job = park_gw.reconcile_completed(attempt)
+    parked_job.refresh_from_db()
+    assert parked_job.state == HostedHarnessJob.State.PARKED
+    assert parked_job.payload["metadata"].get("authoring_uncertified") is True
+    assert "resume_point" not in parked_job.payload["metadata"]
+
+    # Expire the parked build -> FAILED (retryable), then user clicks Retry.
+    future = timezone.now() + timedelta(days=8)
+    assert expire_parked_builds(now=future) == 1
+    parked_job.refresh_from_db()
+    assert parked_job.state == HostedHarnessJob.State.FAILED
+
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.require_harness_authoring",
+        lambda _org: None,
+    )
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start_wf,
+    ):
+        retried_job, point = retry_failed_build(
+            parked_job, user=user, base_url="https://platform.example.com"
+        )
+        assert start_wf.called
+    assert point == "checks"
+    retried_job.refresh_from_db()
+    assert retried_job.state == HostedHarnessJob.State.QUEUED
+    assert "resume_point" not in retried_job.payload["metadata"]
+    assert retried_job.payload["metadata"].get("authoring_uncertified") is True
+
+    # Launch of retried build MUST still use the runtime-validation.json resume guard!
+    launch_client = _LaunchFakeClient()
+    launch_gw = HostedHarnessGateway(require_provider=False)
+    launch_gw.client = launch_client
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._authoring_archive_for",
+        lambda _job: tarball,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {"ALK_HARNESS": "vertex-gemini"},
+    )
+    selected_capacity = SandboxCapacity(
+        "alk-hosted-v1", 4, 8192, 20, 1, snapshot_digest="sha256:" + "a" * 64
+    )
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=selected_capacity,
+    ):
+        attempt2 = launch_gw.launch(
+            retried_job, endpoint_base_url="https://platform.example.com"
+        )
+
+    assert attempt2.state == HostedHarnessAttempt.State.RUNNING
+    step0 = launch_client.sandbox.process.session_request.steps[0]
+    assert step0.harness is True
+    assert not step0.command.startswith("if [ ! -f /work/authoring/contract.json ]")
+    assert "[ ! -f /work/authoring/runtime-validation.json ]" in step0.command
+    assert "python -m fi.alk.harness.hosted_authoring_entrypoint " in step0.command
+
+
+def test_provided_bundle_with_resume_point_does_not_bypass_digest_guard_on_freeze(
+    organization, workspace, monkeypatch
+):
+    """P2 regression: a resumed provided_bundle job whose bundle digest changed must
+    never be frozen via resumed_build_freeze before digest verification."""
+    now = timezone.now()
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=uuid4().hex,
+        request_digest=uuid4().hex,
+        schema_version="1.6",
+        state=HostedHarnessJob.State.RUNNING,
+        current_stage="validating_environment",
+        current_attempt_number=2,
+        bundle_digest="sha256:" + "a" * 64,
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=now + timedelta(hours=1),
+        scenario_count=1,
+        payload={
+            "source": {"kind": "github", "repository": "acme/bot"},
+            "agent": {"connector": "chat", "secret_refs": {}},
+            "runtime": {"max_duration_seconds": 600, "parallelism": 1},
+            "metadata": {
+                "provided_bundle": True,
+                "authoring_object_key": f"hosted-harness/authoring/{organization.id}/job.tar.gz",
+                "resume_point": "checks",
+                "authoring_uncertified": True,
+            },
+        },
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=2,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=now + timedelta(minutes=10),
+        state=HostedHarnessAttempt.State.RUNNING,
+        provider_ref="sbx-pb-1",
+    )
+
+    files = {
+        "/work/bundle/manifest.json": json.dumps(
+            {"digest": "sha256:" + "f" * 64}
+        ).encode(),
+        "/work/authoring/scenarios.json": json.dumps([{"key": "s1"}]).encode(),
+        "/work/runtime-validation.json": json.dumps({"status": "passed"}).encode(),
+    }
+
+    class _PBSandbox:
+        id = "sbx-pb-1"
+
+        def __init__(self):
+            self.fs = self
+            self.process = self
+
+        def download_file(self, path: str, _timeout: int = 15) -> bytes:
+            if path in files:
+                return files[path]
+            raise FileNotFoundError(path)
+
+        def exec(self, _cmd: str, timeout: int = 15):
+            return SimpleNamespace(exit_code=0, result="")
+
+    freeze_calls: list[object] = []
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.freeze_authoring_archive",
+        lambda *a, **kw: freeze_calls.append((a, kw)),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._record_harness_spend",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.archives.own_key",
+        lambda _j, key, _roots: key,
+    )
+
+    gw = HostedHarnessGateway(require_provider=False)
+    gw._sync_authoring_progress(attempt, _PBSandbox())
+
+    assert freeze_calls == []
+
+
+def test_reserved_metadata_rejects_client_authoring_uncertified_and_resume_point():
+    from rest_framework.exceptions import ValidationError
+
+    from simulate.serializers.harness_job import HarnessJobCreateSerializer
+
+    ser = HarnessJobCreateSerializer()
+    for key in ("authoring_uncertified", "resume_point"):
+        with pytest.raises(ValidationError):
+            ser.validate_metadata({key: True})
+
+
+def test_p1_8_retry_after_park_expiry_re_admits_same_deterministic_question_id(
+    organization, workspace, user, settings, monkeypatch
+):
+    """P1-8: expire_parked_builds + retry_failed_build clear unanswered build_questions so
+    when ALK re-asks the exact same deterministic qid on retry, admit_input_request admits it."""
+    import hashlib
+
+    from simulate.services.harness_build_questions import admit_input_request
+    from simulate.services.harness_build_retry import retry_failed_build
+
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    settings.HARNESS_BUILD_PARK_TTL_DAYS = 7
+
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    archive_buf = io.BytesIO()
+    with tarfile.open(fileobj=archive_buf, mode="w:gz") as tar:
+        body = b'import os\nVAL = os.environ["AMAP_API_KEY"]\n'
+        info = tarfile.TarInfo(name="source/app/tools.py")
+        info.size = len(body)
+        tar.addfile(info, io.BytesIO(body))
+    src_archive = archive_buf.getvalue()
+
+    qid = "q_" + hashlib.sha256(b"supply_missing_env_var:AMAP_API_KEY").hexdigest()[:16]
+    req_bytes = json.dumps(
+        {
+            "schema_version": 1,
+            "question_id": qid,
+            "type": "supply_missing_env_var",
+            "subject": "AMAP_API_KEY",
+            "secret": True,
+            "options": [],
+            "evidence": [{"path": "app/tools.py", "line": 2}],
+            "reason_code": "runtime_env_var_missing",
+            "asked_at": 1733900000.0,
+        }
+    ).encode("utf-8")
+
+    admitted_1 = admit_input_request(job, req_bytes, src_archive)
+    assert admitted_1 is not None
+    sandbox = _FakeParkSandbox(_authoring_tarball())
+    client = _FakeParkClient(sandbox)
+    open_warm_question(job, attempt, admitted_1, sandbox, sandbox_provider=client)
+    job.refresh_from_db()
+    assert qid in job.payload["metadata"]["build_questions"]
+
+    # Park (with sandbox cleanup verified), expire, and Retry.
+    attempt.cleanup_verified_at = timezone.now()
+    attempt.state = HostedHarnessAttempt.State.COMPLETED
+    attempt.save(update_fields=["cleanup_verified_at", "state"])
+    job.state = HostedHarnessJob.State.PARKED
+    job.current_stage = HostedHarnessJob.State.PARKED
+    job.payload["metadata"]["build_parked"] = {
+        "question_id": qid,
+        "parked_at": timezone.now().isoformat(),
+        "expires_at": (timezone.now() - timedelta(minutes=5)).isoformat(),
+        "attempt_number": 1,
+    }
+    job.save(update_fields=["state", "current_stage", "payload"])
+
+    assert expire_parked_builds(now=timezone.now()) == 1
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.FAILED
+    assert qid not in (job.payload["metadata"].get("build_questions") or {})
+
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.require_harness_authoring",
+        lambda _org: None,
+    )
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+    ):
+        retried, _point = retry_failed_build(
+            job, user=user, base_url="https://platform.example.com"
+        )
+    retried.refresh_from_db()
+    # ALK re-emits the exact same deterministic qid on retry -> MUST be admitted!
+    admitted_2 = admit_input_request(retried, req_bytes, src_archive)
+    assert admitted_2 is not None
+    assert admitted_2["question_id"] == qid
+
+
+def test_p1_9_chat_activity_during_warm_window_never_erases_build_question_and_exit_76_parks(
+    organization, workspace, settings, monkeypatch
+):
+    """P1-9: chat _close_open_question / stray chat activity during the warm window must
+    NEVER clear an open build question, and exit-76 must still park cleanly."""
+    from simulate.services.hosted_harness_conversation import _close_open_question
+
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
+
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    sandbox = _FakeParkSandbox(_authoring_tarball())
+    client = _FakeParkClient(sandbox)
+    _open_sample_question(job, attempt, sandbox, client)
+
+    conv = HostedHarnessConversation.no_workspace_objects.get(job=job)
+    assert conv.blocking_input["source"] == "build"
+
+    # Normal chat turn completion calling _close_open_question must NOT clear build question!
+    assert _close_open_question(conv) is False
+    assert conv.blocking_input is not None
+    assert conv.blocking_input["source"] == "build"
+
+    # Even if conv.blocking_input were somehow cleared externally, _reconcile_exit_76 still
+    # sees the unanswered admitted question in metadata.build_questions and parks cleanly!
+    conv.blocking_input = None
+    conv.save(update_fields=["blocking_input"])
+
+    def _fake_store(target_job, body, *, advance_lifecycle=True):
+        meta = dict(target_job.payload.get("metadata") or {})
+        meta["authoring_object_key"] = "harness-authoring/test/p1-9.tar.gz"
+        target_job.payload = {**target_job.payload, "metadata": meta}
+        target_job.save(update_fields=["payload", "updated_at"])
+        return meta["authoring_object_key"]
+
+    gw = HostedHarnessGateway(require_provider=False)
+    gw.client = client
+    monkeypatch.setattr(
+        gw, "inspect", lambda _a: {"exit_code": 76, "logs": "", "process_logs": ""}
+    )
+    monkeypatch.setattr(gw, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        _fake_store,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_usage.schedule_usage_seal",
+        lambda _id: True,
+    )
+
+    result_job = gw.reconcile_completed(attempt)
+    result_job.refresh_from_db()
+    conv.refresh_from_db()
+    assert result_job.state == HostedHarnessJob.State.PARKED
+    assert conv.blocking_input is not None
+    assert conv.blocking_input["source"] == "build"
+    assert conv.blocking_input["parked"] is True
+
+
+def test_exit_76_and_exit_79_coexistence_routes_exclusively(
+    organization, workspace, settings, monkeypatch
+):
+    """Exit 76 routes exclusively to PLAT-3 _reconcile_exit_76 (harness_build_questions),
+    while exit 79 routes exclusively to #8481 _try_park_build_for_input with zero overlap."""
+    from simulate.services.harness_build_checkpoint import EXIT_NEEDS_INPUT
+    from simulate.services.harness_build_questions import EXIT_AWAITING_INPUT
+
+    assert EXIT_AWAITING_INPUT == 76
+    assert EXIT_NEEDS_INPUT == 79
+
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+
+    # 1. Exit 76 hits _reconcile_exit_76 and NEVER calls _try_park_build_for_input.
+    job76, attempt76 = _make_running_job_and_attempt(organization, workspace)
+    gw76 = HostedHarnessGateway(require_provider=False)
+    gw76.client = _FakeParkClient(_FakeParkSandbox(_authoring_tarball()))
+    calls76: list[str] = []
+    monkeypatch.setattr(
+        gw76,
+        "inspect",
+        lambda _a: {"exit_code": 76, "logs": "", "process_logs": ""},
+    )
+    monkeypatch.setattr(gw76, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        gw76,
+        "_reconcile_exit_76",
+        lambda _a, _obs: (calls76.append("exit_76"), job76)[1],
+    )
+    monkeypatch.setattr(
+        gw76,
+        "_try_park_build_for_input",
+        lambda _a, _code: (calls76.append("exit_79_checkpoint"), job76)[1],
+    )
+    assert gw76.reconcile_completed(attempt76) is job76
+    assert calls76 == ["exit_76"]
+
+    # 2. Exit 79 hits #8481 _try_park_build_for_input and NEVER calls _reconcile_exit_76.
+    job79, attempt79 = _make_running_job_and_attempt(organization, workspace)
+    gw79 = HostedHarnessGateway(require_provider=False)
+    gw79.client = _FakeParkClient(_FakeParkSandbox(_authoring_tarball()))
+    calls79: list[str] = []
+    monkeypatch.setattr(
+        gw79,
+        "inspect",
+        lambda _a: {"exit_code": 79, "logs": "", "process_logs": ""},
+    )
+    monkeypatch.setattr(gw79, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        gw79,
+        "_reconcile_exit_76",
+        lambda _a, _obs: (calls79.append("exit_76"), job79)[1],
+    )
+    monkeypatch.setattr(
+        gw79,
+        "_try_park_build_for_input",
+        lambda _a, _code: (calls79.append(f"exit_79_checkpoint:{_code}"), job79)[1],
+    )
+    assert gw79.reconcile_completed(attempt79) is job79
+    assert calls79 == ["exit_79_checkpoint:79"]

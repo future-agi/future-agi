@@ -7,7 +7,7 @@ import csv
 import sys
 from datetime import datetime
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 
 class Command(BaseCommand):
@@ -31,7 +31,17 @@ class Command(BaseCommand):
         parser.add_argument("--csv", default="", help="Write results to a CSV file")
 
     def handle(self, *args, **options):
-        from ee.cloud.billing.stripe_service import StripeService
+        try:
+            from ee.cloud.billing.stripe_service import StripeService
+        except ModuleNotFoundError as exc:
+            if not exc.name or not (
+                exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+            ):
+                raise
+            raise CommandError(
+                "analyze_billing_liability is a Cloud-only billing command and "
+                "requires the ee.cloud package."
+            ) from exc
         from ee.usage.models.usage import OrganizationSubscription
         from ee.usage.services.billing_engine import BillingEngine
 
