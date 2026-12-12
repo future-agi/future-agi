@@ -107684,6 +107684,7 @@ export const SimulateApiRlUiReadyHeldOutListResponse = zod.object({
   results: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       trains: zod.string().min(1),
       run_ref: zod.string().min(1),
@@ -107755,6 +107756,7 @@ export const SimulateApiRlUiReadyHeldOutReadParams = zod.object({
 
 export const SimulateApiRlUiReadyHeldOutReadResponse = zod.object({
   evaluation_id: zod.string().uuid(),
+  lock: zod.string().uuid(),
   checkpoint: zod.string().min(1),
   trains: zod.string().min(1),
   run_ref: zod.string().min(1),
@@ -107855,6 +107857,7 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
       credits_partial: zod.boolean(),
       held_out: zod.object({
         evaluation_id: zod.string().uuid(),
+        lock: zod.string().uuid(),
         state: zod.string().min(1),
         checkpoint: zod.string().min(1),
         pass_rate: zod.number(),
@@ -107909,6 +107912,7 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
   held_out: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       state: zod.string().min(1),
       pass_rate: zod.number(),
@@ -108100,6 +108104,7 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
         credits_partial: zod.boolean(),
         held_out: zod.object({
           evaluation_id: zod.string().uuid(),
+          lock: zod.string().uuid(),
           state: zod.string().min(1),
           checkpoint: zod.string().min(1),
           pass_rate: zod.number(),
@@ -108295,6 +108300,7 @@ export const SimulateApiRlUiHeldOutListResponse = zod.object({
   results: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       trains: zod.string().min(1),
       run_ref: zod.string().min(1),
@@ -108366,6 +108372,7 @@ export const SimulateApiRlUiHeldOutReadParams = zod.object({
 
 export const SimulateApiRlUiHeldOutReadResponse = zod.object({
   evaluation_id: zod.string().uuid(),
+  lock: zod.string().uuid(),
   checkpoint: zod.string().min(1),
   trains: zod.string().min(1),
   run_ref: zod.string().min(1),
@@ -108488,6 +108495,7 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
       credits_partial: zod.boolean(),
       held_out: zod.object({
         evaluation_id: zod.string().uuid(),
+        lock: zod.string().uuid(),
         state: zod.string().min(1),
         checkpoint: zod.string().min(1),
         pass_rate: zod.number(),
@@ -108542,6 +108550,7 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
   held_out: zod.array(
     zod.object({
       evaluation_id: zod.string().uuid(),
+      lock: zod.string().uuid(),
       checkpoint: zod.string().min(1),
       state: zod.string().min(1),
       pass_rate: zod.number(),

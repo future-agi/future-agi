@@ -247730,6 +247730,7 @@
         "RlUiHeldOut": {
             "required": [
                 "evaluation_id",
+                "lock",
                 "checkpoint",
                 "trains",
                 "run_ref",
@@ -247753,6 +247754,12 @@
                     "title": "Evaluation id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "lock": {
+                    "title": "Lock",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "checkpoint": {
                     "title": "Checkpoint",
@@ -248034,6 +248041,7 @@
         "RlUiHeldOutSummary": {
             "required": [
                 "evaluation_id",
+                "lock",
                 "state",
                 "checkpoint",
                 "pass_rate",
@@ -248046,6 +248054,12 @@
                     "title": "Evaluation id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "lock": {
+                    "title": "Lock",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "state": {
                     "title": "State",
@@ -248306,6 +248320,7 @@
         "RlUiRunHeldOutItem": {
             "required": [
                 "evaluation_id",
+                "lock",
                 "checkpoint",
                 "state",
                 "pass_rate",
@@ -248318,6 +248333,12 @@
                     "title": "Evaluation id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "lock": {
+                    "title": "Lock",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "checkpoint": {
                     "title": "Checkpoint",

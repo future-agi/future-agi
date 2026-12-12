@@ -118507,6 +118507,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     RlUiHeldOut: {
       required: [
         "evaluation_id",
+        "lock",
         "checkpoint",
         "trains",
         "run_ref",
@@ -118530,6 +118531,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Evaluation id",
           type: "string",
           format: "uuid",
+        },
+        lock: {
+          title: "Lock",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         checkpoint: {
           title: "Checkpoint",
@@ -171489,6 +171496,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     RlUiRunHeldOutItem: {
       required: [
         "evaluation_id",
+        "lock",
         "checkpoint",
         "state",
         "pass_rate",
@@ -171501,6 +171509,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Evaluation id",
           type: "string",
           format: "uuid",
+        },
+        lock: {
+          title: "Lock",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         checkpoint: {
           title: "Checkpoint",
@@ -205022,6 +205036,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     RlUiHeldOutSummary: {
       required: [
         "evaluation_id",
+        "lock",
         "state",
         "checkpoint",
         "pass_rate",
@@ -205034,6 +205049,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Evaluation id",
           type: "string",
           format: "uuid",
+        },
+        lock: {
+          title: "Lock",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         state: {
           title: "State",
