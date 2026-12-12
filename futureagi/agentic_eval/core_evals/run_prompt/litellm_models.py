@@ -334,22 +334,40 @@ class LiteLLMModelManager:
         if not organization_id:
             return None
 
+        key_order = ("-updated_at", "-created_at", "-id")
         fallback_keys = ApiKey.objects.all()
         if workspace_id:
             workspace = get_current_workspace()
-            if workspace is not None and (
-                str(workspace.pk) != str(workspace_id)
-                or str(workspace.organization_id) != str(organization_id)
-            ):
-                return None
-            entry = ApiKey.objects.filter(
-                organization_id=organization_id,
-                workspace_id=workspace_id,
-                workspace__organization_id=organization_id,
-                workspace__is_active=True,
-                workspace__deleted=False,
-                provider=provider,
-            ).first()
+            workspace_in_org = (
+                workspace is not None
+                and str(workspace.pk) == str(workspace_id)
+                and str(workspace.organization_id) == str(organization_id)
+            )
+            if not workspace_in_org:
+                if not Workspace.no_workspace_objects.filter(
+                    id=workspace_id, organization_id=organization_id
+                ).exists():
+                    logger.warning(
+                        "provider_key_workspace_outside_organization",
+                        organization_id=str(organization_id),
+                        workspace_id=str(workspace_id),
+                        provider=provider,
+                    )
+                    return None
+                if workspace is not None:
+                    return None
+            entry = (
+                ApiKey.objects.filter(
+                    organization_id=organization_id,
+                    workspace_id=workspace_id,
+                    workspace__organization_id=organization_id,
+                    workspace__is_active=True,
+                    workspace__deleted=False,
+                    provider=provider,
+                )
+                .order_by(*key_order)
+                .first()
+            )
             if entry is not None:
                 return entry
 
@@ -360,11 +378,15 @@ class LiteLLMModelManager:
                 organization__workspaces__deleted=False,
             )
 
-        return fallback_keys.filter(
-            organization_id=organization_id,
-            workspace_id__isnull=True,
-            provider=provider,
-        ).first()
+        return (
+            fallback_keys.filter(
+                organization_id=organization_id,
+                workspace_id__isnull=True,
+                provider=provider,
+            )
+            .order_by(*key_order)
+            .first()
+        )
 
     def get_provider(self, model_name, organization_id=None, workspace_id=None):
         provider = None
