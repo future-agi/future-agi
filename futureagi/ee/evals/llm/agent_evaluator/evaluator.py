@@ -2890,6 +2890,8 @@ class AgentEvaluator:
         from ee.falcon_ai.mcp_tools import load_mcp_tools
         from ee.falcon_ai.tool_scope import caller_may_run_tool
 
+        if not self.organization_id:
+            return []
         org = Organization.objects.get(id=self.organization_id)
         ws = None
         if self.workspace_id:
