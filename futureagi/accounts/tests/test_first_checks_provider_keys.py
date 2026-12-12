@@ -20,9 +20,8 @@ def test_first_checks_marks_keys_complete_when_openrouter_gateway_credential_exi
 
     AgentccProviderCredential.no_workspace_objects.create(
         organization=organization,
-        provider="openrouter",
-        credential_type="api_key",
-        encrypted_value="enc:v1:stub-openrouter-value",
+        provider_name="openrouter",
+        encrypted_credentials=b"enc:v1:stub-openrouter-value",
         is_active=True,
         deleted=False,
     )
