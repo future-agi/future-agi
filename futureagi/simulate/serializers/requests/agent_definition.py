@@ -64,6 +64,36 @@ def validate_livekit_url_value(
     return raw
 
 
+def _has_unstorable_json_text(value: object) -> bool:
+    """Return whether any string in ``value`` contains NUL or a lone surrogate."""
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if "\x00" in item:
+                return True
+            if not item.isascii():
+                try:
+                    item.encode("utf-8")
+                except UnicodeEncodeError:
+                    return True
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    return False
+
+
+def validate_storable_json_text(value: Any, *, field_name: str) -> Any:
+    """Reject NUL characters and unpaired Unicode surrogates in a JSON value."""
+    if value is not None and _has_unstorable_json_text(value):
+        raise serializers.ValidationError(
+            f"{field_name} must not contain null characters or invalid Unicode."
+        )
+    return value
+
+
 def stored_livekit_url(instance: Any) -> str:
     if instance is None:
         return ""
@@ -332,6 +362,12 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
             raise serializers.ValidationError("websocket_headers must be a dictionary")
         return value
 
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
+
     def validate_livekit_url(self, value):
         return validate_livekit_url_value(value)
 
@@ -561,6 +597,12 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
         if value is not None and not isinstance(value, dict):
             raise serializers.ValidationError("websocket_headers must be a dictionary")
         return value
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
     def validate_livekit_url(self, value):
         return validate_livekit_url_value(value, allow_legacy_schemes=True)

@@ -11,6 +11,7 @@ from simulate.serializers.requests.agent_definition import (
     validate_agent_edit_changes,
     validate_connect_fields,
     validate_livekit_url_value,
+    validate_storable_json_text,
 )
 from simulate.serializers.websocket_fields import (
     WebsocketHeadersField,
@@ -290,6 +291,12 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         if value is not None and not isinstance(value, dict):
             raise serializers.ValidationError("websocket_headers must be a dictionary")
         return value
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
     def validate_inbound(self, value):
         if value:  # inbound True → no extra checks
@@ -669,6 +676,12 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
                 "The configuration snapshot is read only."
             )
         return super().to_internal_value(data)
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
     @primary_required
     @transaction.atomic
