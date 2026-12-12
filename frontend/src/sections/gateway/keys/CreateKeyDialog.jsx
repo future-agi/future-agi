@@ -18,7 +18,7 @@ import {
 import Iconify from "src/components/iconify";
 import { useCreateApiKey } from "./hooks/useApiKeys";
 
-const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
+const CreateKeyDialog = ({ open, onClose, gatewayId, onCreated }) => {
   const [step, setStep] = useState("form"); // "form" | "success"
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("");
@@ -55,8 +55,18 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
       },
       {
         onSuccess: (result) => {
-          setCreatedKey(result?.key || "");
+          const secret = result?.key || "";
+          setCreatedKey(secret);
           setStep("success");
+          if (onCreated && secret) {
+            onCreated({
+              secret,
+              allowedModels: result?.allowed_models ?? allowedModels,
+              allowedProviders: result?.allowed_providers ?? allowedProviders,
+              requestedModels: allowedModels,
+              requestedProviders: allowedProviders,
+            });
+          }
         },
       },
     );
@@ -233,6 +243,7 @@ CreateKeyDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   gatewayId: PropTypes.string,
+  onCreated: PropTypes.func,
 };
 
 export default CreateKeyDialog;
