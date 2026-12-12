@@ -1,8 +1,7 @@
 import os
 
-from django.db.models import Q
-
 import structlog
+from django.db.models import Q
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace

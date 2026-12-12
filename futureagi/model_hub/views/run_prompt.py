@@ -83,7 +83,6 @@ from agentic_eval.core_evals.run_prompt.other_services.manager import (
 )
 from model_hub.models.api_key import ApiKey
 from model_hub.utils.llm_providers import is_model_in_catalog
-from tfc.middleware.workspace_context import get_current_workspace
 from model_hub.models.choices import (
     CellStatus,
     LiteLlmModelProvider,
@@ -1666,6 +1665,8 @@ class LitellmAPIView(CreateAPIView):
             .filter(id=validated_data.get("dataset_id"))
             .first()
         )
+        from tfc.middleware.workspace_context import get_current_workspace
+
         workspace = get_current_workspace()
         workspace_id = getattr(dataset, "workspace_id", None) or (
             workspace.id if workspace else None
@@ -2350,6 +2351,8 @@ class AddRunPromptColumnView(APIView):
                 return self._gm.bad_request(get_error_message("COLUMN_NAME_EXISTS"))
 
             model_name = config.get("model")
+            from tfc.middleware.workspace_context import get_current_workspace
+
             current_ws = get_current_workspace()
             catalog_ws_id = dataset.workspace_id or (
                 current_ws.id if current_ws else None
@@ -2669,6 +2672,8 @@ class EditRunPromptColumnView(APIView):
                 return self._gm.not_found("Column or dataset not found")
 
             model_name = config.get("model")
+            from tfc.middleware.workspace_context import get_current_workspace
+
             current_ws = get_current_workspace()
             catalog_ws_id = dataset.workspace_id or (
                 current_ws.id if current_ws else None
@@ -3417,6 +3422,8 @@ class RunPromptForRowsView(APIView):
                 ).values_list("id", flat=True)
                 if set(map(str, scoped_rows)) != requested_row_ids:
                     return self._gm.not_found("Row not found")
+
+            from tfc.middleware.workspace_context import get_current_workspace
 
             current_ws = get_current_workspace()
             fallback_ws_id = current_ws.id if current_ws else None
