@@ -58167,6 +58167,161 @@ export interface ObservationSpanDetailResponseApi {
   result: ObservationSpanDetailResultApi;
 }
 
+export type ObserveFilterCountRequestApiUnit =
+  (typeof ObserveFilterCountRequestApiUnit)[keyof typeof ObserveFilterCountRequestApiUnit];
+
+export const ObserveFilterCountRequestApiUnit = {
+  traces: "traces",
+  spans: "spans",
+  sessions: "sessions",
+  users: "users",
+} as const;
+
+export type ObserveFilterCountRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof ObserveFilterCountRequestApiFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof ObserveFilterCountRequestApiFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const ObserveFilterCountRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export type ObserveFilterCountRequestApiFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: ObserveFilterCountRequestApiFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type ObserveFilterCountRequestApiFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: ObserveFilterCountRequestApiFiltersItemFilterConfig;
+};
+
+export interface ObserveFilterCountRequestApi {
+  project_id: string;
+  unit: ObserveFilterCountRequestApiUnit;
+  filters?: ObserveFilterCountRequestApiFiltersItem[];
+  start?: string;
+  end?: string;
+}
+
+export interface ObserveFilterCountResultApi {
+  matched: number;
+  total: number;
+  lower_bound?: boolean;
+}
+
+export interface ObserveFilterCountResponseApi {
+  status?: boolean;
+  result: ObserveFilterCountResultApi;
+}
+
+export type ObserveFilterValueCountsRequestApiUnit =
+  (typeof ObserveFilterValueCountsRequestApiUnit)[keyof typeof ObserveFilterValueCountsRequestApiUnit];
+
+export const ObserveFilterValueCountsRequestApiUnit = {
+  traces: "traces",
+  spans: "spans",
+  sessions: "sessions",
+  users: "users",
+} as const;
+
+export type ObserveFilterPropertyApiType =
+  (typeof ObserveFilterPropertyApiType)[keyof typeof ObserveFilterPropertyApiType];
+
+export const ObserveFilterPropertyApiType = {
+  string: "string",
+  number: "number",
+  boolean: "boolean",
+  array: "array",
+  map: "map",
+  date: "date",
+  categorical: "categorical",
+  thumbs: "thumbs",
+  text: "text",
+  annotator: "annotator",
+} as const;
+
+export type ObserveFilterPropertyApiColType =
+  (typeof ObserveFilterPropertyApiColType)[keyof typeof ObserveFilterPropertyApiColType];
+
+export const ObserveFilterPropertyApiColType = {
+  SYSTEM_METRIC: "SYSTEM_METRIC",
+  SPAN_ATTRIBUTE: "SPAN_ATTRIBUTE",
+  EVAL_METRIC: "EVAL_METRIC",
+  ANNOTATION: "ANNOTATION",
+} as const;
+
+export type ObserveFilterPropertyApiFilterOp =
+  (typeof ObserveFilterPropertyApiFilterOp)[keyof typeof ObserveFilterPropertyApiFilterOp];
+
+export const ObserveFilterPropertyApiFilterOp = {
+  in: "in",
+  equals: "equals",
+  contains: "contains",
+} as const;
+
+export interface ObserveFilterPropertyApi {
+  /** @maxLength 512 */
+  column_id?: string;
+  /** @maxLength 512 */
+  attribute_key?: string;
+  type?: ObserveFilterPropertyApiType;
+  col_type?: ObserveFilterPropertyApiColType;
+  /** @maxLength 512 */
+  property_id?: string;
+  /** @maxLength 32 */
+  filter_type?: string;
+  filter_op?: ObserveFilterPropertyApiFilterOp;
+}
+
+export interface ObserveFilterValueCountsRequestApi {
+  project_id: string;
+  unit: ObserveFilterValueCountsRequestApiUnit;
+  property: ObserveFilterPropertyApi;
+  /**
+   * @minItems 1
+   * @maxItems 100
+   */
+  values: string[];
+  start?: string;
+  end?: string;
+}
+
+export type ObserveFilterValueCountsResultApiCounts = { [key: string]: number };
+
+export interface ObserveFilterValueCountsResultApi {
+  counts: ObserveFilterValueCountsResultApiCounts;
+}
+
+export interface ObserveFilterValueCountsResponseApi {
+  status?: boolean;
+  result: ObserveFilterValueCountsResultApi;
+}
+
 export type ProjectVersionApiMetadata = { [key: string]: unknown };
 
 export type ProjectVersionApiError = { [key: string]: unknown };
@@ -59705,6 +59860,3733 @@ export interface SQLProjectApi {
   project_id: string;
 }
 
+export interface TopicAddPreviewRequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens: string;
+  /** @maxLength 255 */
+  name?: string;
+  /** @maxLength 2000 */
+  description?: string;
+  /** @maxItems 3 */
+  examples?: string[];
+}
+
+export interface TopicAddPreviewDayApi {
+  date: string;
+  sessions: number;
+}
+
+export interface TopicAddPreviewTopicApi {
+  topic_id: string;
+  /** @minLength 1 */
+  name: string;
+  sessions: number;
+}
+
+export interface ToolsTopicRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface TopicAddPreviewExampleApi {
+  /** @minLength 1 */
+  unit_id: string;
+  excerpt: string;
+  from_topic: ToolsTopicRefApi;
+}
+
+export interface TopicAddPreviewResultApi {
+  weekly_matches: number;
+  daily: TopicAddPreviewDayApi[];
+  sorted_today: TopicAddPreviewTopicApi[];
+  examples: TopicAddPreviewExampleApi[];
+}
+
+export interface TopicAddPreviewResponseApi {
+  status?: boolean;
+  result: TopicAddPreviewResultApi;
+}
+
+export type TopicAlertRowApiKind =
+  (typeof TopicAlertRowApiKind)[keyof typeof TopicAlertRowApiKind];
+
+export const TopicAlertRowApiKind = {
+  measure_below: "measure_below",
+  measure_above: "measure_above",
+  volume_jump: "volume_jump",
+  new_topic: "new_topic",
+  measure_drop_points: "measure_drop_points",
+} as const;
+
+export type TopicAlertRowApiStatus =
+  (typeof TopicAlertRowApiStatus)[keyof typeof TopicAlertRowApiStatus];
+
+export const TopicAlertRowApiStatus = {
+  on: "on",
+  muted: "muted",
+  disabled: "disabled",
+} as const;
+
+export interface TopicAlertSendToApi {
+  slack: boolean;
+  emails: string[];
+}
+
+export interface TopicAlertRowApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  topic_id: string;
+  /** @minLength 1 */
+  lens: string;
+  kind: TopicAlertRowApiKind;
+  /** @minLength 1 */
+  measure: string;
+  threshold: number;
+  status: TopicAlertRowApiStatus;
+  /** @minLength 1 */
+  disabled_reason: string;
+  frequency_min: number;
+  send_to: TopicAlertSendToApi;
+  last_value: number;
+  fires_now: boolean;
+  /** @minLength 1 */
+  created_at: string;
+}
+
+export interface TopicAlertListApi {
+  alerts: TopicAlertRowApi[];
+}
+
+export interface TopicAlertListResponseApi {
+  status?: boolean;
+  result: TopicAlertListApi;
+}
+
+export type TopicAlertCreateRequestApiKind =
+  (typeof TopicAlertCreateRequestApiKind)[keyof typeof TopicAlertCreateRequestApiKind];
+
+export const TopicAlertCreateRequestApiKind = {
+  measure_below: "measure_below",
+  measure_above: "measure_above",
+  volume_jump: "volume_jump",
+  new_topic: "new_topic",
+  measure_drop_points: "measure_drop_points",
+} as const;
+
+export interface TopicAlertCreateRequestApi {
+  project_id: string;
+  topic_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+  kind: TopicAlertCreateRequestApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  measure?: string;
+  threshold?: number;
+  /** @maxLength 1000 */
+  slack_webhook_url?: string;
+  emails?: string[];
+  /** @maxLength 200 */
+  name?: string;
+}
+
+export interface TopicAlertApi {
+  alert: TopicAlertRowApi;
+}
+
+export interface TopicAlertResponseApi {
+  status?: boolean;
+  result: TopicAlertApi;
+}
+
+export type TopicAlertUpdateRequestApiKind =
+  (typeof TopicAlertUpdateRequestApiKind)[keyof typeof TopicAlertUpdateRequestApiKind];
+
+export const TopicAlertUpdateRequestApiKind = {
+  measure_below: "measure_below",
+  measure_above: "measure_above",
+  volume_jump: "volume_jump",
+  new_topic: "new_topic",
+  measure_drop_points: "measure_drop_points",
+} as const;
+
+export interface TopicAlertUpdateRequestApi {
+  threshold?: number;
+  is_mute?: boolean;
+  /** @maxLength 1000 */
+  slack_webhook_url?: string;
+  emails?: string[];
+  kind?: TopicAlertUpdateRequestApiKind;
+}
+
+export interface TopicAlertDeletedApi {
+  deleted: boolean;
+}
+
+export interface TopicAlertDeletedResponseApi {
+  status?: boolean;
+  result: TopicAlertDeletedApi;
+}
+
+export interface TopicAssignmentsLookupRequestApi {
+  project_id: string;
+  /**
+   * @minItems 1
+   * @maxItems 500
+   */
+  unit_ids: string[];
+  /** @maxItems 20 */
+  lenses?: string[];
+}
+
+export interface TopicUnitTopicApi {
+  /** @minLength 1 */
+  lens: string;
+  topic_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  sorting: boolean;
+}
+
+export type TopicAssignmentsLookupResultApiTopics = {
+  [key: string]: TopicUnitTopicApi[];
+};
+
+export interface TopicAssignmentsLookupResultApi {
+  topics: TopicAssignmentsLookupResultApiTopics;
+}
+
+export interface TopicAssignmentsLookupResponseApi {
+  status?: boolean;
+  result: TopicAssignmentsLookupResultApi;
+}
+
+export type TopicChangeCardApiKind =
+  (typeof TopicChangeCardApiKind)[keyof typeof TopicChangeCardApiKind];
+
+export const TopicChangeCardApiKind = {
+  regression: "regression",
+  new: "new",
+  unmet: "unmet",
+  cost: "cost",
+  concentration: "concentration",
+  silent: "silent",
+  grew: "grew",
+  fewer: "fewer",
+  mix_changed: "mix_changed",
+  peaks: "peaks",
+  volume: "volume",
+  most_unresolved: "most_unresolved",
+} as const;
+
+export type TopicCardValueApiUnit =
+  (typeof TopicCardValueApiUnit)[keyof typeof TopicCardValueApiUnit];
+
+export const TopicCardValueApiUnit = {
+  pct: "pct",
+  usd: "usd",
+  ms: "ms",
+  score: "score",
+  count: "count",
+} as const;
+
+export interface TopicCardValueApi {
+  now: number;
+  before: number;
+  unit: TopicCardValueApiUnit;
+  delta: number;
+}
+
+export type TopicChangeCardApiChip =
+  (typeof TopicChangeCardApiChip)[keyof typeof TopicChangeCardApiChip];
+
+export const TopicChangeCardApiChip = {
+  got_worse: "got_worse",
+  new: "new",
+  no_tool: "no_tool",
+  costs_most: "costs_most",
+  no_errors: "no_errors",
+  concentrated: "concentrated",
+  grew: "grew",
+  fewer: "fewer",
+  worth_a_look: "worth_a_look",
+} as const;
+
+export interface TopicCardPointApi {
+  /** @minLength 1 */
+  date: string;
+  value: number;
+  sessions: number;
+}
+
+export interface OverviewTopicMarkerApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  at: string;
+}
+
+export type TopicCardActionApiId =
+  (typeof TopicCardActionApiId)[keyof typeof TopicCardActionApiId];
+
+export const TopicCardActionApiId = {
+  open_topic: "open_topic",
+  simulate_fix: "simulate_fix",
+  fix_plan: "fix_plan",
+  copy_request: "copy_request",
+  ask: "ask",
+} as const;
+
+export interface TopicCardActionApi {
+  id: TopicCardActionApiId;
+  /** @minLength 1 */
+  label: string;
+}
+
+export type OverviewTopicWhyRefApiCreate = { [key: string]: unknown };
+
+export interface OverviewTopicWhyRefApi {
+  /** @minLength 1 */
+  explanation_id: string;
+  cause: string;
+  /** @minLength 1 */
+  confidence: string;
+  clickable: boolean;
+  create?: OverviewTopicWhyRefApiCreate;
+}
+
+export interface TopicChangeCardApi {
+  /** @minLength 1 */
+  id: string;
+  kind: TopicChangeCardApiKind;
+  /** @minLength 1 */
+  topic_id: string;
+  /** @minLength 1 */
+  title: string;
+  tooltip: string;
+  value: TopicCardValueApi;
+  goal: number;
+  chip: TopicChangeCardApiChip;
+  series: TopicCardPointApi[];
+  marker: OverviewTopicMarkerApi;
+  action: TopicCardActionApi;
+  why: OverviewTopicWhyRefApi;
+  filtered_note: string;
+}
+
+export interface TopicChangesApi {
+  /** @minLength 1 */
+  hero_id: string;
+  cards: TopicChangeCardApi[];
+}
+
+export interface TopicChangesResponseApi {
+  status?: boolean;
+  result: TopicChangesApi;
+}
+
+export type TopicConfigV2ApiStatus =
+  (typeof TopicConfigV2ApiStatus)[keyof typeof TopicConfigV2ApiStatus];
+
+export const TopicConfigV2ApiStatus = {
+  off: "off",
+  previewing: "previewing",
+  backfilling: "backfilling",
+  live: "live",
+  paused_credits: "paused_credits",
+} as const;
+
+export type TopicsTopicLensApiMode =
+  (typeof TopicsTopicLensApiMode)[keyof typeof TopicsTopicLensApiMode];
+
+export const TopicsTopicLensApiMode = {
+  auto: "auto",
+  list: "list",
+} as const;
+
+export interface SetupTopicSortingApi {
+  done: number;
+  total: number;
+  pct: number;
+}
+
+export interface TopicsTopicLensApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  builtin: boolean;
+  question: string;
+  mode: TopicsTopicLensApiMode;
+  labels: string[];
+  enabled: boolean;
+  map_only: boolean;
+  sorting: SetupTopicSortingApi;
+  failed?: boolean;
+}
+
+export type TopicConfigV2ApiScopeFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof TopicConfigV2ApiScopeFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof TopicConfigV2ApiScopeFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const TopicConfigV2ApiScopeFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export interface TopicCoverageV2Api {
+  sessions_total: number;
+  sessions_sorted: number;
+  last_sorted_at: string;
+  sorting: SetupTopicSortingApi;
+}
+
+export interface TopicCreditsV2Api {
+  per_1k_sessions: number;
+  month_to_date: number;
+  week_estimate: number;
+  cap: number;
+  used: number;
+  paused: boolean;
+  billed: boolean;
+}
+
+export type TopicConfigV2ApiUnit =
+  (typeof TopicConfigV2ApiUnit)[keyof typeof TopicConfigV2ApiUnit];
+
+export const TopicConfigV2ApiUnit = {
+  sessions: "sessions",
+  traces: "traces",
+} as const;
+
+export interface SetupTopicUnitLabelApi {
+  /** @minLength 1 */
+  one: string;
+  /** @minLength 1 */
+  many: string;
+}
+
+export type TopicConfigV2ApiReadingModel =
+  (typeof TopicConfigV2ApiReadingModel)[keyof typeof TopicConfigV2ApiReadingModel];
+
+export const TopicConfigV2ApiReadingModel = {
+  fast: "fast",
+  balanced: "balanced",
+  thorough: "thorough",
+} as const;
+
+export type TopicConfigV2ApiReadingMode =
+  (typeof TopicConfigV2ApiReadingMode)[keyof typeof TopicConfigV2ApiReadingMode];
+
+export const TopicConfigV2ApiReadingMode = {
+  model: "model",
+  basic: "basic",
+} as const;
+
+export interface TopicBackfillApi {
+  done: number;
+  total: number;
+  started_at: string;
+}
+
+export interface TopicPipelineApi {
+  last_refit_at: string;
+  next_refit_at: string;
+  embed_model: string;
+}
+
+export type TopicConfigV2ApiScopeFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: TopicConfigV2ApiScopeFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type TopicConfigV2ApiScopeFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: TopicConfigV2ApiScopeFiltersItemFilterConfig;
+};
+
+export type TopicConfigV2ApiTaxonomyVersions = { [key: string]: number };
+
+export type TopicConfigV2ApiTopicsPerLens = { [key: string]: number };
+
+export interface TopicConfigV2Api {
+  project_id: string;
+  enabled: boolean;
+  status: TopicConfigV2ApiStatus;
+  lenses: TopicsTopicLensApi[];
+  coverage_rate: number;
+  readiness_s: number;
+  redact_pii: boolean;
+  scope_filters: TopicConfigV2ApiScopeFiltersItem[];
+  naming_language: string;
+  coverage: TopicCoverageV2Api;
+  taxonomy_versions: TopicConfigV2ApiTaxonomyVersions;
+  review_count: number;
+  credits: TopicCreditsV2Api;
+  paused_reason: string;
+  unit: TopicConfigV2ApiUnit;
+  unit_label: SetupTopicUnitLabelApi;
+  environment: string;
+  reading_model: TopicConfigV2ApiReadingModel;
+  reading_mode: TopicConfigV2ApiReadingMode;
+  backfill: TopicBackfillApi;
+  topics_per_lens: TopicConfigV2ApiTopicsPerLens;
+  pipeline: TopicPipelineApi;
+}
+
+export interface TopicConfigV2ResponseApi {
+  status?: boolean;
+  result: TopicConfigV2Api;
+}
+
+export type TopicConfigUpdateV2ApiStatus =
+  (typeof TopicConfigUpdateV2ApiStatus)[keyof typeof TopicConfigUpdateV2ApiStatus];
+
+export const TopicConfigUpdateV2ApiStatus = {
+  off: "off",
+  previewing: "previewing",
+  backfilling: "backfilling",
+  live: "live",
+  paused_credits: "paused_credits",
+} as const;
+
+export type TopicConfigUpdateV2ApiScopeFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof TopicConfigUpdateV2ApiScopeFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof TopicConfigUpdateV2ApiScopeFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const TopicConfigUpdateV2ApiScopeFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export type TopicConfigUpdateV2ApiScopeFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: TopicConfigUpdateV2ApiScopeFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type TopicConfigUpdateV2ApiScopeFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: TopicConfigUpdateV2ApiScopeFiltersItemFilterConfig;
+};
+
+export type TopicConfigUpdateV2ApiUnit =
+  (typeof TopicConfigUpdateV2ApiUnit)[keyof typeof TopicConfigUpdateV2ApiUnit];
+
+export const TopicConfigUpdateV2ApiUnit = {
+  sessions: "sessions",
+  traces: "traces",
+} as const;
+
+export type TopicConfigUpdateV2ApiReadingModel =
+  (typeof TopicConfigUpdateV2ApiReadingModel)[keyof typeof TopicConfigUpdateV2ApiReadingModel];
+
+export const TopicConfigUpdateV2ApiReadingModel = {
+  fast: "fast",
+  balanced: "balanced",
+  thorough: "thorough",
+} as const;
+
+export type TopicConfigUpdateV2ApiReadingMode =
+  (typeof TopicConfigUpdateV2ApiReadingMode)[keyof typeof TopicConfigUpdateV2ApiReadingMode];
+
+export const TopicConfigUpdateV2ApiReadingMode = {
+  model: "model",
+  basic: "basic",
+} as const;
+
+export type TopicLensInputV2ApiMode =
+  (typeof TopicLensInputV2ApiMode)[keyof typeof TopicLensInputV2ApiMode];
+
+export const TopicLensInputV2ApiMode = {
+  auto: "auto",
+  list: "list",
+} as const;
+
+export interface TopicLensInputV2Api {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  id: string;
+  /** @maxLength 80 */
+  name?: string;
+  builtin?: boolean;
+  /** @maxLength 500 */
+  question?: string;
+  mode?: TopicLensInputV2ApiMode;
+  /** @maxItems 20 */
+  labels?: string[];
+  enabled?: boolean;
+}
+
+export interface TopicConfigUpdateV2Api {
+  project_id: string;
+  enabled?: boolean;
+  status?: TopicConfigUpdateV2ApiStatus;
+  lenses?: TopicLensInputV2Api[];
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  coverage_rate?: number;
+  /**
+   * @minimum 60
+   * @maximum 86400
+   */
+  readiness_s?: number;
+  scope_filters?: TopicConfigUpdateV2ApiScopeFiltersItem[];
+  redact_pii?: boolean;
+  /** @maxLength 32 */
+  naming_language?: string;
+  unit?: TopicConfigUpdateV2ApiUnit;
+  /** @maxLength 32 */
+  environment?: string;
+  reading_model?: TopicConfigUpdateV2ApiReadingModel;
+  reading_mode?: TopicConfigUpdateV2ApiReadingMode;
+  /** @minimum 0 */
+  credit_cap?: number;
+}
+
+export type TopicCrossRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof TopicCrossRequestApiFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof TopicCrossRequestApiFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const TopicCrossRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export type TopicCrossRequestApiFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: TopicCrossRequestApiFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type TopicCrossRequestApiFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: TopicCrossRequestApiFiltersItemFilterConfig;
+};
+
+export interface TopicCrossRequestApi {
+  project_id: string;
+  start?: string;
+  end?: string;
+  filters?: TopicCrossRequestApiFiltersItem[];
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  rows_lens?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  cols_lens?: string;
+}
+
+export interface TopicCrossTopicApi {
+  topic_id: string;
+  name: string;
+  sessions: number;
+}
+
+export interface TopicCrossCellCountApi {
+  row: string;
+  col: string;
+  sessions: number;
+  share_of_row: number;
+}
+
+export interface TopicCrossResultApi {
+  rows: TopicCrossTopicApi[];
+  cols: TopicCrossTopicApi[];
+  cells: TopicCrossCellCountApi[];
+  top_pairs: TopicCrossCellCountApi[];
+  no_standout_rows: number;
+  min_share: number;
+}
+
+export interface TopicCrossResponseApi {
+  status?: boolean;
+  result: TopicCrossResultApi;
+}
+
+export type TopicCrossCellRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof TopicCrossCellRequestApiFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof TopicCrossCellRequestApiFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const TopicCrossCellRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export type TopicCrossCellRequestApiFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: TopicCrossCellRequestApiFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type TopicCrossCellRequestApiFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: TopicCrossCellRequestApiFiltersItemFilterConfig;
+};
+
+export interface TopicCrossCellRequestApi {
+  project_id: string;
+  start?: string;
+  end?: string;
+  filters?: TopicCrossCellRequestApiFiltersItem[];
+  row_topic_id: string;
+  col_topic_id: string;
+}
+
+export interface TopicCrossRefApi {
+  topic_id: string;
+  name: string;
+}
+
+export interface TopicCrossOutcomesApi {
+  resolved: number;
+  partial: number;
+  escalated: number;
+  unresolved: number;
+  unclear: number;
+}
+
+export type TopicCrossExampleCardApiOutcome =
+  (typeof TopicCrossExampleCardApiOutcome)[keyof typeof TopicCrossExampleCardApiOutcome];
+
+export const TopicCrossExampleCardApiOutcome = {
+  resolved: "resolved",
+  partial: "partial",
+  escalated: "escalated",
+  unresolved: "unresolved",
+  unclear: "unclear",
+} as const;
+
+export interface TopicCrossExampleChipApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  value: string;
+}
+
+export interface TopicCrossExampleCardApi {
+  /** @minLength 1 */
+  unit_id: string;
+  started_at: string;
+  outcome: TopicCrossExampleCardApiOutcome;
+  user_id: string;
+  chips: TopicCrossExampleChipApi[];
+  ask: string;
+  broke_reply: string;
+  broke_turn: number;
+  summary: string;
+  moved_out: boolean;
+}
+
+export interface TopicCrossCellResultApi {
+  row: TopicCrossRefApi;
+  col: TopicCrossRefApi;
+  sessions: number;
+  outcomes: TopicCrossOutcomesApi;
+  examples: TopicCrossExampleCardApi[];
+}
+
+export interface TopicCrossCellResponseApi {
+  status?: boolean;
+  result: TopicCrossCellResultApi;
+}
+
+export type TopicsDashboardWidgetRequestApiParams = { [key: string]: string };
+
+export interface TopicsDashboardWidgetRequestApi {
+  project_id?: string;
+  /**
+   * @minLength 1
+   * @pattern ^(org_overview|map|explore:(moved|fixfirst|hurt|trends|silent|evals|spend))$
+   */
+  view: string;
+  params?: TopicsDashboardWidgetRequestApiParams;
+}
+
+export interface TopicsDashboardWidgetResultApi {
+  dashboard_id: string;
+  widget_id: string;
+  /** @minLength 1 */
+  dashboard_name: string;
+  /** @minLength 1 */
+  url: string;
+}
+
+export interface TopicsDashboardWidgetResponseApi {
+  status?: boolean;
+  result: TopicsDashboardWidgetResultApi;
+}
+
+export type TopicEditItemApiOp =
+  (typeof TopicEditItemApiOp)[keyof typeof TopicEditItemApiOp];
+
+export const TopicEditItemApiOp = {
+  rename: "rename",
+  merge: "merge",
+  hide: "hide",
+  unhide: "unhide",
+  split: "split",
+  add: "add",
+  move_session: "move_session",
+  accept: "accept",
+  ignore: "ignore",
+  unmerge: "unmerge",
+  reorder: "reorder",
+  mark_handoff: "mark_handoff",
+  undo: "undo",
+} as const;
+
+export interface TopicActorApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+}
+
+export type TopicEditItemApiPayload = { [key: string]: string };
+
+export interface TopicEditItemApi {
+  id: string;
+  op: TopicEditItemApiOp;
+  payload: TopicEditItemApiPayload;
+  actor: TopicActorApi;
+  at: string;
+  taxonomy_version: number;
+}
+
+export interface TopicEditsApi {
+  version: number;
+  edits: TopicEditItemApi[];
+}
+
+export interface TopicEditsResponseApi {
+  status?: boolean;
+  result: TopicEditsApi;
+}
+
+export type TopicEditV2RequestApiOp =
+  (typeof TopicEditV2RequestApiOp)[keyof typeof TopicEditV2RequestApiOp];
+
+export const TopicEditV2RequestApiOp = {
+  rename: "rename",
+  hide: "hide",
+  unhide: "unhide",
+  merge: "merge",
+  split: "split",
+  add: "add",
+  move_session: "move_session",
+  unmerge: "unmerge",
+  reorder: "reorder",
+  mark_handoff: "mark_handoff",
+  undo: "undo",
+} as const;
+
+export interface TopicSplitPartApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxItems 500 */
+  unit_ids?: string[];
+  sub_topic_id?: string;
+}
+
+export interface TopicEditV2RequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens: string;
+  op: TopicEditV2RequestApiOp;
+  /** @maxItems 50 */
+  topic_ids?: string[];
+  /** @maxLength 255 */
+  name?: string;
+  /** @maxLength 2000 */
+  description?: string;
+  /** @maxItems 20 */
+  examples?: string[];
+  /** @maxLength 255 */
+  session_id?: string;
+  into?: string;
+  /** @maxItems 500 */
+  unit_ids?: string[];
+  /** @maxItems 6 */
+  parts?: TopicSplitPartApi[];
+  /** @maxItems 200 */
+  order?: string[];
+  edit_id?: string;
+}
+
+export type TopicEditV2ResultApiResort =
+  (typeof TopicEditV2ResultApiResort)[keyof typeof TopicEditV2ResultApiResort];
+
+export const TopicEditV2ResultApiResort = {
+  none: "none",
+  queued: "queued",
+} as const;
+
+export type TopicEditUndoRefApiOp =
+  (typeof TopicEditUndoRefApiOp)[keyof typeof TopicEditUndoRefApiOp];
+
+export const TopicEditUndoRefApiOp = {
+  undo: "undo",
+} as const;
+
+export interface TopicEditUndoRefApi {
+  op: TopicEditUndoRefApiOp;
+  edit_id: string;
+}
+
+export interface TopicEditV2ResultApi {
+  edit_id: string;
+  taxonomy_version: number;
+  resort: TopicEditV2ResultApiResort;
+  topic_ids: string[];
+  undo: TopicEditUndoRefApi;
+}
+
+export interface TopicEditV2ResponseApi {
+  status?: boolean;
+  result: TopicEditV2ResultApi;
+}
+
+export type TopicExploreResultApiView =
+  (typeof TopicExploreResultApiView)[keyof typeof TopicExploreResultApiView];
+
+export const TopicExploreResultApiView = {
+  moved: "moved",
+  fixfirst: "fixfirst",
+  hurt: "hurt",
+  trends: "trends",
+  silent: "silent",
+  evals: "evals",
+  spend: "spend",
+} as const;
+
+export type TopicExploreAnswerApiTone =
+  (typeof TopicExploreAnswerApiTone)[keyof typeof TopicExploreAnswerApiTone];
+
+export const TopicExploreAnswerApiTone = {
+  bad: "bad",
+  good: "good",
+  neutral: "neutral",
+} as const;
+
+export interface TopicExploreAnswerApi {
+  text: string;
+  value: number;
+  tone: TopicExploreAnswerApiTone;
+}
+
+export type TopicExploreResultApiState =
+  (typeof TopicExploreResultApiState)[keyof typeof TopicExploreResultApiState];
+
+export const TopicExploreResultApiState = {
+  ok: "ok",
+  weak: "weak",
+  cannot_draw: "cannot_draw",
+  sorting: "sorting",
+  bridge_unavailable: "bridge_unavailable",
+} as const;
+
+export type TopicExploreResultApiItemsItem = { [key: string]: unknown };
+
+export type TopicExploreResultApiExtra = { [key: string]: unknown };
+
+export interface TopicExploreResultApi {
+  view: TopicExploreResultApiView;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  title: string;
+  scope_tag: string;
+  answer: TopicExploreAnswerApi;
+  state: TopicExploreResultApiState;
+  note: string;
+  sorting_note: string;
+  items: TopicExploreResultApiItemsItem[];
+  extra: TopicExploreResultApiExtra;
+}
+
+export interface TopicExploreResponseApi {
+  status?: boolean;
+  result: TopicExploreResultApi;
+}
+
+export type TopicGridRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof TopicGridRequestApiFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof TopicGridRequestApiFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const TopicGridRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export type TopicGridRequestApiFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: TopicGridRequestApiFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type TopicGridRequestApiFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: TopicGridRequestApiFiltersItemFilterConfig;
+};
+
+export type TopicGridAxisApiType =
+  (typeof TopicGridAxisApiType)[keyof typeof TopicGridAxisApiType];
+
+export const TopicGridAxisApiType = {
+  system: "system",
+  attribute: "attribute",
+  eval: "eval",
+  annotation: "annotation",
+} as const;
+
+export type TopicGridAxisApiValueType =
+  (typeof TopicGridAxisApiValueType)[keyof typeof TopicGridAxisApiValueType];
+
+export const TopicGridAxisApiValueType = {
+  string: "string",
+  number: "number",
+  bool: "bool",
+} as const;
+
+export interface TopicGridAxisApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key: string;
+  type: TopicGridAxisApiType;
+  value_type?: TopicGridAxisApiValueType;
+  /** @maxLength 512 */
+  label?: string;
+}
+
+export interface TopicGridRequestApi {
+  project_id: string;
+  /** @maxLength 64 */
+  lens?: string;
+  topic_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  measure?: string;
+  start?: string;
+  end?: string;
+  filters?: TopicGridRequestApiFiltersItem[];
+  x: TopicGridAxisApi;
+  y: TopicGridAxisApi;
+}
+
+export type TopicGridResultApiMode =
+  (typeof TopicGridResultApiMode)[keyof typeof TopicGridResultApiMode];
+
+export const TopicGridResultApiMode = {
+  measure: "measure",
+  frequency: "frequency",
+} as const;
+
+export interface TopicGridMeasureApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  unit: string;
+  higher_is_better: boolean;
+}
+
+export interface TopicGridCutApi {
+  lo: number;
+  hi: number;
+}
+
+export interface TopicGridBucketApi {
+  /** @minLength 1 */
+  v: string;
+  /** @minLength 1 */
+  label: string;
+  is_other: boolean;
+  is_unset: boolean;
+  cut: TopicGridCutApi;
+  sessions: number;
+}
+
+export interface TopicGridAxisResultApi {
+  /** @minLength 1 */
+  key: string;
+  label: string;
+  values: string[];
+  buckets: TopicGridBucketApi[];
+}
+
+export interface TopicGridCellApi {
+  /** @minLength 1 */
+  x: string;
+  /** @minLength 1 */
+  y: string;
+  sessions: number;
+  value: number;
+  worse: boolean;
+  too_few: boolean;
+  ratio?: number;
+  total?: number;
+}
+
+export interface TopicGridMarginApi {
+  /** @minLength 1 */
+  v: string;
+  sessions: number;
+  value: number;
+  total?: number;
+}
+
+export interface TopicGridMarginAllApi {
+  sessions: number;
+  value: number;
+  total?: number;
+}
+
+export interface TopicGridMarginsApi {
+  x: TopicGridMarginApi[];
+  y: TopicGridMarginApi[];
+  all: TopicGridMarginAllApi;
+}
+
+export type TopicGridAnswerApiKind =
+  (typeof TopicGridAnswerApiKind)[keyof typeof TopicGridAnswerApiKind];
+
+export const TopicGridAnswerApiKind = {
+  two_causes: "two_causes",
+  one_cause: "one_cause",
+  no_gap: "no_gap",
+} as const;
+
+export interface TopicGridAnswerApi {
+  text: string;
+  kind: TopicGridAnswerApiKind;
+  /** @minLength 1 */
+  x: string;
+  /** @minLength 1 */
+  y: string;
+}
+
+export interface TopicGridResultApi {
+  mode: TopicGridResultApiMode;
+  measure: TopicGridMeasureApi;
+  x: TopicGridAxisResultApi;
+  y: TopicGridAxisResultApi;
+  cells: TopicGridCellApi[];
+  margins: TopicGridMarginsApi;
+  answer: TopicGridAnswerApi;
+  sessions_total: number;
+  truncated: boolean;
+}
+
+export interface TopicGridResponseApi {
+  status?: boolean;
+  result: TopicGridResultApi;
+}
+
+export type TopicLensCreateV2RequestApiMode =
+  (typeof TopicLensCreateV2RequestApiMode)[keyof typeof TopicLensCreateV2RequestApiMode];
+
+export const TopicLensCreateV2RequestApiMode = {
+  auto: "auto",
+  list: "list",
+} as const;
+
+export type TopicLensFromApiKind =
+  (typeof TopicLensFromApiKind)[keyof typeof TopicLensFromApiKind];
+
+export const TopicLensFromApiKind = {
+  ask: "ask",
+} as const;
+
+export interface TopicLensFromApi {
+  kind: TopicLensFromApiKind;
+  task_id: string;
+  config_id?: string;
+}
+
+export interface TopicLensCreateV2RequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 80
+   */
+  name: string;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  question: string;
+  mode?: TopicLensCreateV2RequestApiMode;
+  /** @maxItems 20 */
+  labels?: string[];
+  from?: TopicLensFromApi;
+}
+
+export type TopicLensCreatedApiStatus =
+  (typeof TopicLensCreatedApiStatus)[keyof typeof TopicLensCreatedApiStatus];
+
+export const TopicLensCreatedApiStatus = {
+  sorting: "sorting",
+} as const;
+
+export interface TopicEstimateApi {
+  sessions_per_month: number;
+  credits_per_month: number;
+}
+
+export interface TopicLensCreatedApi {
+  /** @minLength 1 */
+  lens_id: string;
+  status: TopicLensCreatedApiStatus;
+  estimate: TopicEstimateApi;
+}
+
+export interface TopicLensCreatedResponseApi {
+  status?: boolean;
+  result: TopicLensCreatedApi;
+}
+
+export type TopicLensGroupsPreviewRequestApiMode =
+  (typeof TopicLensGroupsPreviewRequestApiMode)[keyof typeof TopicLensGroupsPreviewRequestApiMode];
+
+export const TopicLensGroupsPreviewRequestApiMode = {
+  auto: "auto",
+  list: "list",
+} as const;
+
+export interface TopicLensGroupsPreviewRequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 80
+   */
+  name: string;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  question: string;
+  mode?: TopicLensGroupsPreviewRequestApiMode;
+  /** @maxItems 20 */
+  labels?: string[];
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  sample_size?: number;
+}
+
+export interface TopicSetupPreviewStartedApi {
+  preview_id: string;
+}
+
+export interface TopicSetupPreviewStartedResponseApi {
+  status?: boolean;
+  result: TopicSetupPreviewStartedApi;
+}
+
+export type TopicLensPreviewRequestApiMode =
+  (typeof TopicLensPreviewRequestApiMode)[keyof typeof TopicLensPreviewRequestApiMode];
+
+export const TopicLensPreviewRequestApiMode = {
+  auto: "auto",
+  list: "list",
+} as const;
+
+export interface TopicLensPreviewRequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  question: string;
+  mode?: TopicLensPreviewRequestApiMode;
+  /** @maxItems 20 */
+  labels?: string[];
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
+  sample_size?: number;
+}
+
+export interface TopicLensPreviewRowApi {
+  /** @minLength 1 */
+  session_id: string;
+  excerpt: string;
+  label: string;
+}
+
+export interface TopicLensPreviewApi {
+  rows: TopicLensPreviewRowApi[];
+}
+
+export interface TopicLensPreviewResponseApi {
+  status?: boolean;
+  result: TopicLensPreviewApi;
+}
+
+export interface TopicMapBoundsApi {
+  min: number[];
+  max: number[];
+}
+
+export interface TopicMapUnitLabelApi {
+  /** @minLength 1 */
+  one: string;
+  /** @minLength 1 */
+  many: string;
+}
+
+export interface TopicMapWindowApi {
+  this: number[];
+  last: number[];
+}
+
+export interface TopicMapReleaseApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  at: string;
+  day: number;
+}
+
+export interface TopicMapHighlightApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  cluster_id?: string;
+  /** @minLength 1 */
+  lobe_id?: string;
+  text?: string;
+}
+
+export interface TopicMapAnswerApi {
+  text: string;
+  /** @minLength 1 */
+  bad?: string;
+  /** @minLength 1 */
+  cluster_id?: string;
+}
+
+export type TopicMapMetaApiState =
+  (typeof TopicMapMetaApiState)[keyof typeof TopicMapMetaApiState];
+
+export const TopicMapMetaApiState = {
+  ok: "ok",
+  sorting: "sorting",
+  no_layout: "no_layout",
+} as const;
+
+export interface TopicMapMetaApi {
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  lens_label: string;
+  /** @minLength 1 */
+  unit: string;
+  unit_label: TopicMapUnitLabelApi;
+  sessions_per_point: number;
+  min_dots: number;
+  total: number;
+  total_all: number;
+  days: string[];
+  window: TopicMapWindowApi;
+  releases: TopicMapReleaseApi[];
+  highlights: TopicMapHighlightApi[];
+  answer: TopicMapAnswerApi;
+  /** @minLength 1 */
+  caption: string;
+  attr_keys: string[];
+  /** @minLength 1 */
+  story_key: string;
+  /** @minLength 1 */
+  filter_note: string;
+  matched: number;
+  state: TopicMapMetaApiState;
+  sorting_pct: number;
+  layout_queued: boolean;
+}
+
+export type TopicMapPointApiAttrs = { [key: string]: unknown };
+
+export type TopicMapPointApiLinks = { [key: string]: unknown };
+
+export interface TopicMapPointApi {
+  /** @minLength 1 */
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  /** @minLength 1 */
+  cluster_id: string;
+  /** @minLength 1 */
+  topic_id: string;
+  /** @minLength 1 */
+  outcome: string;
+  feeling: string;
+  day: number;
+  placed: boolean;
+  attrs: TopicMapPointApiAttrs;
+  summary: string;
+  sessions: number;
+  /** @minLength 1 */
+  lobe_id: string;
+  /** @minLength 1 */
+  sub_topic_id: string;
+  edge: boolean;
+  matches: boolean;
+  links: TopicMapPointApiLinks;
+}
+
+export type TopicMapClusterApiKind =
+  (typeof TopicMapClusterApiKind)[keyof typeof TopicMapClusterApiKind];
+
+export const TopicMapClusterApiKind = {
+  topic: "topic",
+  other: "other",
+  emerging: "emerging",
+  added: "added",
+  behaviour: "behaviour",
+  feeling: "feeling",
+} as const;
+
+export interface TopicMapMergeIntoApi {
+  /** @minLength 1 */
+  topic_id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface TopicMapEmergingApi {
+  /** @minLength 1 */
+  review_id: string;
+  /** @minLength 1 */
+  first_seen: string;
+  sessions: number;
+  daily: number[];
+  merge_into: TopicMapMergeIntoApi;
+}
+
+export type TopicMapLobeApiOutcomeMix = { [key: string]: unknown };
+
+export type TopicMapLobeApiTopAttrs = { [key: string]: unknown };
+
+export type TopicMapLobeApiRule = { [key: string]: unknown };
+
+export interface TopicMapLobeApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  centroid?: number[];
+  radius?: number;
+  size?: number;
+  dots?: number;
+  outcome_mix?: TopicMapLobeApiOutcomeMix;
+  top_attrs?: TopicMapLobeApiTopAttrs;
+  since_day?: number;
+  why?: string;
+  whole?: boolean;
+  whole_share?: number;
+  scattered?: boolean;
+  rule?: TopicMapLobeApiRule;
+}
+
+export interface TopicMapLinkApi {
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  cluster_id: string;
+  /** @minLength 1 */
+  name: string;
+  share: number;
+}
+
+export interface TopicMapPartApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  topic_id: string;
+  /** @minLength 1 */
+  name: string;
+  centroid: number[];
+  radius: number;
+  dots: number;
+  share: number;
+}
+
+export interface TopicMapSubtopicApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  sessions: number;
+}
+
+export type TopicMapClusterApiOutcomeMix = { [key: string]: unknown };
+
+export type TopicMapClusterApiFlags = { [key: string]: unknown };
+
+export interface TopicMapClusterApi {
+  /** @minLength 1 */
+  id: string;
+  kind: TopicMapClusterApiKind;
+  /** @minLength 1 */
+  topic_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  short_name: string;
+  centroid: number[];
+  radius: number;
+  size: number;
+  prev_size: number;
+  share: number;
+  dots: number;
+  outcome_mix: TopicMapClusterApiOutcomeMix;
+  flags: TopicMapClusterApiFlags;
+  /** @minLength 1 */
+  since: string;
+  emerging: TopicMapEmergingApi;
+  lobes: TopicMapLobeApi[];
+  neighbors: string[];
+  /** @minLength 1 */
+  region: string;
+  links: TopicMapLinkApi[];
+  /** @minLength 1 */
+  merged_into: string;
+  color_index: number;
+  parts?: TopicMapPartApi[];
+  subtopics?: TopicMapSubtopicApi[];
+}
+
+export interface TopicMapResultApi {
+  /** @minLength 1 */
+  layout_version: string;
+  /** @minLength 1 */
+  refreshed_at: string;
+  bounds: TopicMapBoundsApi;
+  meta: TopicMapMetaApi;
+  points: TopicMapPointApi[];
+  clusters: TopicMapClusterApi[];
+}
+
+export interface TopicMapResponseApi {
+  status?: boolean;
+  result: TopicMapResultApi;
+}
+
+export type TopicMapExplainRequestApiWindow =
+  (typeof TopicMapExplainRequestApiWindow)[keyof typeof TopicMapExplainRequestApiWindow];
+
+export const TopicMapExplainRequestApiWindow = {
+  this: "this",
+  last: "last",
+  both: "both",
+} as const;
+
+export interface TopicMapExplainTargetApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  cluster_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 160
+   */
+  lobe_id?: string;
+  /**
+   * @minItems 1
+   * @maxItems 5000
+   */
+  unit_ids?: string[];
+}
+
+export interface TopicMapExplainRequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+  /** @maxLength 64 */
+  layout_version?: string;
+  target: TopicMapExplainTargetApi;
+  window?: TopicMapExplainRequestApiWindow;
+}
+
+export type TopicMapExplainApiKind =
+  (typeof TopicMapExplainApiKind)[keyof typeof TopicMapExplainApiKind];
+
+export const TopicMapExplainApiKind = {
+  cluster: "cluster",
+  lobe: "lobe",
+  selection: "selection",
+} as const;
+
+export type TopicMapExplainApiChip =
+  (typeof TopicMapExplainApiChip)[keyof typeof TopicMapExplainApiChip];
+
+export const TopicMapExplainApiChip = {
+  New: "New",
+  No_tool: "No tool",
+  New_group: "New group",
+  Sorting: "Sorting",
+  Map_only: "Map only",
+  Hidden: "Hidden",
+} as const;
+
+export type MapChangeApiDir =
+  (typeof MapChangeApiDir)[keyof typeof MapChangeApiDir];
+
+export const MapChangeApiDir = {
+  up: "up",
+  down: "down",
+  new: "new",
+} as const;
+
+export interface MapChangeApi {
+  /** @minLength 1 */
+  label: string;
+  dir: MapChangeApiDir;
+}
+
+export interface MapKeywordApi {
+  /** @minLength 1 */
+  term: string;
+  here: number;
+  rest: number;
+  lift: number;
+}
+
+export type MapStandsOutApiKind =
+  (typeof MapStandsOutApiKind)[keyof typeof MapStandsOutApiKind];
+
+export const MapStandsOutApiKind = {
+  more: "more",
+  fails: "fails",
+} as const;
+
+export interface MapStandsOutApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  v: string;
+  /** @minLength 1 */
+  v_label: string;
+  share: number;
+  rest: number;
+  lift: number;
+  bad_here: number;
+  bad_rest: number;
+  kind: MapStandsOutApiKind;
+}
+
+export interface MapOutcomeMixApi {
+  resolved: number;
+  partial: number;
+  escalated: number;
+  unresolved: number;
+  unclear: number;
+}
+
+export interface MapWhenApi {
+  first_day: number;
+  /** @minLength 1 */
+  label: string;
+}
+
+export interface MapExampleApi {
+  unit_id: string;
+  summary: string;
+  /** @minLength 1 */
+  outcome: string;
+  day: number;
+  day_label: string;
+}
+
+export interface MapClusterRefApi {
+  /** @minLength 1 */
+  cluster_id: string;
+  name: string;
+}
+
+export interface MapEdgeApi {
+  unit_id: string;
+  summary: string;
+  /** @minLength 1 */
+  outcome: string;
+  day: number;
+  day_label: string;
+  closer_to: MapClusterRefApi;
+  reason?: string;
+}
+
+export interface MapDiffApi {
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  here: string;
+  /** @minLength 1 */
+  there: string;
+}
+
+export interface MapNeighbourApi {
+  /** @minLength 1 */
+  cluster_id: string;
+  name: string;
+  sessions: number;
+  diff: MapDiffApi[];
+  keywords: string[];
+}
+
+export interface MapLinkApi {
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  cluster_id: string;
+  name: string;
+  share: number;
+}
+
+export interface MapLobeRefApi {
+  /** @minLength 1 */
+  lobe_id: string;
+  name: string;
+  sessions: number;
+  why: string;
+}
+
+export interface MapClusterShareApi {
+  /** @minLength 1 */
+  cluster_id: string;
+  name: string;
+  sessions: number;
+  share: number;
+}
+
+export interface MapTopicRouteApi {
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  topic_id: string;
+}
+
+export interface MapWhyQueryApi {
+  /** @minLength 1 */
+  metric: string;
+  /** @minLength 1 */
+  topic_id: string;
+  /** @minLength 1 */
+  lens: string;
+}
+
+export interface MapSplitPartApi {
+  name: string;
+  unit_ids: string[];
+  sessions: number;
+}
+
+export interface MapMergeTargetApi {
+  /** @minLength 1 */
+  cluster_id: string;
+  /** @minLength 1 */
+  topic_id: string;
+  name: string;
+  sessions: number;
+  suggested: boolean;
+}
+
+export interface MapActionsApi {
+  topic_route: MapTopicRouteApi;
+  why_query: MapWhyQueryApi;
+  can_rename: boolean;
+  can_split: boolean;
+  can_merge: boolean;
+  split: MapSplitPartApi[];
+  merge_targets: MapMergeTargetApi[];
+}
+
+export interface TopicMapExplainApi {
+  kind: TopicMapExplainApiKind;
+  /** @minLength 1 */
+  cluster_id: string;
+  /** @minLength 1 */
+  lobe_id: string;
+  name: string;
+  chip: TopicMapExplainApiChip;
+  definition: string;
+  sessions: number;
+  dots: number;
+  share: number;
+  change: MapChangeApi;
+  keywords: MapKeywordApi[];
+  stands_out: MapStandsOutApi[];
+  outcome_mix: MapOutcomeMixApi;
+  bad_share: number;
+  /** @minLength 1 */
+  bad_label: string;
+  when: MapWhenApi;
+  typical: MapExampleApi[];
+  edge_cases: MapEdgeApi[];
+  neighbors: MapNeighbourApi[];
+  links: MapLinkApi[];
+  lobe: MapLobeRefApi;
+  clusters: MapClusterShareApi[];
+  actions: MapActionsApi;
+  suggested_name: string;
+  text: string;
+}
+
+export interface TopicMapExplainResponseApi {
+  status?: boolean;
+  result: TopicMapExplainApi;
+}
+
+export type TopicMapMiniPointApiCls =
+  (typeof TopicMapMiniPointApiCls)[keyof typeof TopicMapMiniPointApiCls];
+
+export const TopicMapMiniPointApiCls = {
+  bg: "bg",
+  island: "island",
+  target: "target",
+} as const;
+
+export interface TopicMapMiniPointApi {
+  x: number;
+  y: number;
+  cls: TopicMapMiniPointApiCls;
+}
+
+export interface TopicMapMiniRingApi {
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  centroid: number[];
+  radius: number;
+}
+
+export interface TopicMapMiniTargetApi {
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  centroid: number[];
+  radius: number;
+  topic_id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface TopicMapMiniBoundsApi {
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  min: number[];
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  max: number[];
+}
+
+export interface TopicMapMiniApi {
+  points: TopicMapMiniPointApi[];
+  island: TopicMapMiniRingApi;
+  target: TopicMapMiniTargetApi;
+  caption: string;
+  bounds: TopicMapMiniBoundsApi;
+}
+
+export interface TopicMapMiniResponseApi {
+  status?: boolean;
+  result: TopicMapMiniApi;
+}
+
+export type TopicMeasureGroupApiId =
+  (typeof TopicMeasureGroupApiId)[keyof typeof TopicMeasureGroupApiId];
+
+export const TopicMeasureGroupApiId = {
+  builtin: "builtin",
+  signals: "signals",
+  feelings: "feelings",
+  evals: "evals",
+  attributes: "attributes",
+} as const;
+
+export type TopicMeasureItemApiUnit =
+  (typeof TopicMeasureItemApiUnit)[keyof typeof TopicMeasureItemApiUnit];
+
+export const TopicMeasureItemApiUnit = {
+  pct: "pct",
+  usd: "usd",
+  ms: "ms",
+  score: "score",
+  count: "count",
+} as const;
+
+export interface TopicMeasureItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  label: string;
+  unit: TopicMeasureItemApiUnit;
+  higher_is_better: boolean;
+  hint: string;
+  default: boolean;
+}
+
+export interface TopicMeasureGroupApi {
+  id: TopicMeasureGroupApiId;
+  /** @minLength 1 */
+  label: string;
+  items: TopicMeasureItemApi[];
+}
+
+export interface TopicMeasuresApi {
+  /** @minLength 1 */
+  default: string;
+  /** @minLength 1 */
+  caption: string;
+  groups: TopicMeasureGroupApi[];
+}
+
+export interface TopicMeasuresResponseApi {
+  status?: boolean;
+  result: TopicMeasuresApi;
+}
+
+export type TopicsOrgFilterFieldApiType =
+  (typeof TopicsOrgFilterFieldApiType)[keyof typeof TopicsOrgFilterFieldApiType];
+
+export const TopicsOrgFilterFieldApiType = {
+  string: "string",
+  number: "number",
+} as const;
+
+export interface TopicsOrgFilterValueApi {
+  v: string;
+  count: number;
+}
+
+export interface TopicsOrgFilterFieldApi {
+  /** @minLength 1 */
+  column_id: string;
+  /** @minLength 1 */
+  label: string;
+  type: TopicsOrgFilterFieldApiType;
+  projects: number;
+  values: TopicsOrgFilterValueApi[];
+}
+
+export interface TopicsOrgFilterFieldsResultApi {
+  fields: TopicsOrgFilterFieldApi[];
+}
+
+export interface TopicsOrgFilterFieldsResponseApi {
+  status?: boolean;
+  result: TopicsOrgFilterFieldsResultApi;
+}
+
+export interface OrgUnitLabelApi {
+  /** @minLength 1 */
+  one: string;
+  /** @minLength 1 */
+  many: string;
+}
+
+export type OrgProjectRowApiStatus =
+  (typeof OrgProjectRowApiStatus)[keyof typeof OrgProjectRowApiStatus];
+
+export const OrgProjectRowApiStatus = {
+  off: "off",
+  previewing: "previewing",
+  backfilling: "backfilling",
+  live: "live",
+  paused_credits: "paused_credits",
+} as const;
+
+export interface OrgOutcomesApi {
+  resolved: number;
+  partial: number;
+  escalated: number;
+  unresolved: number;
+  unclear: number;
+}
+
+export interface OrgMeasureApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  label: string;
+  value: number;
+  previous: number;
+  delta: number;
+  significant: boolean;
+}
+
+export interface OrgWorthApi {
+  /** @minLength 1 */
+  text: string;
+  topic_id: string;
+  /** @minLength 1 */
+  lens: string;
+  kind: string;
+  tooltip: string;
+  delta: number;
+}
+
+export interface OrgProjectRowApi {
+  project_id: string;
+  /** @minLength 1 */
+  name: string;
+  source: string;
+  unit_label: OrgUnitLabelApi;
+  status: OrgProjectRowApiStatus;
+  topics_live: boolean;
+  paused: boolean;
+  matched: boolean;
+  sessions: number;
+  sessions_all: number;
+  previous_sessions: number;
+  daily: number[];
+  outcomes: OrgOutcomesApi;
+  measure: OrgMeasureApi;
+  worth_a_look: OrgWorthApi;
+  new_topics: number;
+  suggested: number;
+  sorting_pct: number;
+}
+
+export interface OrgTotalApi {
+  sessions: number;
+  matched_sessions: number;
+}
+
+export interface OrgSharedPartApi {
+  project_id: string;
+  /** @minLength 1 */
+  project_name: string;
+  topic_id: string;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  name: string;
+  sessions: number;
+  outcomes: OrgOutcomesApi;
+  resolved_rate: number;
+  unit_label: OrgUnitLabelApi;
+}
+
+export interface OrgSharedTopicApi {
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  per_project: OrgSharedPartApi[];
+}
+
+export interface OrgMoverApi {
+  project_id: string;
+  /** @minLength 1 */
+  project_name: string;
+  topic_id: string;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  lens_name: string;
+  /** @minLength 1 */
+  name: string;
+  sessions: number;
+  unit_label: OrgUnitLabelApi;
+  /** @minLength 1 */
+  measure_label: string;
+  to: number;
+  delta: number;
+  improved: boolean;
+  sparkline: number[];
+  from: number;
+}
+
+export interface TopicsOrgOverviewResultApi {
+  projects: OrgProjectRowApi[];
+  total: OrgTotalApi;
+  shared_topics: OrgSharedTopicApi[];
+  movers: OrgMoverApi[];
+}
+
+export interface TopicsOrgOverviewResponseApi {
+  status?: boolean;
+  result: TopicsOrgOverviewResultApi;
+}
+
+export type TopicOverviewApiSource =
+  (typeof TopicOverviewApiSource)[keyof typeof TopicOverviewApiSource];
+
+export const TopicOverviewApiSource = {
+  live: "live",
+  insights_report: "insights_report",
+} as const;
+
+export interface TopicSampleApi {
+  n: number;
+  as_of: string;
+  /** @minLength 1 */
+  report_id: string;
+  /** @minLength 1 */
+  run_id: string;
+}
+
+export interface OverviewTopicUnitLabelApi {
+  /** @minLength 1 */
+  one: string;
+  /** @minLength 1 */
+  many: string;
+}
+
+export type TopicMeasureHeaderApiUnit =
+  (typeof TopicMeasureHeaderApiUnit)[keyof typeof TopicMeasureHeaderApiUnit];
+
+export const TopicMeasureHeaderApiUnit = {
+  pct: "pct",
+  usd: "usd",
+  ms: "ms",
+  score: "score",
+  count: "count",
+} as const;
+
+export interface TopicMeasureHeaderApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  label: string;
+  unit: TopicMeasureHeaderApiUnit;
+  higher_is_better: boolean;
+}
+
+export interface TopicCompareApi {
+  /** @minLength 1 */
+  mode: string;
+  /** @minLength 1 */
+  label: string;
+  start: string;
+  end: string;
+  marker: OverviewTopicMarkerApi;
+}
+
+export interface OverviewTopicOutcomesApi {
+  resolved: number;
+  partial: number;
+  escalated: number;
+  unresolved: number;
+  unclear?: number;
+}
+
+export interface TopicFeelingsApi {
+  satisfied: number;
+  neutral: number;
+  confused: number;
+  frustrated: number;
+}
+
+export interface TopicRowMeasureApi {
+  value: number;
+  previous: number;
+  delta: number;
+  q: number;
+  significant: boolean;
+}
+
+export interface OverviewTopicCostApi {
+  total_usd: number;
+  per_session_usd: number;
+}
+
+export interface TopicSparkPointApi {
+  /** @minLength 1 */
+  date: string;
+  value: number;
+}
+
+export interface OverviewTopicSortingApi {
+  done: number;
+  total: number;
+  pct: number;
+}
+
+export interface TopicRowApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  parent_id: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  origin: string;
+  sessions: number;
+  share: number;
+  users: number;
+  outcomes: OverviewTopicOutcomesApi;
+  feelings: TopicFeelingsApi;
+  measure: TopicRowMeasureApi;
+  cost: OverviewTopicCostApi;
+  sparkline: TopicSparkPointApi[];
+  /** @maxItems 2 */
+  chips: string[];
+  has_children: boolean;
+  position: number;
+  sorting: OverviewTopicSortingApi;
+  why: OverviewTopicWhyRefApi;
+}
+
+export interface TopicOtherApi {
+  sessions: number;
+  /** @minLength 1 */
+  label: string;
+}
+
+export interface TopicNoProblemApi {
+  sessions: number;
+  share: number;
+}
+
+export interface TopicTotalsMeasureApi {
+  value: number;
+  previous: number;
+  delta: number;
+}
+
+export interface TopicTotalsApi {
+  sessions: number;
+  matched_sessions: number;
+  measure: TopicTotalsMeasureApi;
+}
+
+export interface TopicOverviewApi {
+  /** @minLength 1 */
+  lens: string;
+  taxonomy_version: number;
+  source: TopicOverviewApiSource;
+  sample: TopicSampleApi;
+  /** @minLength 1 */
+  unit: string;
+  unit_label: OverviewTopicUnitLabelApi;
+  measure: TopicMeasureHeaderApi;
+  compare: TopicCompareApi;
+  topics: TopicRowApi[];
+  other: TopicOtherApi;
+  no_problem: TopicNoProblemApi;
+  feelings: TopicFeelingsApi;
+  totals: TopicTotalsApi;
+  filters_note: string;
+  sorting: OverviewTopicSortingApi;
+  updated_at: string;
+}
+
+export interface TopicOverviewResponseApi {
+  status?: boolean;
+  result: TopicOverviewApi;
+}
+
+export interface TopicsReadingPricesApi {
+  fast: number;
+  balanced: number;
+  thorough: number;
+}
+
+export interface TopicsPerThousandApi {
+  topics: TopicsReadingPricesApi;
+  ask: number;
+  reports: number;
+}
+
+export interface TopicsWeekEstimateApi {
+  sessions: number;
+  credits: number;
+}
+
+export interface TopicsCapApi {
+  credits: number;
+  used: number;
+  paused: boolean;
+}
+
+export interface TopicsPricingResultApi {
+  billed: boolean;
+  per_1k: TopicsPerThousandApi;
+  week_estimate: TopicsWeekEstimateApi;
+  cap: TopicsCapApi;
+}
+
+export interface TopicsPricingResponseApi {
+  status?: boolean;
+  result: TopicsPricingResultApi;
+}
+
+export type TopicsRateApiSource =
+  (typeof TopicsRateApiSource)[keyof typeof TopicsRateApiSource];
+
+export const TopicsRateApiSource = {
+  live: "live",
+  insights_report: "insights_report",
+} as const;
+
+export interface TopicsRateApi {
+  value: number;
+  /** @minimum 0 */
+  n: number;
+  margin95: number;
+  source: TopicsRateApiSource;
+}
+
+export interface TopicsRateResponseApi {
+  status?: boolean;
+  result: TopicsRateApi;
+}
+
+export interface TopicQuoteApi {
+  quote: string;
+  session_id: string;
+}
+
+export interface TopicMergeSuggestionApi {
+  topic_id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface TopicReviewItemV2Api {
+  id: string;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  name: string;
+  sessions: number;
+  first_seen: string;
+  daily: number[];
+  quotes: TopicQuoteApi[];
+  merge_suggestion: TopicMergeSuggestionApi;
+  description: string;
+  mini_map: boolean;
+  daily_end: string;
+}
+
+export interface TopicReviewListV2Api {
+  items: TopicReviewItemV2Api[];
+}
+
+export interface TopicReviewListV2ResponseApi {
+  status?: boolean;
+  result: TopicReviewListV2Api;
+}
+
+export type TopicReviewDecisionV2RequestApiAction =
+  (typeof TopicReviewDecisionV2RequestApiAction)[keyof typeof TopicReviewDecisionV2RequestApiAction];
+
+export const TopicReviewDecisionV2RequestApiAction = {
+  accept: "accept",
+  merge: "merge",
+  ignore: "ignore",
+  reopen: "reopen",
+} as const;
+
+export interface TopicReviewDecisionV2RequestApi {
+  action: TopicReviewDecisionV2RequestApiAction;
+  into?: string;
+  /** @maxLength 255 */
+  name?: string;
+}
+
+export type TopicReviewDecisionV2ApiResort =
+  (typeof TopicReviewDecisionV2ApiResort)[keyof typeof TopicReviewDecisionV2ApiResort];
+
+export const TopicReviewDecisionV2ApiResort = {
+  none: "none",
+  queued: "queued",
+} as const;
+
+export interface TopicReviewDecisionV2Api {
+  topic_id: string;
+  taxonomy_version: number;
+  resort: TopicReviewDecisionV2ApiResort;
+}
+
+export interface TopicReviewDecisionV2ResponseApi {
+  status?: boolean;
+  result: TopicReviewDecisionV2Api;
+}
+
+export interface TopicSetupDisableRequestApi {
+  project_id: string;
+}
+
+export type TopicSetupDisableResultApiStatus =
+  (typeof TopicSetupDisableResultApiStatus)[keyof typeof TopicSetupDisableResultApiStatus];
+
+export const TopicSetupDisableResultApiStatus = {
+  off: "off",
+  previewing: "previewing",
+  backfilling: "backfilling",
+  live: "live",
+  paused_credits: "paused_credits",
+} as const;
+
+export interface TopicSetupDisableResultApi {
+  status: TopicSetupDisableResultApiStatus;
+}
+
+export interface TopicSetupDisableResponseApi {
+  status?: boolean;
+  result: TopicSetupDisableResultApi;
+}
+
+export interface TopicSetupEnableRequestApi {
+  project_id: string;
+  preview_id?: string;
+  confirm?: boolean;
+}
+
+export type TopicSetupEnableResultApiStatus =
+  (typeof TopicSetupEnableResultApiStatus)[keyof typeof TopicSetupEnableResultApiStatus];
+
+export const TopicSetupEnableResultApiStatus = {
+  off: "off",
+  previewing: "previewing",
+  backfilling: "backfilling",
+  live: "live",
+  paused_credits: "paused_credits",
+} as const;
+
+export interface TopicProgressApi {
+  done: number;
+  total: number;
+}
+
+export interface TopicSetupEnableResultApi {
+  status: TopicSetupEnableResultApiStatus;
+  progress: TopicProgressApi;
+  workflow_id: string;
+}
+
+export interface TopicSetupEnableResponseApi {
+  status?: boolean;
+  result: TopicSetupEnableResultApi;
+}
+
+export type TopicSetupPreviewRequestApiScopeFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof TopicSetupPreviewRequestApiScopeFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof TopicSetupPreviewRequestApiScopeFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const TopicSetupPreviewRequestApiScopeFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export type TopicSetupPreviewRequestApiScopeFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: TopicSetupPreviewRequestApiScopeFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type TopicSetupPreviewRequestApiScopeFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: TopicSetupPreviewRequestApiScopeFiltersItemFilterConfig;
+};
+
+export interface TopicSetupPreviewRequestApi {
+  project_id: string;
+  scope_filters?: TopicSetupPreviewRequestApiScopeFiltersItem[];
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  sample_size?: number;
+}
+
+export type TopicSetupPreviewV2ApiStatus =
+  (typeof TopicSetupPreviewV2ApiStatus)[keyof typeof TopicSetupPreviewV2ApiStatus];
+
+export const TopicSetupPreviewV2ApiStatus = {
+  running: "running",
+  done: "done",
+  failed: "failed",
+} as const;
+
+export type TopicPreviewTopicApiOutcomes = { [key: string]: number };
+
+export interface TopicPreviewTopicApi {
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  name: string;
+  sessions: number;
+  outcomes: TopicPreviewTopicApiOutcomes;
+}
+
+export interface TopicEstimateV2Api {
+  sessions_per_month: number;
+  credits_per_month: number;
+  credits_per_week: number;
+  credits_30_days: number;
+}
+
+export type TopicSetupPreviewV2ApiKind =
+  (typeof TopicSetupPreviewV2ApiKind)[keyof typeof TopicSetupPreviewV2ApiKind];
+
+export const TopicSetupPreviewV2ApiKind = {
+  setup: "setup",
+  lens: "lens",
+} as const;
+
+export interface TopicDailyCountApi {
+  /** @minLength 1 */
+  date: string;
+  sessions: number;
+}
+
+export interface TopicFirstFindingApi {
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  name: string;
+  sessions: number;
+  share: number;
+  /** @minLength 1 */
+  text: string;
+}
+
+export interface TopicSetupPreviewV2Api {
+  status: TopicSetupPreviewV2ApiStatus;
+  population: number;
+  sampled: number;
+  topics: TopicPreviewTopicApi[];
+  estimate: TopicEstimateV2Api;
+  error: string;
+  kind: TopicSetupPreviewV2ApiKind;
+  daily: TopicDailyCountApi[];
+  first_finding: TopicFirstFindingApi;
+}
+
+export interface TopicSetupPreviewV2ResponseApi {
+  status?: boolean;
+  result: TopicSetupPreviewV2Api;
+}
+
+export interface ToolsTopicSplitSuggestRequestApi {
+  project_id: string;
+  topic_id: string;
+}
+
+export interface TopicOutcomeCountsApi {
+  resolved: number;
+  partial: number;
+  escalated: number;
+  unresolved: number;
+  unclear: number;
+}
+
+export type ToolsTopicSplitSuggestionApiFrom =
+  (typeof ToolsTopicSplitSuggestionApiFrom)[keyof typeof ToolsTopicSplitSuggestionApiFrom];
+
+export const ToolsTopicSplitSuggestionApiFrom = {
+  subtopic: "subtopic",
+  cluster: "cluster",
+} as const;
+
+export interface ToolsTopicSplitSuggestionApi {
+  /** @minLength 1 */
+  name: string;
+  sessions: number;
+  share: number;
+  outcomes: TopicOutcomeCountsApi;
+  unit_ids_sample: string[];
+  from: ToolsTopicSplitSuggestionApiFrom;
+}
+
+export interface ToolsTopicSplitSuggestResultApi {
+  suggestions: ToolsTopicSplitSuggestionApi[];
+}
+
+export interface ToolsTopicSplitSuggestResponseApi {
+  status?: boolean;
+  result: ToolsTopicSplitSuggestResultApi;
+}
+
+export type TopicSplitRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof TopicSplitRequestApiFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof TopicSplitRequestApiFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const TopicSplitRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export type TopicSplitRequestApiFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: TopicSplitRequestApiFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type TopicSplitRequestApiFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: TopicSplitRequestApiFiltersItemFilterConfig;
+};
+
+export type TopicSplitRequestApiSource =
+  (typeof TopicSplitRequestApiSource)[keyof typeof TopicSplitRequestApiSource];
+
+export const TopicSplitRequestApiSource = {
+  live: "live",
+  insights_report: "insights_report",
+} as const;
+
+export type SplitPropertyApiType =
+  (typeof SplitPropertyApiType)[keyof typeof SplitPropertyApiType];
+
+export const SplitPropertyApiType = {
+  system: "system",
+  attribute: "attribute",
+  eval: "eval",
+  annotation: "annotation",
+} as const;
+
+export type SplitPropertyApiValueType =
+  (typeof SplitPropertyApiValueType)[keyof typeof SplitPropertyApiValueType];
+
+export const SplitPropertyApiValueType = {
+  string: "string",
+  number: "number",
+  bool: "bool",
+} as const;
+
+export interface SplitPropertyApi {
+  /**
+   * @minLength 1
+   * @maxLength 1024
+   */
+  key: string;
+  type: SplitPropertyApiType;
+  value_type?: SplitPropertyApiValueType;
+  /** @maxLength 512 */
+  label?: string;
+}
+
+export interface TopicSplitRequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+  /** @maxLength 128 */
+  measure?: string;
+  start?: string;
+  end?: string;
+  filters?: TopicSplitRequestApiFiltersItem[];
+  source?: TopicSplitRequestApiSource;
+  run_id?: string;
+  /** @maxItems 200 */
+  topic_ids?: string[];
+  property: SplitPropertyApi;
+}
+
+export type SplitPropertyOutApiType =
+  (typeof SplitPropertyOutApiType)[keyof typeof SplitPropertyOutApiType];
+
+export const SplitPropertyOutApiType = {
+  system: "system",
+  attribute: "attribute",
+  eval: "eval",
+  annotation: "annotation",
+} as const;
+
+export type SplitPropertyOutApiKind =
+  (typeof SplitPropertyOutApiKind)[keyof typeof SplitPropertyOutApiKind];
+
+export const SplitPropertyOutApiKind = {
+  enum: "enum",
+  topN: "topN",
+  buckets: "buckets",
+} as const;
+
+export interface SplitPropertyOutApi {
+  /** @minLength 1 */
+  key: string;
+  label: string;
+  type: SplitPropertyOutApiType;
+  /** @minLength 1 */
+  value_type: string;
+  kind: SplitPropertyOutApiKind;
+  distinct: number;
+}
+
+export type TopicSplitResultApiRule =
+  (typeof TopicSplitResultApiRule)[keyof typeof TopicSplitResultApiRule];
+
+export const TopicSplitResultApiRule = {
+  last_root_span: "last_root_span",
+  most_called: "most_called",
+  session: "session",
+} as const;
+
+export interface SplitCutApi {
+  lo: number;
+  hi: number;
+}
+
+export interface SplitValueApi {
+  /** @minLength 1 */
+  v: string;
+  /** @minLength 1 */
+  label: string;
+  sessions: number;
+  is_other: boolean;
+  is_unset: boolean;
+  cut: SplitCutApi;
+}
+
+export interface SplitCellApi {
+  /** @minLength 1 */
+  v: string;
+  sessions: number;
+  value: number;
+  worse: boolean;
+  better: boolean;
+  too_few: boolean;
+}
+
+export interface SplitRowApi {
+  /** @minLength 1 */
+  topic_id: string;
+  sessions: number;
+  value: number;
+  gap: number;
+  gap_label: string;
+  quiet: boolean;
+  cells: SplitCellApi[];
+}
+
+export type SplitBlockedApiReason =
+  (typeof SplitBlockedApiReason)[keyof typeof SplitBlockedApiReason];
+
+export const SplitBlockedApiReason = {
+  below_floor: "below_floor",
+  single_value_filter: "single_value_filter",
+  no_values: "no_values",
+  ineligible: "ineligible",
+} as const;
+
+export interface SplitSuggestionRefApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+}
+
+export interface SplitBlockedApi {
+  reason: SplitBlockedApiReason;
+  /** @minLength 1 */
+  message: string;
+  suggestions: SplitSuggestionRefApi[];
+}
+
+export interface TopicSplitResultApi {
+  property: SplitPropertyOutApi;
+  rule: TopicSplitResultApiRule;
+  /** @minLength 1 */
+  note: string;
+  values: SplitValueApi[];
+  rows: SplitRowApi[];
+  quiet_count: number;
+  sessions_total: number;
+  floor: number;
+  blocked: SplitBlockedApi;
+}
+
+export interface TopicSplitResponseApi {
+  status?: boolean;
+  result: TopicSplitResultApi;
+}
+
+export type SplitTopicSplitSuggestRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  (typeof SplitTopicSplitSuggestRequestApiFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof SplitTopicSplitSuggestRequestApiFiltersItemFilterConfigAttributeValueTypesItem];
+
+export const SplitTopicSplitSuggestRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
+  {
+    string: "string",
+    number: "number",
+    boolean: "boolean",
+  } as const;
+
+export type SplitTopicSplitSuggestRequestApiFiltersItemFilterConfig = {
+  /** Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. */
+  filter_type: string;
+  /** Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null. */
+  filter_op: string;
+  /** Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type. */
+  filter_value?: unknown;
+  /** Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context. */
+  col_type?: string;
+  /** Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values. */
+  attribute_value_types?: SplitTopicSplitSuggestRequestApiFiltersItemFilterConfigAttributeValueTypesItem[];
+};
+
+export type SplitTopicSplitSuggestRequestApiFiltersItem = {
+  /** Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id. */
+  column_id: string;
+  /** Optional stable namespaced Property Registry identity. */
+  property_id?: string;
+  /** Optional UI label for chips and saved views. */
+  display_name?: string;
+  /** Optional source surface for mixed-source filters, for example traces, datasets, or simulation. */
+  source?: string;
+  /** Optional metric output type metadata used by eval and annotation filters. */
+  output_type?: string;
+  /**
+   * SKILL row-correlation group; omitted means 0. Groups are ANDed.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  group?: number;
+  filter_config: SplitTopicSplitSuggestRequestApiFiltersItemFilterConfig;
+};
+
+export type SplitTopicSplitSuggestRequestApiSource =
+  (typeof SplitTopicSplitSuggestRequestApiSource)[keyof typeof SplitTopicSplitSuggestRequestApiSource];
+
+export const SplitTopicSplitSuggestRequestApiSource = {
+  live: "live",
+  insights_report: "insights_report",
+} as const;
+
+export interface SplitTopicSplitSuggestRequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+  /** @maxLength 128 */
+  measure?: string;
+  start?: string;
+  end?: string;
+  filters?: SplitTopicSplitSuggestRequestApiFiltersItem[];
+  source?: SplitTopicSplitSuggestRequestApiSource;
+  run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  topic_id?: string;
+}
+
+export type SplitTopicSplitSuggestionApiType =
+  (typeof SplitTopicSplitSuggestionApiType)[keyof typeof SplitTopicSplitSuggestionApiType];
+
+export const SplitTopicSplitSuggestionApiType = {
+  system: "system",
+  attribute: "attribute",
+} as const;
+
+export interface SplitTopicSplitSuggestionApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  type: SplitTopicSplitSuggestionApiType;
+  /** @minLength 1 */
+  value_type: string;
+  gap: number;
+  gap_label: string;
+  /** @minLength 1 */
+  topic_id: string;
+  why: string;
+  top: boolean;
+}
+
+export interface SplitTopicSplitSuggestResultApi {
+  suggested: SplitTopicSplitSuggestionApi[];
+}
+
+export interface SplitTopicSplitSuggestResponseApi {
+  status?: boolean;
+  result: SplitTopicSplitSuggestResultApi;
+}
+
+export type TopicTrackedItemApiStatus =
+  (typeof TopicTrackedItemApiStatus)[keyof typeof TopicTrackedItemApiStatus];
+
+export const TopicTrackedItemApiStatus = {
+  active: "active",
+  candidate: "candidate",
+  hidden: "hidden",
+  merged: "merged",
+} as const;
+
+export interface TopicTrackedItemApi {
+  /** @minLength 1 */
+  category_id: string;
+  topic_id: string;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  name: string;
+  status: TopicTrackedItemApiStatus;
+  sorting: boolean;
+}
+
+export interface TopicTrackedResultApi {
+  tracked: TopicTrackedItemApi[];
+}
+
+export interface TopicTrackedResponseApi {
+  status?: boolean;
+  result: TopicTrackedResultApi;
+}
+
+export type TopicTrackSourceApiKind =
+  (typeof TopicTrackSourceApiKind)[keyof typeof TopicTrackSourceApiKind];
+
+export const TopicTrackSourceApiKind = {
+  insights: "insights",
+  ask: "ask",
+} as const;
+
+export interface TopicTrackSourceApi {
+  kind: TopicTrackSourceApiKind;
+  config_id: string;
+  run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  category_id?: string;
+  task_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  answer?: string;
+}
+
+export interface TopicTrackV2RequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 2000 */
+  description?: string;
+  force?: boolean;
+  from: TopicTrackSourceApi;
+}
+
+export type TopicTrackV2ResultApiStatus =
+  (typeof TopicTrackV2ResultApiStatus)[keyof typeof TopicTrackV2ResultApiStatus];
+
+export const TopicTrackV2ResultApiStatus = {
+  sorting: "sorting",
+} as const;
+
+export type TopicTrackExistingApiReason =
+  (typeof TopicTrackExistingApiReason)[keyof typeof TopicTrackExistingApiReason];
+
+export const TopicTrackExistingApiReason = {
+  same_source: "same_source",
+  matches: "matches",
+  same_name: "same_name",
+} as const;
+
+export interface TopicTrackExistingApi {
+  topic_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  lens: string;
+  sessions_week: number;
+  reason: TopicTrackExistingApiReason;
+}
+
+export interface TopicTrackNearDuplicateApi {
+  topic_id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface TopicTrackV2ResultApi {
+  topic_id: string;
+  status: TopicTrackV2ResultApiStatus;
+  already_exists: boolean;
+  existing?: TopicTrackExistingApi;
+  near_duplicate?: TopicTrackNearDuplicateApi;
+}
+
+export interface TopicTrackV2ResponseApi {
+  status?: boolean;
+  result: TopicTrackV2ResultApi;
+}
+
+export type TopicTranscriptApiUnit =
+  (typeof TopicTranscriptApiUnit)[keyof typeof TopicTranscriptApiUnit];
+
+export const TopicTranscriptApiUnit = {
+  sessions: "sessions",
+  traces: "traces",
+} as const;
+
+export interface SessionsTopicUnitLabelApi {
+  /** @minLength 1 */
+  one: string;
+  /** @minLength 1 */
+  many: string;
+}
+
+export type TopicTranscriptApiOutcome =
+  (typeof TopicTranscriptApiOutcome)[keyof typeof TopicTranscriptApiOutcome];
+
+export const TopicTranscriptApiOutcome = {
+  resolved: "resolved",
+  partial: "partial",
+  escalated: "escalated",
+  unresolved: "unresolved",
+  unclear: "unclear",
+} as const;
+
+export interface TopicTranscriptTopicApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  lens: string;
+}
+
+export interface TopicExampleChipApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  value: string;
+}
+
+export type TopicTranscriptTimelineApiRole =
+  (typeof TopicTranscriptTimelineApiRole)[keyof typeof TopicTranscriptTimelineApiRole];
+
+export const TopicTranscriptTimelineApiRole = {
+  user: "user",
+  agent: "agent",
+  tool: "tool",
+} as const;
+
+export type TopicTranscriptTimelineApiStatus =
+  (typeof TopicTranscriptTimelineApiStatus)[keyof typeof TopicTranscriptTimelineApiStatus];
+
+export const TopicTranscriptTimelineApiStatus = {
+  ok: "ok",
+  error: "error",
+  broke: "broke",
+} as const;
+
+export interface TopicTranscriptTimelineApi {
+  turn: number;
+  role: TopicTranscriptTimelineApiRole;
+  status: TopicTranscriptTimelineApiStatus;
+}
+
+export type TopicTranscriptTurnApiRole =
+  (typeof TopicTranscriptTurnApiRole)[keyof typeof TopicTranscriptTurnApiRole];
+
+export const TopicTranscriptTurnApiRole = {
+  user: "user",
+  agent: "agent",
+  tool: "tool",
+} as const;
+
+export type TopicTranscriptToolApiStatus =
+  (typeof TopicTranscriptToolApiStatus)[keyof typeof TopicTranscriptToolApiStatus];
+
+export const TopicTranscriptToolApiStatus = {
+  ok: "ok",
+  error: "error",
+} as const;
+
+export interface TopicTranscriptToolApi {
+  /** @minLength 1 */
+  name: string;
+  status: TopicTranscriptToolApiStatus;
+}
+
+export interface TopicTranscriptTurnApi {
+  index: number;
+  role: TopicTranscriptTurnApiRole;
+  text: string;
+  tool: TopicTranscriptToolApi;
+  broke: boolean;
+  turn?: number;
+  omitted_before?: number;
+}
+
+export interface TopicTranscriptLinksApi {
+  /** @minLength 1 */
+  session_url: string;
+  /** @minLength 1 */
+  trace_url: string;
+}
+
+export interface TopicTranscriptApi {
+  /** @minLength 1 */
+  unit_id: string;
+  unit: TopicTranscriptApiUnit;
+  unit_label: SessionsTopicUnitLabelApi;
+  /** @minLength 1 */
+  started_at: string;
+  outcome: TopicTranscriptApiOutcome;
+  topic: TopicTranscriptTopicApi;
+  summary: string;
+  chips: TopicExampleChipApi[];
+  timeline: TopicTranscriptTimelineApi[];
+  turns: TopicTranscriptTurnApi[];
+  links: TopicTranscriptLinksApi;
+}
+
+export interface TopicTranscriptResponseApi {
+  status?: boolean;
+  result: TopicTranscriptApi;
+}
+
+export interface TopicTopicOutcomesApi {
+  resolved: number;
+  partial: number;
+  escalated: number;
+  unresolved: number;
+  unclear: number;
+}
+
+export interface TopicMeasureValueApi {
+  value: number;
+  previous?: number;
+  delta: number;
+  q?: number;
+  significant?: boolean;
+}
+
+export interface TopicTopicCostApi {
+  total_usd: number;
+  per_session_usd: number;
+}
+
+export interface TopicTopicSortingApi {
+  done: number;
+  total: number;
+  pct: number;
+}
+
+export interface TopicTopicRefApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+}
+
+export type TopicDetailTopicApiFeelings = { [key: string]: number };
+
+export type TopicDetailTopicApiSparklineItem = { [key: string]: string };
+
+export type TopicDetailTopicApiWhy = { [key: string]: unknown };
+
+export type TopicDetailTopicApiOriginRef = { [key: string]: unknown };
+
+export type TopicDetailTopicApiRootCause = { [key: string]: unknown };
+
+export interface TopicDetailTopicApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  parent_id: string;
+  /** @minLength 1 */
+  status: string;
+  origin: string;
+  sessions: number;
+  share: number;
+  users: number;
+  outcomes: TopicTopicOutcomesApi;
+  feelings: TopicDetailTopicApiFeelings;
+  measure: TopicMeasureValueApi;
+  cost: TopicTopicCostApi;
+  sparkline: TopicDetailTopicApiSparklineItem[];
+  chips: string[];
+  has_children: boolean;
+  position: number;
+  sorting: TopicTopicSortingApi;
+  why: TopicDetailTopicApiWhy;
+  description: string;
+  /** @minLength 1 */
+  first_seen_at: string;
+  origin_ref: TopicDetailTopicApiOriginRef;
+  merged_into: TopicTopicRefApi;
+  hidden: boolean;
+  human_locked: boolean;
+  expected_handoff: boolean;
+  root_cause: TopicDetailTopicApiRootCause;
+  silent_failure: boolean;
+}
+
+export interface TopicTopicLensApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export type TopicDetailResultApiUnit =
+  (typeof TopicDetailResultApiUnit)[keyof typeof TopicDetailResultApiUnit];
+
+export const TopicDetailResultApiUnit = {
+  sessions: "sessions",
+  traces: "traces",
+} as const;
+
+export interface TopicTopicUnitLabelApi {
+  /** @minLength 1 */
+  one: string;
+  /** @minLength 1 */
+  many: string;
+}
+
+export type TopicMetricApiId =
+  (typeof TopicMetricApiId)[keyof typeof TopicMetricApiId];
+
+export const TopicMetricApiId = {
+  sessions: "sessions",
+  ended_badly: "ended_badly",
+  measure: "measure",
+  users: "users",
+  escalated: "escalated",
+  cost_per_session: "cost_per_session",
+} as const;
+
+export type TopicMetricApiWhy = { [key: string]: unknown };
+
+export interface TopicMetricApi {
+  id: TopicMetricApiId;
+  /** @minLength 1 */
+  label: string;
+  value: number;
+  previous: number;
+  delta: number;
+  significant: boolean;
+  /** @minLength 1 */
+  unit: string;
+  why: TopicMetricApiWhy;
+  higher_is_better: boolean;
+  /** @minLength 1 */
+  delta_unit: string;
+  /** @minLength 1 */
+  hint: string;
+  /** @minLength 1 */
+  why_metric: string;
+}
+
+export interface TopicSeriesPointApi {
+  /** @minLength 1 */
+  date: string;
+  sessions: number;
+  measure: number;
+}
+
+export interface TopicTopicMarkerApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  at: string;
+  /** @minLength 1 */
+  kind: string;
+  attributed: boolean;
+  /** @minLength 1 */
+  rule: string;
+}
+
+export interface TopicAlertRefApi {
+  /** @minLength 1 */
+  id: string;
+  threshold: number;
+  /** @minLength 1 */
+  measure: string;
+  /** @minLength 1 */
+  kind: string;
+}
+
+export interface TopicSubtopicMeasureApi {
+  value: number;
+  delta: number;
+}
+
+export interface TopicSubtopicApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+  sessions: number;
+  outcomes: TopicTopicOutcomesApi;
+  measure: TopicSubtopicMeasureApi;
+  worse: boolean;
+}
+
+export interface TopicCrossLensApi {
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  topic_id: string;
+  name: string;
+  sessions: number;
+  share: number;
+  usual_share: number;
+  high: boolean;
+}
+
+export interface TopicSignalApi {
+  rate: number;
+  project_rate: number;
+}
+
+export type TopicConcentrationCardApiKind =
+  (typeof TopicConcentrationCardApiKind)[keyof typeof TopicConcentrationCardApiKind];
+
+export const TopicConcentrationCardApiKind = {
+  measure: "measure",
+  incidence: "incidence",
+} as const;
+
+export interface ConcentrationPropertyApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  type: string;
+  /** @minLength 1 */
+  value_type: string;
+}
+
+export interface ConcentrationCutApi {
+  lo: number;
+  hi: number;
+}
+
+export interface ConcentrationValueApi {
+  /** @minLength 1 */
+  v: string;
+  label: string;
+  sessions: number;
+  value: number;
+  worse: boolean;
+  rest: number;
+  all: number;
+  is_other: boolean;
+  is_unset: boolean;
+  cut: ConcentrationCutApi;
+}
+
+export interface ConcentrationWorstApi {
+  /** @minLength 1 */
+  label: string;
+  value: number;
+  rest: number;
+  sessions: number;
+}
+
+export interface TopicConcentrationCardApi {
+  kind: TopicConcentrationCardApiKind;
+  property: ConcentrationPropertyApi;
+  answer: string;
+  values: ConcentrationValueApi[];
+  worst: ConcentrationWorstApi;
+  folded: boolean;
+  /** @minLength 1 */
+  note: string;
+}
+
+export type TopicDetailResultApiStory =
+  (typeof TopicDetailResultApiStory)[keyof typeof TopicDetailResultApiStory];
+
+export const TopicDetailResultApiStory = {
+  silent: "silent",
+  concentrated: "concentrated",
+  falls_short: "falls_short",
+  default: "default",
+} as const;
+
+export type TopicDetailResultApiSignals = { [key: string]: TopicSignalApi };
+
+export interface TopicDetailResultApi {
+  topic: TopicDetailTopicApi;
+  lens: TopicTopicLensApi;
+  unit: TopicDetailResultApiUnit;
+  unit_label: TopicTopicUnitLabelApi;
+  /** @minLength 1 */
+  source: string;
+  metrics: TopicMetricApi[];
+  series: TopicSeriesPointApi[];
+  markers: TopicTopicMarkerApi[];
+  alert: TopicAlertRefApi;
+  subtopics: TopicSubtopicApi[];
+  cross_lens: TopicCrossLensApi[];
+  signals: TopicDetailResultApiSignals;
+  concentration: TopicConcentrationCardApi[];
+  story: TopicDetailResultApiStory;
+}
+
+export interface TopicDetailResponseApi {
+  status?: boolean;
+  result: TopicDetailResultApi;
+}
+
+export interface TopicConcentrationResultApi {
+  card: TopicConcentrationCardApi;
+}
+
+export interface TopicConcentrationResponseApi {
+  status?: boolean;
+  result: TopicConcentrationResultApi;
+}
+
+export interface TopicErrorsApi {
+  sessions: number;
+  sessions_with_errors: number;
+  silent: boolean;
+  /** @minLength 1 */
+  error_feed_url: string;
+}
+
+export interface TopicErrorsResponseApi {
+  status?: boolean;
+  result: TopicErrorsApi;
+}
+
+export interface TopicRootCauseRequestApi {
+  project_id: string;
+  refresh?: boolean;
+}
+
+export interface TopicRootCauseEvidenceApi {
+  /** @minLength 1 */
+  quote: string;
+  /** @minLength 1 */
+  unit_id: string;
+}
+
+export type SessionsTopicWhyRefApiCreate = { [key: string]: unknown };
+
+export interface SessionsTopicWhyRefApi {
+  /** @minLength 1 */
+  explanation_id: string;
+  /** @minLength 1 */
+  cause: string;
+  /** @minLength 1 */
+  confidence: string;
+  clickable: boolean;
+  create?: SessionsTopicWhyRefApiCreate;
+}
+
+export interface TopicRootCauseApi {
+  text: string;
+  evidence: TopicRootCauseEvidenceApi[];
+  /** @minLength 1 */
+  fix: string;
+  /** @minLength 1 */
+  as_of: string;
+  why: SessionsTopicWhyRefApi;
+}
+
+export interface TopicRootCauseResponseApi {
+  status?: boolean;
+  result: TopicRootCauseApi;
+}
+
+export type TopicExampleCardApiOutcome =
+  (typeof TopicExampleCardApiOutcome)[keyof typeof TopicExampleCardApiOutcome];
+
+export const TopicExampleCardApiOutcome = {
+  resolved: "resolved",
+  partial: "partial",
+  escalated: "escalated",
+  unresolved: "unresolved",
+  unclear: "unclear",
+} as const;
+
+export interface TopicExampleCardApi {
+  /** @minLength 1 */
+  unit_id: string;
+  /** @minLength 1 */
+  started_at: string;
+  outcome: TopicExampleCardApiOutcome;
+  user_id: string;
+  chips: TopicExampleChipApi[];
+  ask: string;
+  broke_reply: string;
+  broke_turn: number;
+  summary: string;
+  moved_out: boolean;
+}
+
+export interface TopicSessionsDayApi {
+  date: string;
+  sessions: number;
+  this_week: boolean;
+}
+
+export interface TopicSessionsApi {
+  total: number;
+  rows: TopicExampleCardApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+  daily: TopicSessionsDayApi[];
+  ids?: string[];
+}
+
+export interface TopicSessionsResponseApi {
+  status?: boolean;
+  result: TopicSessionsApi;
+}
+
+export type TopicUnitsResultApiUnit =
+  (typeof TopicUnitsResultApiUnit)[keyof typeof TopicUnitsResultApiUnit];
+
+export const TopicUnitsResultApiUnit = {
+  sessions: "sessions",
+  traces: "traces",
+} as const;
+
+export interface TopicUnitsResultApi {
+  unit: TopicUnitsResultApiUnit;
+  unit_ids: string[];
+  truncated: boolean;
+}
+
+export interface TopicUnitsResponseApi {
+  status?: boolean;
+  result: TopicUnitsResultApi;
+}
+
 export type TraceAnnotationValueResponseApiAnnotationValue = {
   [key: string]: unknown;
 };
@@ -60289,7 +64171,7 @@ export interface TraceSessionListResponseApi {
   result: TraceSessionListResultApi;
 }
 
-export interface TraceSessionListQueryApi {
+export interface TraceSessionListTopicQueryApi {
   project_id?: string;
   user_id?: string;
   bookmarked?: boolean;
@@ -60323,6 +64205,11 @@ export interface TraceSessionListQueryApi {
   interval?: string;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * @maxLength 128
+   */
+  topic?: string;
 }
 
 export type TraceSessionDetailResultApiSessionMetadata = {
@@ -60774,7 +64661,7 @@ export interface TracePrototypeListResponseApi {
   result: TracePrototypeListResultApi;
 }
 
-export interface TraceListQueryApi {
+export interface TraceListTopicQueryApi {
   project_version_id: string;
   trace_ids?: string;
   /**
@@ -60799,6 +64686,11 @@ export interface TraceListQueryApi {
   page_size?: number;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * @maxLength 128
+   */
+  topic?: string;
 }
 
 /**
@@ -60829,16 +64721,16 @@ export interface TraceObserveListResponseApi {
 /**
  * Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.
  */
-export type TraceObserveListQueryApiSimulationFilter =
-  (typeof TraceObserveListQueryApiSimulationFilter)[keyof typeof TraceObserveListQueryApiSimulationFilter];
+export type TraceObserveListTopicQueryApiSimulationFilter =
+  (typeof TraceObserveListTopicQueryApiSimulationFilter)[keyof typeof TraceObserveListTopicQueryApiSimulationFilter];
 
-export const TraceObserveListQueryApiSimulationFilter = {
+export const TraceObserveListTopicQueryApiSimulationFilter = {
   exclude: "exclude",
   include: "include",
   only: "only",
 } as const;
 
-export interface TraceObserveListQueryApi {
+export interface TraceObserveListTopicQueryApi {
   include_skill_links?: boolean;
   /**
    * JSON-encoded list of sort params.
@@ -60876,7 +64768,12 @@ export interface TraceObserveListQueryApi {
   allow_sampled?: boolean;
   interval?: string;
   /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
-  simulation_filter?: TraceObserveListQueryApiSimulationFilter;
+  simulation_filter?: TraceObserveListTopicQueryApiSimulationFilter;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * @maxLength 128
+   */
+  topic?: string;
 }
 
 export type TraceVoiceCallListResponseApiResultsItem = {
@@ -61402,6 +65299,9 @@ export const UserAlertMonitorApiMetricType = {
   monthly_tokens_spent: "monthly_tokens_spent",
   evaluation_metrics: "evaluation_metrics",
   derived_metric: "derived_metric",
+  topic_measure: "topic_measure",
+  topic_volume: "topic_volume",
+  topic_new: "topic_new",
 } as const;
 
 export type UserAlertMonitorApiAlertWhen =
@@ -61674,6 +65574,9 @@ export const UserAlertMonitorPreviewGraphApiMetricType = {
   monthly_tokens_spent: "monthly_tokens_spent",
   evaluation_metrics: "evaluation_metrics",
   derived_metric: "derived_metric",
+  topic_measure: "topic_measure",
+  topic_volume: "topic_volume",
+  topic_new: "topic_new",
 } as const;
 
 export type UserAlertMonitorPreviewGraphApiAlertWhen =
@@ -61943,6 +65846,51 @@ export interface OTLPHealthResponseApi {
   service: string;
 }
 
+export interface WhyGuardRequestApi {
+  explanation_id: string;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  max_sessions?: number;
+}
+
+export interface WhyGuardResultApi {
+  dataset_id: string;
+  /** @minLength 1 */
+  dataset_name: string;
+  /** @minLength 1 */
+  dataset_url: string;
+  saved: number;
+  existing: boolean;
+  scenario_id: string;
+  /** @minLength 1 */
+  simulate_url: string;
+}
+
+export interface WhyGuardResponseApi {
+  status?: boolean;
+  result: WhyGuardResultApi;
+}
+
+export interface WhyRevertEvalRequestApi {
+  explanation_id: string;
+  confirm: boolean;
+}
+
+export interface WhyRevertEvalResultApi {
+  eval_config_id: string;
+  /** @minLength 1 */
+  version: string;
+  /** @minLength 1 */
+  lands: string;
+}
+
+export interface WhyRevertEvalResponseApi {
+  status?: boolean;
+  result: WhyRevertEvalResultApi;
+}
+
 export type WhyBehaviourCandidateApiKind =
   (typeof WhyBehaviourCandidateApiKind)[keyof typeof WhyBehaviourCandidateApiKind];
 
@@ -62193,6 +66141,50 @@ export interface WhyChangePointsResultApi {
 export interface WhyChangePointsResponseApi {
   status?: boolean;
   result: WhyChangePointsResultApi;
+}
+
+export type WhyChangeEventApiKind =
+  (typeof WhyChangeEventApiKind)[keyof typeof WhyChangeEventApiKind];
+
+export const WhyChangeEventApiKind = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+} as const;
+
+export interface WhyChangeEventApi {
+  /** @minLength 1 */
+  id: string;
+  kind: WhyChangeEventApiKind;
+  label: string;
+  at: string;
+  origin: string;
+  moved: boolean;
+  explanation_id: string;
+}
+
+export interface WhyChangesSummaryApi {
+  /** @minimum 0 */
+  changes: number;
+  /** @minimum 0 */
+  moved: number;
+  /** @minimum 0 */
+  new_since_last_visit: number;
+  /** @minLength 1 */
+  text: string;
+  /** @minLength 1 */
+  tooltip: string;
+  events?: WhyChangeEventApi[];
+}
+
+export interface WhyChangesSummaryResponseApi {
+  status?: boolean;
+  result: WhyChangesSummaryApi;
 }
 
 export type WhyCompareRequestApiUnit =
@@ -62615,6 +66607,43 @@ export const WhyExplanationRequestApiCompare = {
   before_marker: "before_marker",
 } as const;
 
+export type WhyExplanationMetricApiType =
+  (typeof WhyExplanationMetricApiType)[keyof typeof WhyExplanationMetricApiType];
+
+export const WhyExplanationMetricApiType = {
+  system_metric: "system_metric",
+  eval_metric: "eval_metric",
+  ask_answer: "ask_answer",
+  topic_measure: "topic_measure",
+} as const;
+
+export interface WhyExplanationMetricApi {
+  type: WhyExplanationMetricApiType;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  id?: string;
+  task_id?: string;
+  config_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  label?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  topic_id?: string;
+  run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+}
+
 export type WhyScopeFilterApiOp =
   (typeof WhyScopeFilterApiOp)[keyof typeof WhyScopeFilterApiOp];
 
@@ -62639,7 +66668,7 @@ export interface WhyScopeApi {
 
 export interface WhyExplanationRequestApi {
   project_id: string;
-  metric: WhyMetricApi;
+  metric: WhyExplanationMetricApi;
   start: string;
   end: string;
   bucket?: WhyExplanationRequestApiBucket;
@@ -62809,11 +66838,101 @@ export interface WhyExpectedMarkerResponseApi {
   result: WhyExpectedMarkerApi;
 }
 
+export type WhyEntryMetricApiType =
+  (typeof WhyEntryMetricApiType)[keyof typeof WhyEntryMetricApiType];
+
+export const WhyEntryMetricApiType = {
+  topic_measure: "topic_measure",
+  system_metric: "system_metric",
+  eval_metric: "eval_metric",
+} as const;
+
+export interface WhyEntryMetricApi {
+  type: WhyEntryMetricApiType;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  id: string;
+}
+
+export interface WhyLookupQueryApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  key: string;
+  metric: WhyEntryMetricApi;
+  /** @maxLength 128 */
+  topic_id?: string;
+  /** @maxLength 64 */
+  lens?: string;
+  start: string;
+  end: string;
+  new_topic?: boolean;
+}
+
+export interface WhyLookupRequestApi {
+  project_id: string;
+  queries: WhyLookupQueryApi[];
+}
+
+export type WhyRefApiConfidence =
+  (typeof WhyRefApiConfidence)[keyof typeof WhyRefApiConfidence];
+
+export const WhyRefApiConfidence = {
+  very_likely: "very_likely",
+  likely: "likely",
+  timing_only: "timing_only",
+  cant_separate: "cant_separate",
+} as const;
+
+export type WhyRefApiDirection =
+  (typeof WhyRefApiDirection)[keyof typeof WhyRefApiDirection];
+
+export const WhyRefApiDirection = {
+  up: "up",
+  down: "down",
+} as const;
+
+export type WhyRefApiCreate = { [key: string]: unknown };
+
+export interface WhyRefApi {
+  explanation_id: string;
+  /** @minLength 1 */
+  cause: string;
+  confidence: WhyRefApiConfidence;
+  direction: WhyRefApiDirection;
+  clickable: boolean;
+  create: WhyRefApiCreate;
+  /** @minimum 0 */
+  fits: number;
+}
+
+export type WhyLookupResultApiResults = { [key: string]: WhyRefApi };
+
+export interface WhyLookupResultApi {
+  results: WhyLookupResultApiResults;
+}
+
+export interface WhyLookupResponseApi {
+  status?: boolean;
+  result: WhyLookupResultApi;
+}
+
 export type WhyMarkerApiKind =
   (typeof WhyMarkerApiKind)[keyof typeof WhyMarkerApiKind];
 
 export const WhyMarkerApiKind = {
   release: "release",
+  prompt: "prompt",
+  model: "model",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+  other: "other",
 } as const;
 
 export type WhyMarkerApiSource =
@@ -62849,6 +66968,21 @@ export interface WhyMarkerListResponseApi {
 
 export type WhyMarkerRequestApiMetadata = { [key: string]: unknown };
 
+export type WhyMarkerRequestApiKind =
+  (typeof WhyMarkerRequestApiKind)[keyof typeof WhyMarkerRequestApiKind];
+
+export const WhyMarkerRequestApiKind = {
+  release: "release",
+  prompt: "prompt",
+  model: "model",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+  other: "other",
+} as const;
+
 export interface WhyMarkerRequestApi {
   project_id: string;
   /**
@@ -62858,6 +66992,7 @@ export interface WhyMarkerRequestApi {
   name: string;
   at: string;
   metadata?: WhyMarkerRequestApiMetadata;
+  kind?: WhyMarkerRequestApiKind;
 }
 
 export interface WhyMarkerResponseApi {
@@ -62872,6 +67007,63 @@ export interface WhyMarkerDeletedApi {
 export interface WhyMarkerDeletedResponseApi {
   status?: boolean;
   result: WhyMarkerDeletedApi;
+}
+
+export interface WhyReplayRequestApi {
+  explanation_id: string;
+  /**
+   * @minimum 20
+   * @maximum 500
+   */
+  sample?: number;
+}
+
+export type WhyReplayUnavailableResponseApiType =
+  (typeof WhyReplayUnavailableResponseApiType)[keyof typeof WhyReplayUnavailableResponseApiType];
+
+export const WhyReplayUnavailableResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type WhyReplayUnavailableResponseApiDetails = {
+  [key: string]: string[];
+};
+
+export interface WhyReplayEstimateApi {
+  /** @minimum 1 */
+  minutes: number;
+  /** @minimum 0 */
+  credits: number;
+}
+
+export interface WhyReplayUnavailableApi {
+  estimate: WhyReplayEstimateApi;
+  /** @minLength 1 */
+  message: string;
+}
+
+export interface WhyReplayUnavailableResponseApi {
+  status?: boolean;
+  type?: WhyReplayUnavailableResponseApiType;
+  code?: string;
+  detail?: string;
+  result: WhyReplayUnavailableApi;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: WhyReplayUnavailableResponseApiDetails;
 }
 
 export type WhySeriesRequestApiBucket =
@@ -71466,6 +75658,375 @@ export const TracerSqlQueryDownloadFileFormat = {
   parquet: "parquet",
 } as const;
 
+export type TracerTopicsAlertsListParams = {
+  project_id: string;
+  topic_id?: string;
+};
+
+export type TracerTopicsChangesListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+  start?: string;
+  end?: string;
+  /**
+   * @minLength 1
+   * @maxLength 48
+   */
+  compare?: string;
+  /**
+   * @minLength 1
+   * @maxLength 220
+   */
+  measure?: string;
+  /**
+   * @minLength 1
+   */
+  filters?: string;
+};
+
+export type TracerTopicsConfigListParams = {
+  project_id: string;
+};
+
+export type TracerTopicsEditsListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens: string;
+};
+
+export type TracerTopicsExploreReadParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+  start?: string;
+  end?: string;
+  /**
+   * @minLength 1
+   * @maxLength 48
+   */
+  compare?: string;
+  /**
+   * @minLength 1
+   * @maxLength 220
+   */
+  measure?: string;
+  /**
+   * @minLength 1
+   */
+  filters?: string;
+  topic_id?: string;
+  source?: TracerTopicsExploreReadSource;
+  run_id?: string;
+  signal?: TracerTopicsExploreReadSignal;
+  eval_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   */
+  attributes?: string;
+  split?: string;
+  grid?: boolean;
+};
+
+export type TracerTopicsExploreReadSource =
+  (typeof TracerTopicsExploreReadSource)[keyof typeof TracerTopicsExploreReadSource];
+
+export const TracerTopicsExploreReadSource = {
+  live: "live",
+  insights_report: "insights_report",
+} as const;
+
+export type TracerTopicsExploreReadSignal =
+  (typeof TracerTopicsExploreReadSignal)[keyof typeof TracerTopicsExploreReadSignal];
+
+export const TracerTopicsExploreReadSignal = {
+  reasked: "reasked",
+  corrected: "corrected",
+  left_mid: "left_mid",
+  asked_human: "asked_human",
+} as const;
+
+export type TracerTopicsMapListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+  start?: string;
+  end?: string;
+  filters?: string;
+  topic_id?: string;
+  /**
+   * @minimum 100
+   * @maximum 6000
+   */
+  max_points?: number;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  compare?: number;
+};
+
+export type TracerTopicsMapMiniListParams = {
+  project_id: string;
+  review_id: string;
+};
+
+export type TracerTopicsMeasuresListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+};
+
+export type TracerTopicsOrgFilterFieldsListParams = {
+  start?: string;
+  end?: string;
+};
+
+export type TracerTopicsOrgOverviewListParams = {
+  start?: string;
+  end?: string;
+  /**
+   * @minLength 1
+   * @pattern ^(none|prev7|prev30|release:[0-9a-fA-F-]{36})$
+   */
+  compare?: string;
+  /**
+   * @minLength 1
+   */
+  filters?: string;
+};
+
+export type TracerTopicsOverviewListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+  start?: string;
+  end?: string;
+  /**
+   * @minLength 1
+   * @maxLength 48
+   */
+  compare?: string;
+  /**
+   * @minLength 1
+   * @maxLength 220
+   */
+  measure?: string;
+  /**
+   * @minLength 1
+   */
+  filters?: string;
+  sort?: TracerTopicsOverviewListSort;
+  source?: TracerTopicsOverviewListSource;
+  run_id?: string;
+  with_why?: boolean;
+};
+
+export type TracerTopicsOverviewListSort =
+  (typeof TracerTopicsOverviewListSort)[keyof typeof TracerTopicsOverviewListSort];
+
+export const TracerTopicsOverviewListSort = {
+  sessions: "sessions",
+  measure: "measure",
+  change: "change",
+  name: "name",
+  position: "position",
+} as const;
+
+export type TracerTopicsOverviewListSource =
+  (typeof TracerTopicsOverviewListSource)[keyof typeof TracerTopicsOverviewListSource];
+
+export const TracerTopicsOverviewListSource = {
+  live: "live",
+  insights_report: "insights_report",
+} as const;
+
+export type TracerTopicsPricingListParams = {
+  project_id: string;
+};
+
+export type TracerTopicsRateListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @pattern ^[a-z0-9][a-z0-9_-]{0,63}$
+   */
+  lens?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  topic_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  measure?: string;
+  start?: string;
+  end?: string;
+};
+
+export type TracerTopicsReviewListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+};
+
+export type TracerTopicsTrackListParams = {
+  project_id: string;
+  config_id: string;
+};
+
+export type TracerTopicsTranscriptListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  unit_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+};
+
+export type TracerTopicsReadParams = {
+  project_id: string;
+  start?: string;
+  end?: string;
+  /**
+   * @minLength 1
+   */
+  filters?: string;
+  /**
+   * @minLength 1
+   * @pattern ^(none|prev7|prev30|release:[0-9a-f-]{36})$
+   */
+  compare?: string;
+  /**
+   * @maxLength 128
+   */
+  measure?: string;
+};
+
+export type TracerTopicsConcentrationListParams = {
+  project_id: string;
+  start?: string;
+  end?: string;
+  /**
+   * @minLength 1
+   */
+  filters?: string;
+  /**
+   * @minLength 1
+   * @pattern ^(none|prev7|prev30|release:[0-9a-f-]{36})$
+   */
+  compare?: string;
+  /**
+   * @maxLength 128
+   */
+  measure?: string;
+  property: string;
+  kind?: TracerTopicsConcentrationListKind;
+};
+
+export type TracerTopicsConcentrationListKind =
+  (typeof TracerTopicsConcentrationListKind)[keyof typeof TracerTopicsConcentrationListKind];
+
+export const TracerTopicsConcentrationListKind = {
+  measure: "measure",
+  incidence: "incidence",
+} as const;
+
+export type TracerTopicsErrorsListParams = {
+  project_id: string;
+  start?: string;
+  end?: string;
+};
+
+export type TracerTopicsSessionsListParams = {
+  project_id: string;
+  start?: string;
+  end?: string;
+  filters?: string;
+  kind?: TracerTopicsSessionsListKind;
+  sub_topic_id?: string;
+  outcome?: TracerTopicsSessionsListOutcome;
+  /**
+   * @maxLength 200
+   */
+  cursor?: string;
+  /**
+   * @minimum 0
+   * @maximum 50
+   */
+  page_size?: number;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+};
+
+export type TracerTopicsSessionsListKind =
+  (typeof TracerTopicsSessionsListKind)[keyof typeof TracerTopicsSessionsListKind];
+
+export const TracerTopicsSessionsListKind = {
+  examples: "examples",
+  all: "all",
+  ended_badly: "ended_badly",
+  ids: "ids",
+} as const;
+
+export type TracerTopicsSessionsListOutcome =
+  (typeof TracerTopicsSessionsListOutcome)[keyof typeof TracerTopicsSessionsListOutcome];
+
+export const TracerTopicsSessionsListOutcome = {
+  resolved: "resolved",
+  partial: "partial",
+  escalated: "escalated",
+  unresolved: "unresolved",
+  unclear: "unclear",
+} as const;
+
+export type TracerTopicsUnitsListParams = {
+  project_id: string;
+  start?: string;
+  end?: string;
+  /**
+   * @minLength 1
+   */
+  filters?: string;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+};
+
 export type TracerTraceAnnotationGetAnnotationValuesParams = {
   /**
    * A page number within the paginated result set.
@@ -71620,6 +76181,11 @@ export type TracerTraceSessionListSessionsParams = {
    * Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.
    */
   allow_sampled?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * @maxLength 128
+   */
+  topic?: string;
 };
 
 export type TracerTraceSessionQueryParams = {
@@ -71786,6 +76352,11 @@ export type TracerTraceListTracesParams = {
    * Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.
    */
   allow_sampled?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * @maxLength 128
+   */
+  topic?: string;
 };
 
 export type TracerTraceListTracesOfSessionParams = {
@@ -71831,6 +76402,11 @@ export type TracerTraceListTracesOfSessionParams = {
    * Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.
    */
   simulation_filter?: TracerTraceListTracesOfSessionSimulationFilter;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.
+   * @maxLength 128
+   */
+  topic?: string;
 };
 
 export type TracerTraceListTracesOfSessionSimulationFilter =
@@ -72079,6 +76655,14 @@ export type TracerUsersListParams = {
   attribute_keys?: string;
 };
 
+export type TracerWhyChangesSummaryListParams = {
+  project_id: string;
+  start: string;
+  end: string;
+  seen_at?: string;
+  include_events?: boolean;
+};
+
 export type TracerWhyEventsListParams = {
   project_id: string;
   start: string;
@@ -72098,6 +76682,11 @@ export type TracerWhyMarkersListParams = {
   recent?: boolean;
   start?: string;
   end?: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  kinds?: string;
 };
 
 export type UsageAdminCustomPlanListParams = {

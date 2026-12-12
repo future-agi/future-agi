@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
 
 // A topic row's ⋯ menu on the Topics overview. It sits beside the row's
 // link, never inside it, so opening it never opens the topic. It shows on
@@ -24,7 +25,10 @@ export default function TopicRowMenu({
   onOpen,
   onExplain,
   onCheck,
+  live = false,
+  whyOn = true,
 }) {
+  const canWrite = useCanStartRuns();
   const [anchor, setAnchor] = useState(null);
   const close = () => setAnchor(null);
   const choose = (action) => () => {
@@ -33,6 +37,8 @@ export default function TopicRowMenu({
   };
   // Nothing to hand over from a topic with no sessions.
   const empty = !topic.sessions;
+  // The surrounding row already opens the topic for read-only members.
+  if (!canWrite) return null;
   return (
     <>
       <Tooltip title="More" arrow>
@@ -65,17 +71,23 @@ export default function TopicRowMenu({
           </ListItemIcon>
           <ListItemText>Open topic</ListItemText>
         </MenuItem>
-        <MenuItem disabled={busy || empty} onClick={choose(onExplain)}>
-          <ListItemIcon>
-            <Iconify icon="solar:document-text-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText>Explain in Reports</ListItemText>
-        </MenuItem>
+        {whyOn && (
+          <MenuItem disabled={busy || empty} onClick={choose(onExplain)}>
+            <ListItemIcon>
+              <Iconify icon="solar:document-text-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText>
+              {live ? "Explain change" : "Explain in Reports"}
+            </ListItemText>
+          </MenuItem>
+        )}
         <MenuItem disabled={busy || empty} onClick={choose(onCheck)}>
           <ListItemIcon>
             <Iconify icon="solar:chat-round-line-linear" width={16} />
           </ListItemIcon>
-          <ListItemText>Check every session</ListItemText>
+          <ListItemText>
+            {live ? "Fix plan" : "Check every session"}
+          </ListItemText>
           {askDenied && <EnterpriseMark compact />}
         </MenuItem>
       </Menu>
@@ -84,6 +96,8 @@ export default function TopicRowMenu({
 }
 
 TopicRowMenu.propTypes = {
+  live: PropTypes.bool,
+  whyOn: PropTypes.bool,
   topic: PropTypes.shape({
     id: PropTypes.string.isRequired,
     name: PropTypes.string.isRequired,

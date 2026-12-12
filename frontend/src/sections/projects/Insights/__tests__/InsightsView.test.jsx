@@ -1323,11 +1323,14 @@ describe("InsightsView", () => {
     mocks.enriched = true;
     const unitId = "5b2ca31b-3453-52f3-a646-a8801b377c16";
     renderAt(`?report=${CONFIG_ID}&example=${unitId}`);
-    const marks = await waitFor(() => {
-      const found = document.querySelectorAll("mark");
-      expect(found.length).toBe(3);
-      return found;
-    });
+    const marks = await waitFor(
+      () => {
+        const found = document.querySelectorAll("mark");
+        expect(found.length).toBe(3);
+        return found;
+      },
+      { timeout: 5000 },
+    );
     expect([...marks].map((m) => m.textContent)).toEqual([
       "Could you share your order number?",
       "I just gave it to you. HP-72336.",

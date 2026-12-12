@@ -5,6 +5,8 @@ These replace the Celery Beat schedules for tracer tasks.
 """
 
 from tfc.temporal.schedules.config import ScheduleConfig
+from tfc.temporal.topics.drain import TopicSweepWorkflow
+from tfc.temporal.topics.layout import TopicLayoutPlaceWorkflow
 from tfc.utils.env import env_int
 
 # Tracer schedules (migrated from Celery Beat)
@@ -65,6 +67,30 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         interval_seconds=600,
         queue="tasks_s",
         description="Finish Recalculates whose request died mid-eval",
+    ),
+    ScheduleConfig(
+        schedule_id="sweep-topic-sessions",
+        activity_name="topics_sweep_projects",
+        workflow_class=TopicSweepWorkflow,
+        interval_seconds=90,
+        queue="tasks_s",
+        description="Drain newly settled sessions for opted-in Topics projects",
+    ),
+    ScheduleConfig(
+        schedule_id="layout-topics-place",
+        activity_name="topics_layout_place_targets",
+        workflow_class=TopicLayoutPlaceWorkflow,
+        interval_seconds=600,
+        queue="tasks_xl",
+        description="Place newly sorted sessions on enabled conversation maps",
+    ),
+    ScheduleConfig(
+        schedule_id="refit-topics-nightly",
+        activity_name="topics_refit_nightly",
+        cron_expression="10 2 * * *",
+        catchup_window_seconds=3600,
+        queue="tasks_xl",
+        description="Refresh topic centroids, surface emerging groups and rebuild maps",
     ),
     ScheduleConfig(
         schedule_id="sweep-lost-insight-runs",

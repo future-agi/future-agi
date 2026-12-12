@@ -6,6 +6,12 @@ import { E2E } from '../../lib/env';
 export default defineConfig({
   testDir: '.',
   projects: [
+    ...(process.env.E2E_INSIGHTS_LIVE === '1'
+      ? [
+          { name: 'live', testMatch: 'live-topics.spec.ts' },
+          { name: 'topic-why', testMatch: 'topic-why.spec.ts' },
+        ]
+      : []),
     { name: 'walkthrough', testMatch: 'support-journey.spec.ts' },
     { name: 'explore', testMatch: 'explore-responsive.spec.ts' },
     ...(process.env.E2E_INSIGHTS_FILTER === '1'

@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from datetime import timedelta
 
+from tracer.models.project import Project
+from tracer.models.why import RELEASE, SENT_KINDS, ChangeMarker
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
@@ -70,6 +72,45 @@ def whole_hours(start, end):
     return start, end.replace(minute=0, second=0, microsecond=0) + HOUR
 
 
+def marked_changes(project, start, end, kinds=None):
+    """Explicit, in-window context only. A manual marker has no observed
+    exposure, so it cannot enter the matched-group comparison as a rollout."""
+    if not isinstance(project, Project):
+        return []
+    selected = [
+        kind
+        for kind in SENT_KINDS
+        if kind != RELEASE
+        and (not kinds or ("agent" if kind == "other" else kind) in kinds)
+    ]
+    if not selected:
+        return []
+    markers = (
+        ChangeMarker.no_workspace_objects.filter(
+            project_id=project.pk,
+            organization_id=project.organization_id,
+            kind__in=selected,
+            at__gte=start,
+            at__lt=end,
+            deleted=False,
+        )
+        .order_by("-at", "id")
+        .values("id", "kind", "at", "name")[: lanes.MAX_NEW_KEYS]
+    )
+    return [
+        lanes.event(
+            "agent" if marker["kind"] == "other" else marker["kind"],
+            f"marked-{marker['id']}",
+            marker["at"],
+            marker["name"],
+            "from marked changes",
+            ref="",
+            ramp=None,
+        )
+        for marker in markers
+    ]
+
+
 def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -> dict:
     """Events and source states. A lane whose read runs out of budget is
     reported unavailable and the others still answer; when at least one
@@ -108,6 +149,9 @@ def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -
         events.extend(lane_events)
     if ran and not answered and error is not None:
         raise error
+    for marker in marked_changes(project, start, end, kinds):
+        events.append(marker)
+        claimed.setdefault(marker["kind"], marker["origin"])
     events.sort(key=lambda event: event["at"])
     return {
         "sources": lanes.source_states(claimed, kinds, unavailable),

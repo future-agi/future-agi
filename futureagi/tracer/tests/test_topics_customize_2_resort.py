@@ -1,0 +1,447 @@
+"""Sorting a lens again after a person's change (tfc.temporal.topics.resort).
+
+``run_resort`` keeps every topic's centroid but those of removed and split
+topics, seeds the topics still waiting for one (from the sessions they were
+made from, a review item's centroid…), and reassigns the last 30 days by the
+nearest centroid under the lens's current version, never over a person's own
+placement. A change that lands mid-pass makes another pass, up to three.
+
+The store, the nearest-centroid search and the embedding thresholds are
+stubbed; topics, centroids and review items are real rows.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from django.utils import timezone
+from temporalio.exceptions import ApplicationError
+
+from tfc.temporal.topics import resort
+from tracer.models.topics import (
+    TopicCentroid,
+    TopicReviewItem,
+    TopicStatus,
+    TopicTaxonomyVersion,
+)
+from tracer.services.topics import store
+from tracer.tests._topics import live, switch_on, topic
+from tracer.tests.test_instant_eval_insights_licensing import (
+    _keep_service_state as _keep_service_state,
+)
+from tracer.tests.test_instant_eval_insights_licensing import enterprise
+
+pytestmark = pytest.mark.django_db
+
+NOW = datetime(2026, 12, 9, 12, tzinfo=UTC)
+X, Y, Z = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]
+SORTING = {
+    "done": 0,
+    "total": 0,
+    "started_at": "2026-12-09T11:00:00+00:00",
+    "finished_at": None,
+}
+
+
+class World:
+    """The lens's facts and assignments, and a nearest-centroid search."""
+
+    def __init__(self, monkeypatch, project):
+        self.project = project
+        self.facts: list[SimpleNamespace] = []
+        self.current: dict[str, dict] = {}
+        self.assigned: list[tuple] = []
+        monkeypatch.setattr(store, "active_centroids", self.active_centroids)
+        monkeypatch.setattr(store, "facts", self.facts_of)
+        monkeypatch.setattr(store, "assignments", self.assignments)
+        monkeypatch.setattr(store, "assign", self.assign)
+        nearest = SimpleNamespace(nearest=self.nearest)
+        embed = SimpleNamespace(ASSIGN_MIN_SIM={"*": 0.55})
+        monkeypatch.setattr(resort, "_ee_modules", lambda: (nearest, embed))
+
+    def fact(
+        self, unit_id, vector, *, model="m1", topic_id=None, by="centroid", version=1
+    ):
+        self.facts.append(
+            SimpleNamespace(
+                unit_id=unit_id,
+                embeddings={"want": list(vector)},
+                embed_model=model,
+                started_at=NOW - timedelta(days=1),
+            )
+        )
+        self.current[unit_id] = {
+            "topic_id": str(topic_id) if topic_id else None,
+            "assigned_by": by,
+            "taxonomy_version": version,
+        }
+
+    def active_centroids(self, project, lens):
+        rows = list(
+            TopicCentroid.objects.filter(project=project, lens=lens, taxonomy_version=1)
+        )
+        return 1, rows
+
+    def facts_of(self, project, *, unit=None, window=None, unit_ids=None):
+        if unit_ids is None:
+            return list(self.facts)
+        return [fact for fact in self.facts if fact.unit_id in unit_ids]
+
+    def assignments(
+        self,
+        project,
+        lens,
+        *,
+        window=None,
+        topic_ids=None,
+        unit_ids=None,
+        include_other=True,
+    ):
+        return [
+            SimpleNamespace(unit_id=unit_id, sub_topic_id=None, **row)
+            for unit_id, row in self.current.items()
+            if unit_ids is None or unit_id in unit_ids
+        ]
+
+    def assign(
+        self,
+        project,
+        lens,
+        fact,
+        topic_id,
+        *,
+        sub_topic_id=None,
+        distance=None,
+        assigned_by,
+        taxonomy_version,
+    ):
+        held = self.current.get(fact.unit_id)
+        if held and held["assigned_by"] == "human" and assigned_by != "human":
+            return None
+        self.assigned.append((fact.unit_id, topic_id, assigned_by, taxonomy_version))
+        self.current[fact.unit_id] = {
+            "topic_id": topic_id,
+            "assigned_by": assigned_by,
+            "taxonomy_version": taxonomy_version,
+        }
+        return SimpleNamespace(unit_id=fact.unit_id, topic_id=topic_id)
+
+    @staticmethod
+    def nearest(vectors, centroids, min_sim):
+        matrix = np.asarray([row.vector for row in centroids], dtype=float)
+        matrix = matrix / np.linalg.norm(matrix, axis=1, keepdims=True)
+        found = []
+        for vector in np.asarray(vectors, dtype=float):
+            sims = matrix @ vector
+            best = int(np.argmax(sims))
+            topic_id = str(centroids[best].topic_id) if sims[best] >= min_sim else None
+            found.append((topic_id, 1 - float(sims[best])))
+        return found
+
+
+@pytest.fixture(autouse=True)
+def topics_on(_keep_service_state, settings, monkeypatch):
+    # Topics bills and is licensed as part of Insights (CONTRACT Q2).
+    switch_on(settings, monkeypatch, "insights", "turing_models")
+    return settings
+
+
+@pytest.fixture
+def config(observe_project):
+    return live(observe_project, embed_model="m1")
+
+
+@pytest.fixture
+def world(monkeypatch, observe_project, config):
+    for version, source in ((1, "setup"), (2, "human")):
+        TopicTaxonomyVersion.objects.create(
+            project=observe_project, lens="want", version=version, source=source
+        )
+    return World(monkeypatch, observe_project)
+
+
+def centroid(project, topic_row, vector, version=1, model="m1"):
+    return TopicCentroid.objects.create(
+        project=project,
+        lens="want",
+        taxonomy_version=version,
+        topic=topic_row,
+        vector=list(vector),
+        member_count=0,
+        embed_model=model,
+        frozen_at=timezone.now(),
+    )
+
+
+def run(project, topic_ids=()):
+    return resort.run_resort(
+        str(project.id),
+        "want",
+        topic_ids=[str(i) for i in topic_ids],
+        edit_id="e1",
+        now=NOW,
+    )
+
+
+# ─── run_resort ──────────────────────────────────────────────────────────────
+def test_a_new_topic_takes_the_units_nearest_its_seed(observe_project, world):
+    orders = topic(observe_project, "Orders")
+    centroid(observe_project, orders, X)
+    price = topic(
+        observe_project,
+        "Price match",
+        status=TopicStatus.CANDIDATE,
+        origin="user",
+        origin_ref={"seed": {"unit_ids": ["u3"]}},
+        sort_progress=SORTING,
+    )
+    world.fact("u1", X, topic_id=orders.id)
+    world.fact("u2", [0.1, 1.0, 0.0])
+    world.fact("u3", Y)
+    # Embedded with another model: never compared.
+    world.fact("u4", Y, model="m2")
+
+    result = run(observe_project, [price.id])
+
+    assert result == {"moved": 2}
+    assert ("u2", str(price.id), "centroid", 2) in world.assigned
+    assert ("u3", str(price.id), "centroid", 2) in world.assigned
+    # Unchanged, but written under the current version.
+    assert ("u1", str(orders.id), "centroid", 2) in world.assigned
+    assert all(unit_id != "u4" for unit_id, *_ in world.assigned)
+    rows = {
+        str(row.topic_id): row
+        for row in TopicCentroid.objects.filter(
+            project=observe_project, taxonomy_version=2
+        )
+    }
+    assert set(rows) == {str(orders.id), str(price.id)}
+    assert np.allclose(rows[str(price.id)].vector, Y)
+    assert rows[str(price.id)].member_count == 2
+    price.refresh_from_db()
+    assert price.status == TopicStatus.ACTIVE
+    assert price.sort_progress["finished_at"]
+    assert price.sort_progress["done"] == price.sort_progress["total"] == 4
+
+
+def test_a_persons_placement_is_left_alone(observe_project, world):
+    orders = topic(observe_project, "Orders")
+    centroid(observe_project, orders, X)
+    price = topic(
+        observe_project,
+        "Price match",
+        origin_ref={"seed": {"unit_ids": ["u3"]}},
+        sort_progress=SORTING,
+    )
+    world.fact("u2", Y, by="human")
+    world.fact("u3", Y)
+
+    run(observe_project, [price.id])
+
+    assert all(unit_id != "u2" for unit_id, *_ in world.assigned)
+    assert world.current["u2"]["assigned_by"] == "human"
+    assert world.current["u3"]["topic_id"] == str(price.id)
+
+
+def test_removed_and_split_topics_lose_their_centroids(observe_project, world):
+    orders = topic(observe_project, "Orders")
+    centroid(observe_project, orders, X)
+    removed = topic(
+        observe_project,
+        "Removed",
+        status=TopicStatus.HIDDEN,
+        origin_ref={"removed": True},
+    )
+    centroid(observe_project, removed, Z)
+    split = topic(
+        observe_project,
+        "Split",
+        status=TopicStatus.HIDDEN,
+        origin_ref={"split_into": ["x"]},
+    )
+    centroid(observe_project, split, Y)
+    hidden = topic(observe_project, "Hidden", status=TopicStatus.HIDDEN)
+    centroid(observe_project, hidden, [0.0, 0.7, 0.7])
+    world.fact("u5", Z, topic_id=removed.id)
+    world.fact("u6", Y, topic_id=split.id)
+
+    run(observe_project, [removed.id])
+
+    kept = {
+        str(topic_id)
+        for topic_id in TopicCentroid.objects.filter(
+            project=observe_project, taxonomy_version=2
+        ).values_list("topic_id", flat=True)
+    }
+    # A hidden topic keeps its centroid; removed and split ones don't.
+    assert kept == {str(orders.id), str(hidden.id)}
+    assert world.current["u5"]["topic_id"] == str(hidden.id)
+    assert world.current["u6"]["topic_id"] == str(hidden.id)
+
+
+def test_an_accepted_review_topic_is_seeded_from_its_item(observe_project, world):
+    orders = topic(observe_project, "Orders")
+    centroid(observe_project, orders, X)
+    item = TopicReviewItem.objects.create(
+        project=observe_project,
+        lens="want",
+        proposed_name="Coupons",
+        centroid=list(Z),
+        embed_model="m1",
+    )
+    coupons = topic(
+        observe_project,
+        "Coupons",
+        origin="review",
+        origin_ref={"review_id": str(item.id)},
+    )
+    world.fact("u7", Z)
+
+    run(observe_project)
+
+    assert world.current["u7"]["topic_id"] == str(coupons.id)
+    coupons.refresh_from_db()
+    assert coupons.sort_progress["finished_at"]
+    assert coupons.status == TopicStatus.ACTIVE
+
+
+def test_a_topic_with_no_comparable_seed_keeps_sorting(
+    observe_project, world, monkeypatch
+):
+    from tracer.services.topics import add_preview
+
+    orders = topic(observe_project, "Orders")
+    centroid(observe_project, orders, X)
+    monkeypatch.setattr(
+        add_preview,
+        "lens_sample",
+        lambda *args, **kwargs: add_preview.Sample(embed_model="hash-v1"),
+    )
+    named = topic(observe_project, "Only words", sort_progress=SORTING)
+    world.fact("u1", X)
+
+    run(observe_project, [named.id])
+
+    named.refresh_from_db()
+    assert named.sort_progress["error"] == "no_seed"
+    assert named.sort_progress["finished_at"] is None
+
+
+def test_an_edit_mid_pass_makes_another_pass(observe_project, config, monkeypatch):
+    passes = []
+    monkeypatch.setattr(resort, "_ee_modules", lambda: (None, None))
+    monkeypatch.setattr(
+        resort,
+        "_one_pass",
+        lambda store_, assign, embed, project, config_, lens, requested, version, now: (
+            passes.append(version) or 1
+        ),
+    )
+    versions = iter([2, 3, 3, 3])
+    monkeypatch.setattr(
+        resort, "_current_version", lambda project, lens: next(versions)
+    )
+
+    assert run(observe_project) == {"moved": 2}
+    assert passes == [2, 3]
+
+    passes.clear()
+    rising = iter(range(10, 20))
+    monkeypatch.setattr(resort, "_current_version", lambda project, lens: next(rising))
+    assert run(observe_project) == {"moved": resort.MAX_PASSES}
+    assert len(passes) == resort.MAX_PASSES == 3
+
+
+# ─── The activity's gates ────────────────────────────────────────────────────
+def _input(project):
+    return {
+        "project_id": str(project.id),
+        "lens": "want",
+        "topic_ids": [],
+        "edit_id": None,
+    }
+
+
+def test_a_denied_licence_fails_for_good(observe_project, config):
+    enterprise()
+    with pytest.raises(ApplicationError) as raised:
+        resort.run_resort_input(_input(observe_project))
+    assert raised.value.non_retryable is True
+    assert raised.value.type == "CapabilityDenied"
+
+
+def test_an_entitlement_outage_is_retried(observe_project, config, monkeypatch):
+    from tfc import ee_gating
+
+    def unavailable(feature, org_id=None, **kwargs):
+        raise ee_gating.FeatureUnavailable(
+            feature, detail="The entitlement service is unavailable."
+        )
+
+    monkeypatch.setattr(ee_gating, "check_ee_feature", unavailable)
+    with pytest.raises(ApplicationError) as raised:
+        resort.run_resort_input(_input(observe_project))
+    assert raised.value.non_retryable is False
+    assert raised.value.type == "CapabilityUnavailable"
+
+
+def test_nothing_is_sorted_while_topics_is_switched_off(
+    observe_project, config, topics_on, monkeypatch
+):
+    topics_on.TOPICS_TAB = False
+    monkeypatch.setattr(resort, "run_resort", lambda *a, **k: pytest.fail("ran"))
+    assert resort.run_resort_input(_input(observe_project)) == {"moved": 0}
+
+
+def test_nothing_is_sorted_unless_topics_is_live(observe_project, config, monkeypatch):
+    config.status = "off"
+    config.save(update_fields=["status"])
+    monkeypatch.setattr(resort, "run_resort", lambda *a, **k: pytest.fail("ran"))
+    assert resort.run_resort_input(_input(observe_project)) == {"moved": 0}
+
+
+# ─── Workflow and activity ───────────────────────────────────────────────────
+def test_the_workflow_runs_the_activity_with_its_input(monkeypatch):
+    calls = []
+
+    async def execute_activity(name, payload, **options):
+        calls.append((name, payload, options))
+        return {"moved": 3}
+
+    monkeypatch.setattr(resort.workflow, "execute_activity", execute_activity)
+    request = {
+        "project_id": "p1",
+        "organization_id": "o1",
+        "lens": "want",
+        "topic_ids": ["t1"],
+        "edit_id": "e1",
+    }
+
+    result = asyncio.run(resort.TopicResortWorkflow().run(request))
+
+    assert result == {"moved": 3}
+    ((name, payload, options),) = calls
+    assert name == "topics_resort_lens"
+    assert payload == {
+        "project_id": "p1",
+        "lens": "want",
+        "topic_ids": ["t1"],
+        "edit_id": "e1",
+    }
+    assert options["start_to_close_timeout"] == timedelta(minutes=60)
+    assert options["heartbeat_timeout"] == timedelta(minutes=2)
+    assert options["retry_policy"].maximum_attempts == 3
+
+
+def test_the_activity_runs_the_resort_in_a_thread(monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        resort, "run_resort_input", lambda payload: seen.append(payload) or {"moved": 1}
+    )
+    payload = {"project_id": "p1", "lens": "want", "topic_ids": [], "edit_id": None}
+    assert asyncio.run(resort.topics_resort_lens(payload)) == {"moved": 1}
+    assert seen == [payload]

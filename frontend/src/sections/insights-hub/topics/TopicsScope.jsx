@@ -116,7 +116,7 @@ Choice.propTypes = {
   icon: PropTypes.string,
 };
 
-export function ScopeFilter({ projectId, rows, onApply }) {
+export function ScopeFilter({ projectId, rows, onApply, unit = "sessions" }) {
   const [anchor, setAnchor] = useState(null);
   return (
     <Stack direction="row" alignItems="center" gap={0.5}>
@@ -140,7 +140,7 @@ export function ScopeFilter({ projectId, rows, onApply }) {
       {anchor && (
         <Suspense fallback={null}>
           <TraceFilterPanel
-            {...filterConfigFor("sessions")}
+            {...filterConfigFor(unit)}
             anchorEl={anchor}
             open
             projectId={projectId}
@@ -154,6 +154,7 @@ export function ScopeFilter({ projectId, rows, onApply }) {
   );
 }
 ScopeFilter.propTypes = {
+  unit: PropTypes.string,
   projectId: PropTypes.string.isRequired,
   rows: PropTypes.array.isRequired,
   onApply: PropTypes.func.isRequired,

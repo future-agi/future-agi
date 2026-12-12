@@ -80,6 +80,10 @@ from tracer.serializers.filters import (
     ObserveGraphDataResponseSerializer,
     PageDepthExceededErrorSerializer,
 )
+from tracer.serializers.topics_assignments import (
+    TraceListTopicQuerySerializer,
+    TraceObserveListTopicQuerySerializer,
+)
 from tracer.serializers.trace import (
     TraceAgentGraphQuerySerializer,
     TraceAgentGraphResponseSerializer,
@@ -90,10 +94,8 @@ from tracer.serializers.trace import (
     TraceExportQuerySerializer,
     TraceGraphDataRequestSerializer,
     TraceIndexQuerySerializer,
-    TraceListQuerySerializer,
     TraceNavigationResponseSerializer,
     TraceObserveIndexQuerySerializer,
-    TraceObserveListQuerySerializer,
     TraceObserveListResponseSerializer,
     TracePropertiesResponseSerializer,
     TracePrototypeListResponseSerializer,
@@ -213,6 +215,7 @@ from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_ONLY,
     resolve_simulation_filter,
 )
+from tracer.services.topics.observe_filter import project_of_version, topic_filtered
 from tracer.services.trace_source_navigation import classify_trace_source
 from tracer.services.users_list_manager import USER_EXPORT_PAGE_SIZE, UsersListManager
 from tracer.utils.annotations import (
@@ -3086,7 +3089,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     )
     @validated_request(
         read_post=True,
-        query_serializer=TraceListQuerySerializer,
+        query_serializer=TraceListTopicQuerySerializer,
         responses={
             200: TracePrototypeListResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -3096,6 +3099,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         },
     )
     @action(detail=False, methods=["get", "post"])
+    @topic_filtered(project_from=project_of_version)
     def list_traces(self, request, *args, **kwargs):
         """
         List traces filtered by project ID and project version ID with optimized queries.
@@ -4072,7 +4076,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     )
     @validated_request(
         read_post=True,
-        query_serializer=TraceObserveListQuerySerializer,
+        query_serializer=TraceObserveListTopicQuerySerializer,
         responses={
             200: TraceObserveListResponseSerializer,
             **ERROR_RESPONSES,
@@ -4081,6 +4085,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         },
     )
     @action(detail=False, methods=["get", "post"], pagination_class=None)
+    @topic_filtered(project_from=lambda request, data: data.get("project_id"))
     def list_traces_of_session(self, request, *args, **kwargs):
         """
         List traces filtered by project ID with optimized queries.

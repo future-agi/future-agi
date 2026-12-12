@@ -47,7 +47,14 @@ from tracer.services.analysis_retention import (
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.why import change_points, events, explain, lanes, series
+from tracer.services.why import (
+    change_points,
+    events,
+    explain,
+    lanes,
+    series,
+    topic_series,
+)
 from tracer.services.why.collectors import eval as eval_lane
 
 SERIES = "series"
@@ -226,6 +233,12 @@ def request_for(
     kept only for an Ask answer, is when the Ask page saw its share step:
     the change is read across that time instead of searched for."""
     scope: dict[str, Any] = {}
+    if metric.get("type") == topic_series.TYPE:
+        scope = {
+            key: metric[key]
+            for key in ("topic_id", "lens", "name", "run_id")
+            if key in metric
+        }
     if filters:
         scope["filters"] = sorted(
             (
@@ -257,6 +270,8 @@ def scope_filters(asked: dict) -> list[dict]:
 def _series(explanation: WhyExplanation, metric, start, end, bucket, now) -> dict:
     """The metric's series over the explanation's scope. A whole-project
     question reads exactly as before scopes existed."""
+    if metric["type"] == topic_series.TYPE:
+        return topic_series.build(explanation.project, metric, start, end, bucket)
     filters = scope_filters(explanation.request)
     scoped: dict[str, Any] = {"filters": filters} if filters else {}
     found: dict = series.build(
@@ -362,6 +377,8 @@ def _metric_readable(explanation: WhyExplanation) -> bool:
     filter on the eval config alone, so this is checked again at the start
     of each stage and each recheck."""
     metric = explanation.request.get("metric") or {}
+    if metric.get("type") == topic_series.TYPE:
+        return topic_series.resolve(explanation.project, metric) is not None
     if metric.get("type") == series.ASK_ANSWER:
         return series.ask_question_readable(explanation.project_id, metric)
     if metric.get("type") != series.EVAL_METRIC:
@@ -460,7 +477,11 @@ def _across_release(
     before = _whole_buckets(_at(compare["before"]["start"]), at, bucket)
     after = _whole_buckets(at, _at(compare["after"]["end"]), bucket)
     points: list[dict] = []
-    unit = series.unit_of(metric)
+    unit = (
+        topic_series.unit_of(metric)
+        if metric["type"] == topic_series.TYPE
+        else series.unit_of(metric)
+    )
     if before[0] < after[1]:
         found = _series(explanation, metric, before[0], after[1], bucket, now)
         points, unit = found["points"], found["unit"]
@@ -675,6 +696,19 @@ def compare_candidates(explanation_id: str) -> None:
     comparisons: dict[str, dict] = {}
     skipped: dict[str, str] = {}
     reason: str | None = None
+    if metric["type"] == topic_series.TYPE:
+        as_of = _at(explanation.result["series"]["as_of"])
+        _keep(
+            explanation,
+            COMPARE,
+            comparisons={},
+            compare_skipped={},
+            compare_reason=SCOPE_NOT_SUPPORTED,
+            topic_evidence=topic_series.evidence(
+                explanation.project, metric, start, min(end, as_of)
+            ),
+        )
+        return
     if scope_filters(explanation.request):
         _keep(
             explanation,
@@ -738,7 +772,7 @@ def split_change(explanation_id: str) -> None:
     onset = _onset(_change_back(explanation.result.get("change") or {}))
     split: dict | None = None
     reason: str | None = None
-    if scope_filters(explanation.request):
+    if scope_filters(explanation.request) or metric["type"] == topic_series.TYPE:
         _keep(
             explanation,
             DECOMPOSE,
@@ -785,7 +819,10 @@ def decide(explanation_id: str) -> None:
     points = (result.get("series") or {}).get("points") or []
     metric = explanation.request.get("metric") or {}
     is_eval = metric.get("type") == series.EVAL_METRIC
-    scoped = bool(scope_filters(explanation.request))
+    scoped = (
+        bool(scope_filters(explanation.request))
+        or metric.get("type") == topic_series.TYPE
+    )
     found = explain.explain(
         _change_back(result.get("change") or {}),
         result.get("lanes") or [],
@@ -810,6 +847,11 @@ def decide(explanation_id: str) -> None:
     zero_when_empty = metric.get("id") in series.ZERO_WHEN_EMPTY
     if scoped and not points and not zero_when_empty:
         found.update(_no_matching(found))
+        if metric.get("type") == topic_series.TYPE:
+            message = "This topic has no readings in the selected window."
+            found["verdict"].update(headline="No topic readings", sentence=message)
+            if found["checks"]:
+                found["checks"][0]["text"] = message
     _keep(explanation, EXPLAIN, **found)
 
 
@@ -951,7 +993,10 @@ def summarise_behaviour(explanation_id: str) -> None:
     onset = _onset(_change_back(result.get("change") or {}))
     summary: dict | None = None
     reason: str | None = None
-    if scope_filters(explanation.request):
+    if (
+        scope_filters(explanation.request)
+        or explanation.request["metric"]["type"] == topic_series.TYPE
+    ):
         reason = SCOPE_NOT_SUPPORTED
     elif event is None or onset is None or not _comparable(event):
         reason = NO_LEAD
@@ -1106,6 +1151,10 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
     now = now or timezone.now()
     if explanation.status != COMPLETED or explanation.snapshot_at is None:
         return str(explanation.truth_status)
+    metric = explanation.request.get("metric") or {}
+    if metric.get("type") == topic_series.TYPE and metric.get("run_id"):
+        # A saved report is a fixed sample. A fresh read would not add evidence.
+        return str(explanation.truth_status)
     _, _, bucket = _window(explanation)
     onset = _onset(_change_back(explanation.result.get("change") or {}))
     points: list[dict] = []
@@ -1176,6 +1225,9 @@ def due_rechecks(now: datetime | None = None) -> list[WhyExplanation]:
             truth_status__in=(STILL_TRUE, RECOVERED),
             snapshot_at__gte=now - RECHECK_FOR,
             truth_checked_at__lte=since,
+        )
+        .exclude(
+            request__metric__has_key="run_id", request__metric__type=topic_series.TYPE
         )
         .annotate(
             turn=Window(

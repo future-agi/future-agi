@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   query: null,
   rows: [],
   denied: new Set(),
+  canWrite: true,
   explorer: null,
   closeLoop: null,
   project: undefined,
@@ -29,6 +30,10 @@ const state = vi.hoisted(() => ({
   projectReads: [],
   // Use the real cached read (needs a QueryClientProvider).
   realProjectRead: false,
+}));
+vi.mock("src/sections/projects/runPermission", async (original) => ({
+  ...(await original()),
+  useCanStartRuns: () => state.canWrite,
 }));
 vi.mock("../topicsApi", () => ({
   useTopicSources: () => ({ sources: {} }),
@@ -146,7 +151,9 @@ const renderAt = (topicId = TOPIC, lens = "short", search = "", client) => {
   const page = (
     <ThemeProvider theme={theme}>
       <MemoryRouter
-        initialEntries={[`/dashboard/insights/p1/topics/${lens}/${topicId}${search}`]}
+        initialEntries={[
+          `/dashboard/insights/p1/topics/${lens}/${topicId}${search}`,
+        ]}
       >
         <Routes>
           <Route
@@ -189,6 +196,7 @@ beforeEach(() => {
   };
   state.rows = ["u1", "u2", "u3"].map((id) => ({ unit_id: id, time: "t" }));
   state.denied = new Set();
+  state.canWrite = true;
   state.explorer = null;
   state.closeLoop = null;
   state.project = { id: "p1", name: "Support bot", source: "observe" };
@@ -329,9 +337,7 @@ describe("TopicPage", () => {
     await waitFor(() =>
       expect(landed().pathname).toBe("/dashboard/insights/p1/ask"),
     );
-    expect(
-      readHandoff(landed().searchParams.get("seed")).questions,
-    ).toEqual([
+    expect(readHandoff(landed().searchParams.get("seed")).questions).toEqual([
       {
         question: `Does this session show the cause found for “${NAME}”? ${cause}`,
         answerType: "yes_no",
@@ -399,7 +405,9 @@ describe("TopicPage", () => {
     renderAt();
     fireEvent.click(screen.getByRole("button", { name: "New report" }));
     await screen.findByRole("alert");
-    expect(landed().pathname).toBe(`/dashboard/insights/p1/topics/short/${TOPIC}`);
+    expect(landed().pathname).toBe(
+      `/dashboard/insights/p1/topics/short/${TOPIC}`,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -463,7 +471,9 @@ describe("TopicPage", () => {
     expect(screen.getByText("No such lens")).toBeInTheDocument();
     expect(screen.getByText("From report · no sample yet")).toBeInTheDocument();
     expect(
-      screen.queryByText("It may belong to another project, or it was removed."),
+      screen.queryByText(
+        "It may belong to another project, or it was removed.",
+      ),
     ).toBeNull();
     expect(
       screen.getByRole("link", { name: "Back to Topics" }),
@@ -586,6 +596,15 @@ describe("TopicPage", () => {
       setTopicsTabOverride(true);
       setTopicsCloseLoopOverride(true);
     };
+
+    it("offers a viewer no fix, report or evaluation actions", () => {
+      turnOn();
+      state.canWrite = false;
+      renderAt();
+      for (const name of ["Fix plan", "New report", "Check every session"])
+        expect(screen.queryByRole("button", { name })).toBeNull();
+      expect(screen.getByText(`explorer ${TOPIC}`)).toBeInTheDocument();
+    });
 
     it("shows no fix plan card or button with the flag off", () => {
       setTopicsTabOverride(true);

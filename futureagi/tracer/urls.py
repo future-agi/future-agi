@@ -1,4 +1,4 @@
-from django.urls import path  # type: ignore
+from django.urls import include, path  # type: ignore
 from rest_framework.routers import DefaultRouter
 
 from tracer.views.alerts import (
@@ -121,6 +121,9 @@ from tracer.views.why import (
     WhyMarkersView,
     WhySeriesView,
 )
+from tracer.views.why_actions import WhyGuardView, WhyRevertEvalView
+from tracer.views.why_entry import WhyChangesSummaryView, WhyLookupView
+from tracer.views.why_replay import WhyReplayView
 
 router = DefaultRouter()
 
@@ -156,6 +159,20 @@ router.register(
 )
 
 urlpatterns = [
+    path("", include("tracer.topics_urls")),
+    path("why/lookup/", WhyLookupView.as_view(), name="why-lookup"),
+    path(
+        "why/changes-summary/",
+        WhyChangesSummaryView.as_view(),
+        name="why-changes-summary",
+    ),
+    path("why/replay/", WhyReplayView.as_view(), name="why-replay"),
+    path(
+        "why/actions/revert-eval/",
+        WhyRevertEvalView.as_view(),
+        name="why-actions-revert-eval",
+    ),
+    path("why/actions/guard/", WhyGuardView.as_view(), name="why-actions-guard"),
     path(
         "trace/skill-projection/",
         TraceSkillsView.as_view(),

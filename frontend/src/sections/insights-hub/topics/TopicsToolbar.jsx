@@ -24,7 +24,7 @@ const MENU_ORIGIN = {
 };
 
 /** The sort in use is the button's name; the outcome orders need outcomes. */
-export function SortButton({ sort, measured, onSort }) {
+export function SortButton({ sort, measured, onSort, options = TOPIC_SORTS }) {
   const [anchor, setAnchor] = useState(null);
   const label = `Sort: ${sort.label}`;
   return (
@@ -46,7 +46,7 @@ export function SortButton({ sort, measured, onSort }) {
         onClose={() => setAnchor(null)}
         {...MENU_ORIGIN}
       >
-        {TOPIC_SORTS.map((option) => (
+        {options.map((option) => (
           <MenuItem
             key={option.id}
             selected={option.id === sort.id}
@@ -65,6 +65,7 @@ export function SortButton({ sort, measured, onSort }) {
 }
 
 SortButton.propTypes = {
+  options: PropTypes.array,
   sort: PropTypes.object.isRequired,
   measured: PropTypes.bool,
   onSort: PropTypes.func.isRequired,

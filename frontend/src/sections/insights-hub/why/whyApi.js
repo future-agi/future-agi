@@ -872,6 +872,11 @@ const WORSE_WHEN_UP = new Set([
 export function changeIsWorse(request, delta) {
   if (!isNumber(delta) || delta === 0) return null;
   const metric = request?.metric;
+  if (
+    metric?.type === "topic_measure" &&
+    typeof metric.higher_is_better === "boolean"
+  )
+    return metric.higher_is_better ? delta < 0 : delta > 0;
   if (metric?.type === "eval_metric") return delta < 0;
   if (WORSE_WHEN_UP.has(metric?.id)) return delta > 0;
   return null;
@@ -1384,7 +1389,7 @@ export function waterfallModel(result) {
       cause: i === causeIndex,
       head: false,
       rollout:
-        i === causeIndex ? (rolloutFor(result, causeId)?.share ?? null) : null,
+        i === causeIndex ? rolloutFor(result, causeId)?.share ?? null : null,
     };
   });
   const head =
@@ -1916,7 +1921,7 @@ export function causeRows(
     .filter((column) => STEP_KINDS.includes(column.kind))
     .map((column) => {
       const single = column.kind === "step";
-      const eventId = single ? (column.eventIds[0] ?? null) : null;
+      const eventId = single ? column.eventIds[0] ?? null : null;
       const event = eventById(result, eventId);
       const landed = single
         ? { at: event?.at ?? null, until: null }
@@ -1933,9 +1938,7 @@ export function causeRows(
         cause: column.cause,
         comparison: comparisonFor(result, eventId),
         diff:
-          single && event?.kind === "prompt"
-            ? promptDiffLines(event.diff)
-            : [],
+          single && event?.kind === "prompt" ? promptDiffLines(event.diff) : [],
         diffTitle: single ? promptDiffTitle(event) : "",
         alsoMoved: alsoMovedOf(result, eventId),
         modelTable: single ? modelTableOf(result, eventId, label) : null,
@@ -3259,7 +3262,8 @@ export function useWhyMarkers(
 ) {
   return useQuery({
     queryKey: whyKeys.markers(projectId, recent, window),
-    queryFn: ({ signal }) => fetchMarkers(projectId, signal, { recent, window }),
+    queryFn: ({ signal }) =>
+      fetchMarkers(projectId, signal, { recent, window }),
     enabled: enabled && Boolean(projectId),
     // A chart whose window moves keeps the same list's releases while the
     // new window's load, so its lines do not blink out. Never another
@@ -3301,11 +3305,12 @@ export function recentMarkers(markers, now = Date.now()) {
  * Records a release by hand and returns its marker. The same name and time
  * again returns the marker already recorded.
  */
-export async function recordMarker({ projectId, name, at }) {
+export async function recordMarker({ projectId, name, at, kind }) {
   const response = await axios.post(apiPath("/tracer/why/markers/"), {
     project_id: projectId,
     name,
     at,
+    ...(kind ? { kind } : {}),
   });
   return response?.data?.result ?? null;
 }
@@ -3399,7 +3404,7 @@ export function markerShellSnippet({ baseUrl, projectId, workspaceId }) {
     "# Set VERSION to the release's name and AT to when it went out.",
     `BODY=$(jq -nc --arg project_id ${shellQuote(projectId)} --arg name "$VERSION" --arg at "$AT" \\`,
     "  '{project_id: $project_id, name: $name, at: $at}')",
-    "printf 'X-Api-Key: %s\\nX-Secret-Key: %s\\n' \"$FI_API_KEY\" \"$FI_SECRET_KEY\" |",
+    'printf \'X-Api-Key: %s\\nX-Secret-Key: %s\\n\' "$FI_API_KEY" "$FI_SECRET_KEY" |',
     `  curl -fsS -X POST ${url} \\`,
     "    -H @- \\",
     ...(workspaceId

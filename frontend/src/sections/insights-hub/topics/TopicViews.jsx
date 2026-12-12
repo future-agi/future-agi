@@ -44,7 +44,9 @@ function Cells({ topic, days, measurement, mode, max, split }) {
     const level = known ? Math.min(1, Math.max(0, value / (max || 1))) : 0;
     const label = split.length ? split[i] : shortDay(days[i]);
     const body = metric(value, unit);
-    const tip = `${label} · ${body}${cell?.n != null && unit !== "count" ? ` · ${cell.n} sessions` : ""}`;
+    const tip = cell?.tooFew
+      ? `${label} · Too few observations`
+      : `${label} · ${body}${cell?.n != null && unit !== "count" ? ` · ${cell.n} sessions` : ""}`;
     return (
       <Box
         key={i}
@@ -124,7 +126,9 @@ function TopicGrid({
     gridTemplateColumns: matrix
       ? `minmax(155px,1.7fr) repeat(${Math.max(1, labels.length)},minmax(58px,1fr))`
       : table
-        ? "minmax(180px,2fr) 78px 68px 85px 85px 100px 88px 115px"
+        ? model.basic
+          ? "minmax(180px,2fr) 78px 68px 85px 105px 115px"
+          : "minmax(180px,2fr) 78px 68px 85px 85px 100px 88px 115px"
         : "minmax(150px,1.35fr) 68px minmax(135px,2.5fr) minmax(105px,.8fr) 60px",
     ...(bars && {
       "@media (max-width: 800px)": {
@@ -169,14 +173,14 @@ function TopicGrid({
             ))
           ) : (
             <>
-              <Box sx={right}>Sessions</Box>
+              <Box sx={right}>{model.unit_label?.many || "Sessions"}</Box>
               {table ? (
                 <>
                   {[
                     "Share",
-                    "Resolved",
-                    "Escalated",
-                    "Unresolved",
+                    ...(model.basic
+                      ? ["Users"]
+                      : ["Resolved", "Escalated", "Unresolved"]),
                     "Cost / session",
                   ].map((label) => (
                     <Box key={label} sx={right}>
@@ -195,7 +199,7 @@ function TopicGrid({
           )}
         </Box>
         {empty && (
-          <Box sx={{ p: 2, ...small }}>No daily readings in this report</Box>
+          <Box sx={{ p: 2, ...small }}>No daily readings in this period</Box>
         )}
         {!empty &&
           topics.slice(0, limit).map((topic) => (
@@ -269,18 +273,48 @@ function TopicGrid({
                     {table ? (
                       <>
                         <Box sx={right}>{formatPercent(topic.share)}</Box>
-                        {["resolved", "escalated", "unresolved"].map((key) => (
-                          <Box key={key} sx={right}>
-                            {formatCount(topic.outcomes?.[key])}
-                          </Box>
-                        ))}
+                        {model.basic ? (
+                          <Box sx={right}>{formatCount(topic.users)}</Box>
+                        ) : (
+                          ["resolved", "escalated", "unresolved"].map((key) => (
+                            <Box key={key} sx={right}>
+                              {formatCount(topic.outcomes?.[key])}
+                            </Box>
+                          ))
+                        )}
                         <Box sx={right}>
                           {metric(topic.facts.cost?.per_session, "usd")}
                         </Box>
                       </>
                     ) : (
                       <Box className="topic-bar">
-                        <OutcomeBar topic={topic} max={max} onOpen={onOpen} />
+                        {model.basic ? (
+                          <Box
+                            role="img"
+                            aria-label={`${formatCount(topic.sessions)} ${model.unit_label?.many || "sessions"}`}
+                            sx={{
+                              height: 12,
+                              borderRadius: "3px",
+                              overflow: "hidden",
+                              display: "flex",
+                              width: `${(100 * topic.sessions) / max}%`,
+                              bgcolor: (t) => alpha(seriesColor(t, 0), 0.36),
+                            }}
+                          >
+                            {measure.id === "error_share" &&
+                              Number.isFinite(topic.measure.value) && (
+                                <Box
+                                  sx={{
+                                    ml: "auto",
+                                    bgcolor: "status.danger.solid",
+                                    width: `${100 * topic.measure.value}%`,
+                                  }}
+                                />
+                              )}
+                          </Box>
+                        ) : (
+                          <OutcomeBar topic={topic} max={max} onOpen={onOpen} />
+                        )}
                       </Box>
                     )}
                     <Stack
@@ -290,7 +324,11 @@ function TopicGrid({
                       gap={0.5}
                     >
                       <span>{metric(topic.measure.value, measure.unit)}</span>
-                      <Delta reading={topic.measure} measure={measure} />
+                      <Delta
+                        reading={topic.measure}
+                        measure={measure}
+                        comparison={topic.comparison}
+                      />
                     </Stack>
                     {bars && (
                       <Box className="topic-trend">
@@ -303,6 +341,8 @@ function TopicGrid({
               <Box sx={{ width: 32, flexShrink: 0 }}>
                 {!model.subset && (
                   <TopicRowMenu
+                    live={handoffs.live}
+                    whyOn={handoffs.whyOn}
                     topic={topic}
                     busy={handoffs.busy}
                     askDenied={askDenied}
@@ -362,17 +402,50 @@ export function Results({ lens, ...props }) {
         </Typography>
         {bars && (
           <Box sx={{ maxWidth: "100%", overflowX: "auto" }}>
-            <OutcomeLegend topics={topics} />
+            {model.basic ? (
+              <Stack {...row} sx={{ ...small, whiteSpace: "nowrap" }}>
+                <Box
+                  sx={{
+                    height: 8,
+                    width: 8,
+                    borderRadius: "2px",
+                    bgcolor: (t) => alpha(seriesColor(t, 0), 0.45),
+                  }}
+                />
+                <span>
+                  {model.measure.id === "error_share" ? "No error" : "Volume"}
+                </span>
+                {model.measure.id === "error_share" && (
+                  <>
+                    <Box
+                      sx={{
+                        height: 8,
+                        width: 8,
+                        borderRadius: "2px",
+                        bgcolor: "status.danger.solid",
+                      }}
+                    />
+                    <span>Hit an error</span>
+                  </>
+                )}
+              </Stack>
+            ) : (
+              <OutcomeLegend topics={topics} />
+            )}
           </Box>
         )}
         {!bars && view !== "table" && !model.splits.length && (
-          <Box sx={small}>Up to 14 report days · UTC</Box>
+          <Box sx={small}>
+            {model.source === "live"
+              ? "Daily counts · UTC"
+              : "Up to 14 days · UTC"}
+          </Box>
         )}
       </Stack>
       {view === "time" && !model.splits.length && (
         <TopicTimeline topics={topics} measure={model.measure} />
       )}
-      {view === "time" && !model.splits.length && (
+      {view === "time" && !model.splits.length && byMetric && (
         <Typography component="h3" sx={{ ...titleStyle, px: 2, py: 1.5 }}>
           Sessions per day
         </Typography>

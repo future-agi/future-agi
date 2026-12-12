@@ -19,6 +19,23 @@ const overview = topicsOverview("want", config, run);
 const units = unitsFromRun(run);
 const data = (changes = {}) =>
   exploreData({ overview, config, run, units, ...changes });
+// The saved fixture has fewer than 100 included sessions. Generate a
+// complete larger population to exercise the floor exactly on either side.
+const splitData = (n) => {
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    ...units[i % units.length],
+    unit_id: String(i),
+  }));
+  return data({
+    units: rows,
+    overview: {
+      ...overview,
+      totals: { ...overview.totals, sessions: rows.length },
+    },
+    subset: rows.slice(0, n),
+    splitId: "outcome",
+  });
+};
 describe("Topics report exploration", () => {
   it("preserves the aggregate report when a session page is incomplete", () => {
     const partial = data({ units: units.slice(0, 10) });
@@ -41,6 +58,16 @@ describe("Topics report exploration", () => {
     expect(subset.compare).toBeNull();
     expect(data({ subset: [] }).topics).toHaveLength(0);
   });
+  it("enforces the report split minimum after filtering, including an active split", () => {
+    const small = splitData(99);
+    expect(small.splitBlocked).toBe(true);
+    expect(small.fields).toHaveLength(0);
+    expect(small.splits).toHaveLength(0);
+    expect(small.topics.every((t) => !t.cells.length)).toBe(true);
+    const minimum = splitData(100);
+    expect(minimum.splitBlocked).toBe(false);
+    expect(minimum.splits.length).toBeGreaterThan(0);
+  });
   it("compares like metrics and labels non-percent exports", () => {
     const current = data({
       baseline: baselineFromRun(run),
@@ -56,7 +83,8 @@ describe("Topics report exploration", () => {
     expect(groups).toHaveLength(6);
     expect(groups.at(-1).name).toBe("Other");
     expect(groups.flatMap((g) => g.rows)).toHaveLength(units.length);
-    const split = data({ splitId: "outcome" });
+    expect(data({ splitId: "outcome" }).splitBlocked).toBe(true);
+    const split = splitData(120);
     expect(split.splits.length).toBeGreaterThan(1);
     split.topics.forEach((t) =>
       expect(t.cells.reduce((n, c) => n + (c?.n ?? 0), 0)).toBe(t.sessions),

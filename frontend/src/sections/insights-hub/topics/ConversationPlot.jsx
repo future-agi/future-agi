@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Tooltip, Typography, useTheme } from "@mui/material";
+import { displayGroup, spatialLabels } from "./live/mapDisplay";
 import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import {
@@ -149,6 +150,7 @@ export default function ConversationPlot({
   setCamera,
   selecting,
   onSelect,
+  spread = true,
 }) {
   const theme = useTheme();
   const surface = useRef(null);
@@ -156,7 +158,12 @@ export default function ConversationPlot({
   const frame = useRef(null);
   const [hover, setHover] = useState(null);
   const [box, setBox] = useState(null);
-  const { width, height } = useViewport(surface);
+  const { width, height: availableHeight } = useViewport(surface);
+  const spatial = Boolean(groups[0]?.spatial);
+  const compact = spatial && width < 700;
+  const height = compact
+    ? Math.max(140, availableHeight - 108)
+    : availableHeight;
   const world = useMemo(
     () => layoutClusters(groups, width, height),
     [groups, width, height],
@@ -170,12 +177,20 @@ export default function ConversationPlot({
       world.flatMap((group) => {
         const points = visible.get(group.topic.id);
         return points?.length
-          ? [projectGroup({ ...group, points }, project)]
+          ? [displayGroup(projectGroup({ ...group, points }, project), spread)]
           : [];
       }),
-    [world, visible, project],
+    [world, visible, project, spread],
   );
-  const labels = labelLocations(projected, width, height, selected);
+  const labels = useMemo(
+    () =>
+      compact
+        ? projected.slice(0, 24).map((group) => ({ group }))
+        : spatial
+          ? spatialLabels(projected, width, height, selected)
+          : labelLocations(projected, width, height, selected),
+    [compact, spatial, projected, width, height, selected],
+  );
   const crosshair = projected
     .find((g) => g.topic.id === selected)
     ?.points.find((p) => p.id === pinned);
@@ -249,8 +264,10 @@ export default function ConversationPlot({
         minWidth: 0,
         position: "relative",
         overflow: "hidden",
-        minHeight: { xs: 340, md: 410 },
-        height: "clamp(340px, 48vh, 540px)",
+        minHeight: { xs: 340, md: spatial ? 450 : 410 },
+        height: spatial
+          ? "clamp(370px, 51vh, 610px)"
+          : "clamp(340px, 48vh, 540px)",
         "&:focus-visible": {
           outline: (t) => `2px solid ${t.palette.border.focus}`,
           outlineOffset: -2,
@@ -261,7 +278,7 @@ export default function ConversationPlot({
         component="svg"
         aria-hidden="true"
         width="100%"
-        height="100%"
+        height={compact ? height : "100%"}
         sx={{
           position: "absolute",
           inset: 0,
@@ -310,6 +327,22 @@ export default function ConversationPlot({
           stroke={theme.palette.divider}
           opacity={0.45}
         />
+        {spatial &&
+          !compact &&
+          labels.map(({ group, edge, top, side }) => {
+            const sign = side ? 1 : -1;
+            const finish = top + 14;
+            return (
+              <path
+                key={group.topic.id}
+                d={`M${group.x + sign * group.radius},${group.y} L${edge - sign * 24},${finish} H${edge}`}
+                fill="none"
+                stroke={seriesColor(theme, group.index)}
+                strokeWidth={selected === group.topic.id ? 1.75 : 1}
+                opacity={selected && selected !== group.topic.id ? 0.18 : 0.48}
+              />
+            );
+          })}
         {projected.map((group) => {
           const color = seriesColor(theme, group.index);
           const active = selected === group.topic.id;
@@ -324,9 +357,17 @@ export default function ConversationPlot({
                 cy={group.y}
                 r={group.radius}
                 fill={color}
-                fillOpacity={focus ? 0.13 : 0.065}
-                stroke={active || focus ? color : "none"}
-                strokeWidth={1.5}
+                fillOpacity={
+                  group.spatial && !active && !focus
+                    ? 0.055
+                    : focus
+                      ? 0.13
+                      : 0.065
+                }
+                stroke={active || focus || group.spatial ? color : "none"}
+                strokeOpacity={active || focus ? 1 : 0.52}
+                strokeDasharray={group.topic.emerging ? "4 3" : undefined}
+                strokeWidth={active || focus ? 1.75 : 1}
               />
               {pointPaths(group, color, colors, mode)}
             </g>
@@ -351,58 +392,86 @@ export default function ConversationPlot({
           />
         )}
       </Box>
-      {labels.map(({ group, w, left, top }) => (
-        <Tooltip
-          arrow
-          key={group.topic.id}
-          title={group.topic.name}
-          describeChild
-        >
-          <ButtonBase
-            aria-pressed={selected === group.topic.id}
-            aria-label={`${group.topic.name}, ${formatCount(group.points.length)} ${group.points.length === 1 ? "session" : "sessions"}`}
-            onClick={() => onPick(group.topic.id)}
-            sx={{
-              pointerEvents: selecting ? "none" : undefined,
-              position: "absolute",
-              width: w,
-              left,
-              top,
-              gap: 0.75,
-              py: 0.25,
-              px: 0.5,
-              borderRadius: 0.5,
-              bgcolor: "background.paper",
-              typography: "s1",
-              opacity: selected && selected !== group.topic.id ? 0.55 : 1,
-              "&:hover, &:focus-visible": {
-                opacity: 1,
-                bgcolor: "action.hover",
-              },
-              "&:focus-visible": {
-                outline: (t) => `2px solid ${t.palette.border.focus}`,
-              },
-            }}
+      <Box
+        sx={
+          compact
+            ? {
+                position: "absolute",
+                inset: "auto 0 0",
+                display: "grid",
+                gridTemplateColumns: "repeat(2,minmax(0,1fr))",
+                height: 108,
+                overflowY: "auto",
+                p: 1,
+                gap: 0.5,
+                alignContent: "start",
+                borderTop: "1px solid",
+                borderColor: "divider",
+                bgcolor: "background.paper",
+              }
+            : { display: "contents" }
+        }
+      >
+        {labels.map(({ group, w, left, top }) => (
+          <Tooltip
+            arrow
+            key={group.topic.id}
+            title={group.topic.name}
+            describeChild
           >
-            <Box
-              component="span"
+            <ButtonBase
+              aria-pressed={selected === group.topic.id}
+              aria-label={`${group.topic.name}, ${formatCount(group.points.length)} ${group.spatial ? "examples" : group.points.length === 1 ? "session" : "sessions"}`}
+              onClick={() => onPick(group.topic.id)}
               sx={{
-                width: 6,
-                height: 6,
-                borderRadius: "50%",
-                flexShrink: 0,
-                bgcolor: seriesColor(theme, group.index),
+                pointerEvents: selecting ? "none" : undefined,
+                position: compact ? "relative" : "absolute",
+                minWidth: 0,
+                width: w,
+                left,
+                top,
+                ...(spatial && {
+                  minHeight: 28,
+                  border: "1px solid",
+                  borderColor:
+                    selected === group.topic.id ? "border.focus" : "divider",
+                }),
+                gap: 0.75,
+                py: 0.25,
+                px: spatial ? 1 : 0.5,
+                borderRadius: 0.5,
+                bgcolor: "background.paper",
+                typography: "s1",
+                opacity: selected && selected !== group.topic.id ? 0.8 : 1,
+                "&:hover, &:focus-visible": {
+                  opacity: 1,
+                  bgcolor: "action.hover",
+                },
+                "&:focus-visible": {
+                  outline: (t) => `2px solid ${t.palette.border.focus}`,
+                },
               }}
-            />
-            <Typography variant="s1" noWrap sx={{ fontWeight: 500 }}>
-              {group.topic.name}
-            </Typography>
-            <Typography variant="s1" color="text.secondary">
-              {formatCount(group.points.length)}
-            </Typography>
-          </ButtonBase>
-        </Tooltip>
-      ))}
+            >
+              <Box
+                component="span"
+                sx={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: "50%",
+                  flexShrink: 0,
+                  bgcolor: seriesColor(theme, group.index),
+                }}
+              />
+              <Typography variant="s1" noWrap sx={{ fontWeight: 500 }}>
+                {group.topic.name}
+              </Typography>
+              <Typography variant="s1" color="text.secondary">
+                {formatCount(group.points.length)}
+              </Typography>
+            </ButtonBase>
+          </Tooltip>
+        ))}
+      </Box>
       {hover && hover.visible === visible && (
         <Box
           sx={{
@@ -438,7 +507,7 @@ export default function ConversationPlot({
             }}
           >
             {hover.point?.label ||
-              `${formatCount(hover.group.points.length)} sessions`}
+              `${formatCount(hover.group.points.length)} ${hover.group.spatial ? "examples" : "sessions"}`}
           </Typography>
         </Box>
       )}
@@ -447,6 +516,7 @@ export default function ConversationPlot({
 }
 
 ConversationPlot.propTypes = {
+  spread: PropTypes.bool,
   groups: PropTypes.array.isRequired,
   visible: PropTypes.instanceOf(Map).isRequired,
   mode: PropTypes.string.isRequired,

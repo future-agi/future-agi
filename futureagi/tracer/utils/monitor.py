@@ -73,6 +73,11 @@ class MonitorConfigError(Exception):
     """Monitor misconfiguration (e.g. deleted eval config); not retryable."""
 
 
+# Topic alerts (Insights › Topics) are evaluated by
+# tracer.services.topics.alerts.process_topic_monitor from the Topics store.
+TOPIC_METRIC_TYPES = ("topic_measure", "topic_volume", "topic_new")
+
+
 def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryBuilder":
     """Construct the routed MONITOR_METRICS builder from a monitor instance."""
     # Monitors are project-scoped (the REST serializer and UI require one); a
@@ -81,6 +86,8 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
     # monitor reports this cause, not a missing eval config.
     if monitor.project_id is None:
         raise MonitorConfigError(get_error_message("MONITOR_PROJECT_REQUIRED"))
+    if monitor.metric_type in TOPIC_METRIC_TYPES:
+        raise MonitorConfigError("Topic alerts are drawn on their topic page.")
 
     if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
         from tracer.services.derived_metrics.integrations import (
@@ -376,6 +383,16 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
 
 def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
     """Processes a single monitor."""
+    if monitor.metric_type in TOPIC_METRIC_TYPES:
+        # Topic alerts read the Topics store, never a ClickHouse builder.
+        try:
+            from tracer.services.topics.alerts import process_topic_monitor
+        except ImportError:
+            process_topic_monitor = None
+        if process_topic_monitor is None:
+            raise MonitorConfigError("Topic alerts are not available in this build.")
+        return process_topic_monitor(monitor, now)
+
     if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
         from tracer.services.derived_metrics.integrations import process_derived_monitor
 

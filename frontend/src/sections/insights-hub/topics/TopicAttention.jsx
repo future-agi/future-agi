@@ -40,7 +40,7 @@ const number = {
   lineHeight: 1.3,
 };
 
-export function Delta({ reading, measure }) {
+export function Delta({ reading, measure, comparison }) {
   const { delta, previous } = reading;
   if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return null;
   const positive = measure.higher_is_better ? delta > 0 : delta < 0;
@@ -52,7 +52,7 @@ export function Delta({ reading, measure }) {
         : "error.main";
   return (
     <Tooltip
-      title={`Previous report · ${metric(previous, measure.unit)}`}
+      title={`${comparison || "Previous report"} · ${metric(previous, measure.unit)}`}
       arrow
     >
       <Box
@@ -82,6 +82,7 @@ export function Delta({ reading, measure }) {
   );
 }
 Delta.propTypes = {
+  comparison: PropTypes.string,
   reading: PropTypes.object.isRequired,
   measure: PropTypes.object.isRequired,
 };
@@ -96,6 +97,8 @@ function Trend({ topic, measure }) {
   const unit = daily ? measure.unit : "count";
   const color = seriesColor(theme, 0);
   const previous = daily ? topic.measure.previous : null;
+  const goal = daily ? topic.goal : null;
+  const reference = goal ?? previous;
   if (points.length < 2)
     return (
       <Stack gap={1} justifyContent="center" sx={{ flex: 1, py: 2 }}>
@@ -106,7 +109,7 @@ function Trend({ topic, measure }) {
       </Stack>
     );
   const values = points.map((p) => p.value);
-  if (Number.isFinite(previous)) values.push(previous);
+  if (Number.isFinite(reference)) values.push(reference);
   const min = Math.min(...values);
   const max = Math.max(...values);
   const margin = (max - min) * 0.14 || Math.max(max * 0.1, 0.05);
@@ -166,8 +169,13 @@ function Trend({ topic, measure }) {
             {daily ? ` · ${active.sessions} sessions` : ""}
           </span>
         ) : (
-          Number.isFinite(previous) && (
-            <span>Previous report · {metric(previous, unit)}</span>
+          Number.isFinite(reference) && (
+            <span>
+              {goal != null
+                ? "Suggested goal"
+                : topic.comparison || "Previous report"}{" "}
+              · {metric(reference, unit)}
+            </span>
           )
         )}
       </Stack>
@@ -258,12 +266,12 @@ function Trend({ topic, measure }) {
                 vectorEffect="non-scaling-stroke"
               />
             ))}
-            {Number.isFinite(previous) && (
+            {Number.isFinite(reference) && (
               <line
                 x1="0"
                 x2="600"
-                y1={y(previous)}
-                y2={y(previous)}
+                y1={y(reference)}
+                y2={y(reference)}
                 stroke={theme.palette.text.secondary}
                 strokeDasharray="5 4"
                 vectorEffect="non-scaling-stroke"
@@ -316,7 +324,7 @@ function Trend({ topic, measure }) {
           </Box>
           {cut > 0 && (
             <Box
-              title={`First seen in this sample on ${shortDay(onset.date)}`}
+              title={`${topic.marker.release ? "Release" : "First seen in this sample"} on ${shortDay(onset.date)}`}
               sx={{
                 ...caption,
                 position: "absolute",
@@ -332,7 +340,8 @@ function Trend({ topic, measure }) {
                 transform: x(onset) > 335 ? "translateX(-100%)" : "none",
               }}
             >
-              {topic.marker.label} · first seen
+              {topic.marker.label}
+              {!topic.marker.release && " · first seen"}
             </Box>
           )}
           <Box
@@ -451,6 +460,27 @@ function Side({ topic, measure, volume, onOpen }) {
               />
             ))}
           </Stack>
+        ) : topic.basic &&
+          measure.id === "error_share" &&
+          Number.isFinite(topic.measure.value) ? (
+          <Box
+            sx={{
+              height: 10,
+              borderRadius: "3px",
+              display: "flex",
+              width: "100%",
+              overflow: "hidden",
+              bgcolor: alpha(color, 0.32),
+            }}
+          >
+            <Box
+              sx={{
+                ml: "auto",
+                bgcolor: "status.danger.solid",
+                width: `${topic.measure.value * 100}%`,
+              }}
+            />
+          </Box>
         ) : (
           <OutcomeBar topic={topic} max={topic.sessions || 1} />
         )}
@@ -471,10 +501,15 @@ export default function TopicAttention({
   onOpen,
   onExplain,
   onCompare,
+  ranked,
+  onWhy,
+  onFix,
   busy,
   onMore,
 }) {
-  const [lead, ...others] = highlights(topics, measure);
+  const [lead, ...others] = ranked?.length
+    ? ranked
+    : highlights(topics, measure);
   if (!lead) return null;
   const volume = lead.measure.value == null;
   return (
@@ -513,7 +548,7 @@ export default function TopicAttention({
                 overflowWrap: "anywhere",
               }}
             >
-              {lead.name}
+              {lead.headline || lead.name}
             </Typography>
             <Box sx={number}>
               {volume
@@ -521,7 +556,14 @@ export default function TopicAttention({
                 : metric(lead.measure.value, measure.unit)}
             </Box>
             {volume && <Box sx={caption}>sessions</Box>}
-            <Delta reading={lead.measure} measure={measure} />
+            {!volume && lead.basic && (
+              <Box sx={caption}>{measure.label.toLowerCase()}</Box>
+            )}
+            <Delta
+              reading={lead.measure}
+              measure={measure}
+              comparison={lead.comparison}
+            />
           </Stack>
           <Trend key={lead.id} topic={lead} measure={measure} />
           <Stack
@@ -530,6 +572,28 @@ export default function TopicAttention({
             justifyContent="space-between"
             sx={{ mt: 1.5 }}
           >
+            {onFix && (
+              <Button
+                size="small"
+                variant="contained"
+                color="inherit"
+                disabled={busy || !lead.sessions}
+                onClick={() => onFix(lead)}
+                startIcon={<Iconify icon="solar:play-linear" width={15} />}
+              >
+                Simulate fix
+              </Button>
+            )}
+            {onWhy && (
+              <Button
+                size="small"
+                color="inherit"
+                disabled={busy || !lead.sessions}
+                onClick={() => onWhy(lead)}
+              >
+                {lead.measure.delta < 0 ? "Why it dropped" : "Explain change"}
+              </Button>
+            )}
             {onExplain && (
               <Button
                 size="small"
@@ -595,6 +659,9 @@ TopicAttention.propTypes = {
   measure: PropTypes.object.isRequired,
   onOpen: PropTypes.func.isRequired,
   onExplain: PropTypes.func,
+  onFix: PropTypes.func,
+  onWhy: PropTypes.func,
+  ranked: PropTypes.array,
   onCompare: PropTypes.func,
   busy: PropTypes.bool,
   onMore: PropTypes.func.isRequired,

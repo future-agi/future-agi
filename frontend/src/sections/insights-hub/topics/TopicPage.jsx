@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
 import {
   Link as RouterLink,
@@ -23,6 +23,7 @@ import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { LoadingScreen } from "src/components/loading-screen";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
 import CategoryExplorer from "src/sections/projects/Insights/CategoryExplorer";
 import ExamplePanel from "src/sections/projects/Insights/ExamplePanel";
 import {
@@ -36,13 +37,20 @@ import {
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
 import { useTopicsExploreEnabled } from "../topicsExploreFlag";
+import { useTopicsLiveEnabled } from "../topicsLiveFlag";
+import TopicWhyButton from "../why/TopicWhyButton";
 import TopicDetailSummary from "./TopicDetailSummary";
 import { useTopicsCloseLoopEnabled } from "./closeLoopFlag";
 import CloseLoop, { CLOSE_LOOP_ID } from "./topic/CloseLoop";
 import { NoSampleLabel, SampleLabel } from "./TopicsOverview";
 import { useTopicHandoffs } from "./topicHandoffs";
 import { useTopicsOverview } from "./topicsApi";
-import { sampleOf, sampleText, topicLens } from "./topicsFromInsights";
+import {
+  categoryResolution,
+  sampleOf,
+  sampleText,
+  topicLens,
+} from "./topicsFromInsights";
 
 // /dashboard/insights/:observeId/topics/:lens/:topicId[?example=<unit>]: one
 // topic of a lens's report, read through the report's category view. Its two
@@ -149,7 +157,34 @@ TopicHeader.propTypes = {
   children: PropTypes.node,
 };
 
+const LiveTopicDetail = lazy(() => import("./topic/LiveTopicDetail"));
+const TopicFixPlan = lazy(() => import("./topic/TopicFixPlan"));
+
 export default function TopicPage() {
+  const [params] = useSearchParams();
+  const { observeId, lens, topicId } = useParams();
+  const live = useTopicsLiveEnabled();
+  if (params.get("source") !== "live")
+    return <ReportTopicPage key={`${observeId}/${lens}/${topicId}`} />;
+  if (!live)
+    return (
+      <EmptyState
+        title="Live Topics is unavailable"
+        icon="solar:widget-4-linear"
+      />
+    );
+  return (
+    <Suspense fallback={<Skeleton variant="rounded" height={220} />}>
+      <LiveTopicDetail
+        key={`${observeId}/${lens}/${topicId}/${params.get("start")}/${params.get("end")}`}
+      />
+    </Suspense>
+  );
+}
+
+function ReportTopicPage() {
+  const canWrite = useCanStartRuns();
+  const liveEnabled = useTopicsLiveEnabled();
   const { observeId, lens: lensId, topicId } = useParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -172,7 +207,7 @@ export default function TopicPage() {
   // An unknown lens leads back to the Topics tab, which picks a lens.
   const topicsPath = hubPath(observeId, HUB_TABS.TOPICS);
   const lensPath = lens
-    ? `${topicsPath}?${new URLSearchParams({ lens: lensId })}`
+    ? `${topicsPath}?${new URLSearchParams({ lens: lensId, ...(liveEnabled ? { source: "report" } : {}) })}`
     : topicsPath;
 
   // However the page opens: an overview row, the topic tree, a link.
@@ -240,6 +275,18 @@ export default function TopicPage() {
       </>
     );
   }
+  // A saved explanation may refer to a retired category or an older
+  // report. Never silently substitute a different run for that link.
+  const requestedRun = searchParams.get("run");
+  if (requestedRun && run && run.id !== requestedRun)
+    return (
+      <Stack sx={{ p: 3 }} spacing={2}>
+        <Alert severity="info">This analysis uses a previous sample.</Alert>
+        <Link component={RouterLink} to={lensPath}>
+          Open latest report topics
+        </Link>
+      </Stack>
+    );
   const topic = model.categoriesById.get(topicId);
   if (!run || !topic) {
     return (
@@ -284,6 +331,9 @@ export default function TopicPage() {
   const { busy } = handoffs;
   const noSessions = !topic.stats?.count;
   const sample = sampleOf(config, run);
+  const [start, end] = Array.isArray(run.scope?.window) ? run.scope.window : [];
+  const requested = searchParams.get("measure");
+  const selected = requested === "sentiment" ? "sentiment_avg" : requested;
   const openFixPlan = () => {
     const card = document.getElementById(CLOSE_LOOP_ID);
     card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
@@ -311,42 +361,58 @@ export default function TopicPage() {
         }
       >
         <SampleLabel projectId={observeId} sample={sample} />
-        {closeLoop && (
+        {explore && !noSessions && (
+          <TopicWhyButton
+            projectId={observeId}
+            topicId={topic.id}
+            name={topic.name}
+            lens={lens.id}
+            measure={selected || "resolution_rate"}
+            runId={run.id}
+            start={start}
+            end={end}
+          />
+        )}
+        {canWrite && !noSessions && (closeLoop || explore) && (
           <Button size="small" variant="outlined" onClick={openFixPlan}>
             Fix plan
           </Button>
         )}
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={busy || noSessions}
-          onClick={() => handoffs.explain(topic)}
-        >
-          New report
-        </Button>
-        <Tooltip
-          arrow
-          describeChild
-          title={
-            askDenied
-              ? "Instant eval is an Enterprise feature."
-              : "Asks a yes/no question of each of this topic's sessions."
-          }
-        >
-          {/* A span, so the tooltip still shows while the button is off. */}
-          <span>
+        {canWrite && (
+          <>
             <Button
               size="small"
-              variant="contained"
-              color="primary"
+              variant="outlined"
               disabled={busy || noSessions}
-              endIcon={askDenied ? <EnterpriseMark compact /> : undefined}
-              onClick={() => handoffs.check(topic)}
+              onClick={() => handoffs.explain(topic)}
             >
-              Check every session
+              New report
             </Button>
-          </span>
-        </Tooltip>
+            <Tooltip
+              arrow
+              describeChild
+              title={
+                askDenied
+                  ? "Instant eval is an Enterprise feature."
+                  : "Asks a yes/no question of each of this topic's sessions."
+              }
+            >
+              {/* A span, so the tooltip still shows while the button is off. */}
+              <span>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  disabled={busy || noSessions}
+                  endIcon={askDenied ? <EnterpriseMark compact /> : undefined}
+                  onClick={() => handoffs.check(topic)}
+                >
+                  Check every session
+                </Button>
+              </span>
+            </Tooltip>
+          </>
+        )}
       </TopicHeader>
       {handoffs.error && (
         <Alert severity="error" onClose={handoffs.reset} sx={{ mx: 2, mt: 1 }}>
@@ -356,7 +422,21 @@ export default function TopicPage() {
       {explore && !noSessions && (
         <TopicDetailSummary key={topic.id} topic={topic} run={run} />
       )}
-      {closeLoop && (
+      {canWrite && explore && !noSessions && (
+        <Suspense fallback={<Skeleton variant="rounded" height={110} />}>
+          <TopicFixPlan
+            projectId={observeId}
+            topic={topic}
+            run={run}
+            lens={lens.id}
+            sample={sample}
+            askDenied={askDenied}
+            onEval={() => handoffs.check(topic)}
+            goal={categoryResolution({ stats: run.result?.totals })}
+          />
+        </Suspense>
+      )}
+      {closeLoop && !explore && (
         <CloseLoop
           key={`close-loop-${topicId}`}
           projectId={observeId}

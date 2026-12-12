@@ -6,6 +6,7 @@ import {
   Button,
   Drawer,
   IconButton,
+  MenuItem,
   Stack,
   TextField,
   Typography,
@@ -90,6 +91,7 @@ Body.propTypes = { children: PropTypes.node };
 function ManualForm({ projectId, canEdit }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
+  const [kind, setKind] = useState("release");
   const [when, setWhen] = useState(() => localInputValue(new Date()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -106,7 +108,12 @@ function ManualForm({ projectId, canEdit }) {
     setError("");
     setRecorded("");
     try {
-      const marker = await recordMarker({ projectId, name: trimmed, at });
+      const marker = await recordMarker({
+        projectId,
+        name: trimmed,
+        at,
+        ...(kind === "release" ? {} : { kind }),
+      });
       setRecorded(marker?.name || trimmed);
       setName("");
       // Every list of the project's releases reads again, so the charts on
@@ -140,8 +147,32 @@ function ManualForm({ projectId, canEdit }) {
         </Typography>
       )}
       <TextField
+        select
         size="small"
-        label="Release name"
+        label="Change type"
+        value={kind}
+        disabled={!canEdit || busy}
+        onChange={(event) => setKind(event.target.value)}
+      >
+        {Object.entries({
+          release: "Release",
+          prompt: "Prompt",
+          model: "Model",
+          tool: "Tool",
+          kb: "Knowledge base",
+          gateway: "Gateway",
+          eval: "Eval",
+          traffic: "Traffic",
+          other: "Other",
+        }).map(([key, title]) => (
+          <MenuItem key={key} value={key}>
+            {title}
+          </MenuItem>
+        ))}
+      </TextField>
+      <TextField
+        size="small"
+        label={kind === "release" ? "Release name" : "Change name"}
         value={name}
         onChange={(event) => setName(event.target.value)}
         disabled={!canEdit}
@@ -164,7 +195,7 @@ function ManualForm({ projectId, canEdit }) {
           size="small"
           disabled={!ready}
         >
-          Add release
+          {kind === "release" ? "Add release" : "Add change"}
         </Button>
       </Box>
       {recorded && (
@@ -276,8 +307,8 @@ export default function ReleaseMarkerDrawer({
           ))}
         </Box>
         <Body>
-          No pipeline time? Use the deploy commit&apos;s committer time
-          instead. It can be days old, so use the pipeline time when you can.
+          No pipeline time? Use the deploy commit&apos;s committer time instead.
+          It can be days old, so use the pipeline time when you can.
         </Body>
         <CodeBlock
           code={COMMIT_TIME_SHELL}

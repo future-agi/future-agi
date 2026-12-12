@@ -188,6 +188,30 @@ class WhyExplanation(BaseModel):
 RELEASE = "release"
 # A change someone marked as expected from an explanation; not a release.
 EXPECTED = "expected"
+# Every kind a marker can have: a release, a change marked as expected, and
+# the other changes "Mark a change" records, one per lane.
+MARKER_KINDS = [
+    (RELEASE, "Release"),
+    (EXPECTED, "Expected"),
+    ("prompt", "Prompt"),
+    ("model", "Model"),
+    ("tool", "Tool"),
+    ("kb", "Knowledge base"),
+    ("gateway", "Gateway"),
+    ("eval", "Eval"),
+    ("traffic", "Kinds of requests"),
+    ("other", "Other"),
+]
+# Every kind but expected, which only "Mark as expected" writes.
+SENT_KINDS = tuple(kind for kind, _ in MARKER_KINDS if kind != EXPECTED)
+# A release's metadata may say it was a rollback: a new release named for the
+# version rolled back to. The value is kept and returned as sent.
+KIND_NOTE = "kind_note"
+ROLLBACK = "rollback"
+# A metadata url is shown as a link, so it must be a web address.
+MARKER_URL_KEY = "url"
+MARKER_URL_SCHEMES = ("http://", "https://")
+MARKER_URL_REFUSED = "A url must start with http:// or https://."
 SOURCE_API = "api"
 SOURCE_UI = "ui"
 MARKER_NAME_MAX = 128
@@ -211,7 +235,9 @@ def validate_marker_name(value: Any) -> None:
 
 
 def validate_marker_metadata(value: Any) -> None:
-    """At most 10 text values, at most 2 KB as JSON, no NUL characters."""
+    """At most 10 text values, at most 2 KB as JSON, no NUL characters. A
+    ``url`` value must be an http(s) address, since the app shows it as a
+    link; any other value is shown as text only."""
     if not isinstance(value, dict):
         raise ValidationError("Must be an object.")
     if len(value) > MARKER_METADATA_MAX_KEYS:
@@ -224,6 +250,9 @@ def validate_marker_metadata(value: Any) -> None:
         # Postgres jsonb cannot store a NUL character.
         if "\x00" in key or "\x00" in item:
             raise ValidationError("Keys and values must not contain NUL characters.")
+    url = value.get(MARKER_URL_KEY)
+    if url is not None and not url.strip().lower().startswith(MARKER_URL_SCHEMES):
+        raise ValidationError(MARKER_URL_REFUSED)
     try:
         # A lone surrogate is not valid text and cannot be stored either.
         text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
@@ -253,7 +282,7 @@ class ChangeMarker(BaseModel):
     the same marker; a deleted one can be recorded again.
     """
 
-    KIND_CHOICES = ((RELEASE, "Release"), (EXPECTED, "Expected"))
+    KIND_CHOICES = MARKER_KINDS
     SOURCE_CHOICES = ((SOURCE_API, "API"), (SOURCE_UI, "UI"))
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -304,6 +333,13 @@ class ChangeMarker(BaseModel):
 
     def __str__(self):
         return f"Change marker {self.name} ({self.kind})"
+
+    @property
+    def is_rollback(self) -> bool:
+        """Whether the release was sent as a rollback (metadata kind_note).
+        Nothing draws a rollback differently: it is a release named for the
+        version rolled back to."""
+        return (self.metadata or {}).get(KIND_NOTE) == ROLLBACK
 
     def clean(self) -> None:
         super().clean()

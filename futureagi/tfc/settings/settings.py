@@ -859,6 +859,24 @@ AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 # instead.
 TOPICS_EXPLORE = topics_explore_setting()
 
+
+# API and workers must agree on the live-processing kill switch.
+def _topics_tab(environ):
+    return environ.get("TOPICS_LIVE", "off").strip().lower() in ("on", "true", "1")
+
+
+TOPICS_LIVE = _topics_tab(os.environ)
+TOPICS_TAB = TOPICS_LIVE
+TOPICS_MAX_UNITS_PER_DAY = _bounded_env_int(
+    "TOPICS_MAX_UNITS_PER_DAY", 20_000, minimum=0, maximum=1_000_000
+)
+TOPICS_EMBED_MODEL = os.environ.get("TOPICS_EMBED_MODEL", "").strip()
+TOPICS_MAP = TOPICS_LIVE and os.environ.get("TOPICS_MAP", "on").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
 # The Insights hub on a self-hosted install: the reads only the hub makes
 # (recent Instant eval questions across projects) answer 404 unless this is
 # on. The web app has its own switch, VITE_INSIGHTS_HUB; set both. A

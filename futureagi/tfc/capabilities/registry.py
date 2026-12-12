@@ -31,8 +31,8 @@ class FeatureDefinition:
     # Two-tier gating: requires_license=True features are cloud-plan products
     # by default and run FREE on self-hosted deployments (OSS or EE, any
     # license state). Setting oss_locked=True additionally requires a valid
-    # license off-cloud — reserved for managed compute, the error feed and
-    # EE-only evaluator models (Jev).
+    # license off-cloud — reserved for managed compute, the error feed, Instant
+    # eval, Insights and Topics.
     oss_locked: bool = False
     required_service: str | None = None
     metering_dimension: str | None = None
@@ -172,7 +172,7 @@ FEATURE_ERROR_FEED = FeatureDefinition(
     execution_location=ExecutionLocation.LOCAL,
 )
 
-# Instant eval and Insights are Enterprise-only, like the error feed:
+# Instant eval, Insights and Topics are Enterprise-only, like the error feed:
 # self-hosted needs a licence that lists them, Cloud a plan that does.
 FEATURE_INSTANT_EVAL = FeatureDefinition(
     id="instant_eval",
@@ -187,6 +187,15 @@ FEATURE_INSIGHTS = FeatureDefinition(
     id="insights",
     oss_locked=True,
     display_name="Insights",
+    oss_baseline=False,
+    requires_license=True,
+    execution_location=ExecutionLocation.LOCAL,
+)
+
+FEATURE_TOPICS = FeatureDefinition(
+    id="topics",
+    oss_locked=True,
+    display_name="Topics",
     oss_baseline=False,
     requires_license=True,
     execution_location=ExecutionLocation.LOCAL,
@@ -305,6 +314,7 @@ _ALL_FEATURES: tuple[FeatureDefinition, ...] = (
     FEATURE_ERROR_FEED,
     FEATURE_INSTANT_EVAL,
     FEATURE_INSIGHTS,
+    FEATURE_TOPICS,
     FEATURE_FIX_MY_AGENT,
     FEATURE_OPTIMIZATION,
     FEATURE_SCIM,
@@ -333,7 +343,7 @@ PAID_FEATURES: frozenset[str] = frozenset(
 )
 
 # Paid features that stay license-gated even off-cloud (managed compute, the
-# error feed, Instant eval and Insights). Everything else in PAID_FEATURES,
+# error feed, Instant eval, Insights and Topics). Everything else in PAID_FEATURES,
 # Jev included, is free on self-hosted.
 OSS_LOCKED_FEATURES: frozenset[str] = frozenset(
     f.id for f in _ALL_FEATURES if f.oss_locked

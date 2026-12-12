@@ -123,7 +123,7 @@ function ClusterPanel({
   onOpenExample,
 }) {
   const { sessions, outcomes, subtopics } = summarizePoints(points);
-  const measured = outcomes.unclear < sessions;
+  const measured = !topic.basic && outcomes.unclear < sessions;
   const current = points.find((p) => p.id === pinned);
   // Cover different conversations even when summaries repeat verbatim.
   const examples = current ? [current] : [];
@@ -172,7 +172,14 @@ function ClusterPanel({
       </Stack>
       <Stack {...row} justifyContent="space-between">
         <Typography variant="s1">
-          {formatCount(sessions)} {sessions === 1 ? "session" : "sessions"}
+          {formatCount(sessions)}{" "}
+          {topic.sampled
+            ? sessions === 1
+              ? "example"
+              : "examples"
+            : sessions === 1
+              ? "session"
+              : "sessions"}
         </Typography>
         {measured && (
           <Typography variant="s1" color="text.secondary">
@@ -226,7 +233,7 @@ function ClusterPanel({
               >
                 {point.label || "Session"}
               </Typography>
-              {onOpenExample && (
+              {onOpenExample && (!topic.sampled || topic.topic_id) && (
                 <Button
                   size="small"
                   onClick={() => onOpenExample(topic, point.id)}
@@ -239,19 +246,21 @@ function ClusterPanel({
         </Stack>
       )}
       <Box sx={{ flex: 1 }} />
-      <Button
-        size="small"
-        variant="outlined"
-        sx={{
-          flexShrink: 0,
-          position: "sticky",
-          bottom: 0,
-          bgcolor: "background.paper",
-        }}
-        onClick={() => onOpenTopic(topic)}
-      >
-        Open topic
-      </Button>
+      {(!topic.sampled || topic.topic_id || topic.emerging) && (
+        <Button
+          size="small"
+          variant="outlined"
+          sx={{
+            flexShrink: 0,
+            position: "sticky",
+            bottom: 0,
+            bgcolor: "background.paper",
+          }}
+          onClick={() => onOpenTopic(topic)}
+        >
+          {topic.emerging ? "Review suggestion" : "Open topic"}
+        </Button>
+      )}
     </Stack>
   );
 }
@@ -281,11 +290,12 @@ const COLOR_NAMES = {
   },
 };
 
-function MapView({ model, shown, onOpenTopic, onOpenExample }) {
+export function MapView({ model, shown, onOpenTopic, onOpenExample }) {
   const { groups, days } = model;
   const { status } = useTheme().palette;
   const [mode, setMode] = useState("topic");
   const [is3d, setIs3d] = useState(true);
+  const [spread, setSpread] = useState(true);
   const [camera, setCamera] = useState(HOME);
   const [selection, setSelection] = useState({});
   const [selecting, setSelecting] = useState(false);
@@ -348,8 +358,9 @@ function MapView({ model, shown, onOpenTopic, onOpenExample }) {
   ].filter(([, item]) => item);
   const canColor = (key) =>
     groups.some((g) => g.points.some((p) => p[key] !== "unclear"));
-  const method =
-    "Each dot is one sampled session. The report groups sessions by topic and subtopic. Distances between groups have no meaning.";
+  const method = model.spatial
+    ? "Each dot represents one mapped example. Nearby examples have similar embeddings. Group size and outcomes describe the visible sample."
+    : "Each dot is one sampled session. The report groups sessions by topic and subtopic. Distances between groups have no meaning.";
   const gestures = is3d ? "Drag to rotate · Shift-drag to pan" : "Drag to pan";
 
   return (
@@ -453,7 +464,13 @@ function MapView({ model, shown, onOpenTopic, onOpenExample }) {
           disabled={camera.zoom <= 0.5}
           onClick={() => setCamera(zoomCamera(camera, 0.8))}
         >
-          <Iconify icon="solar:minus-circle-linear" width={18} />
+          <Box
+            component="span"
+            aria-hidden="true"
+            sx={{ fontSize: 16, lineHeight: "18px", width: 18 }}
+          >
+            −
+          </Box>
         </IconButton>
         <IconButton
           size="small"
@@ -461,15 +478,43 @@ function MapView({ model, shown, onOpenTopic, onOpenExample }) {
           disabled={camera.zoom >= 5}
           onClick={() => setCamera(zoomCamera(camera, 1.25))}
         >
-          <Iconify icon="solar:add-circle-linear" width={18} />
+          <Box
+            component="span"
+            aria-hidden="true"
+            sx={{ fontSize: 16, lineHeight: "18px", width: 18 }}
+          >
+            +
+          </Box>
         </IconButton>
         <Button color="inherit" size="small" onClick={() => setCamera(HOME)}>
           Fit
         </Button>
+        {model.spatial && (
+          <Tooltip
+            describeChild
+            title="Separate dots that overlap on screen. Turn off to see exact projected positions."
+          >
+            <Button
+              size="small"
+              aria-pressed={spread}
+              variant={spread ? "outlined" : "text"}
+              color="inherit"
+              onClick={() => setSpread((v) => !v)}
+            >
+              Spread overlaps
+            </Button>
+          </Tooltip>
+        )}
         <Box sx={{ flexGrow: 1 }} />
         <Typography variant="s1" color="text.secondary" role="status">
-          {formatCount(count)} {chosen ? "selected" : "mapped"} · 1 dot per
-          session
+          {model.spatial ? (
+            `${formatCount(count)} ${chosen ? "selected" : "mapped"} examples`
+          ) : (
+            <>
+              {formatCount(count)} {chosen ? "selected" : "mapped"} · 1 dot per
+              session
+            </>
+          )}
         </Typography>
         <Tooltip arrow title={method}>
           <IconButton size="small" aria-label="How the map works">
@@ -508,6 +553,7 @@ function MapView({ model, shown, onOpenTopic, onOpenExample }) {
             <ConversationPlot
               selecting={selecting}
               onSelect={finishSelection}
+              spread={spread}
               groups={groups}
               visible={visible}
               mode={mode}

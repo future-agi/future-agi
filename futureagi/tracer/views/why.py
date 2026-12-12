@@ -65,6 +65,7 @@ from tracer.models.why import (
     OPEN,
     RELEASE,
     RESCORE_CONFIG_KEY,
+    SENT_KINDS,
     SOURCE_API,
     SOURCE_UI,
     ChangeMarker,
@@ -105,6 +106,7 @@ from tracer.services.why import (
     gate,
     pairs,
     series,
+    topic_series,
 )
 from tracer.services.why.lanes import LANES, STATES, utc
 from tracer.utils.attribute_suggestion_contract import ATTRIBUTE_KEY_MAX_UTF8_BYTES
@@ -1342,9 +1344,36 @@ class WhyScopeSerializer(serializers.Serializer):
         return value
 
 
+class WhyExplanationMetricSerializer(WhyMetricSerializer):
+    """Topic measures belong only to saved explanations. Other metric
+    endpoints cannot accidentally interpret them as whole-project reads."""
+
+    type = serializers.ChoiceField(choices=(*series.METRIC_TYPES, topic_series.TYPE))
+    topic_id = serializers.CharField(max_length=64, required=False)
+    run_id = serializers.UUIDField(required=False)
+    lens = serializers.CharField(max_length=64, required=False)
+
+    def validate(self, data):
+        if data["type"] != topic_series.TYPE:
+            if any(key in data for key in ("topic_id", "run_id", "lens")):
+                raise serializers.ValidationError("Choose a topic measure first.")
+            return super().validate(data)
+        if not data.get("topic_id") or not data.get("id"):
+            raise serializers.ValidationError("A topic and measure are required.")
+        if any(key in data for key in ASK_FIELDS):
+            raise serializers.ValidationError("A topic cannot use Ask answer fields.")
+        if data.get("run_id"):
+            data["run_id"] = str(data["run_id"])
+        else:
+            data["topic_id"] = str(
+                serializers.UUIDField().to_internal_value(data["topic_id"])
+            )
+        return data
+
+
 class WhyExplanationRequestSerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
-    metric = WhyMetricSerializer()
+    metric = WhyExplanationMetricSerializer()
     # The window the change is looked for in, with the weeks before it that
     # the normal band reads.
     start = serializers.DateTimeField()
@@ -1546,9 +1575,27 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
         project = _project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        metric, label, refusal = _explained_metric(self._gm, project, data["metric"])
-        if refusal is not None:
-            return refusal
+        if data["metric"]["type"] == topic_series.TYPE:
+            from tracer.services.topics.gate import topics_enabled
+            from tracer.services.topics_bridge.gate import topics_explore_enabled
+
+            check_gate = (
+                topics_explore_enabled
+                if data["metric"].get("run_id")
+                else topics_enabled
+            )
+            if not check_gate(request):
+                return self._gm.not_found("Topic not found")
+            metric = topic_series.resolve(project, data["metric"])
+            if metric is None:
+                return self._gm.not_found("Topic or measure not found")
+            label = f"{metric['name']} · {metric['measure_label']}"
+        else:
+            metric, label, refusal = _explained_metric(
+                self._gm, project, data["metric"]
+            )
+            if refusal is not None:
+                return refusal
         start, end = data["start"], data["end"]
         compare: dict | None = None
         if data["compare"] == explanations.BEFORE_MARKER:
@@ -1779,6 +1826,10 @@ class WhyMarkerRequestSerializer(serializers.Serializer):
     metadata = serializers.JSONField(
         required=False, validators=[validate_marker_metadata]
     )
+    # What changed: a release by default, or another change someone marks
+    # (prompt, model, tool, …). "expected" is only made by marking an
+    # explanation's change as expected.
+    kind = serializers.ChoiceField(choices=list(SENT_KINDS), default=RELEASE)
 
 
 class WhyMarkersQuerySerializer(serializers.Serializer):
@@ -1790,6 +1841,17 @@ class WhyMarkersQuerySerializer(serializers.Serializer):
     # before the limit, so newer releases never crowd out an older chart's.
     start = serializers.DateTimeField(required=False)
     end = serializers.DateTimeField(required=False)
+    # The kinds listed, comma separated, or "all" for every kind a person can
+    # record; releases only by default, as Compare reads them.
+    kinds = serializers.CharField(required=False, default=RELEASE, max_length=200)
+
+    def validate_kinds(self, value):
+        if str(value).strip().lower() == "all":
+            return list(SENT_KINDS)
+        kinds = [kind.strip() for kind in str(value).split(",") if kind.strip()]
+        if not kinds or set(kinds) - set(SENT_KINDS):
+            raise serializers.ValidationError("Unknown kind.")
+        return list(dict.fromkeys(kinds))
 
     def validate(self, attrs):
         start, end = attrs.get("start"), attrs.get("end")
@@ -1801,7 +1863,7 @@ class WhyMarkersQuerySerializer(serializers.Serializer):
 class WhyMarkerSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     project_id = serializers.UUIDField()
-    kind = serializers.ChoiceField(choices=[RELEASE])
+    kind = serializers.ChoiceField(choices=list(SENT_KINDS))
     name = serializers.CharField()
     at = serializers.DateTimeField()
     # "api" when recorded with an API key, "ui" when signed in.
@@ -1880,7 +1942,7 @@ class WhyMarkersView(InsightsLicenseRequired, APIView):
             return self._gm.not_found("Project not found")
         same = {
             "project": project,
-            "kind": RELEASE,
+            "kind": data.get("kind") or RELEASE,
             "name": data["name"],
             "at": data["at"],
         }
@@ -1929,7 +1991,9 @@ class WhyMarkersView(InsightsLicenseRequired, APIView):
         project = _project(request, query["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        found = ChangeMarker.no_workspace_objects.filter(project=project, kind=RELEASE)
+        found = ChangeMarker.no_workspace_objects.filter(
+            project=project, kind__in=query.get("kinds") or [RELEASE]
+        )
         if query.get("start") is not None:
             found = found.filter(at__gte=query["start"])
         if query.get("end") is not None:

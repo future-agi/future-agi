@@ -205,7 +205,15 @@ function planNotice(plan) {
  * Asks "Did this session involve “<topic>”?" of the report's sessions, then
  * keeps asking it of every new session through a live eval task.
  */
-function CreateEvalStep({ n, projectId, topic, run, sample, step }) {
+export function CreateEvalStep({
+  n,
+  projectId,
+  topic,
+  run,
+  sample,
+  step,
+  title = "Create eval",
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useSafeAuthContext();
@@ -346,7 +354,7 @@ function CreateEvalStep({ n, projectId, topic, run, sample, step }) {
     <>
       <StepTile
         n={n}
-        title="Create eval"
+        title={title}
         meta={meta}
         done={Boolean(task)}
         tip={tip}
@@ -357,7 +365,7 @@ function CreateEvalStep({ n, projectId, topic, run, sample, step }) {
         <ConfirmStepDrawer
           open
           onClose={() => setOpen(false)}
-          title="Create eval"
+          title={title}
           subtitle={topic.name}
           projectId={projectId}
           sample={sample}
@@ -380,6 +388,7 @@ function CreateEvalStep({ n, projectId, topic, run, sample, step }) {
 }
 
 CreateEvalStep.propTypes = {
+  title: PropTypes.string,
   n: PropTypes.number.isRequired,
   projectId: PropTypes.string.isRequired,
   topic: PropTypes.object.isRequired,

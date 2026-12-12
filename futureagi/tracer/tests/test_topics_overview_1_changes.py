@@ -1,0 +1,491 @@
+"""Worth your attention: the change cards (tracer/services/topics/changes.py).
+
+Story kinds on the built-in lenses (a drop after a release, new, unmet,
+silent, the cheaper route), the generated set on custom lenses (drop and
+mixed, peaks, volume, unresolved), the hero, at most three cards with each
+topic once, and the filtered notes (F123). Facts are written through
+topics-2's store; the release attribution, the split suggestions and the
+filters' reader are faked.
+"""
+
+from __future__ import annotations
+
+import sys
+import types
+import uuid
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from tracer.services.topics import changes, scope, split, store
+from tracer.tests._topics import live, topic
+
+pytestmark = pytest.mark.django_db
+
+NOW = timezone.now().replace(microsecond=0)
+WINDOW = (NOW - timedelta(days=7), NOW)
+THIS_WEEK = NOW - timedelta(hours=2)
+LAST_WEEK = NOW - timedelta(days=8)
+
+
+@pytest.fixture(autouse=True)
+def quiet_helpers(monkeypatch):
+    """No release attribution, no split suggestions, no why lookup."""
+    monkeypatch.setitem(sys.modules, "tracer.services.topics.release_attribution", None)
+    monkeypatch.setitem(sys.modules, "tracer.services.why.lookup", None)
+    monkeypatch.setattr(split, "suggest", lambda *args, **kwargs: [])
+
+
+def attributed(monkeypatch, name="Prompt v2.4", at=None):
+    module = types.ModuleType("tracer.services.topics.release_attribution")
+    marker_id = str(uuid.uuid4())
+    when = at or NOW - timedelta(days=3)
+
+    def attribute(project, lens, topic_id, *, window, measure_id):
+        return [
+            {
+                "id": marker_id,
+                "name": name,
+                "at": when,
+                "kind": "release",
+                "attributed": True,
+                "rule": "rate_gap",
+            }
+        ]
+
+    module.attribute = attribute
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    return marker_id
+
+
+def fact(project, owner, *, lens="want", started_at=THIS_WEEK, **fields):
+    row = {
+        "user_id": "",
+        "started_at": started_at,
+        "last_seen_at": started_at,
+        "summary": "A session",
+        "lens_readings": {},
+        "outcome": "resolved",
+        "sentiment": None,
+        "feeling": "",
+        "failure_present": False,
+        "failure_mode": "",
+        "signals": {},
+        "no_tool": False,
+        "silent_failure": False,
+        "language": "",
+        "quotes": [],
+        "broke_turn": None,
+        "metrics": {},
+        "attrs": {},
+        "evals": {},
+        "embeddings": {},
+        "embed_model": "hash-v1",
+        "reading_mode": "model",
+        "read_at": started_at,
+    }
+    row.update(fields)
+    made = store.upsert_fact(project, "sessions", str(uuid.uuid4()), **row)
+    store.assign(
+        project,
+        lens,
+        made,
+        str(owner.id) if owner is not None else None,
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    return made
+
+
+def many(
+    project,
+    owner,
+    n,
+    resolved,
+    *,
+    lens="want",
+    started_at=THIS_WEEK,
+    bad="unresolved",
+    **fields,
+):
+    return [
+        fact(
+            project,
+            owner,
+            lens=lens,
+            started_at=started_at,
+            outcome="resolved" if i < resolved else bad,
+            **fields,
+        )
+        for i in range(n)
+    ]
+
+
+def also_in(project, facts, lens, owner):
+    for made in facts:
+        store.assign(
+            project,
+            lens,
+            made,
+            str(owner.id),
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+
+
+def cards(project, lens="want", **kwargs):
+    kwargs.setdefault("window", WINDOW)
+    kwargs.setdefault("compare", "prev7")
+    kwargs.setdefault(
+        "measure_id", "resolution_rate" if lens != "short" else "ended_badly"
+    )
+    kwargs.setdefault("unit_ids", None)
+    kwargs.setdefault("filters", [])
+    return changes.cards(project, lens, **kwargs)
+
+
+def by_topic(result):
+    return {card["topic_id"]: card for card in result["cards"]}
+
+
+# ── Goals ───────────────────────────────────────────────────────────────────
+def test_goal_rules():
+    # A drop of 5 points or more: back to the level before, floored to 5.
+    assert changes.rate_goal(0.61, 0.92, 0.8, True) == pytest.approx(0.9)
+    # Below the average: up to it.
+    assert changes.rate_goal(0.6, 0.62, 0.77, True) == pytest.approx(0.75)
+    # Healthy: 5 points under today.
+    assert changes.rate_goal(0.91, 0.9, 0.8, True) == pytest.approx(0.85)
+    # Clamped between 5% and 95%.
+    assert changes.rate_goal(1.0, None, None, True) == pytest.approx(0.95)
+    # Lower is better mirrors the rule.
+    assert changes.rate_goal(0.4, 0.1, 0.2, False) == pytest.approx(0.1)
+    assert changes.count_goal(231, 150) == 150
+    assert changes.count_goal(100, 98) == 70
+
+
+# ── Built-in lens stories ───────────────────────────────────────────────────
+def test_a_drop_after_an_attributed_release_is_the_hero(observe_project, monkeypatch):
+    live(observe_project)
+    marker_id = attributed(monkeypatch)
+    refunds = topic(observe_project, "Refund status")
+    login = topic(observe_project, "Login")
+    many(observe_project, refunds, 100, 61)
+    many(observe_project, refunds, 100, 92, started_at=LAST_WEEK)
+    many(observe_project, login, 100, 95)
+    many(observe_project, login, 100, 95, started_at=LAST_WEEK)
+
+    result = cards(observe_project)
+    first = result["cards"][0]
+    assert result["hero_id"] == "c1"
+    assert first["id"] == "c1"
+    assert first["kind"] == "regression"
+    assert first["topic_id"] == str(refunds.id)
+    assert first["title"] == "Refund status dropped after v2.4"
+    assert first["marker"]["id"] == marker_id
+    assert first["chip"] == "got_worse"
+    assert first["goal"] == pytest.approx(0.9)
+    assert first["value"]["now"] == pytest.approx(0.61)
+    assert first["value"]["before"] == pytest.approx(0.92)
+    assert first["action"] == {"id": "simulate_fix", "label": "Simulate fix"}
+    assert len(first["series"]) == 14
+    assert first["filtered_note"] is None
+    assert first["tooltip"].startswith("Resolution rate 92% to 61% this week.")
+
+
+def test_a_drop_without_a_release_keeps_the_plain_title(observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 100, 61)
+    many(observe_project, refunds, 100, 92, started_at=LAST_WEEK)
+    first = cards(observe_project)["cards"][0]
+    assert first["title"] == "Refund status dropped"
+    assert first["marker"] is None
+
+
+def test_a_new_topic_card(observe_project):
+    live(observe_project)
+    fresh = topic(observe_project, "Gift cards", first_seen_at=NOW - timedelta(days=2))
+    many(observe_project, fresh, 40, 30)
+    card = by_topic(cards(observe_project))[str(fresh.id)]
+    assert card["kind"] == "new"
+    assert card["title"] == "New: Gift cards"
+    assert card["tooltip"].endswith("25% end unresolved.")
+    assert card["chip"] == "new"
+    assert card["action"]["id"] == "open_topic"
+
+
+def test_an_unmet_card(observe_project):
+    live(observe_project)
+    address = topic(observe_project, "Address change")
+    many(observe_project, address, 40, 10, no_tool=True)
+    result = cards(observe_project)
+    card = by_topic(result)[str(address.id)]
+    assert card["kind"] == "unmet"
+    assert card["title"] == "Unmet: Address change"
+    assert card["chip"] == "no_tool"
+    assert card["action"]["id"] == "copy_request"
+    assert result["hero_id"] is None
+
+
+def test_the_silent_card_thresholds(observe_project):
+    live(observe_project)
+    quiet = topic(observe_project, "Order status")
+    small = topic(observe_project, "Rare thing")
+    noisy = topic(observe_project, "Login")
+    rest = topic(observe_project, "Billing")
+    many(
+        observe_project,
+        quiet,
+        40,
+        40,
+        signals={"reasked": 1},
+        metrics={"error_count": 0},
+    )
+    many(
+        observe_project,
+        small,
+        20,
+        20,
+        signals={"reasked": 1},
+        metrics={"error_count": 0},
+    )
+    many(
+        observe_project,
+        noisy,
+        40,
+        40,
+        signals={"reasked": 1},
+        metrics={"error_count": 2},
+    )
+    many(
+        observe_project,
+        rest,
+        300,
+        300,
+        signals={"reasked": 0},
+        metrics={"error_count": 0},
+    )
+    result = by_topic(cards(observe_project))
+    card = result[str(quiet.id)]
+    assert card["kind"] == "silent"
+    assert card["title"] == "Order status: no errors logged"
+    assert card["chip"] == "no_errors"
+    assert "of users asked again" in card["tooltip"]
+    assert card["tooltip"].endswith("Error Feed shows nothing.")
+    # Too few units, or errors logged: no silent card.
+    assert str(small.id) not in result or result[str(small.id)]["kind"] != "silent"
+    assert str(noisy.id) not in result or result[str(noisy.id)]["kind"] != "silent"
+
+
+def test_the_cost_card_with_a_cheaper_model(observe_project):
+    live(observe_project)
+    status = topic(observe_project, "Order status")
+    many(
+        observe_project,
+        status,
+        100,
+        100,
+        metrics={"cost_usd": 0.1},
+        attrs={"model": "big"},
+    )
+    many(
+        observe_project,
+        status,
+        100,
+        100,
+        metrics={"cost_usd": 0.04},
+        attrs={"model": "small"},
+    )
+    card = by_topic(cards(observe_project))[str(status.id)]
+    assert card["kind"] == "cost"
+    assert card["title"] == (
+        "Same answers for less: Order status on a cheaper route (estimated 43% lower cost)"
+    )
+    assert card["chip"] == "costs_most"
+    assert card["value"]["now"] == pytest.approx(0.07)
+    assert card["value"]["before"] == pytest.approx(0.04)
+    assert card["value"]["unit"] == "usd"
+
+
+def test_the_cost_card_without_a_cheaper_model_has_no_estimate(observe_project):
+    live(observe_project)
+    status = topic(observe_project, "Order status")
+    many(
+        observe_project,
+        status,
+        100,
+        100,
+        metrics={"cost_usd": 0.1},
+        attrs={"model": "big"},
+    )
+    card = by_topic(cards(observe_project))[str(status.id)]
+    assert card["title"] == "Same answers for less: Order status on a cheaper route"
+    assert card["value"]["before"] is None
+
+
+def test_a_count_drop_on_falls_short(observe_project):
+    live(observe_project)
+    broke = topic(observe_project, "Said done, tool failed", lens="short")
+    many(observe_project, broke, 100, 0, lens="short")
+    many(observe_project, broke, 40, 0, lens="short", started_at=LAST_WEEK)
+    first = cards(observe_project, lens="short")["cards"][0]
+    assert first["kind"] == "regression"
+    assert first["title"] == "Said done, tool failed: 2.5×"
+    assert first["value"]["unit"] == "count"
+    assert first["goal"] is not None
+
+
+# ── The generated set (custom and feel lenses) ──────────────────────────────
+def test_the_custom_lens_generator(observe_project):
+    live(
+        observe_project,
+        lenses=["want", {"id": "reason", "name": "Reason", "question": "Why?"}],
+    )
+    drop = topic(observe_project, "Late refund", lens="reason")
+    peak = topic(observe_project, "Card declined", lens="reason")
+    grew = topic(observe_project, "Bigger", lens="reason")
+    gift = topic(observe_project, "Gift cards", first_seen_at=NOW - timedelta(days=1))
+    billing = topic(observe_project, "Billing")
+
+    dropped = many(observe_project, drop, 100, 60, lens="reason")
+    many(observe_project, drop, 100, 90, lens="reason", started_at=LAST_WEEK)
+    also_in(observe_project, dropped[:20], "want", gift)
+    peaked = many(observe_project, peak, 40, 40, lens="reason")
+    also_in(observe_project, peaked, "want", billing)
+    many(observe_project, grew, 60, 60, lens="reason")
+    many(observe_project, grew, 40, 40, lens="reason", started_at=LAST_WEEK)
+
+    result = cards(observe_project, lens="reason")
+    kinds = [card["kind"] for card in result["cards"]]
+    assert kinds == ["mix_changed", "peaks", "grew"]
+    mixed, peaks, volume = result["cards"]
+    assert mixed["title"] == "Late refund: the mix changed"
+    assert mixed["tooltip"].startswith("New Gift cards (")
+    assert mixed["tooltip"].endswith("is 20% of it now.")
+    assert peaks["title"] == "Card declined peaks on billing"
+    assert peaks["value"]["now"] == pytest.approx(1.0)
+    assert volume["title"] == "Bigger up 50% this week"
+    assert volume["chip"] == "grew"
+    assert len({card["topic_id"] for card in result["cards"]}) == 3
+    assert result["hero_id"] is None
+
+
+def test_the_generator_fills_with_unresolved_topics(observe_project):
+    live(
+        observe_project,
+        lenses=["want", {"id": "reason", "name": "Reason", "question": "Why?"}],
+    )
+    worst = topic(observe_project, "Lost parcel", lens="reason")
+    many(observe_project, worst, 10, 5, lens="reason")
+    card = cards(observe_project, lens="reason")["cards"][0]
+    assert card["kind"] == "most_unresolved"
+    assert card["title"] == "Lost parcel: 50% end unresolved"
+    assert card["chip"] == "worth_a_look"
+    assert card["tooltip"] == "5 of its 10 sessions this week ended unresolved."
+
+
+def test_at_most_three_cards_each_topic_once(observe_project):
+    live(observe_project)
+    for i in range(5):
+        owner = topic(
+            observe_project, f"Topic {i}", first_seen_at=NOW - timedelta(days=1)
+        )
+        many(observe_project, owner, 40, 10, no_tool=True)
+    result = cards(observe_project)
+    assert len(result["cards"]) == 3
+    assert len({card["topic_id"] for card in result["cards"]}) == 3
+    assert [card["id"] for card in result["cards"]] == ["c1", "c2", "c3"]
+
+
+def test_feel_cards_are_never_the_hero(observe_project):
+    live(observe_project)
+    calm = topic(observe_project, "Calm", lens="feel")
+    many(observe_project, calm, 100, 61, lens="feel")
+    many(observe_project, calm, 100, 92, lens="feel", started_at=LAST_WEEK)
+    result = cards(observe_project, lens="feel")
+    assert result["cards"][0]["kind"] == "regression"
+    assert result["hero_id"] is None
+    assert result["cards"][0]["action"]["id"] == "open_topic"
+
+
+# ── Filtered notes (F123) ───────────────────────────────────────────────────
+def fake_scope(monkeypatch, by_window):
+    """The filters keep ``by_window(window)`` units."""
+    monkeypatch.setattr(
+        scope,
+        "matching_unit_ids",
+        lambda project_id, unit, filters, window, limit=50000: by_window(window),
+    )
+
+
+FILTER = [
+    {
+        "column_id": "service_version",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "v2.4",
+        },
+    }
+]
+
+
+def test_filtered_to_the_release_only_there_is_no_before(observe_project, monkeypatch):
+    live(observe_project)
+    attributed(monkeypatch, name="v2.4")
+    refunds = topic(observe_project, "Refund status")
+    now_facts = many(
+        observe_project, refunds, 100, 61, attrs={"service_version": "v2.4"}
+    )
+    many(
+        observe_project,
+        refunds,
+        100,
+        92,
+        started_at=LAST_WEEK,
+        attrs={"service_version": "v2.3"},
+    )
+    kept = {f.unit_id for f in now_facts}
+    # Before the release no unit carries v2.4: the filters keep none there.
+    fake_scope(monkeypatch, lambda window: kept if window[1] > WINDOW[0] else set())
+    first = cards(observe_project, unit_ids=kept, filters=FILTER)["cards"][0]
+    assert first["filtered_note"] == "Filtered to v2.4 only, so there is no before"
+    assert first["marker"] is None
+    assert first["value"]["before"] is None
+    assert first["title"] == "Refund status dropped"
+
+
+def test_filters_that_leave_the_release_out(observe_project, monkeypatch):
+    live(observe_project)
+    attributed(monkeypatch, name="v2.4")
+    refunds = topic(observe_project, "Refund status")
+    now_facts = many(
+        observe_project, refunds, 100, 61, attrs={"service_version": "v2.3"}
+    )
+    before = many(
+        observe_project,
+        refunds,
+        100,
+        92,
+        started_at=LAST_WEEK,
+        attrs={"service_version": "v2.3"},
+    )
+    kept = {f.unit_id for f in now_facts}
+    kept_before = {f.unit_id for f in before}
+    fake_scope(
+        monkeypatch, lambda window: kept if window[1] > WINDOW[0] else kept_before
+    )
+    first = cards(observe_project, unit_ids=kept, filters=FILTER)["cards"][0]
+    assert (
+        first["filtered_note"]
+        == "The filters leave out v2.4, so this drop is not in these sessions"
+    )
+    assert first["marker"] is None
+    assert first["value"]["before"] == pytest.approx(0.92)
+
+
+def test_no_cards_without_topics(observe_project):
+    live(observe_project)
+    assert cards(observe_project) == {"hero_id": None, "cards": []}

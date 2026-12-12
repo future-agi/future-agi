@@ -1,0 +1,196 @@
+"""What Topics costs (GET /tracer/topics/pricing/, E38) and adding a Topics
+view to a dashboard (POST /tracer/topics/dashboard-widget/, E43).
+
+Pricing reads only, so Viewers may use it; where nothing is billed every
+credit number is null. No dashboard widget can show a Topics view yet, so
+E43 always answers 409 widget_unsupported, after the usual checks: a Viewer
+is refused the write, a project outside the caller's scope is not found,
+and a view that isn't one is a bad request.
+"""
+
+from __future__ import annotations
+
+import sys
+import types
+
+import pytest
+from django.core.cache import cache
+from django.urls import include, path
+from rest_framework import status
+
+from tracer.models.topics import TopicConfig, TopicConfigStatus
+from tracer.serializers.topics_org import TopicsPricingResponseSerializer
+from tracer.tests._topics import elsewhere, live, switch_on, viewer
+from tracer.tests.test_instant_eval_insights_licensing import (
+    _keep_service_state as _keep_service_state,
+)
+from tracer.views.topics import org as org_views
+from tracer.views.topics.org import TopicsDashboardWidgetView, TopicsPricingView
+
+urlpatterns = [
+    path("tracer/topics/pricing/", TopicsPricingView.as_view(), name="topics-pricing"),
+    path(
+        "tracer/topics/dashboard-widget/",
+        TopicsDashboardWidgetView.as_view(),
+        name="topics-dashboard-widget",
+    ),
+    path("", include("tfc.urls")),
+]
+
+pytestmark = [pytest.mark.django_db, pytest.mark.urls(__name__)]
+
+PRICING = "/tracer/topics/pricing/"
+WIDGET = "/tracer/topics/dashboard-widget/"
+
+
+@pytest.fixture(autouse=True)
+def topics_on(_keep_service_state, settings, monkeypatch):
+    switch_on(settings, monkeypatch, "insights")
+    cache.clear()
+    yield settings
+    cache.clear()
+
+
+@pytest.fixture
+def billed(monkeypatch):
+    """A Topics billing module that bills, with fixed prices."""
+    module = types.ModuleType("ee.agenthub.topics.billing")
+    prices = {"fast": 2.0, "balanced": 6.0, "thorough": 12.0}
+    module.applies = lambda organization: True
+    module.price_per_1k = lambda model: prices[model]
+    module.model_reads = lambda project, since: 43000
+    module.credits_summary = lambda organization, project: {
+        "per_1k_sessions": 2.0,
+        "month_to_date": 12.4,
+        "week_estimate": 86,
+        "cap": 500.0,
+        "used": 12.4,
+        "paused": True,
+        "billed": True,
+    }
+    monkeypatch.setattr(org_views, "_topics_billing", lambda: module)
+    monkeypatch.setattr(org_views, "_ask_per_1k", lambda: 59)
+    monkeypatch.setattr(org_views, "_reports_per_1k", lambda project: 1000)
+    return module
+
+
+# ─── E38 ─────────────────────────────────────────────────────────────────────
+def test_nothing_is_priced_where_nothing_is_billed(
+    auth_client, observe_project, monkeypatch
+):
+    module = types.ModuleType("ee.agenthub.topics.billing")
+    module.applies = lambda organization: False
+    monkeypatch.setattr(org_views, "_topics_billing", lambda: module)
+    live(observe_project, credit_cap=200.0)
+
+    response = auth_client.get(PRICING, {"project_id": str(observe_project.id)})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert TopicsPricingResponseSerializer(data=response.json()).is_valid()
+    assert response.json()["result"] == {
+        "billed": False,
+        "per_1k": {
+            "topics": {"fast": None, "balanced": None, "thorough": None},
+            "ask": None,
+            "reports": None,
+        },
+        "week_estimate": {"sessions": None, "credits": None},
+        "cap": {"credits": 200.0, "used": None, "paused": False},
+    }
+
+
+def test_nothing_is_priced_without_the_billing_module(
+    auth_client, observe_project, monkeypatch
+):
+    import ee.agenthub.topics as topics_package
+
+    monkeypatch.delattr(topics_package, "billing", raising=False)
+    monkeypatch.setitem(sys.modules, "ee.agenthub.topics.billing", None)
+    assert org_views._topics_billing() is None
+    response = auth_client.get(PRICING, {"project_id": str(observe_project.id)})
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["billed"] is False
+
+
+def test_a_billed_project_is_priced(auth_client, observe_project, billed):
+    TopicConfig.objects.create(
+        project=observe_project,
+        enabled=True,
+        status=TopicConfigStatus.PAUSED_CREDITS,
+        credit_cap=500.0,
+    )
+
+    response = auth_client.get(PRICING, {"project_id": str(observe_project.id)})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert TopicsPricingResponseSerializer(data=response.json()).is_valid()
+    result = response.json()["result"]
+    assert result["billed"] is True
+    assert result["per_1k"] == {
+        "topics": {"fast": 2.0, "balanced": 6.0, "thorough": 12.0},
+        "ask": 59,
+        "reports": 1000,
+    }
+    assert result["week_estimate"] == {"sessions": 43000, "credits": 86}
+    assert result["cap"] == {"credits": 500.0, "used": 12.4, "paused": True}
+
+
+def test_a_viewer_reads_the_pricing(organization, workspace, observe_project, billed):
+    response = viewer(organization, workspace).get(
+        PRICING, {"project_id": str(observe_project.id)}
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+
+
+def test_a_project_outside_the_callers_scope_is_not_found(
+    auth_client, organization, user, billed
+):
+    other = elsewhere(organization, user)
+    response = auth_client.get(PRICING, {"project_id": str(other.id)})
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_pricing_is_not_found_while_topics_is_off(
+    auth_client, observe_project, topics_on
+):
+    topics_on.TOPICS_TAB = False
+    response = auth_client.get(PRICING, {"project_id": str(observe_project.id)})
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+# ─── E43 ─────────────────────────────────────────────────────────────────────
+def test_dashboards_cant_show_a_topics_view_yet(auth_client, observe_project):
+    for body in (
+        {"project_id": None, "view": "org_overview", "params": {}},
+        {"project_id": str(observe_project.id), "view": "explore:moved"},
+        {"view": "map"},
+    ):
+        response = auth_client.post(WIDGET, body, format="json")
+        assert response.status_code == status.HTTP_409_CONFLICT, response.content
+        assert response.json()["code"] == "widget_unsupported"
+    assert org_views.DASHBOARD_WIDGET_SUPPORTED is False
+
+
+def test_a_viewer_may_not_add_a_widget(organization, workspace, observe_project):
+    response = viewer(organization, workspace).post(
+        WIDGET,
+        {"project_id": None, "view": "org_overview", "params": {}},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_a_widget_for_a_project_outside_scope_is_not_found(
+    auth_client, organization, user
+):
+    other = elsewhere(organization, user)
+    response = auth_client.post(
+        WIDGET, {"project_id": str(other.id), "view": "org_overview"}, format="json"
+    )
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.parametrize("view", ["explore:nothing", "dashboard", "", "map;drop"])
+def test_a_view_that_isnt_one_is_refused(auth_client, view):
+    response = auth_client.post(WIDGET, {"view": view}, format="json")
+    assert response.status_code == status.HTTP_400_BAD_REQUEST

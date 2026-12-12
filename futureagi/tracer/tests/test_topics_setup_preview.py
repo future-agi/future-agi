@@ -1,0 +1,449 @@
+"""Topics setup preview: POST /tracer/topics/setup/preview/ and GET
+/tracer/topics/setup/preview/<id>/.
+
+Starting a preview needs the topics entitlement (402), Topics switched on
+(404), the model gate (402), a place in the organization's hourly bound
+(429), the credit check and write access (Viewers get 403). The preview runs
+in a workflow, here started by hand: what it finds is kept for the setup
+page without session text, a failure is shown with a fixed reason, and
+either way Topics stays off. Previews of other organizations, and unknown or
+expired ones, are not found.
+"""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from django.core.cache import cache
+from rest_framework import status
+
+from accounts.models.organization import Organization
+from tracer.models.topics import TopicConfig, TopicConfigStatus
+from tracer.services.topics import setup_preview
+from tracer.tests._topics import (
+    elsewhere,
+    member,
+    switch_on,
+    viewer,
+    without_workspace,
+)
+from tracer.tests.test_instant_eval_insights_licensing import (
+    _keep_service_state as _keep_service_state,
+)
+from tracer.tests.test_instant_eval_insights_licensing import enterprise
+from tracer.views.topics import setup as setup_views
+
+pytestmark = pytest.mark.django_db
+
+PREVIEW = "/tracer/topics/setup/preview/"
+ERRORED = {
+    "column_id": "status",
+    "filter_config": {
+        "col_type": "SYSTEM_METRIC",
+        "filter_type": "text",
+        "filter_op": "equals",
+        "filter_value": "ERROR",
+    },
+}
+SESSION_TEXT = "User: my card 4242 4242 4242 4242 was charged twice"
+FOUND = {
+    "population": 52_000,
+    "sampled": 500,
+    "summarised": 498,
+    "topics": [
+        {
+            "lens": "want",
+            "name": "Refunds",
+            "description": f"Users saying “{SESSION_TEXT}”.",
+            "sessions": 120,
+            "outcomes": {"resolved": 80, "unresolved": 40},
+            "session_ids": ["s1", "s2"],
+            "summary": SESSION_TEXT,
+            "subtopics": [
+                {
+                    "name": "Double charges",
+                    "description": SESSION_TEXT,
+                    "sessions": 30,
+                    "outcomes": {"resolved": 10},
+                    "session_ids": ["s2"],
+                    "quotes": [SESSION_TEXT],
+                }
+            ],
+        },
+        {
+            "lens": "feel",
+            "name": "Annoyed",
+            "description": "",
+            "sessions": 60,
+            "outcomes": {"unresolved": 60},
+            "session_ids": ["s3"],
+            "subtopics": [],
+        },
+    ],
+}
+
+
+@pytest.fixture(autouse=True)
+def topics_on(_keep_service_state, settings, monkeypatch):
+    switch_on(settings, monkeypatch, "turing_models")
+    monkeypatch.setattr(setup_preview, "daily_population", lambda *a, **kw: [])
+    return settings
+
+
+@pytest.fixture(autouse=True)
+def started(monkeypatch):
+    """Workflows are started on Temporal; record what was asked instead."""
+    inputs = []
+    monkeypatch.setattr(setup_views, "_start", inputs.append)
+    return inputs
+
+
+def start(client, project, **body):
+    return client.post(PREVIEW, {"project_id": str(project.id), **body}, format="json")
+
+
+def read(client, preview_id):
+    return client.get(f"{PREVIEW}{preview_id}/")
+
+
+def discovering(found=None, error=None):
+    """The discovery library with its sampling, reading and grouping
+    replaced: it finds ``found``, or raises ``error``."""
+    from ee.agenthub.topics import discover
+
+    asked = []
+
+    def run(project_id, **kwargs):
+        asked.append((project_id, kwargs))
+        if error is not None:
+            raise error
+        return found
+
+    return SimpleNamespace(
+        scope_with_window=discover.scope_with_window,
+        EmbeddingsUnavailable=discover.EmbeddingsUnavailable,
+        discover=run,
+        asked=asked,
+    )
+
+
+# ─── Starting ────────────────────────────────────────────────────────────────
+def test_a_preview_starts_with_the_projects_scope_and_reads_as_running(
+    auth_client, observe_project, organization, started
+):
+    TopicConfig.objects.create(project=observe_project, scope_filters=[ERRORED])
+
+    response = start(auth_client, observe_project)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    preview_id = response.json()["result"]["preview_id"]
+    (asked,) = started
+    assert asked.preview_id == preview_id
+    assert asked.organization_id == str(organization.id)
+    assert asked.project_id == str(observe_project.id)
+    assert asked.sample_size == 500
+    assert [item["column_id"] for item in asked.scope_filters] == ["status"]
+    running = read(auth_client, preview_id)
+    assert running.status_code == status.HTTP_200_OK, running.content
+    assert running.json()["result"] == {
+        "status": "running",
+        "kind": "setup",
+        "daily": [],
+        "first_finding": None,
+        "population": None,
+        "sampled": None,
+        "topics": [],
+        "estimate": {
+            "sessions_per_month": None,
+            "credits_per_month": None,
+            "credits_per_week": None,
+            "credits_30_days": None,
+        },
+        "error": "",
+    }
+    # Previewing leaves Topics off.
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.status == TopicConfigStatus.OFF and config.enabled is False
+
+
+def test_a_preview_reads_the_scope_it_is_given(auth_client, observe_project, started):
+    response = start(
+        auth_client, observe_project, scope_filters=[ERRORED], sample_size=50
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (asked,) = started
+    assert asked.sample_size == 50
+    assert [item["column_id"] for item in asked.scope_filters] == ["status"]
+    # A preview saves no settings.
+    assert not TopicConfig.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"sample_size": 501},
+        {"sample_size": 0},
+        {"scope_filters": [{"column_id": "status"}]},
+    ],
+)
+def test_a_preview_refuses_an_invalid_request(
+    auth_client, observe_project, started, body
+):
+    response = start(auth_client, observe_project, **body)
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert started == []
+
+
+def test_a_preview_that_cannot_start_is_refused_and_leaves_topics_off(
+    auth_client, observe_project, monkeypatch
+):
+    def unreachable(input):
+        raise RuntimeError("temporal is down at 10.0.0.7")
+
+    monkeypatch.setattr(setup_views, "_start", unreachable)
+    TopicConfig.objects.create(project=observe_project)
+
+    response = start(auth_client, observe_project)
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert "10.0.0.7" not in response.content.decode()
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.status == TopicConfigStatus.OFF and config.enabled is False
+
+
+# ─── What a preview finds ────────────────────────────────────────────────────
+@pytest.mark.requires_ee
+def test_a_done_preview_shows_its_topics_and_keeps_no_session_text(
+    auth_client, observe_project, started
+):
+    from tfc.temporal.topics.activities import run_preview
+
+    preview_id = start(auth_client, observe_project).json()["result"]["preview_id"]
+    library = discovering(FOUND)
+
+    run_preview(started[0], library)
+
+    ((project_id, asked),) = library.asked
+    assert project_id == str(observe_project.id)
+    # The project's lenses (the built-in three) and its settings.
+    assert asked["lenses"] == ["want", "short", "feel"]
+    assert asked["redact_pii"] is False
+    assert asked["sample_size"] == 500
+    response = read(auth_client, preview_id)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"] == {
+        "status": "done",
+        "kind": "setup",
+        "daily": [],
+        "first_finding": setup_preview.first_finding(setup_preview.get(preview_id)),
+        "population": 52_000,
+        "sampled": 500,
+        "topics": [
+            {
+                "lens": "want",
+                "name": "Refunds",
+                "sessions": 120,
+                "outcomes": {"resolved": 80, "unresolved": 40},
+            },
+            {
+                "lens": "feel",
+                "name": "Annoyed",
+                "sessions": 60,
+                "outcomes": {"unresolved": 60},
+            },
+        ],
+        # The scope had no dates of its own, so the sample came from a month.
+        "estimate": {
+            "sessions_per_month": 52_000,
+            "credits_per_month": None,
+            "credits_per_week": None,
+            "credits_30_days": None,
+        },
+        "error": "",
+    }
+    entry = setup_preview.get(preview_id)
+    assert SESSION_TEXT not in str(entry)
+    assert "4242" not in str(entry)
+    assert entry["topics"][0]["session_ids"] == ["s1", "s2"]
+    assert entry["topics"][0]["subtopics"][0]["name"] == "Double charges"
+    assert not TopicConfig.objects.exists()
+
+
+@pytest.mark.requires_ee
+def test_a_failed_preview_shows_a_fixed_reason_and_leaves_topics_off(
+    auth_client, observe_project, started
+):
+    from temporalio.exceptions import ApplicationError
+
+    from ee.agenthub.topics.discover import EmbeddingsUnavailable
+    from tfc.temporal.topics.activities import PREVIEW_ERROR, run_preview
+
+    TopicConfig.objects.create(project=observe_project, coverage_rate=0.5)
+    preview_id = start(auth_client, observe_project).json()["result"]["preview_id"]
+
+    failing = discovering(error=EmbeddingsUnavailable("at 10.0.0.7"))
+    with pytest.raises(ApplicationError) as raised:
+        run_preview(started[0], failing)
+    assert raised.value.type == PREVIEW_ERROR
+    assert raised.value.details == ("embeddings_unavailable",)
+    # What the workflow's failure step records.
+    setup_preview.fail(preview_id, raised.value.details[0])
+
+    result = read(auth_client, preview_id).json()["result"]
+    assert result["status"] == "failed"
+    assert result["topics"] == []
+    assert result["error"] == setup_preview.FAILURES["embeddings_unavailable"]
+    assert "10.0.0.7" not in str(result)
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.status == TopicConfigStatus.OFF and config.enabled is False
+    assert config.coverage_rate == 0.5
+
+
+def test_an_unknown_code_reads_as_a_failed_preview(auth_client, observe_project):
+    preview_id = start(auth_client, observe_project).json()["result"]["preview_id"]
+    setup_preview.fail(preview_id, "Traceback: secret")
+    result = read(auth_client, preview_id).json()["result"]
+    assert result["error"] == setup_preview.FAILURES["failed"]
+    assert "secret" not in str(setup_preview.get(preview_id))
+
+
+# ─── Reading a preview ───────────────────────────────────────────────────────
+def test_an_unknown_or_expired_preview_is_not_found(auth_client, observe_project):
+    assert read(auth_client, uuid.uuid4()).status_code == status.HTTP_404_NOT_FOUND
+    preview_id = start(auth_client, observe_project).json()["result"]["preview_id"]
+    cache.delete(setup_preview._key(preview_id))
+    assert read(auth_client, preview_id).status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_previews_of_other_organizations_and_workspaces_are_not_found(
+    auth_client, observe_project, organization, user
+):
+    foreign = Organization.objects.create(name="Elsewhere")
+    theirs = setup_preview.start(
+        organization_id=foreign.id, project_id=observe_project.id
+    )
+    assert read(auth_client, theirs).status_code == status.HTTP_404_NOT_FOUND
+    hidden = elsewhere(organization, user)
+    other_workspace = setup_preview.start(
+        organization_id=organization.id, project_id=hidden.id
+    )
+    response = read(auth_client, other_workspace)
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert start(auth_client, hidden).status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_without_a_workspace_only_an_admin_reads_a_preview(
+    monkeypatch, organization, observe_project, user
+):
+    preview_id = setup_preview.start(
+        organization_id=organization.id, project_id=observe_project.id
+    )
+    client = without_workspace(monkeypatch, organization, member(organization))
+    assert read(client, preview_id).status_code == status.HTTP_404_NOT_FOUND
+    owner = without_workspace(monkeypatch, organization, user)
+    assert read(owner, preview_id).status_code == status.HTTP_200_OK
+
+
+# ─── Gates ───────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("switched_on", [True, False])
+def test_both_routes_need_the_topics_feature(
+    auth_client, observe_project, organization, topics_on, started, switched_on
+):
+    preview_id = setup_preview.start(
+        organization_id=organization.id, project_id=observe_project.id
+    )
+    enterprise("turing_models")
+    topics_on.TOPICS_TAB = switched_on
+    responses = [start(auth_client, observe_project), read(auth_client, preview_id)]
+    for response in responses:
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert response.json()["error"]["detail"]["feature"] == "insights"
+    assert started == []
+
+
+def test_both_routes_are_not_found_while_topics_is_off(
+    auth_client, observe_project, organization, topics_on, started
+):
+    preview_id = setup_preview.start(
+        organization_id=organization.id, project_id=observe_project.id
+    )
+    topics_on.TOPICS_TAB = False
+    assert start(auth_client, observe_project).status_code == 404
+    assert read(auth_client, preview_id).status_code == 404
+    assert started == []
+
+
+@pytest.mark.requires_ee
+def test_a_preview_needs_the_model_gate(auth_client, observe_project, started):
+    enterprise("topics")
+    response = start(auth_client, observe_project)
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+    assert response.json()["code"] == "CAPABILITY_DENIED"
+    assert started == []
+
+
+def test_previews_past_the_hourly_bound_are_refused(
+    auth_client, observe_project, started, monkeypatch
+):
+    monkeypatch.setattr(setup_views, "PREVIEWS_PER_HOUR", 1)
+    assert start(auth_client, observe_project).status_code == status.HTTP_200_OK
+    # Re-opening the same preview reuses it without spending again.
+    assert start(auth_client, observe_project).status_code == status.HTTP_200_OK
+    refused = start(auth_client, observe_project, scope_filters=[ERRORED])
+    assert refused.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+    assert refused.json()["code"] == "rate_limited"
+    assert len(started) == 1
+
+
+@pytest.mark.requires_ee
+def test_a_preview_over_the_credit_cap_is_refused(
+    auth_client, observe_project, started, monkeypatch
+):
+    from decimal import Decimal
+
+    from ee.usage.deployment import DeploymentMode
+    from ee.usage.schemas.billing_config import BillingConfigSchema
+    from ee.usage.schemas.events import CheckResult
+    from ee.usage.services.config import BillingConfig
+
+    config = BillingConfig(
+        BillingConfigSchema(
+            plans={},
+            dimensions={},
+            pricing_tiers={},
+            entitlements={},
+            api_call_types={},
+            ee_bands={},
+            ai_credit_models={},
+            ai_cost_markup=Decimal("1.2"),
+            eval_per_run_fee=Decimal("0.0005"),
+        )
+    )
+    monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: True))
+    monkeypatch.setattr(BillingConfig, "get", staticmethod(lambda: config))
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda org_id, event_type, amount=1: CheckResult(
+            allowed=False,
+            error_code="FREE_TIER_LIMIT",
+            reason="refused",
+            current_usage=100,
+            limit=100,
+        ),
+    )
+
+    response = start(auth_client, observe_project)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["code"] == "insights_credits"
+    assert started == []
+
+
+def test_a_viewer_cannot_start_a_preview(
+    organization, workspace, observe_project, started
+):
+    response = start(viewer(organization, workspace), observe_project)
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert started == []

@@ -563,6 +563,12 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
             ids, organization_id=organization_id
         )
     counts["why_explanations"] = _expire_why_explanations(organization_id, cutoff)
+    expired = _expire_topic_facts(organization_id, cutoff)
+    logger.info(
+        "analysis_retention_topics_expired",
+        organization_id=str(organization_id),
+        rows=expired,
+    )
     return counts
 
 
@@ -863,6 +869,7 @@ def retire_analysis_sources(
         if not run_ids:
             break
         retired += retire_insight_runs(run_ids, organization_id=project.organization_id)
+    _retire_topic_units(project_id, [*trace_ids, *session_ids], session_ids)
     # A pair records only its traces. A trace deleted alone leaves its session
     # live, so only pairs quoting the trace go; once a session is deleted, or
     # cannot be checked, every explanation showing a pair goes.
@@ -880,3 +887,114 @@ def retire_analysis_sources(
         "insight_runs": retired,
         "why_explanations": explanations,
     }
+
+
+# Topics' readings of sessions and traces (facts, their topic assignments and
+# map points) follow their source like every other copy here: retention and a
+# source delete tombstone them, and the quotes and root-cause evidence that
+# cite them are dropped. The imports stay inside the functions:
+# ee/agenthub/topics/discover.py imports this module.
+def _topic_store():
+    """Topics' store, or None in a build without it."""
+    try:
+        from tracer.services.topics import store
+    except ImportError:
+        return None
+    return store
+
+
+def _topic_erasure():
+    try:
+        from tracer.services.topics import erasure
+    except ImportError:
+        return None
+    return erasure
+
+
+def _trace_facts_of_sessions(project_id, session_ids) -> set[str]:
+    """Trace-unit facts (voice calls) whose session was deleted: a delete
+    that names only sessions still reaches them through attrs.session_id."""
+    if not session_ids:
+        return set()
+    try:
+        from tracer.models.topics import TopicSessionFact
+    except ImportError:
+        return set()
+    found: set[str] = set()
+    session_ids = list(session_ids)
+    for start in range(0, len(session_ids), BATCH_SIZE):
+        found.update(
+            str(value)
+            for value in TopicSessionFact._base_manager.using("default")
+            .filter(
+                project_id=project_id,
+                unit="traces",
+                deleted=False,
+                attrs__session_id__in=session_ids[start : start + BATCH_SIZE],
+            )
+            .values_list("unit_id", flat=True)
+        )
+    return found
+
+
+def _retire_topic_units(project_id, unit_ids, session_ids) -> int:
+    """Tombstones the Topics rows of deleted traces and sessions and drops
+    the quotes citing them. Raises on failure, so the caller's delete rolls
+    back rather than leave summaries of a deleted source behind."""
+    store = _topic_store()
+    if store is None:
+        return 0
+    ids = {str(value) for value in unit_ids if value}
+    ids |= _trace_facts_of_sessions(project_id, session_ids)
+    ordered = sorted(ids)
+    erasure = _topic_erasure()
+    retired = 0
+    for start in range(0, len(ordered), BATCH_SIZE):
+        batch = ordered[start : start + BATCH_SIZE]
+        retired += store.tombstone_units(str(project_id), batch)
+        if erasure is not None:
+            erasure.scrub_quotes(project_id, batch)
+    return retired
+
+
+def _expire_topic_facts(organization_id, cutoff: datetime) -> int:
+    """Tombstones every Topics fact of the organization read from a unit
+    that started before ``cutoff``, oldest first, and drops the quotes
+    citing them."""
+    store = _topic_store()
+    if store is None:
+        return 0
+    from tracer.models.project import Project
+    from tracer.models.topics import TopicConfig
+
+    erasure = _topic_erasure()
+    project_ids = (
+        TopicConfig._base_manager.using("default")
+        .filter(project__organization_id=organization_id)
+        .values_list("project_id", flat=True)
+    )
+    since = datetime(1970, 1, 1, tzinfo=UTC)
+    expired = 0
+    for project in (
+        Project._base_manager.using("default")
+        .filter(id__in=project_ids)
+        .iterator(chunk_size=BATCH_SIZE)
+    ):
+        while True:
+            ids = [
+                str(value)
+                for value in store.facts(project, window=(since, cutoff))
+                .order_by("started_at", "id")
+                .values_list("unit_id", flat=True)[:BATCH_SIZE]
+            ]
+            if not ids:
+                break
+            changed = store.tombstone_units(str(project.id), ids)
+            if erasure is not None:
+                erasure.scrub_quotes(project.id, ids)
+            expired += changed
+            if not changed:
+                # Nothing left to tombstone: never loop on rows the store
+                # keeps returning.
+                break
+    return expired

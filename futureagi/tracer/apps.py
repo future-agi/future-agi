@@ -40,6 +40,7 @@ class SdkConfig(AppConfig):
             shared_link,  # noqa: F401
             span_notes,  # noqa: F401
             sql_query,  # noqa: F401
+            topics,  # noqa: F401
             trace,  # noqa: F401
             trace_annotation,  # noqa: F401
             trace_error_analysis,  # noqa: F401

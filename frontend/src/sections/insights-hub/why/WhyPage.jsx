@@ -47,6 +47,7 @@ import BehaviourSection from "./BehaviourSection";
 import CauseRows from "./CauseRows";
 import ChipPopover from "./ChipPopover";
 import ScopeMenus from "./ScopeMenus";
+import TopicEvidence from "./TopicEvidence";
 import Hero from "./Hero";
 import MarkExpectedButton from "./MarkExpectedButton";
 import MethodPopover, { METHOD_TITLE } from "./MethodPopover";
@@ -454,6 +455,8 @@ function windowText(request) {
 // run answered, which can be a filtered or sampled part of the project.
 function scopeText(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
+  if (metric?.type === "topic_measure")
+    return metric.run_id ? "Topic · report sample" : "Live topic";
   return metric?.type === ASK_ANSWER
     ? "Ask run's answered rows"
     : "Whole project";
@@ -968,6 +971,7 @@ export default function WhyPage() {
         onOpenChip={openChip}
         releases={releases}
       />
+      <TopicEvidence explanation={explanation} />
       <BehaviourSection
         // Folded or open as each explanation starts, not as the last was left.
         key={explanationId}
@@ -1000,7 +1004,9 @@ export default function WhyPage() {
         // is read where the saved one was.
         projectId={ownProject ?? undefined}
       />
-      <AskAboutChange explanation={explanation} projectId={projectId} />
+      {explanation.request?.metric?.type !== "topic_measure" && (
+        <AskAboutChange explanation={explanation} projectId={projectId} />
+      )}
       <ReleaseMarkerDrawer
         open={markerFrom !== null}
         onClose={() => setMarkerFrom(null)}

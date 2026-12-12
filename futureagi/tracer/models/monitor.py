@@ -51,6 +51,12 @@ class MonitorMetricTypeChoices(models.TextChoices):
     DERIVED_METRIC = "derived_metric", "Derived metric"
     # RATE_LIMIT_ALERT = "rate_limit_alert", "Rate limit alert" # we don't have this data in the db yet, removed for now
 
+    # Topics: set on a topic page in Insights › Topics, evaluated from the
+    # Topics store (tracer.services.topics.alerts), never from ClickHouse.
+    TOPIC_MEASURE = "topic_measure", "Topic measure"
+    TOPIC_VOLUME = "topic_volume", "Topic volume"
+    TOPIC_NEW = "topic_new", "New topic"
+
 
 class ThresholdCalculationMethodChoices(models.TextChoices):
     """Choices for how threshold values are calculated or determined."""

@@ -818,6 +818,11 @@ def _switch(mode, settings, monkeypatch, organization):
     elif mode == "hosted_posthog_off":
         monkeypatch.setattr(posthog_tracker, "client", None)
     elif mode == "hosted_raises":
+        # The test process can be self-hosted with analytics disabled.
+        # Exercise the hosted tracker branch against the fake client below.
+        monkeypatch.setattr(
+            "tfc.deployment_telemetry.config.is_self_hosted_deployment", lambda: False
+        )
 
         def unreachable(*args, **kwargs):
             asked.append(("raised", None))

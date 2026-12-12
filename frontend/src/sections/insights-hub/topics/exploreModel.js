@@ -1,3 +1,4 @@
+import { FLOOR_SESSIONS } from "./api/splitApi";
 import {
   formatCost,
   formatCount,
@@ -230,7 +231,10 @@ export function exploreData({
     run,
     extra.has(measure.id) ? null : baseline,
   );
-  const fields = dimensions(run, selected ?? []);
+  // Apply the floor to the population actually selected by date and
+  // Observe filters. A local find only narrows the list of topic names.
+  const splitBlocked = Boolean(selected && selected.length < FLOOR_SESSIONS);
+  const fields = splitBlocked ? [] : dimensions(run, selected ?? []);
   const field = fields.find((f) => f.id === splitId);
   const splits = splitGroups(selected ?? [], field).map(({ name, rows }) => ({
     name,
@@ -276,6 +280,7 @@ export function exploreData({
     topics: result,
     measures,
     fields,
+    splitBlocked,
     splits: splits.map((s) => s.name),
   };
 }

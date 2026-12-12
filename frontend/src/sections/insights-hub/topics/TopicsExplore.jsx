@@ -12,13 +12,23 @@ import {
   useNavigate,
   useSearchParams,
 } from "react-router-dom";
-import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Skeleton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { paths } from "src/routes/paths";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { useWhyInHub } from "../why/whyList";
+import { topicWhyBody } from "../why/TopicWhyButton";
 import { FindTopic, MoreMenu, SortButton } from "./TopicsToolbar";
 import { saveCsv, topicsCsv, topicsCsvName } from "./topicsCsv";
 import { findTopics, sortTopics, topicQuery } from "./topicsSort";
@@ -96,6 +106,7 @@ export default function TopicsExplore({
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const why = useWhyInHub();
+  const canWrite = useCanStartRuns();
   const [rows, setRows] = useState(empty);
   const [split, setSplit] = useState("none");
   const [measure, setMeasure] = useState(null);
@@ -156,6 +167,9 @@ export default function TopicsExplore({
       }),
     [overview, config, run, data, measure, subset, baseline, split, days],
   );
+  useEffect(() => {
+    if (model.splitBlocked && split !== "none") setSplit("none");
+  }, [model.splitBlocked, split]);
   const shown = useMemo(() => {
     const found = findTopics(model.topics, find.query);
     if (sort.id === "resolution")
@@ -238,6 +252,28 @@ export default function TopicsExplore({
   const missing = !complete && !units.isLoading;
   const failed = missing || matches.failed;
   const query = topicQuery(find.query);
+  const directWhy =
+    canWrite &&
+    why.on &&
+    !filtered &&
+    !model.measure.id.startsWith("attr:") &&
+    model.measure.id !== "negative_share" &&
+    run.scope?.window?.length === 2 &&
+    Boolean(
+      topicWhyBody({
+        projectId,
+        topicId: overview.topics[0]?.id,
+        lens: lens.id,
+        measure: model.measure.id,
+        runId: run.id,
+        start: run.scope.window[0],
+        end: run.scope.window[1],
+      }),
+    );
+  const reportAction = (topic, action) =>
+    navigate(
+      `${topicPath(topic)}?${new URLSearchParams({ action, measure: model.measure.id })}`,
+    );
   const gridProps = {
     topics: shown,
     model,
@@ -281,14 +317,30 @@ export default function TopicsExplore({
               onSelect={setMeasure}
             />
           )}
-          {active !== "map" && splitOptions.length > 1 && (
-            <Choice
-              label="Split by"
-              value={split}
-              options={splitOptions}
-              onSelect={setSplit}
-            />
+          {active !== "map" && model.splitBlocked && (
+            <Tooltip describeChild title="Needs 100 sessions in the sample">
+              <Box component="span" tabIndex={0}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled
+                  aria-label="Split by: None"
+                >
+                  Split by · None
+                </Button>
+              </Box>
+            </Tooltip>
           )}
+          {active !== "map" &&
+            !model.splitBlocked &&
+            splitOptions.length > 1 && (
+              <Choice
+                label="Split by"
+                value={split}
+                options={splitOptions}
+                onSelect={setSplit}
+              />
+            )}
           {active !== "map" && comparable && (
             <Choice
               label="Compare"
@@ -415,13 +467,27 @@ export default function TopicsExplore({
               topics={shown}
               measure={model.measure}
               onOpen={onOpen}
-              onExplain={filtered ? undefined : handoffs.explain}
-              onCompare={(key) => {
-                const i = run.settings.attributes
-                  .filter((a) => a?.key)
-                  .findIndex((a) => a.key === key);
-                if (i >= 0) setSplit(`attribute-${i}`);
-              }}
+              onExplain={
+                !canWrite || filtered || directWhy
+                  ? undefined
+                  : handoffs.explain
+              }
+              onWhy={directWhy ? (t) => reportAction(t, "why") : undefined}
+              onFix={
+                canWrite && !filtered
+                  ? (t) => reportAction(t, "simulate")
+                  : undefined
+              }
+              onCompare={
+                model.splitBlocked
+                  ? undefined
+                  : (key) => {
+                      const i = run.settings.attributes
+                        .filter((a) => a?.key)
+                        .findIndex((a) => a.key === key);
+                      if (i >= 0) setSplit(`attribute-${i}`);
+                    }
+              }
               busy={handoffs.busy}
               onMore={() => {
                 section.current?.scrollIntoView?.({

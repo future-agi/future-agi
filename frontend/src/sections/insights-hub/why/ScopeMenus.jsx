@@ -7,6 +7,9 @@ function ShownScopeMenus({ explanation, projectId, onAddMarker, children }) {
   // Measure and Compare each start a new explanation and open it: while one
   // is answering, both are off, so two starts never race to open.
   const [busy, setBusy] = useState(false);
+  // The project-wide menus cannot preserve a topic scope.
+  if (explanation.request?.metric?.type === "topic_measure")
+    return <>{children}</>;
   return (
     <>
       <MeasureMenu

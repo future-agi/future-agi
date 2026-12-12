@@ -82,13 +82,13 @@ from tracer.serializers.filters import (
     ObserveGraphDataResponseSerializer,
     PageDepthExceededErrorSerializer,
 )
+from tracer.serializers.topics_assignments import TraceSessionListTopicQuerySerializer
 from tracer.serializers.trace import TraceSessionListResponseSerializer
 from tracer.serializers.trace_session import (
     TraceSessionDetailResponseSerializer,
     TraceSessionExportQuerySerializer,
     TraceSessionFilterValuesQuerySerializer,
     TraceSessionGraphDataRequestSerializer,
-    TraceSessionListQuerySerializer,
     TraceSessionRetrieveQuerySerializer,
     TraceSessionSerializer,
 )
@@ -180,6 +180,7 @@ from tracer.services.simulation_recordings import (
     spans_may_link_a_call,
     strict_mode_payload,
 )
+from tracer.services.topics.observe_filter import topic_filtered
 from tracer.services.user_filter_capabilities import is_native_user_id_filter
 from tracer.utils.bounded_csv import (
     BOUNDED_SESSION_EXPORT_PAGE_SIZE,
@@ -2114,7 +2115,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
     @_bounded_session_list_request
     @validated_request(
         read_post=True,
-        query_serializer=TraceSessionListQuerySerializer,
+        query_serializer=TraceSessionListTopicQuerySerializer,
         responses={
             200: TraceSessionListResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -2124,6 +2125,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         },
     )
     @action(detail=False, methods=["get", "post"], pagination_class=None)
+    @topic_filtered(project_from=lambda request, data: data.get("project_id"))
     def list_sessions(self, request, *args, **kwargs):
         """
         List traces filtered by project ID and project version ID with optimized queries.

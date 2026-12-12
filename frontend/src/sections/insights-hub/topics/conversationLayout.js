@@ -139,6 +139,7 @@ export function zoomCamera(start, factor) {
 export function layoutClusters(groups, width, height) {
   const count = groups.length;
   if (!count) return [];
+  if (groups[0].spatial) return layoutCloud(groups, width, height);
   const cols = Math.max(
     1,
     Math.min(count, Math.round(Math.sqrt((count * width) / (height * 1.35)))),
@@ -194,14 +195,20 @@ export function makeProjection(camera, width, height, is3d) {
 
 export function projectGroup(group, project) {
   const { x, y, radius } = group;
-  const center = project(x, y);
+  const center = project(x, y, group.z ?? 0);
   return {
     ...group,
     ...center,
     radius: radius * center.scale,
     points: group.points.map((p) => ({
       ...p,
-      ...project(x + p.x * radius, y + p.y * radius, p.z * radius),
+      ...(group.spatial
+        ? project(
+            (p.x - group.center[0]) * group.factor,
+            (p.y - group.center[1]) * group.factor,
+            (p.z - group.center[2]) * group.factor,
+          )
+        : project(x + p.x * radius, y + p.y * radius, p.z * radius)),
     })),
   };
 }
@@ -222,4 +229,119 @@ export function pointsInBox(projected, from, to) {
         .map((p) => p.id),
     ),
   );
+}
+
+// Live layouts carry actual server coordinates, unlike report assignments.
+// Translate and uniformly scale the entire cloud once per viewport. No
+// packing, per-cluster normalization, simulated depth or jitter is applied.
+export function semanticCloud(payload, days = 7, basic = false) {
+  const dates = payload?.meta?.days ?? [];
+  const keep = dates.slice(-days);
+  const seen = new Set();
+  const byCluster = new Map();
+  const groups = [];
+  for (const cluster of payload?.clusters ?? []) {
+    if (!cluster.id || byCluster.has(cluster.id)) continue;
+    const group = {
+      spatial: true,
+      topic: {
+        id: cluster.id,
+        topic_id: cluster.topic_id ?? null,
+        name: cluster.name || "Other",
+        chips: cluster.kind === "emerging" ? ["new"] : [],
+        emerging: cluster.emerging ?? null,
+        sampled: true,
+        basic,
+        kind: cluster.kind,
+      },
+      index:
+        Number.isInteger(cluster.color_index) && cluster.color_index >= 0
+          ? cluster.color_index
+          : groups.length,
+      points: [],
+      children: new Map(
+        (cluster.subtopics ?? []).map((item) => [item.id, item]),
+      ),
+      lobes: new Map((cluster.lobes ?? []).map((item) => [item.id, item])),
+    };
+    groups.push(group);
+    byCluster.set(cluster.id, group);
+  }
+  for (const p of payload?.points ?? []) {
+    const g = byCluster.get(p.cluster_id);
+    if (
+      !g ||
+      !p.id ||
+      seen.has(p.id) ||
+      p.matches === false ||
+      ![p.x, p.y, p.z].every(Number.isFinite)
+    )
+      continue;
+    const day = dates[p.day];
+    if (!day || !keep.includes(day)) continue;
+    seen.add(p.id);
+    g.points.push({
+      id: p.id,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      day,
+      label: p.summary || "",
+      outcome:
+        !basic &&
+        ["resolved", "partial", "escalated", "unresolved"].includes(p.outcome)
+          ? p.outcome
+          : "unclear",
+      sentiment:
+        {
+          satisfied: "positive",
+          neutral: "neutral",
+          confused: "negative",
+          frustrated: "negative",
+        }[p.feeling] ?? "unclear",
+      subtopic:
+        g.children.get(p.sub_topic_id) ?? g.lobes.get(p.lobe_id) ?? null,
+    });
+  }
+  return {
+    spatial: true,
+    groups: groups.filter((g) => g.points.length),
+    total: seen.size,
+    days: keep,
+  };
+}
+
+function layoutCloud(groups, width, height) {
+  const all = groups.flatMap((g) => g.points);
+  const center = ["x", "y", "z"].map((axis) => {
+    const values = all.map((p) => p[axis]);
+    return (Math.min(...values) + Math.max(...values)) / 2;
+  });
+  const dist = (p) =>
+    Math.hypot(p.x - center[0], p.y - center[1], p.z - center[2]);
+  const extent = Math.max(...all.map(dist)) || 1;
+  const factor = Math.max(1, Math.min(width - 40, height - 56) * 0.44) / extent;
+  return groups.map((g) => {
+    const mean = (axis) =>
+      g.points.reduce((s, p) => s + p[axis], 0) / g.points.length;
+    const x = (mean("x") - center[0]) * factor,
+      y = (mean("y") - center[1]) * factor;
+    const z = (mean("z") - center[2]) * factor;
+    const r2 = g.points.reduce(
+      (s, p) =>
+        s +
+        ((p.x - center[0]) * factor - x) ** 2 +
+        ((p.y - center[1]) * factor - y) ** 2,
+      0,
+    );
+    return {
+      ...g,
+      x,
+      y,
+      z,
+      center,
+      factor,
+      radius: Math.max(8, Math.sqrt(r2 / g.points.length) * 1.25),
+    };
+  });
 }

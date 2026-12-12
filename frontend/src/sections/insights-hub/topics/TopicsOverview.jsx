@@ -32,6 +32,7 @@ import {
 import { ToneChip } from "src/sections/projects/Insights/parts";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
 import { useTopicsExploreEnabled } from "../topicsExploreFlag";
+import { useTopicsLiveEnabled } from "../topicsLiveFlag";
 import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
 import TopicRowMenu, { ROW_MENU_CLASS } from "./TopicRowMenu";
 import { FindTopic, MoreMenu, SortButton } from "./TopicsToolbar";
@@ -54,6 +55,7 @@ import {
   topicSort,
 } from "./topicsSort";
 
+const LiveBoundary = lazy(() => import("./live/LiveBoundary"));
 const TopicsExplore = lazy(() => import("./TopicsExplore"));
 
 // /dashboard/insights/:observeId/topics?lens=want|short|feel: a lens's
@@ -624,5 +626,17 @@ ProjectTopics.propTypes = { observeId: PropTypes.string.isRequired };
 // that one opens with its own stored search, if any, never this one's.
 export default function TopicsOverview() {
   const { observeId } = useParams();
-  return <ProjectTopics key={observeId} observeId={observeId} />;
+  const live = useTopicsLiveEnabled();
+  const [params] = useSearchParams();
+  const report = <ProjectTopics key={observeId} observeId={observeId} />;
+  if (!live || params.has("state")) return report;
+  return (
+    <Suspense
+      fallback={<Skeleton variant="rounded" height={280} sx={{ m: 3 }} />}
+    >
+      <LiveBoundary projectId={observeId} key={observeId}>
+        {report}
+      </LiveBoundary>
+    </Suspense>
+  );
 }

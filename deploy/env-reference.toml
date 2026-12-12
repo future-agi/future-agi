@@ -2583,6 +2583,30 @@ container start (or when its image is built).
     text = "Models Insights uses: the fast one reads every trace or session, the thinking one names the categories and writes the report. The Turing defaults run on Future AGI's keys, which a licensed self-hosted install reaches through Future AGI's managed service; any other model goes through your gateway on your own provider key."
 
     [[part.section.row]]
+    keys = ["TOPICS_LIVE", "VITE_TOPICS_LIVE"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "Enable continuous Topics on the backend and Temporal workers with TOPICS_LIVE, and on the frontend with VITE_TOPICS_LIVE. Requires the Insights entitlement, Topics tab, and explore views. Each project must opt in separately. Turning off the flags does not delete stored topics."
+
+    [[part.section.row]]
+    keys = ["TOPICS_MAX_UNITS_PER_DAY"]
+    default = "`20000`"
+    setups = ["S", "D", "H"]
+    text = "Daily live processing limit per project. Set from 0 to 1000000 on API and workers. The initial backfill has its own limit."
+
+    [[part.section.row]]
+    keys = ["TOPICS_LOCAL_MODEL_DIR", "TOPICS_EMBED_MODEL"]
+    default = "unset"
+    setups = ["S", "D", "H"]
+    text = "Use a verified, read-only local MiniLM directory for topic embeddings. The optional embedding provider model applies only where model use is enabled. See scripts/prepare-topics-minilm.md."
+
+    [[part.section.row]]
+    keys = ["TOPICS_MAP"]
+    default = "`on` when live Topics is enabled"
+    setups = ["S", "D", "H"]
+    text = "Set to off on API and workers to disable live projection and map reads."
+
+    [[part.section.row]]
     keys = ["TOPICS_EXPLORE"]
     default = "`off`"
     setups = ["S", "D", "H"]
