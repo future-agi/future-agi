@@ -122,6 +122,7 @@ def northwind(organization, workspace, monkeypatch):
         source_kind="archive",
         trigger="connect",
         source={"archive_artifact_id": "6b0c2a4e-5d1f-4c1a-9e7b-1f2a3b4c5d6e"},
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
     )
     setup = AgentVersionSetup.no_workspace_objects.create(
         agent_version=version,

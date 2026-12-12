@@ -2729,6 +2729,9 @@ def test_a_vapi_build_naming_a_reused_agents_unstored_version_binds_it_as_before
     AgentVersion.no_workspace_objects.filter(id=first.id).update(
         status=AgentVersion.StatusChoices.ACTIVE
     )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=first).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED
+    )
     assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
         agent_version=draft
     ).exists()
