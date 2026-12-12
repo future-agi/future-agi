@@ -894,6 +894,278 @@ def test_digest_fields_reject_malformed_values(bad):
     assert {"expected_draft_digest", "expected_schema_digest"} <= set(serializer.errors)
 
 
+@pytest.mark.parametrize(
+    ("code", "raw_message", "expected_fragment"),
+    [
+        (
+            "source_parse_failed",
+            "Password-protected PDF files are not supported",
+            "Password-protected PDFs",
+        ),
+        (
+            "source_parse_failed",
+            "The PDF could not be read",
+            "This PDF couldn't be read",
+        ),
+        (
+            "source_no_extractable_text",
+            "The PDF contains no extractable text; OCR is not supported in Week 1",
+            "scanned or image-only",
+        ),
+        (
+            "source_no_extractable_text",
+            "The reference contains no text",
+            "contains no text",
+        ),
+        (
+            "source_too_large",
+            "secret.pdf exceeds the 25 MiB source limit",
+            "25 MB per-file limit",
+        ),
+        (
+            "source_too_large",
+            "PDF sources may contain at most 2000 pages",
+            "2000-page limit",
+        ),
+        (
+            "source_too_large",
+            "Extracted PDF text exceeds the 10 MiB character limit",
+            "10 MB limit",
+        ),
+        (
+            "source_too_large",
+            "PDF decompression exceeded the parser resource limit",
+            "safe reading limit",
+        ),
+        (
+            "source_too_large",
+            "Record sources may contain at most 500 fields",
+            "500 columns",
+        ),
+        (
+            "source_too_large",
+            "Record sources may contain at most 100,000 rows",
+            "100,000 rows",
+        ),
+        (
+            "source_too_large",
+            "Split the policy into files of at most 10,000 statements.",
+            "10,000-statement limit",
+        ),
+        (
+            "source_too_large",
+            "Select at most 100 files",
+            "At most 100 files",
+        ),
+        (
+            "source_too_large",
+            "Combined sources exceed 200 MiB",
+            "200 MB total limit",
+        ),
+        (
+            "source_unsupported_type",
+            "Policy sources require PDF; reference sources require PDF or UTF-8 text",
+            "Policy sources must be PDF files",
+        ),
+        (
+            "source_unsupported_type",
+            "Record sources require CSV or JSON",
+            "Record sources must be CSV or JSON files",
+        ),
+        (
+            "source_processor_unavailable",
+            "internal traceback with secret token",
+            "source reader is temporarily unavailable",
+        ),
+        (
+            "source_prepare_dispatch_failed",
+            "",
+            "couldn't be scheduled",
+        ),
+        (
+            "source_content_unavailable",
+            "The uploaded file is unavailable.",
+            "couldn't be found in storage",
+        ),
+        (
+            "source_content_unavailable",
+            "An uploaded document could not be prepared.",
+            "couldn't be extracted for reading",
+        ),
+        (
+            "source_read_timed_out",
+            "sandbox timed out after 120s",
+            "took too long",
+        ),
+        (
+            "source_text_unstorable",
+            "NUL byte at offset 42",
+            "couldn't be saved",
+        ),
+    ],
+)
+def test_safe_diagnostics_maps_specific_reasons_without_leaking_raw_text(
+    code, raw_message, expected_fragment
+):
+    from simulate.services.harness_source_preview import safe_diagnostics
+
+    first = safe_diagnostics(
+        [
+            {
+                "code": code,
+                "severity": "blocking",
+                "message": raw_message,
+                "span": {"source_id": "src_1", "page": 2},
+            }
+        ]
+    )
+    [diag] = first
+    assert diag["code"] == code
+    assert diag["span"] == {"source_id": "src_1", "page": 2}
+    assert expected_fragment in diag["message"]
+    assert "secret" not in diag["message"]
+    assert "traceback" not in diag["message"]
+    # Idempotence: a second sanitization pass (e.g. _alk_result -> _error_diagnostics)
+    # must preserve the specific user-actionable reason rather than degrading to generic.
+    assert safe_diagnostics(first) == first
+
+
+def test_public_source_preview_backfills_messages_for_legacy_diagnostics_without_mutating():
+    from simulate.services.harness_source_preview import public_source_preview
+
+    stored = {
+        "sources": [],
+        "diagnostics": [
+            {
+                "code": "source_processor_unavailable",
+                "severity": "blocking",
+                "span": {},
+            }
+        ],
+    }
+    rendered = public_source_preview(stored)
+    assert (
+        "source reader is temporarily unavailable"
+        in rendered["diagnostics"][0]["message"]
+    )
+    assert "message" not in stored["diagnostics"][0]
+
+
+def test_source_review_stage_distinguishes_reading_failed_and_repairable():
+    from simulate.services.harness_source_preview import (
+        is_applying_source_review,
+        is_failed_source_review,
+        source_review_stage,
+        source_review_status,
+    )
+
+    assert not is_applying_source_review("reading", {}, "")
+    assert source_review_stage("reading", {}, "") == "reading_sources"
+    assert source_review_status("reading", {}, "") == "reading_sources"
+
+    # Reprepare in flight with an existing draft_digest -> applying_sources.
+    applying_preview = {"sources": [{"pin": {"source_id": "src_1"}}]}
+    assert is_applying_source_review("reading", applying_preview, _DIGEST)
+    assert source_review_stage("reading", applying_preview, _DIGEST) == (
+        "applying_sources"
+    )
+    assert source_review_status("reading", applying_preview, _DIGEST) == (
+        "applying_sources"
+    )
+
+    # Reprepare in flight after source_schema_ambiguous (no draft_digest yet, preview has sources).
+    assert is_applying_source_review("reading", applying_preview, "")
+    assert source_review_stage("reading", applying_preview, "") == "applying_sources"
+    assert source_review_status("reading", applying_preview, "") == "applying_sources"
+
+    failed_preview = {
+        "diagnostics": [
+            {"code": "source_parse_failed", "severity": "blocking", "span": {}}
+        ]
+    }
+    assert not is_applying_source_review("needs_repair", failed_preview, _DIGEST)
+    assert source_review_stage("needs_repair", failed_preview, _DIGEST) == (
+        "source_read_failed"
+    )
+    assert source_review_status("needs_repair", failed_preview, _DIGEST) == (
+        "source_failed"
+    )
+    assert is_failed_source_review("needs_repair", failed_preview, _DIGEST)
+
+    ambiguous_preview = {
+        "diagnostics": [
+            {
+                "code": "source_schema_ambiguous",
+                "severity": "blocking",
+                "span": {},
+            }
+        ]
+    }
+    assert source_review_stage("needs_repair", ambiguous_preview, "") == (
+        "source_needs_repair"
+    )
+    assert source_review_status("needs_repair", ambiguous_preview, "") == (
+        "needs_review"
+    )
+    assert not is_failed_source_review(
+        "needs_repair",
+        {
+            "diagnostics": [
+                {"code": "source_privacy_unresolved", "severity": "blocking"}
+            ]
+        },
+        _DIGEST,
+    )
+    assert not is_applying_source_review("ready", applying_preview, _DIGEST)
+    assert source_review_stage("ready", {}, _DIGEST) is None
+    assert source_review_status("ready", {}, _DIGEST) is None
+
+
+@pytest.mark.django_db
+def test_process_preparation_preserves_alk_error_diagnostics_with_specific_reason(
+    user, workspace, request, monkeypatch, mock_processor
+):
+    request.getfixturevalue("_storage_fixture")
+    owner, req, scope = _case(user, workspace, "build_job")
+    document = store_design_document(
+        user.organization, workspace, user, name="huge.pdf", body=b"%PDF-1.4\n%%EOF"
+    )
+
+    def reject_too_large(payload):
+        return {
+            "version": "environment-sources.response.v1",
+            "ok": False,
+            "operation": "prepare",
+            "error": {
+                "code": "source_too_large",
+                "message": "The combined source size exceeds 200 MiB",
+                "diagnostics": [
+                    {
+                        "code": "source_too_large",
+                        "severity": "blocking",
+                        "message": "PDF sources may contain at most 2000 pages",
+                        "span": {"source_id": f"src_{document.id.hex}"},
+                    }
+                ],
+            },
+        }
+
+    monkeypatch.setattr(harness_sources, "execute_source_request", reject_too_large)
+    reviews.create_review(
+        req,
+        scope=scope,
+        document_ids=[document.id],
+        knowledge_base=[],
+        idempotency_key="too-large",
+    )
+    row = reviews.HarnessSourceReview.objects.get(owner=owner)
+    assert row.state == "needs_repair"
+    [diag] = row.preview["diagnostics"]
+    assert diag["code"] == "source_too_large"
+    assert diag["span"] == {"source_id": f"src_{document.id.hex}"}
+    assert "2000-page limit" in diag["message"]
+
+
 def _staged_reading_review(user, workspace, request, monkeypatch, key):
     from simulate.tasks import environment_source_imports as tasks
 
@@ -1019,12 +1291,13 @@ def test_alk_error_diagnostics_keep_their_source_span(
     row = reviews.HarnessSourceReview.objects.get(pk=created["id"])
     assert row.state == reviews.State.NEEDS_REPAIR
     diagnostics = row.preview["diagnostics"]
-    assert {
-        "code": "source_too_large",
-        "severity": "blocking",
-        "span": {"source_id": "src_x", "page": 2},
-    } in diagnostics
-    assert all("message" not in item for item in diagnostics)
+    assert any(
+        item["code"] == "source_too_large"
+        and item["severity"] == "blocking"
+        and item["span"] == {"source_id": "src_x", "page": 2}
+        for item in diagnostics
+    )
+    assert all("raw secret" not in str(item.get("message", "")) for item in diagnostics)
 
 
 @pytest.mark.django_db
