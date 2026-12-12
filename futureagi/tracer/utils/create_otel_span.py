@@ -15,7 +15,13 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist
-from django.db import IntegrityError, models, transaction
+from django.db import (
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    models,
+    transaction,
+)
 from django.utils.crypto import salted_hmac
 
 from model_hub.models.prompt_label import PromptLabel
@@ -1323,6 +1329,8 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                 },
             )
 
+        except (OperationalError, InterfaceError):
+            raise
         except Exception as e:
             logger.exception(f"{e}")
             raise Exception(  # noqa: B904

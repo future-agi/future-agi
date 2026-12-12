@@ -806,11 +806,33 @@ def test_changed_pk_conflict_counts_only_the_refused_span(
     send_id_batch((project, CARD_IDS[0]))
     first = ObservationSpan.all_objects.get(project=project)
     with capture_logs() as logs:
-        send_id_batch((project, CARD_IDS[0]), (project, CARD_IDS[1]), (project, keep))
+        send_id_batch(
+            (project, CARD_IDS[0]),
+            (project, CARD_IDS[1]),
+            (project, keep),
+            trace_ids={CARD_IDS[0]: uuid.uuid4()},
+        )
     assert_collision_logged(logs, project, *CARD_IDS, first.pk)
     spans = ObservationSpan.all_objects.filter(project=project)
     second = expected_id_token(project, CARD_IDS[1], "CREDIT_CARD")
     assert set(spans.values_list("pk", flat=True)) == {keep, first.pk, second}
+
+
+def test_keyed_resend_same_trace_is_not_counted_as_collision(
+    organization, workspace, send_id_batch
+):
+    project = _project(organization, workspace, redaction=True)
+    keep = "00f067aa0ba902b7"
+    send_id_batch((project, CARD_IDS[0]))
+    first = ObservationSpan.all_objects.get(project=project)
+    with capture_logs() as logs:
+        send_id_batch((project, CARD_IDS[0]), (project, CARD_IDS[1]), (project, keep))
+    assert_collision_logged(logs, project, *CARD_IDS, first.pk, count=0)
+    spans = ObservationSpan.all_objects.filter(project=project)
+    second = expected_id_token(project, CARD_IDS[1], "CREDIT_CARD")
+    assert set(spans.values_list("pk", flat=True)) == {keep, first.pk, second}
+    assert ObservationSpan.all_objects.get(pk=first.pk).trace_id == first.trace_id
+    assert trace_ingestion.emit_span_ingestion_usage.call_args.kwargs["num_spans"] == 2
 
 
 @pytest.mark.parametrize("secret", ["", TEST_ID_TOKEN_SECRET], ids=["plain", "keyed"])

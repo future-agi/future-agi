@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from django.db import OperationalError
 from django.test import override_settings
 from structlog.testing import capture_logs
 
@@ -971,3 +972,174 @@ def test_settings_lookup_failure_redacts(
     response = _post(client, _trace_events("trace-1", "obs-1"))
 
     _assert_redacted(organization, project, response)
+
+
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_off_to_on_replay_migrates_legacy_observation_and_attaches_early_score(
+    monkeypatch, api_client, organization, workspace
+):
+    """Turning redaction on after storing raw-ID observations attaches an early
+    score-only delivery to the legacy row and migrates the row + links on replay."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=False)
+    client = _client(api_client, organization, workspace)
+    events = _trace_events("trace-legacy", EMAIL)
+    events[1]["body"]["name"] = "parent-v1"
+    child_body = {
+        "id": "obs-child",
+        "traceId": "trace-legacy",
+        "parentObservationId": EMAIL,
+        "name": "child-v1",
+    }
+    events.append({"id": "child-event", "type": "span-create", "body": child_body})
+
+    first_resp = _post(client, events)
+    assert first_resp.status_code == 207, first_resp.content
+    assert ObservationSpan.no_workspace_objects.filter(id=EMAIL).exists()
+
+    project.metadata = {"pii_redaction_enabled": True}
+    project.save(update_fields=["metadata"])
+
+    early_score = [
+        {
+            "id": "early-score-event",
+            "type": "score-create",
+            "body": {
+                "id": "score-early",
+                "traceId": "trace-legacy",
+                "observationId": EMAIL,
+                "name": "early",
+                "value": 0.9,
+            },
+        }
+    ]
+    score_resp = _post(client, early_score)
+    assert score_resp.status_code == 207, score_resp.content
+    assert EvalLogger.no_workspace_objects.filter(
+        eval_id="score-early", observation_span_id=EMAIL
+    ).exists()
+
+    events[1]["body"]["name"] = "parent-v2"
+    child_body["name"] = "child-v2"
+    replay_resp = _post(client, events)
+    assert replay_resp.status_code == 207, replay_resp.content
+
+    keyed_parent = expected_id_token(project, EMAIL)
+    traces, spans = _stored(organization)
+    (trace,) = traces
+    by_id = {s.pk: s for s in spans}
+    assert by_id.keys() == {keyed_parent, "obs-child", "root-trace-legacy"}
+    assert not ObservationSpan.all_objects.filter(id=EMAIL).exists()
+    assert by_id[keyed_parent].name == "parent-v2"
+    assert by_id["obs-child"].parent_span_id == keyed_parent
+    assert by_id["obs-child"].name == "child-v2"
+    scores = {s.eval_id: s.observation_span_id for s in _stored_scores([trace])}
+    assert scores == {
+        "trace-legacy-score": keyed_parent,
+        "score-early": keyed_parent,
+    }
+
+
+@pytest.mark.parametrize("redact", [True, False])
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_a_sent_legacy_obs_id_mark_is_not_kept(monkeypatch, redact):
+    """Caller-supplied legacy observation ID marks are stripped before upsert."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    mark = langfuse_upsert._LEGACY_OBS_IDS
+    trace = {"id": "trace-1", mark: {"forged-new": "forged-old"}}
+
+    (stored,) = langfuse_upsert.redact_langfuse_traces([trace], "p", redact=redact)
+
+    assert mark not in stored
+
+
+@pytest.mark.parametrize("failure_point", ["resolve_project", "upsert_trace"])
+def test_database_outage_returns_503_instead_of_207(
+    monkeypatch, api_client, organization, workspace, failure_point
+):
+    """A database outage returns the canonical 503 error envelope, not 207."""
+    _engines(monkeypatch)
+    _project(organization, workspace, redact=False)
+    client = _client(api_client, organization, workspace)
+    db_err = OperationalError(f"db unavailable for {EMAIL}")
+
+    target = (
+        "_resolve_project"
+        if failure_point == "resolve_project"
+        else "upsert_langfuse_trace"
+    )
+
+    with (
+        mock.patch.object(langfuse_ingestion, target, side_effect=db_err),
+        capture_logs() as logs,
+    ):
+        response = _post(client, _trace_events("trace-db-down", "obs-1"))
+
+    assert response.status_code == 503, response.content
+    envelope = response.json()
+    assert envelope["status"] is False
+    assert envelope["code"] == "service_unavailable"
+    assert envelope["type"] == "service_unavailable"
+    assert envelope["detail"] == "Database temporarily unavailable."
+    assert EMAIL.encode() not in response.content
+    (entry,) = [
+        record for record in logs if record["event"] == "api_database_unavailable"
+    ]
+    assert entry["error_class"] == "OperationalError"
+    assert not entry.get("exc_info")
+    assert EMAIL not in json.dumps(logs, default=str)
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_plain_repeat_ingestion_clears_previous_end_user_id(
+    monkeypatch, api_client, organization, workspace
+):
+    """Re-ingesting a trace in plain mode with a redacted userId unlinks the
+    existing end_user_id on both the observation and the synthetic root span."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_users
+    project = _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    events = _trace_events("trace-1", "obs-1")
+    events[0]["body"]["userId"] = "customer-42"
+
+    first = _post(client, events)
+    assert first.status_code == 207, first.content
+    expected_user = deterministic_end_user_id(
+        str(project.id), organization.id, "customer-42", "custom"
+    )
+    _traces, seeded_spans = _stored(organization)
+    assert {s.id for s in seeded_spans} == {"obs-1", "root-trace-1"}
+    assert {str(s.end_user_id) for s in seeded_spans} == {str(expected_user)}
+
+    events[0]["body"]["userId"] = EMAIL
+    with (
+        mock.patch.object(
+            langfuse_upsert, "CuratedEndUser", wraps=CuratedEndUser
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        second = _post(client, events)
+
+    assert second.status_code == 207, second.content
+    curated.assert_not_called()
+    _traces, updated_spans = _stored(organization)
+    assert {s.id for s in updated_spans} == {"obs-1", "root-trace-1"}
+    assert [s.end_user_id for s in updated_spans] == [None, None]
+    obs = next(s for s in updated_spans if s.id == "obs-1")
+    assert obs.span_attributes["user.id"] == TOKEN
+    assert (
+        _end_user_drops(logs)
+        == [
+            {
+                "event": "span_end_user_dropped",
+                "log_level": "warning",
+                "project_id": str(project.pk),
+                "reason": "end_user_id_redacted",
+            }
+        ]
+        * 2
+    )
+    assert EMAIL not in json.dumps(logs, default=str)
