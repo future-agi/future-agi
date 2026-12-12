@@ -241,8 +241,8 @@ def reconcile_monitor_delivery_credentials(
     resolved_encrypt = encrypt_fn or getattr(
         monitor_mod, "encrypt_delivery_credential", None
     )
-    resolved_prefix = prefix or getattr(
-        monitor_mod, "ENCRYPTED_DELIVERY_PREFIX", "enc:v1:"
+    resolved_prefix: str = str(
+        prefix or getattr(monitor_mod, "ENCRYPTED_DELIVERY_PREFIX", "enc:v1:")
     )
     if resolved_encrypt is None:
         return {"monitor_rows_encrypted": 0, "status": "field_not_encrypted_yet"}
