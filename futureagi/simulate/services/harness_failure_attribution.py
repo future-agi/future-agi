@@ -373,6 +373,41 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
 }
 
 
+# ALK provider configuration errors that reach Django only as the text of an
+# ``authoring_runtime_validation_failed`` failure -> PublicFailureCode.
+AUTHORING_VALIDATION_FAILED = "authoring_runtime_validation_failed"
+_PROVIDER_CONFIG_CODES: Mapping[str, str] = {
+    "provider_import_public_capability_ambiguous": "entrypoint_ambiguous",
+    "provider_tool_implementation_missing": "tool_not_bound",
+}
+_CAPABILITY_CANDIDATES_RE = re.compile(r"found \[([^\]]*)\]")
+# A provider request ALK reports as rejected (ALK provider_import.PROVIDER_HTTP_STATUS,
+# lifecycle "http error N", or its external_service_request_rejected diagnostic).
+_PROVIDER_REQUEST_RE = re.compile(
+    r"provider_import/|provider_lifecycle/|external_service_request_rejected"
+)
+_REJECTED_STATUS_RE = re.compile(
+    r"\b(?:returned HTTP|http error|HTTP) (401|403)\b", re.IGNORECASE
+)
+
+
+def provider_config_failure(message: str) -> tuple[str, dict[str, Any]] | None:
+    """The public code and fields of an ALK provider configuration error in
+    ``message``, or None."""
+    for alk_code, public_code in _PROVIDER_CONFIG_CODES.items():
+        if f"{alk_code}:" not in message:
+            continue
+        fields: dict[str, Any] = {}
+        found = _CAPABILITY_CANDIDATES_RE.search(message)
+        if public_code == "entrypoint_ambiguous" and found:
+            names = (name.strip().strip("'\"") for name in found.group(1).split(","))
+            fields["options"] = [name for name in names if name]
+        return public_code, validate_public_fields(fields)
+    if _PROVIDER_REQUEST_RE.search(message) and _REJECTED_STATUS_RE.search(message):
+        return "credentials_rejected", {}
+    return None
+
+
 @dataclass(frozen=True)
 class GuestToolBinding:
     name: str
@@ -787,8 +822,11 @@ def attribute(
     guest: GuestFailureRecord | None,
     preflight_reason: str | None,
     fields: Mapping[str, Any] | None = None,
+    message: str | None = None,
 ) -> FailureVerdict:
-    """Compute a deterministic FailureVerdict following D1/D3 precedence."""
+    """Compute a deterministic FailureVerdict following D1/D3 precedence.
+    ``message`` is an authoring validation failure's text, read for provider
+    configuration errors ALK only reports there."""
     reason_code = guest.reason_code if guest is not None else None
     kit_version = guest.kit_version if guest is not None else None
     signature = _compute_signature(
@@ -859,6 +897,19 @@ def attribute(
             evidence_source="platform",
             signature=signature,
         )
+
+    # 3b. A provider configuration error is the user's to fix. Never waived, so a
+    # guest-written message cannot earn a free build (D3).
+    if message and (guest is None or guest.reason_code in (None, "repair_exhausted")):
+        config = provider_config_failure(message)
+        if config is not None:
+            return FailureVerdict(
+                attribution=Attribution.USER_ACTIONABLE,
+                code=config[0],
+                fields=config[1],
+                evidence_source="guest",
+                signature=signature,
+            )
 
     # 4. Guest reason code in the C2 registry (or v1 guest cause fallback).
     if guest is not None:
@@ -1123,6 +1174,11 @@ def _verdict_from_failure_dict(
         guest=guest,
         preflight_reason=raw_preflight,
         fields=fields,
+        message=(
+            str(safe_failure.get("message") or "")
+            if raw_code == AUTHORING_VALIDATION_FAILED
+            else None
+        ),
     )
 
 

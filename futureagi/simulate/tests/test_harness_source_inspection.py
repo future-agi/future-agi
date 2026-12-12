@@ -458,3 +458,23 @@ def test_an_unreadable_archive_warns_instead_of_blocking():
 def test_no_picked_entry_means_no_entry_finding():
     assert entry_finding(_tarball(_SCREENER), "") is None
     assert entry_finding(_tarball(_SCREENER), None) is None
+
+
+def test_env_reads_leave_out_names_the_platform_supplies():
+    archive = _tarball(
+        {
+            "pyproject.toml": '[project]\nname = "agent"\n',
+            "app/db.py": (
+                "import os\n"
+                'DB = os.environ["DATABASE_URL"]\n'
+                'RUN = os.environ["ALK_RUN_ID"]\n'
+                'TOOLS = os.environ["TOOLS_API_URL"]\n'
+                'KEY = os.environ["WEATHER_API_KEY"]\n'
+            ),
+        }
+    )
+
+    finding = _finding(inspect_source(archive), "source.env_reads")
+
+    assert finding.status == "warn"
+    assert finding.fields["names"] == ["WEATHER_API_KEY"]

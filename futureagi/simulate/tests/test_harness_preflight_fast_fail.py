@@ -453,3 +453,224 @@ def test_monorepo_preflight_surfaces_source_candidates_for_subfolder_picker(
 
     assert resp_off.status_code == 200, resp_off.content
     assert resp_off.json()["source"]["candidates"] == []
+
+
+def _preflight(user, workspace, archive: bytes, agent: dict) -> list[dict]:
+    with (
+        patch(
+            "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+            return_value=(archive, "d" * 40),
+        ),
+        patch(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            return_value=[],
+        ),
+    ):
+        checks, *_ = run_preflight_checks(
+            user.organization,
+            {
+                "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+                "agent": {"secret_refs": {}, **agent},
+            },
+            workspace_id=workspace.id,
+        )
+    return checks
+
+
+_AGENT_FILES = {
+    "pyproject.toml": '[project]\nname = "lifecycle"\n',
+    "main.py": "if __name__ == '__main__':\n    pass\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("declared", "connector", "blocked"),
+    [
+        ("retell", "vapi", True),
+        ("vapi", "retell", True),
+        ("vapi", "vapi", False),
+        ("retell", "retell", False),
+    ],
+)
+def test_environment_backed_preflight_checks_the_lifecycle_manifest_provider(
+    user, workspace, declared, connector, blocked
+):
+    archive = _tarball(
+        {**_AGENT_FILES, "deploy/alk.yaml": f"provider:\n  type: {declared}\n"}
+    )
+
+    checks = _preflight(
+        user,
+        workspace,
+        archive,
+        {
+            "connector": connector,
+            "mode": "environment_backed",
+            "config": {"lifecycle_manifest": "deploy/alk.yaml"},
+        },
+    )
+
+    manifest = [c for c in checks if c["id"] == "source.lifecycle_manifest"]
+    if blocked:
+        assert [c["status"] for c in manifest] == ["block"]
+        assert manifest[0]["reason_code"] == "lifecycle_connector_mismatch"
+        names = {"vapi": "Vapi", "retell": "Retell"}
+        assert (
+            f"declares a {names[declared]} agent, but this build is for "
+            f"{names[connector]}" in manifest[0]["detail"]
+        )
+    else:
+        assert [c["status"] for c in manifest] == ["pass"]
+
+
+def test_lifecycle_manifest_defaults_to_the_repo_root_alk_yaml(user, workspace):
+    archive = _tarball({**_AGENT_FILES, "alk.yaml": "provider:\n  type: retell\n"})
+
+    checks = _preflight(
+        user,
+        workspace,
+        archive,
+        {"connector": "vapi", "mode": "environment_backed", "config": {}},
+    )
+
+    assert any(
+        c["id"] == "source.lifecycle_manifest" and c["status"] == "block"
+        for c in checks
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "config", "files"),
+    [
+        (
+            "provider_import",
+            {"assistant_id": "asst"},
+            {"alk.yaml": "provider:\n  type: retell\n"},
+        ),
+        ("environment_backed", {}, {}),
+        ("environment_backed", {}, {"alk.yaml": "provider: [unclosed\n"}),
+        ("environment_backed", {}, {"alk.yaml": "- not a mapping\n"}),
+        ("environment_backed", {}, {"alk.yaml": "provider:\n  name: x\n"}),
+        (
+            "environment_backed",
+            {"lifecycle_manifest": "../alk.yaml"},
+            {"alk.yaml": "provider:\n  type: retell\n"},
+        ),
+    ],
+    ids=[
+        "provider-import",
+        "missing",
+        "unparseable",
+        "not-a-dict",
+        "no-type",
+        "traversal",
+    ],
+)
+def test_lifecycle_manifest_without_a_declared_mismatch_adds_no_block(
+    user, workspace, mode, config, files
+):
+    archive = _tarball({**_AGENT_FILES, **files})
+
+    checks = _preflight(
+        user, workspace, archive, {"connector": "vapi", "mode": mode, "config": config}
+    )
+
+    assert not any(c["id"] == "source.lifecycle_manifest" for c in checks)
+
+
+@pytest.mark.parametrize(
+    ("manifest_at", "blocked"), [("alk.yaml", True), ("agents/bot/alk.yaml", False)]
+)
+def test_lifecycle_manifest_is_read_from_the_repo_root_with_a_subfolder(
+    user, workspace, manifest_at, blocked
+):
+    archive = _tarball(
+        {
+            **{f"agents/bot/{name}": text for name, text in _AGENT_FILES.items()},
+            manifest_at: "provider:\n  type: retell\n",
+        }
+    )
+    with (
+        patch(
+            "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+            return_value=(archive, "f" * 40),
+        ),
+        patch(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            return_value=[],
+        ),
+    ):
+        checks, *_ = run_preflight_checks(
+            user.organization,
+            {
+                "source": {
+                    "kind": "archive",
+                    "archive_artifact_id": "src-1",
+                    "subfolder": "agents/bot",
+                },
+                "agent": {
+                    "connector": "vapi",
+                    "mode": "environment_backed",
+                    "config": {},
+                    "secret_refs": {},
+                },
+            },
+            workspace_id=workspace.id,
+        )
+
+    manifest = [c for c in checks if c["id"] == "source.lifecycle_manifest"]
+    assert [c["status"] for c in manifest] == (["block"] if blocked else [])
+
+
+def test_blocked_preflight_reports_the_files_it_read(user, workspace):
+    archive = _tarball(
+        {
+            "pyproject.toml": '[project]\nname = "leaky"\n',
+            "main.py": "print('hi')\n",
+            "agent/config.py": 'API_KEY = "sk-liveSecretValue1234567890abcdef"\n',
+        }
+    )
+    with patch(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        return_value=(archive, "e" * 40),
+    ):
+        checks, readiness, *_ = run_preflight_checks(
+            user.organization,
+            {
+                "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+                "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+            },
+            workspace_id=workspace.id,
+        )
+
+    secret = next(c for c in checks if c["id"] == "source.secret_in_repo")
+    assert secret["status"] == "block"
+    assert readiness["report"]["scanned_files"] == 3
+
+
+_TWO_ENTRYPOINTS = {
+    "pyproject.toml": '[project]\nname = "multi"\n',
+    "main_cli.py": "print('cli')\n",
+    "main_server.py": "print('server')\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("agent", "warned"),
+    [
+        ({"connector": "vapi", "mode": "provider_import"}, False),
+        ({"connector": "retell", "mode": "environment_backed"}, False),
+        ({"connector": "retell_chat", "mode": "provider_import"}, False),
+        ({"connector": "auto"}, True),
+    ],
+    ids=["vapi", "retell", "retell-chat", "code"],
+)
+def test_a_hosted_provider_build_has_no_entrypoint_choice(
+    user, workspace, agent, warned
+):
+    checks = _preflight(
+        user, workspace, _tarball(_TWO_ENTRYPOINTS), {"config": {}, **agent}
+    )
+
+    entry = [c for c in checks if c.get("reason_code") == "entrypoint_ambiguous"]
+    assert bool(entry) is warned

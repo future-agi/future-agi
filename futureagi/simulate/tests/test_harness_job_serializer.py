@@ -383,3 +383,12 @@ def test_too_many_required_env_choices_are_refused():
 
     assert not serializer.is_valid()
     assert "required_env_choices" in serializer.errors
+
+
+def test_private_github_without_installation_says_how_to_connect():
+    errors = _source_errors({**_GITHUB, "visibility": "private"})
+
+    assert [str(message) for message in errors["installation_id"]] == [
+        "This repository is private. Install the Future AGI GitHub App on it and "
+        "enter its installation ID."
+    ]

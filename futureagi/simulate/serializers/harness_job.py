@@ -399,7 +399,12 @@ class HarnessSourceSerializer(serializers.Serializer):
                 )
             if attrs["visibility"] == "private" and not attrs.get("installation_id"):
                 raise serializers.ValidationError(
-                    {"installation_id": "required for private github sources"}
+                    {
+                        "installation_id": (
+                            "This repository is private. Install the Future AGI "
+                            "GitHub App on it and enter its installation ID."
+                        )
+                    }
                 )
         elif kind == "bundle":
             missing = {
