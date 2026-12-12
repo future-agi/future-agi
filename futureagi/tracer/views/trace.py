@@ -2394,7 +2394,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         query = getattr(request, "validated_query_data", {})
         try:
-            trace_id = kwargs.get("pk")
+            raw_trace_id = kwargs.get("pk")
+            trace_id = raw_trace_id
+            if isinstance(raw_trace_id, str):
+                candidate = raw_trace_id.strip()
+                if len(candidate) == 32 and all(
+                    ch in "0123456789abcdefABCDEF" for ch in candidate
+                ):
+                    try:
+                        trace_id = str(UUID(hex=candidate))
+                    except ValueError:
+                        trace_id = candidate
             from tracer.services.clickhouse.v2.query_builders.trace_detail import (
                 TraceDetailHandlerV2,
             )
@@ -2469,7 +2479,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 outcome="server_error",
                 error_type=type(exc).__name__,
             )
-            return self._gm.bad_request("Trace details could not be loaded")
+            return self._gm.custom_error_response(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "Trace details could not be loaded",
+                code="internal_server_error",
+            )
 
     # Keys to strip from the list response (heavy / detail-only fields).
     _VOICE_CALL_HEAVY_KEYS = frozenset(
@@ -4901,7 +4915,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # detail does. A read that fails leaves the detail unavailable.
         span_evidence: tuple[simulation_recordings.SpanEvidence, ...] = ()
         evidence_strict = False
-        if getattr(detail, "has_unserved_span_rows", False):
+        if (
+            not hasattr(detail, "has_unserved_span_rows")
+            or detail.has_unserved_span_rows
+        ):
             key = simulation_recordings.trace_evidence_key(project_id, trace_id)
             if read_deadline is None:
                 read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)

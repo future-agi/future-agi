@@ -1,10 +1,9 @@
-import { Box, Link, Stack, Typography } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState, useRef } from "react";
 import SvgColor from "src/components/svg-color";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import NodeSelectionPopper from "../components/NodeSelectionPopper";
-import ChooseAgentTemplateDrawer from "../components/ChooseAgentTemplateDrawer";
 import useCanEditAgent from "../hooks/useCanEditAgent";
 
 const Action = ({ anchorRef, iconSrc, label, sx = {}, onClick }) => {
@@ -58,7 +57,6 @@ Action.propTypes = {
 
 export default function EmptyView() {
   const [open, setOpen] = useState(false);
-  const [templateDrawerOpen, setTemplateDrawerOpen] = useState(false);
   const anchorRef = useRef(null);
   const { canEditAgent } = useCanEditAgent();
 
@@ -69,22 +67,6 @@ export default function EmptyView() {
 
   const handleClose = () => {
     setOpen(false);
-  };
-
-  const handleOpenTemplateDrawer = (e) => {
-    e.stopPropagation();
-    if (!canEditAgent) return;
-    setTemplateDrawerOpen(true);
-  };
-
-  const handleCloseTemplateDrawer = () => {
-    setTemplateDrawerOpen(false);
-  };
-
-  const handleSelectTemplate = () => {
-    // Template loading is handled by the ChooseAgentTemplateDrawer
-    // which updates the store with the template data
-    setTemplateDrawerOpen(false);
   };
 
   return (
@@ -131,16 +113,6 @@ export default function EmptyView() {
                 >
                   Add first node
                 </Typography>
-                {canEditAgent && (
-                  <Link
-                    typography={"s2_1"}
-                    fontWeight={"fontWeightMedium"}
-                    onClick={handleOpenTemplateDrawer}
-                    sx={{ cursor: "pointer" }}
-                  >
-                    or start from a template
-                  </Link>
-                )}
               </Stack>
             }
           />
@@ -150,38 +122,7 @@ export default function EmptyView() {
           anchorEl={anchorRef.current}
           onClose={handleClose}
         />
-        {/* <Typography
-          sx={{
-            my: "30px",
-          }}
-          typography={"s2_1"}
-          fontWeight={"fontWeightMedium"}
-          color={"text.secondary"}
-        >
-          Or
-        </Typography>
-        <Action
-          sx={{
-            ml: 4,
-          }}
-          label={
-            <Typography
-              typography={"s1_2"}
-              fontWeight={"fontWeightMedium"}
-              color={"text.primary"}
-            >
-              Build with AI
-            </Typography>
-          }
-          iconSrc="/assets/icons/components/ic_improve_prompt.svg"
-        /> */}
       </Stack>
-
-      <ChooseAgentTemplateDrawer
-        open={templateDrawerOpen}
-        onClose={handleCloseTemplateDrawer}
-        onSelectTemplate={handleSelectTemplate}
-      />
     </Box>
   );
 }

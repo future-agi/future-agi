@@ -147,6 +147,39 @@ printf '%s\n' "$PASSWORD" | docker compose exec -T app python manage.py create_u
 
 On Helm: `kubectl -n futureagi exec -it deploy/futureagi-backend -c backend -- python manage.py create_user`.
 
+### Controlling public sign-up on self-hosted installs
+
+Once the first administrator account exists, self-hosted OSS closes public sign-up by default (`POST /accounts/signup/` returns `403` with `SIGNUP_CLOSED`) so only invited users can join. To keep public sign-up open on a self-hosted instance, set one of these environment variables in `.env` (or Helm `config.extraEnv`) and restart the backend:
+
+- `SIGNUP_MODE=open` (default: closed once the first account exists; any value other than `open`, such as `closed` or `invite_only`, keeps sign-up closed)
+- `OSS_ALLOW_PUBLIC_SIGNUP=true` (legacy boolean fallback used only when `SIGNUP_MODE` is unset; accepts `true`, `1`, or `yes`)
+
+When open mode is enabled outside `ENV_TYPE=local`, public sign-ups return a uniform response for known and unknown emails and remain subject to per-IP and per-domain daily caps (`SIGNUP_MAX_PER_IP_PER_DAY`, `SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY`).
+#### Bootstrap a rollout operator without SQL or `manage.py shell`
+
+Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
+`manage.py shell` is refused by design. Use the audited management commands
+`create_user` and `omega_rollout` instead (no direct SQL needed):
+
+```bash
+# 1. Create an active superuser approver and a rollout operator account:
+printf '%s\n' "$APPROVER_PASS" | docker compose exec -T app python manage.py create_user \
+  --email approver@example.com --name "Approver" --superuser
+printf '%s\n' "$OPERATOR_PASS" | docker compose exec -T app python manage.py create_user \
+  --email operator@example.com --name "Operator" --staff
+
+# 2. Grant rollout-operator permission (dual-party audited; --by != --email):
+docker compose exec -T app python manage.py omega_rollout grant-operator \
+  --email operator@example.com --by approver@example.com --reason "initial rollout operator"
+
+# 3. Inspect or change product rollout admission:
+docker compose exec -T app python manage.py omega_rollout status
+docker compose exec -T app python manage.py omega_rollout allow all \
+  --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
+```
+
+> **Security warning (`--staff` & `ADMIN_REQUIRE_2FA`):** `--staff` grants Django admin and SOS user-impersonation access (`is_staff=True`). Reserve `--staff` strictly for break-glass/support operators rather than ordinary rollout operators, and set `ADMIN_REQUIRE_2FA=true` in production so every privileged admin/staff session requires two-factor authentication.
+
 ### Reset a password
 
 With [email](#email) configured, "Forgot password" on the sign-in page emails
@@ -350,6 +383,26 @@ containers of a profile that is no longer active running, and
 docker compose --profile sandbox rm -sf code-executor   # after turning sandbox off
 docker compose --profile ml rm -sf serving              # after turning ml off
 ```
+
+#### Sizing and trace throughput
+
+Standalone runs `fi-collector` inside `app` with default soft memory limit
+`GOMEMLIMIT=512MiB` (`FI_COLLECTOR_GOMEMLIMIT=512MiB`), an ingest budget of
+216 MiB (144 MiB work pool), and `FI_INSERT_CONCURRENCY=3`.
+
+- **Measured Standalone ceiling:** roughly **3,200–4,100 spans/s** over OTLP
+  HTTP/JSON on an `n2d-standard-32` host at the default `512MiB` / `3`
+  concurrency settings. Sustained bursts above that rate receive HTTP `503`
+  (`"server busy"`, `Retry-After: 1`) so exporters retry instead of OOMing the
+  container.
+- **Tuning on a larger Standalone host:** raise `FI_COLLECTOR_GOMEMLIMIT` (for
+  example `1GiB` or `2GiB`), and if needed tune `FI_INGEST_BUDGET_MIB`,
+  `FI_INSERT_CONCURRENCY`, `FI_INGEST_BATCH_SIZE` (default `5000` rows per
+  ClickHouse flush), and `FI_INGEST_MAX_WAIT` (default `2s`). Keep exporter
+  batches at `4096` spans or fewer when spans carry large attribute payloads.
+- **High-volume workloads:** switch to [Distributed (at scale)](#distributed-at-scale)
+  or [Helm (Distributed on Kubernetes)](#helm-distributed-on-kubernetes) for
+  dedicated collector replicas and higher sustained throughput.
 
 #### Code evals and the sandbox
 
@@ -2187,6 +2240,46 @@ gateway and deployment control plane:
    `NO_STARTUP_DB_MUTATIONS=true`, pass explicit operator environment flags
    (`-e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false`)
    when running administrative management commands via `docker compose exec`.
+
+### Deployments engine (Omega EE `selfhost` / `deploy-host` profile)
+
+When Future AGI is paired with Omega EE with host assertions enabled, project
+deployments refuse to run on the control-plane host's own Docker engine
+(`503 deployments_unavailable`) unless a dedicated deployment engine is
+configured. Do **not** bind the control-plane host's Docker socket as a
+workaround.
+
+The `selfhost`-profile Omega EE instance is the **same** Omega EE control plane
+that Future AGI's Omega gateway (`OMEGA_REMOTE_BASE_URL`) points at. Both the
+Future AGI gateway and that Omega EE instance must share the same **issuer
+trust** (`OMEGA_ASSERTION_JWKS_FILE` / issuer URL) and the same **host-events
+secret** (`OMEGA_HOST_EVENTS_SECRET`).
+
+1. Provision Omega EE on a dedicated deploy-engine host using its `selfhost`
+   (or `deploy-host`) profile with explicit preview opt-in:
+
+   ```bash
+   sudo env OMEGA_DEPLOYMENTS_PREVIEW=accept sh deploy/selfhost/install.sh <channel> <release>
+   ```
+
+   (Or invoke `OMEGA_DEPLOYMENTS_PREVIEW=accept OMEGA_RELEASE_PROFILE=selfhost sh deploy/release-compose.sh ...`.)
+2. Verify end-to-end project deployments with Omega EE's acceptance script
+   (`deploy/selfhost/verify/deployment.sh`).
+3. Confirm Omega EE has the exact deployment-engine and mTLS Docker variables
+   configured (with your dedicated deploy-host IP, port range, and certificate
+   directory), then reload the Future AGI **Deployments** page:
+
+   ```bash
+   OMEGA_WORKSPACE_DEPLOY_ENGINE_ADDRESS=10.77.0.2
+   OMEGA_WORKSPACE_DEPLOY_PORT_RANGE=20000-20099
+   DOCKER_HOST=tcp://10.77.0.2:2376
+   DOCKER_TLS_VERIFY=1
+   DOCKER_CERT_PATH=/etc/omega/deploy-engine-certs
+   ```
+
+   (Single-host local evaluation only: `OMEGA_WORKSPACE_DEPLOY_ALLOW_LOCAL=1`
+   relaxes the host-engine refusal; never enable it on a shared or production
+   server.)
 
 ---
 

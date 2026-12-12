@@ -201,18 +201,22 @@ export default defineConfig({
       // Prevent Clickjacking
       "X-Frame-Options": "DENY",
 
-      // Comprehensive CSP - relaxed for development
-      // "Content-Security-Policy": [
-      //   "default-src 'self'",
-      //   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-      //   "style-src 'self' 'unsafe-inline'",
-      //   "img-src 'self' data: https:",
-      //   "font-src 'self'",
-      //   "frame-ancestors 'none'",
-      //   "connect-src 'self' ws: wss:",
-      //   "base-uri 'self'",
-      //   "form-action 'self'",
-      // ].join("; "),
+      // Content Security Policy aligned with security-headers.conf (relaxed for Vite dev HMR)
+      "Content-Security-Policy": [
+        "default-src 'self'",
+        "base-uri 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "form-action 'self' https:",
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://www.googletagmanager.com https://www.google-analytics.com https://www.google.com https://www.gstatic.com https://www.recaptcha.net https://challenges.cloudflare.com https://js.stripe.com https://cdn.jsdelivr.net",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net",
+        "img-src 'self' data: blob: https:",
+        "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net",
+        "media-src 'self' data: blob: https:",
+        "connect-src 'self' http: https: ws: wss:",
+        "worker-src 'self' blob:",
+        "frame-src 'self' https://www.loom.com https://www.youtube.com https://app.arcade.software https://www.google.com https://www.recaptcha.net https://challenges.cloudflare.com https://js.stripe.com",
+      ].join("; "),
 
       // Enable HSTS
       "Strict-Transport-Security":

@@ -734,6 +734,56 @@ def check_local(docs: list[dict]) -> list[str]:
     return failed
 
 
+def _redis_db_from_url(url: str) -> str:
+    path = (urlparse(url).path or "").lstrip("/")
+    return path if path.isdigit() else "0"
+
+
+def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
+    """The collector's usage-stream Redis DB must match the backend/worker REDIS_URL."""
+    failed = []
+    app = next(
+        (
+            env_values(pod_spec(d)["containers"][0])
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "backend"
+        ),
+        {},
+    )
+    app_redis_url = app.get("REDIS_URL") or ""
+    if not app_redis_url:
+        return failed
+    expected_db = _redis_db_from_url(app_redis_url)
+    for doc in docs:
+        if doc["kind"] != "Deployment":
+            continue
+        comp = component(doc)
+        values = env_values(pod_spec(doc)["containers"][0])
+        if comp != "fi-collector":
+            # Verify any worker Deployment carrying REDIS_URL uses the same DB as backend
+            worker_redis = values.get("REDIS_URL") or ""
+            if worker_redis and _redis_db_from_url(worker_redis) != expected_db:
+                failed.append(
+                    f"{name}: {comp} REDIS_URL DB {_redis_db_from_url(worker_redis)} != backend REDIS_URL DB {expected_db}"
+                )
+            continue
+        addr = values.get("FI_AUTH_REDIS_ADDR") or ""
+        explicit_db = values.get("FI_AUTH_REDIS_DB")
+        if explicit_db is None:
+            failed.append(f"{name}: fi-collector missing FI_AUTH_REDIS_DB (expected {expected_db})")
+            continue
+        if addr.startswith(("redis://", "rediss://")):
+            url_path = (urlparse(addr).path or "").lstrip("/")
+            collector_db = url_path if url_path.isdigit() else str(explicit_db)
+        else:
+            collector_db = str(explicit_db)
+        if collector_db != expected_db:
+            failed.append(
+                f"{name}: fi-collector Redis DB {collector_db} != backend REDIS_URL DB {expected_db}"
+            )
+    return failed
+
+
 def check_render(name: str, docs: list[dict]) -> list[str]:
     failed = (
         check_gateway_redis(name, docs)
@@ -934,6 +984,29 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         # (secrets.existingSecret) only when the chart renders no copy of it.
         if ref not in secret_keys and (holders or ref[0] in rendered_secrets):
             failed.append(f"{name}: no Secret holds AGENTCC_WEBHOOK_SECRET {ref}")
+
+    # The gateway's Connected Accounts vault needs GATEWAY_POOL_MASTER_KEY and
+    # a writable GATEWAY_POOL_STORE_PATH.
+    pool_keys = []
+    for doc in workloads:
+        if component(doc) != "agentcc-gateway":
+            continue
+        for container in containers(doc):
+            if not env_values(container).get("GATEWAY_POOL_STORE_PATH"):
+                failed.append(f"{name}: gateway is missing GATEWAY_POOL_STORE_PATH")
+            found_key = None
+            for entry in container.get("env", []):
+                if entry["name"] == "GATEWAY_POOL_MASTER_KEY":
+                    ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                    found_key = (ref.get("name"), ref.get("key"))
+            if not found_key or not all(found_key):
+                failed.append(f"{name}: gateway is missing GATEWAY_POOL_MASTER_KEY")
+            else:
+                pool_keys.append(found_key)
+    pool_holders = {ref for ref in secret_keys if ref[1] == "GATEWAY_POOL_MASTER_KEY"}
+    for ref in set(pool_keys):
+        if ref not in secret_keys and (pool_holders or ref[0] in rendered_secrets):
+            failed.append(f"{name}: no Secret holds GATEWAY_POOL_MASTER_KEY {ref}")
 
     # The Secret comes back with `helm rollback`.
     for secret in (d for d in docs if d["kind"] == "Secret"):
@@ -1505,22 +1578,26 @@ def check_gitops(docs: list[dict]) -> list[str]:
     for doc in (d for d in docs if d["kind"] in WORKLOADS):
         for container in containers(doc):
             for entry in container.get("env", []):
-                if entry["name"] != "AGENTCC_WEBHOOK_SECRET":
+                if entry["name"] not in (
+                    "AGENTCC_WEBHOOK_SECRET",
+                    "GATEWAY_POOL_MASTER_KEY",
+                ):
                     continue
                 ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
                 if (ref.get("name"), ref.get("key")) != (
                     "futureagi-app",
-                    "AGENTCC_WEBHOOK_SECRET",
+                    entry["name"],
                 ):
                     failed.append(
                         f"gitops: {doc['kind']} {doc['metadata']['name']} reads "
-                        f"AGENTCC_WEBHOOK_SECRET from {ref}, not secrets.existingSecret"
+                        f"{entry['name']} from {ref}, not secrets.existingSecret"
                     )
     for secret in (d for d in docs if d["kind"] == "Secret"):
-        if "AGENTCC_WEBHOOK_SECRET" in (secret.get("data") or {}):
-            failed.append(
-                f"gitops: Secret {secret['metadata']['name']} generates AGENTCC_WEBHOOK_SECRET"
-            )
+        for key in ("AGENTCC_WEBHOOK_SECRET", "GATEWAY_POOL_MASTER_KEY"):
+            if key in (secret.get("data") or {}):
+                failed.append(
+                    f"gitops: Secret {secret['metadata']['name']} generates {key}"
+                )
     return failed
 
 

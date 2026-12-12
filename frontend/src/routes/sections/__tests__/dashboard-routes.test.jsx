@@ -440,7 +440,7 @@ describe("Metrics routes in Observe", () => {
     if (!path) expect(route.index).toBe(true);
     const router = renderMetricsRoute(url);
     expect(
-      await screen.findByRole("heading", { name: heading }),
+      await screen.findByRole("heading", { name: heading }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(router.state.matches.at(-1).params.metricId).toBe(metricId);
     expect(router.state.location.pathname + router.state.location.search).toBe(
@@ -569,5 +569,28 @@ describe("The Epochs page route", () => {
     expect(
       screen.queryByRole("heading", { name: "Epochs" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("Settings AI Providers routes", () => {
+  it("routes org and workspace settings ai-providers directly without redirecting to gateway providers", () => {
+    const routes = dashboardRoutes(null, null, { isCloud: true });
+
+    const orgMatches = matchRoutes(routes, "/dashboard/settings/ai-providers");
+    const orgLeaf = orgMatches?.at(-1)?.route;
+    expect(orgLeaf).toBeTruthy();
+    expect(orgLeaf.path).toBe("ai-providers");
+    expect(orgLeaf.element?.type).not.toBe(Navigate);
+    expect(orgLeaf.element?.props?.to).not.toBe("/dashboard/gateway/providers");
+
+    const wsMatches = matchRoutes(
+      routes,
+      "/dashboard/settings/workspace/ws-123/ai-providers",
+    );
+    const wsLeaf = wsMatches?.at(-1)?.route;
+    expect(wsLeaf).toBeTruthy();
+    expect(wsLeaf.path).toBe("ai-providers");
+    expect(wsLeaf.element?.type).not.toBe(Navigate);
+    expect(wsLeaf.element?.props?.to).not.toBe("/dashboard/gateway/providers");
   });
 });

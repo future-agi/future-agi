@@ -118,18 +118,19 @@ def _setup(agent_version: AgentVersion) -> AgentVersionSetup | None:
 def _contract(
     agent_version: AgentVersion, *, allow_empty_tools: bool = False
 ) -> dict[str, Any]:
-    from simulate.services.agent_contracts import stored_version_contract
+    from simulate.services.agent_contracts import has_tool_reading, stored_version_contract
 
     contract = stored_version_contract(agent_version.id)
     if not isinstance(contract, dict) or (
-        not allow_empty_tools and not contract.get("tools")
+        not allow_empty_tools and not has_tool_reading(contract)
     ):
         raise _error(
             "agent_tools_unavailable",
             "this agent's tools haven't been read from its code yet; check its Definition "
             "tab and confirm it",
         )
-    return contract
+    assert contract is not None
+    return {**contract, "tools": contract.get("tools") or []}
 
 
 def declaration(
