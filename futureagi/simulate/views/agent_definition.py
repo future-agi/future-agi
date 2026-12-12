@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
+from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.serializers.agent_definition import AgentDefinitionSerializer
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
@@ -142,6 +143,19 @@ logger = structlog.get_logger(__name__)
 
 
 _CONFIGURED_CONNECTORS = ("livekit", "phone")
+_KNOWLEDGE_BASE_NOT_FOUND = "Knowledge base not found in your organization."
+
+
+def _validate_knowledge_base(kb_id: Any, organization: Any) -> None:
+    if kb_id is None:
+        return
+    error = {"knowledge_base": [_KNOWLEDGE_BASE_NOT_FOUND]}
+    if organization is None:
+        raise serializers.ValidationError(error)
+    if not KnowledgeBaseFile.objects.filter(
+        id=kb_id, organization=organization
+    ).exists():
+        raise serializers.ValidationError(error)
 
 
 class _ChecksOnly(Exception):
@@ -506,6 +520,7 @@ class CreateAgentDefinitionView(APIView):
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
+            _validate_knowledge_base(validated.get("knowledge_base"), organization)
             workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
             )
@@ -644,6 +659,8 @@ class CreateAgentDefinitionView(APIView):
             }
             return Response(response_data, status=status.HTTP_201_CREATED)
 
+        except serializers.ValidationError as error:
+            return self._gm.bad_request(error.detail)
         except CredentialsNeedReentry as error:
             return self._gm.bad_request(error)
         except HostedHarnessError as exc:
@@ -658,9 +675,10 @@ class CreateAgentDefinitionView(APIView):
             return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
         except ProductionProjectError as error:
             return self._gm.bad_request(str(error))
-        except Exception as e:
+        except Exception:
+            logger.exception("create_agent_definition_failed")
             return self._gm.internal_server_error_response(
-                f"Failed to create agent definition: {str(e)}"
+                "Failed to create agent definition"
             )
 
     def _create_agent(
@@ -1202,6 +1220,9 @@ class EditAgentDefinitionView(APIView):
                         lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
                 validate_agent_edit_changes(agent, validated)
+                if "knowledge_base" in validated:
+                    kb_id = validated["knowledge_base"]
+                    _validate_knowledge_base(kb_id, request_org)
                 validated.update(
                     merge_websocket_secrets(
                         cast(WebsocketFields, validated),
@@ -1314,9 +1335,10 @@ class EditAgentDefinitionView(APIView):
             first = error.errors()[0] if error.errors() else None
             detail = first.get("msg") if isinstance(first, dict) else str(error)
             return self._gm.bad_request(f"Invalid epoch constraints: {detail}")
-        except Exception as e:
+        except Exception:
+            logger.exception("update_agent_definition_failed")
             return self._gm.internal_server_error_response(
-                f"Failed to update agent definition: {str(e)}"
+                "Failed to update agent definition"
             )
 
 
