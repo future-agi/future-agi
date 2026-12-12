@@ -3948,6 +3948,7 @@ def test_daytona_adjustment_is_persisted_and_delivered_to_active_authoring(
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -4002,6 +4003,7 @@ def test_adjustment_goes_to_the_stage_the_chat_names(organization, settings, tmp
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -4092,6 +4094,7 @@ def test_daytona_adjustment_takes_the_scenario_count_it_is_given(
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -4231,17 +4234,18 @@ def test_gateway_polls_diagnostics_to_s3_and_finalizes_before_cleanup(
     assert attempt.diagnostics_size == len(uploaded[-1])
     assert client.lifecycle[-2:] == ["upload", "delete"]
     assert resolver_calls == [job.id]
-    assert serialize_job(job)["runtime"] == {
-        "sandbox_id": "sandbox-1",
-        "diagnostics": {
-            "object_key": attempt.diagnostics_object_key,
-            "sha256": attempt.diagnostics_sha256,
-            "size": attempt.diagnostics_size,
-            "captured_at": attempt.diagnostics_captured_at.isoformat(),
-            "final": True,
-            "error": "",
-        },
-    }
+    with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False):
+        assert serialize_job(job)["runtime"] == {
+            "sandbox_id": "sandbox-1",
+            "diagnostics": {
+                "object_key": attempt.diagnostics_object_key,
+                "sha256": attempt.diagnostics_sha256,
+                "size": attempt.diagnostics_size,
+                "captured_at": attempt.diagnostics_captured_at.isoformat(),
+                "final": True,
+                "error": "",
+            },
+        }
 
 
 @pytest.mark.django_db
@@ -4757,7 +4761,8 @@ def test_reconcile_exit_78_chat_ingress_unsupported_is_non_retryable_and_ee_free
         attempt.refresh_from_db()
         terminal_failure = attempt.terminal_failure
         coding_message = coding_agent_failure_message(terminal_failure)
-        person_message = person_failure_message(terminal_failure)
+        with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False):
+            person_message = person_failure_message(terminal_failure)
         attributed_failure = check_failure(terminal_failure)
 
     mark_failed.assert_called_once()
@@ -6209,6 +6214,7 @@ def test_relaunch_of_one_lost_call_keeps_the_runs_parallelism(
     assert "parallelism_clamped" not in job.payload["metadata"]
 
 
+@override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False)
 @pytest.mark.django_db
 def test_reconcile_exit0_scores_the_run_from_its_calls_when_the_relaunch_runs_out(
     organization, monkeypatch

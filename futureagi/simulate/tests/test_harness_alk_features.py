@@ -24,7 +24,7 @@ def _fake_job(organization_id: object = None) -> SimpleNamespace:
     return SimpleNamespace(organization_id=organization_id)
 
 
-def test_defaults_are_all_off_and_org_allowlist_is_empty(settings):
+def test_defaults_are_all_on_and_org_allowlist_is_empty(settings):
     assert set(ALK_FEATURE_SETTINGS) == {
         "live_schema",
         "install_ladder",
@@ -32,7 +32,7 @@ def test_defaults_are_all_off_and_org_allowlist_is_empty(settings):
         "observe_request_shape",
     }
     for setting_name in ALK_FEATURE_SETTINGS.values():
-        assert getattr(settings, setting_name) is False
+        assert getattr(settings, setting_name) is True
     assert settings.HARNESS_ALK_FEATURE_ORG_IDS == frozenset()
 
 

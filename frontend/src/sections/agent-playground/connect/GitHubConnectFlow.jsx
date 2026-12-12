@@ -1256,6 +1256,12 @@ export default function GitHubConnectFlow({
             canRun={!!name.trim() && canConnect}
             blockedReason={name.trim() ? null : NAME_FIRST_REASON}
             onRun={() => check.run(checkSource())}
+            onSelectSubfolder={(folder) => {
+              setManual(true);
+              setSubfolder(folder);
+              setPicked(null);
+              check.reset();
+            }}
             readyTitle="Ready to connect"
           />
           {!check.ready &&

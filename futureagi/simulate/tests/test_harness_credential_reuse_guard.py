@@ -49,6 +49,7 @@ def reuse_guard_on(settings):
     settings.HARNESS_PROVIDER = "hosted"
     settings.HARNESS_AGENT_READING_ENABLED = True
     settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+    settings.HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = False
     settings.HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED = True
 
 
