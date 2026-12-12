@@ -5557,26 +5557,38 @@ class HostedHarnessGateway:
     _provider_error: HostedHarnessError | None = None
 
     def __init__(self, *, require_provider: bool = True) -> None:
+        from simulate.services.hosted_harness_ingress import (
+            _PUBLIC_BASE_URL_DOCS_PATH,
+            _SANDBOX_NOT_CONFIGURED_MESSAGE,
+            _SANDBOX_SDK_MISSING_MESSAGE,
+        )
+
         try:
             self.client = get_sandbox_provider()
         except SandboxProviderUnavailableError as exc:
             # The provider SDK is the optional `sandbox` extra. Retrying cannot
             # install it, so this is neither a 503 nor retryable.
+            logger.warning("hosted_harness_sandbox_sdk_missing detail=%s", exc)
             error = HostedHarnessError(
                 "sandbox_sdk_missing",
-                str(exc),
+                _SANDBOX_SDK_MISSING_MESSAGE,
                 status_code=501,
                 retryable=False,
+                details={"docs_path": _PUBLIC_BASE_URL_DOCS_PATH},
             )
             if require_provider:
                 raise error from exc
             self._provider_error = error
         except SandboxProviderConfigurationError as exc:
+            logger.warning(
+                "hosted_harness_sandbox_provider_not_configured detail=%s", exc
+            )
             error = HostedHarnessError(
                 "sandbox_provider_not_configured",
-                str(exc),
+                _SANDBOX_NOT_CONFIGURED_MESSAGE,
                 status_code=503,
                 retryable=True,
+                details={"docs_path": _PUBLIC_BASE_URL_DOCS_PATH},
             )
             if require_provider:
                 raise error from exc
@@ -13703,7 +13715,67 @@ _FINGERPRINT_METADATA = "source-fingerprint"
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 
 
-def store_source_archive(organization, files, paths, name: str) -> dict[str, Any]:
+def validate_source_links(
+    files: AbstractSet[str], links: Mapping[str, str], directories: Iterable[str] = ()
+) -> None:
+    """Check the tree in memory. No file may be unpacked at or through a link."""
+    if not links:
+        return
+    invalid = HostedHarnessError("fix_tree_invalid", "the tree has an unsafe symlink")
+    for path, target in links.items():
+        if (
+            not target
+            or target.startswith("/")
+            or re.match(r"^[A-Za-z]:", target)
+            or re.match(r"^[A-Za-z]:", path)
+            or "\\" in target
+            or "\0" in target
+            or _safe_source_member(path) != path
+            or any(part.lower() == ".git" for part in (path + "/" + target).split("/"))
+        ):
+            raise invalid
+    leaf = None
+    for path in sorted([*files, *links, *directories], key=path_order):
+        if leaf is not None and (path == leaf or path.startswith(leaf + "/")):
+            raise HostedHarnessError("fix_tree_invalid", "the tree has colliding paths")
+        leaf = path if path in files or path in links else None
+
+    # Resolve components against the link map, not the host. A '..' after a
+    # directory link climbs from its target, not from its name in the archive.
+    for path, target in links.items():
+        parent = posixpath.dirname(path)
+        pending = target.split("/")[::-1]
+        hops = 1
+        while pending:
+            part = pending.pop()
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not parent:
+                    raise invalid
+                parent = posixpath.dirname(parent)
+                continue
+            child = posixpath.join(parent, part)
+            if child in links:
+                hops += 1
+                if hops > 40:
+                    raise invalid
+                pending.extend(reversed(links[child].split("/")))
+            else:
+                parent = child
+
+
+def source_link_member(path: str, target: str) -> tarfile.TarInfo:
+    member = tarfile.TarInfo(f"source/{path}")
+    member.type = tarfile.SYMTYPE
+    member.linkname = target
+    member.mode = 0o777
+    return member
+
+
+def store_source_archive(
+    organization, files, paths, name: str, *, links: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     """Pack an uploaded folder into a `source/`-rooted tar.gz in object storage.
 
     Returns the descriptor the caller echoes to the client, all but its
@@ -13724,9 +13796,16 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
                 status_code=400,
             )
         members[relative] = uploaded
+    links = links or {}
+    validate_source_links(members.keys(), links)
     fingerprint = SourceFingerprint()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-        for relative in sorted(members, key=path_order):
+        for relative in sorted([*members, *links], key=path_order):
+            if relative in links:
+                target = links[relative]
+                fingerprint.add_symlink(relative, target)
+                tar.addfile(source_link_member(relative, target))
+                continue
             data = members[relative].read()
             fingerprint.add(relative, data)
             total += len(data)

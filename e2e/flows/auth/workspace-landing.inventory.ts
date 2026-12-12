@@ -13,7 +13,7 @@ const CELLS = ['landing', 'invite-link', 'invite-deadline-expired-pending', 'inv
 const NON_MAIL = ['reversed-uuid', 'membership-order', 'is-default', 'stale-preference', 'cross-org-preference',
   'saml-scoped-default', 'owner-without-membership', 'member-without-membership',
   'saved-preference', 'legacy-current', 'configured-default', 'inactive-preference'];
-const landingTitle = 'AUTH-E2E-018: workspace landing stays within the current organization and authorized workspaces';
+const landingTitle = 'AUTH-E2E-022: workspace landing stays within the current organization and authorized workspaces';
 type Cell = typeof CELLS[number];
 interface Inventory {
   schema: 'auth004-inventory/v1'; cell: Cell; title: string; browser: string; project: string;
@@ -36,7 +36,7 @@ export function reconcileLandingInventory(records: Inventory[]) {
     const r = matches[0];
     assert.equal(r.schema, 'auth004-inventory/v1');
     assert.equal(r.project, browser, 'J02.L1.A13 project/engine mismatch');
-    assert.equal(r.title, cell === 'landing' ? landingTitle : `AUTH-E2E-018: ${cell}`);
+    assert.equal(r.title, cell === 'landing' ? landingTitle : `AUTH-E2E-022: ${cell}`);
     assert.equal(r.retry, 0, 'J02.L1.A13 retries do not replace first-attempt proof');
     assert.equal(r.repeat, 0);
     assert.equal(JSON.stringify(r.rows.map(row => row.scenario)), JSON.stringify(cell === 'landing' ? NON_MAIL :

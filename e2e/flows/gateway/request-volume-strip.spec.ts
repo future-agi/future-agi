@@ -73,11 +73,11 @@ const totals = (series: VolumePoint[]) => ({
 test.describe.configure({ timeout: FLOW_TIMEOUT });
 
 test(
-  'GW-E2E-020: an engineer reconciles filtered Logs counts and Models Cache hits for the same requests',
+  'GW-E2E-046: an engineer reconciles filtered Logs counts and Models Cache hits for the same requests',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'GW-E2E-020',
+      id: 'GW-E2E-046',
       area: 'gateway',
       userGoal:
         'A platform engineer reconciles the same requests across filtered Logs and Models: volume counts follow every table filter including Future AGI, and Models retains selected-period Cache hits even when node response caching is off',

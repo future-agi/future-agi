@@ -19,7 +19,7 @@ import type { Verdict, VerdictRow } from './receipt';
 
 /** Feature tables a fresh organization has no row in until someone turns the feature on. */
 export const ZERO_ROW_TABLES: readonly { table: string; feature: string }[] = [
-  { table: 'usage_managedcreditaccount', feature: 'managed_models (credit account: opt-in creates it, GW-E2E-007)' },
+  { table: 'usage_managedcreditaccount', feature: 'managed_models (credit account: opt-in creates it, GW-E2E-045)' },
   { table: 'usage_managedcreditentry', feature: 'managed credits ledger' },
   { table: 'agentcc_mcp_credential', feature: 'mcp credentials' },
   { table: 'agentcc_mcp_connect_state', feature: 'mcp oauth connect' },

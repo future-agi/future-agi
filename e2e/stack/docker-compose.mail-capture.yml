@@ -1,4 +1,4 @@
-# e2e only (bin/e2e adds it when E2E_MAIL_CAPTURE_SOCKET is set): the AUTH-E2E-018 invite cells'
+# e2e only (bin/e2e adds it when E2E_MAIL_CAPTURE_SOCKET is set): the AUTH-E2E-022 invite cells'
 # fixture-only rendered-mail transport (e2e/lib/local_mail_backend.py, selected by
 # e2e/stack/backend/settings_e2e.py). The host test runner binds mail.sock inside its own 0700
 # e2e-mail-<uuid4> directory (lib/local-mail-capture.ts); that directory is bound read-only at the

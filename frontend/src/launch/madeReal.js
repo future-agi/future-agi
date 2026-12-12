@@ -113,7 +113,7 @@ export const MADE_REAL = Object.freeze({
     // Dataset list query, facets, and group by.
     "list.organize.query", // DATA-E2E-024
     // Scoped API keys (full and read-only Observe access).
-    "keys.ingestScopes", // SET-E2E-009
+    "keys.ingestScopes", // SET-E2E-016
   ]),
   // END ORG claims
 
@@ -121,7 +121,7 @@ export const MADE_REAL = Object.freeze({
   GRID: Object.freeze([
     // T-GRID claims go here after acceptance.
     "dataset.splits", // DATA-E2E-008
-    "dataset.export", // DATA-E2E-005
+    "dataset.export", // DATA-E2E-182
     "dataset.filtersSystem.pills", // DATA-E2E-048
     "dataset.runPromptEdit", // DATA-E2E-009, DATA-E2E-011
     "dataset.savedViews", // DATA-E2E-049

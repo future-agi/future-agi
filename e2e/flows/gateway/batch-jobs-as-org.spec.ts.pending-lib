@@ -69,7 +69,7 @@ import { MockUpstream, syntheticProviderKey } from '../../lib/upstream';
 //   status_code; agentcc/services/log_ingestion.py); the org provider is the one an
 //   org-first route names (internal/server/handlers.go resolveProviderOrgFirst).
 // - wire bodies: AgentccProviderCredentialCreateSerializer (GW-E2E-002, the H2 live
-//   spec), POST /agentcc/api-keys/ { name } (GW-E2E-007), AgentccWebhookSerializer
+//   spec), POST /agentcc/api-keys/ { name } (GW-E2E-045), AgentccWebhookSerializer
 //   { name, url, secret, events, is_active } (the H1 live spec).
 // Narrowing (REL-R7 E2E plan, Q1): the row's "trace id" clause is carried by
 // GW-E2E-018 on the r7alt profile, the only one whose request log keeps request

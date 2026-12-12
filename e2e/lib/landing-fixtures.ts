@@ -1,4 +1,4 @@
-// AUTH-E2E-018's data seam. Owned synthetic actors only; no replacement auth
+// AUTH-E2E-022's data seam. Owned synthetic actors only; no replacement auth
 // or fabricated assertion. SAML configuration uses the product's public upload.
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';

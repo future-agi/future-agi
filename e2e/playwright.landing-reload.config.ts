@@ -1,4 +1,4 @@
-// AUTH-E2E-018b (flows/auth/landing-reload-recovery.spec.ts) on the landing
+// AUTH-E2E-022b (flows/auth/landing-reload-recovery.spec.ts) on the landing
 // config: the walk browser projects, one worker, the count-only reporter.
 import { defineConfig } from '@playwright/test';
 import landing from './playwright.landing.config';

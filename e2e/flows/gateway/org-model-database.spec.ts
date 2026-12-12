@@ -56,7 +56,7 @@ import { MockUpstream, syntheticProviderKey } from '../../lib/upstream';
 //   titled "No charge computed", logs/logCost.js noChargeComputed, RequestTable.jsx cost cell).
 // - wire bodies: AgentccProviderCredentialCreateSerializer (GW-E2E-002, the H2 live
 //   spec), POST /agentcc/api-keys/ { name } -> result.key, result.gateway_key_id
-//   (GW-E2E-007).
+//   (GW-E2E-045).
 // Narrowing (REL-R7 E2E plan, Q9): the row's
 // "clamp/refuse" is proven as the source does it, refuse or fill.
 // Settings tabs live in ?tab= (settings/GatewaySettingsSection.jsx tabPath; an old

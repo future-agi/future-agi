@@ -37,19 +37,21 @@ export const PREFLIGHT_CONNECTOR = {
   VAPI: "vapi",
   RETELL: "retell",
   RETELL_CHAT: "retell_chat",
+  CHAT_ENDPOINT: "http",
   LIVEKIT: "livekit",
   PHONE: "phone",
   CUA_ENDPOINT: "cua_endpoint",
 };
 
 // The roster providers that exist in the HarnessAgent.connector enum. `retell`
-// is the voice connector; `retell_chat` is the only real chat connector.
-// "Others" is an agent that answers a phone number: the platform dials it and
-// the pasted system prompt stands in for source code.
+// is the voice connector; `retell_chat` and `http` (`others` chat endpoint) are
+// the chat connectors. "other" (phone) is an agent that answers a phone number.
 export const PROVIDER_TO_CONNECTOR = {
   vapi: PREFLIGHT_CONNECTOR.VAPI,
   retell: PREFLIGHT_CONNECTOR.RETELL,
   retell_chat: PREFLIGHT_CONNECTOR.RETELL_CHAT,
+  chat_endpoint: PREFLIGHT_CONNECTOR.CHAT_ENDPOINT,
+  others: PREFLIGHT_CONNECTOR.CHAT_ENDPOINT,
   livekit: PREFLIGHT_CONNECTOR.LIVEKIT,
   other: PREFLIGHT_CONNECTOR.PHONE,
 };
