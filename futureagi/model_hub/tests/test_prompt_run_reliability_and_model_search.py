@@ -9,10 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.core.cache import cache
 from django.utils import timezone
-from rest_framework.test import APIClient
 
-from accounts.models import Organization, User, Workspace
-from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.utils.run_prompt_errors import (
     SAFE_PROMPT_RUN_GENERIC_ERROR,
     SAFE_PROMPT_RUN_STALE_ERROR,
@@ -28,50 +25,41 @@ from model_hub.views.prompt_template import (
 pytestmark = pytest.mark.django_db
 
 
-def _setup_org_user_template():
-    org = Organization.objects.create(name="Prompt Reliability Org")
-    user = User.objects.create(
-        email="prompt-reliability@example.com",
-        first_name="Prompt",
-        last_name="Tester",
-        organization=org,
-    )
-    ws = Workspace.objects.create(name="Default WS", organization=org, created_by=user)
-    template = PromptTemplate.objects.create(
-        name="Reliability Prompt",
-        organization=org,
-        workspace=ws,
-        prompt_config=[
-            {
-                "messages": [{"role": "user", "content": "Hi {{name}}"}],
-                "configuration": {"model": "gpt-4o-mini"},
-            }
-        ],
-        variable_names={"name": ["Alice"]},
-    )
-    version = PromptVersion.objects.create(
-        original_template=template,
-        template_version="v1",
-        prompt_config_snapshot=template.prompt_config[0],
-        variable_names={"name": ["Alice"]},
-        output=[],
-        is_draft=True,
-    )
-    client = APIClient()
-    client.force_authenticate(user=user)
-    headers = {
-        "HTTP_X_ORGANIZATION_ID": str(org.id),
-        "HTTP_X_WORKSPACE_ID": str(ws.id),
+def _org_headers(organization, workspace):
+    return {
+        "HTTP_X_ORGANIZATION_ID": str(organization.id),
+        "HTTP_X_WORKSPACE_ID": str(workspace.id),
     }
-    return org, ws, user, template, version, client, headers
 
 
-def test_run_template_with_is_run_true_and_no_version_dispatches_and_persists_state():
-    _org, _ws, _user, template, version, client, headers = _setup_org_user_template()
+def _seed_prompt_version(prompt_version, *, is_draft: bool = True):
+    prompt_version.prompt_config_snapshot = {
+        "messages": [{"role": "user", "content": "Hi {{name}}"}],
+        "configuration": {"model": "gpt-4o-mini"},
+    }
+    prompt_version.variable_names = {"name": ["Alice"]}
+    prompt_version.output = []
+    prompt_version.is_draft = is_draft
+    prompt_version.save(
+        update_fields=[
+            "prompt_config_snapshot",
+            "variable_names",
+            "output",
+            "is_draft",
+        ]
+    )
+    return prompt_version.original_template
+
+
+def test_run_template_with_is_run_true_and_no_version_dispatches_and_persists_state(
+    auth_client, organization, workspace, prompt_version
+):
+    template = _seed_prompt_version(prompt_version, is_draft=True)
+    headers = _org_headers(organization, workspace)
     cache.clear()
 
     with patch("model_hub.views.prompt_template.submit_with_retry") as mock_submit:
-        resp = client.post(
+        resp = auth_client.post(
             f"/model-hub/prompt-templates/{template.id}/run_template/",
             {
                 "prompt_config": [
@@ -89,25 +77,28 @@ def test_run_template_with_is_run_true_and_no_version_dispatches_and_persists_st
 
     assert resp.status_code == 200, resp.content
     mock_submit.assert_called_once()
-    version.refresh_from_db()
-    assert isinstance(version.metadata, dict)
-    assert version.metadata[_PROMPT_RUN_STATE_KEY]["status"] == "running"
-    assert version.is_draft is False
+    prompt_version.refresh_from_db()
+    assert isinstance(prompt_version.metadata, dict)
+    assert prompt_version.metadata[_PROMPT_RUN_STATE_KEY]["status"] == "running"
+    assert prompt_version.is_draft is False
 
 
-def test_get_run_status_reaps_stale_running_prompt_and_persists_failure(settings):
+def test_get_run_status_reaps_stale_running_prompt_and_persists_failure(
+    settings, auth_client, organization, workspace, prompt_version
+):
     settings.PROMPT_RUN_STALE_TIMEOUT_SECONDS = 60
-    _org, _ws, _user, template, version, client, headers = _setup_org_user_template()
+    template = _seed_prompt_version(prompt_version, is_draft=False)
+    headers = _org_headers(organization, workspace)
     cache.clear()
 
-    _mark_prompt_run_started(version)
+    _mark_prompt_run_started(prompt_version)
     stale_time = (timezone.now() - timedelta(seconds=180)).isoformat()
-    version.metadata[_PROMPT_RUN_STATE_KEY]["started_at"] = stale_time
-    version.save(update_fields=["metadata"])
+    prompt_version.metadata[_PROMPT_RUN_STATE_KEY]["started_at"] = stale_time
+    prompt_version.save(update_fields=["metadata"])
 
-    resp = client.get(
+    resp = auth_client.get(
         f"/model-hub/prompt-templates/{template.id}/get-run-status/"
-        f"?template_version={version.template_version}",
+        f"?template_version={prompt_version.template_version}",
         **headers,
     )
     assert resp.status_code == 200, resp.content
@@ -115,13 +106,16 @@ def test_get_run_status_reaps_stale_running_prompt_and_persists_failure(settings
     assert result["status"] == "failed"
     assert result["error_message"] == SAFE_PROMPT_RUN_STALE_ERROR
 
-    version.refresh_from_db()
-    assert version.metadata[_PROMPT_RUN_STATE_KEY]["status"] == "failed"
-    assert version.metadata[_PROMPT_RUN_STATE_KEY]["reaped"] is True
+    prompt_version.refresh_from_db()
+    assert prompt_version.metadata[_PROMPT_RUN_STATE_KEY]["status"] == "failed"
+    assert prompt_version.metadata[_PROMPT_RUN_STATE_KEY]["reaped"] is True
 
 
-def test_run_outer_exception_persists_safe_error_surviving_cache_clear():
-    org, ws, _user, template, version, client, headers = _setup_org_user_template()
+def test_run_outer_exception_persists_safe_error_surviving_cache_clear(
+    auth_client, organization, workspace, prompt_version
+):
+    template = _seed_prompt_version(prompt_version, is_draft=False)
+    headers = _org_headers(organization, workspace)
     cache.clear()
 
     view = PromptTemplateViewSet()
@@ -135,20 +129,20 @@ def test_run_outer_exception_persists_safe_error_surviving_cache_clear():
     ):
         view.run(
             template=template,
-            execution=version,
-            organization_id=str(org.id),
-            version_to_run=version.template_version,
+            execution=prompt_version,
+            organization_id=str(organization.id),
+            version_to_run=prompt_version.template_version,
             is_run=True,
             is_sdk=False,
-            workspace=ws,
+            workspace=workspace,
             ws_manager=fake_ws,
         )
 
     # Clear Redis cache to verify durable DB persistence
     cache.clear()
-    resp = client.get(
+    resp = auth_client.get(
         f"/model-hub/prompt-templates/{template.id}/get-run-status/"
-        f"?template_version={version.template_version}",
+        f"?template_version={prompt_version.template_version}",
         **headers,
     )
     assert resp.status_code == 200, resp.content
@@ -169,9 +163,10 @@ def test_safe_prompt_run_error_never_leaks_raw_exceptions():
     assert "10.1.2.3" not in msg
 
 
-def test_eval_model_list_search_matches_gateway_qualified_openai_model():
-    _org, _ws, _user, _template, _version, client, headers = _setup_org_user_template()
-
+def test_eval_model_list_search_matches_gateway_qualified_openai_model(
+    auth_client, organization, workspace
+):
+    headers = _org_headers(organization, workspace)
     fake_models = [
         {
             "model_name": "gpt-4o-mini",
@@ -196,7 +191,7 @@ def test_eval_model_list_search_matches_gateway_qualified_openai_model():
             return_value=MagicMock(models=fake_models),
         ),
     ):
-        resp = client.get(
+        resp = auth_client.get(
             "/model-hub/api/models_list/?search=openai/gpt-4o-mini&model_type=llm",
             **headers,
         )
