@@ -277,8 +277,10 @@ describe("EnvironmentWorkspace route shell", () => {
     });
     renderWorkspace("/dashboard/simulate/environments/job-done");
     expect(await screen.findByRole("tab", { name: /Runs/ })).toBeVisible();
-    expect(screen.getByTestId("location")).toHaveTextContent(
-      "/environments/job-done?tab=runs",
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/environments/job-done?tab=runs",
+      ),
     );
     expect(
       screen.queryByRole("button", { name: "Approve and build" }),
