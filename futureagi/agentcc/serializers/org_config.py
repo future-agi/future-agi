@@ -385,7 +385,7 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
                     except (TypeError, ValueError):
                         raise serializers.ValidationError(
                             f"budgets.{level_key}.{name}.limit must be a number"
-                        )
+                        ) from None
                 if "period" in entry and entry["period"] not in valid_periods:
                     raise serializers.ValidationError(
                         f"budgets.{level_key}.{name}.period must be one of: "
@@ -407,7 +407,7 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
                         except (TypeError, ValueError):
                             raise serializers.ValidationError(
                                 f"budgets.{level_key}.{name}.per_model.{model_name} must be a number"
-                            )
+                            ) from None
         org = self.context.get("organization")
         if org is not None:
             key_error = budget_keys_validation_error(org, value)
