@@ -114,7 +114,14 @@ def _needs_revalidation(environment_version: Any, suite_version: Any) -> list[st
         if one["decision"] == "accepted" and one["graded"]
         for key in one["revalidate"]
     }
-    if not touched:
+    # The member keys a Save resolved while its suite was known: a key survives a later rename, a folder name does not.
+    stored = {
+        key
+        for one in reviewed
+        if one["decision"] == "accepted" and one["graded"]
+        for key in one.get("revalidate_keys", [])
+    }
+    if not touched and not stored:
         return []
     members = list(
         HarnessSuiteMember.no_workspace_objects.filter(
@@ -134,9 +141,13 @@ def _needs_revalidation(environment_version: Any, suite_version: Any) -> list[st
     # A change names a scenario by its folder, the suite by its key: a member is touched when its key, name or folder
     # is, so a renamed or suffixed-key scenario (`late-refund-2` in folder `late_refund`) is listed too.
     tokens = {scenario_token(key) for key in touched}
+    kept = {scenario_token(key) for key in stored}
+    reached = touched_members(tokens, members) | {
+        key for key, _ in members if scenario_token(key) in kept
+    }
     return sorted(
         key
-        for key in touched_members(tokens, members)
+        for key in reached
         if not any(
             _reached(proof) and scenario_token(name) == scenario_token(key)
             for name, proof in proofs.items()
