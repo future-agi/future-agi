@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.koyeb.com/docs/api",
+    "sha256": "fd1850bf58d473b45811c65c36081a8cf44d456275a8b9e91ee9ac6b974d2163"
+  },
+  "tools": [
+    {
+      "name": "list_koyeb_apps",
+      "title": "List Koyeb koyeb apps",
+      "description": "Retrieve a paginated list of koyeb apps from Koyeb.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum koyeb apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_koyeb_app",
+      "title": "Get Koyeb koyeb app",
+      "description": "Fetch full details for one Koyeb koyeb app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Koyeb koyeb app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_koyeb_app",
+      "title": "Create Koyeb koyeb app",
+      "description": "Create a new koyeb app record in Koyeb.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Koyeb app name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_koyeb_app",
+      "title": "Update Koyeb koyeb app",
+      "description": "Update fields on an existing Koyeb koyeb app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Koyeb koyeb app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Koyeb app name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_koyeb_app",
+      "title": "Delete Koyeb koyeb app",
+      "description": "Permanently delete a koyeb app from Koyeb.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Koyeb koyeb app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_koyeb_services",
+      "title": "List Koyeb koyeb services",
+      "description": "Retrieve a paginated list of koyeb services from Koyeb.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum koyeb services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_koyeb_service",
+      "title": "Get Koyeb koyeb service",
+      "description": "Fetch full details for one Koyeb koyeb service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Koyeb koyeb service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_koyeb_service",
+      "title": "Create Koyeb koyeb service",
+      "description": "Create a new koyeb service record in Koyeb.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Parent app UUID"
+          },
+          "definition": {
+            "type": "object",
+            "description": "Container/git service spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "app_id",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_koyeb_service",
+      "title": "Update Koyeb koyeb service",
+      "description": "Update fields on an existing Koyeb koyeb service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Koyeb koyeb service identifier"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Parent app UUID"
+          },
+          "definition": {
+            "type": "object",
+            "description": "Container/git service spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_koyeb_service",
+      "title": "Delete Koyeb koyeb service",
+      "description": "Permanently delete a koyeb service from Koyeb.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Koyeb koyeb service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_koyeb_deployments",
+      "title": "List Koyeb koyeb deployments",
+      "description": "Retrieve a paginated list of koyeb deployments from Koyeb.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum koyeb deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_koyeb_deployment",
+      "title": "Get Koyeb koyeb deployment",
+      "description": "Fetch full details for one Koyeb koyeb deployment by deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Koyeb koyeb deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_koyeb_domains",
+      "title": "List Koyeb koyeb domains",
+      "description": "Retrieve a paginated list of koyeb domains from Koyeb.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum koyeb domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_koyeb_domain",
+      "title": "Get Koyeb koyeb domain",
+      "description": "Fetch full details for one Koyeb koyeb domain by domain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "Koyeb koyeb domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_koyeb_domain",
+      "title": "Create Koyeb koyeb domain",
+      "description": "Create a new koyeb domain record in Koyeb.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Custom domain FQDN"
+          },
+          "type": {
+            "type": "string",
+            "description": "CUSTOM"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Assigned app UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_koyeb_domain",
+      "title": "Delete Koyeb koyeb domain",
+      "description": "Permanently delete a koyeb domain from Koyeb.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "Koyeb koyeb domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "redeploy_koyeb_service",
+      "title": "Redeploy Koyeb service",
+      "description": "Trigger a fresh build and zero-downtime rollout for a Koyeb service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/services/{service_id}/redeploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Service UUID"
+          },
+          "use_cache": {
+            "type": "boolean",
+            "description": "Reuse layer build cache"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_koyeb_service",
+      "title": "Pause Koyeb service",
+      "description": "Scale a Koyeb serverless service to zero active instances.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/services/{service_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Service UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_koyeb_service",
+      "title": "Resume Koyeb service",
+      "description": "Wake a paused Koyeb service and restore active routing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/services/{service_id}/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Service UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.koyeb.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

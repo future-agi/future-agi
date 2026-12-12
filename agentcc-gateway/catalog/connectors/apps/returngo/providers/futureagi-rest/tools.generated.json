@@ -1,0 +1,694 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.returngo.ai/",
+    "sha256": "16f6d19698813ec807dfcdc5d1782fe58eb2329775c90b9823e30290cec16d6a"
+  },
+  "tools": [
+    {
+      "name": "list_rg_rmas",
+      "title": "List ReturnGO rg rmas",
+      "description": "Retrieve a paginated list of rg rmas from ReturnGO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rmas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rg rmas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rg_rma",
+      "title": "Get ReturnGO rg rma",
+      "description": "Fetch full details for one ReturnGO rg rma by rma_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rmas/{rma_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_id": {
+            "type": "string",
+            "description": "ReturnGO rg rma identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "rma_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rg_rma",
+      "title": "Create ReturnGO rg rma",
+      "description": "Create a new rg rma record in ReturnGO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rmas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_name": {
+            "type": "string",
+            "description": "Store order reference"
+          },
+          "resolution_type": {
+            "type": "string",
+            "description": "Exchange, StoreCredit, or Refund"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "order_name",
+          "resolution_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rg_rma",
+      "title": "Update ReturnGO rg rma",
+      "description": "Update fields on an existing ReturnGO rg rma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rmas/{rma_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_id": {
+            "type": "string",
+            "description": "ReturnGO rg rma identifier"
+          },
+          "order_name": {
+            "type": "string",
+            "description": "Store order reference"
+          },
+          "resolution_type": {
+            "type": "string",
+            "description": "Exchange, StoreCredit, or Refund"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "rma_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rg_policies",
+      "title": "List ReturnGO rg policies",
+      "description": "Retrieve a paginated list of rg policies from ReturnGO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rg policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rg_policy",
+      "title": "Get ReturnGO rg policy",
+      "description": "Fetch full details for one ReturnGO rg policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "ReturnGO rg policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rg_policy",
+      "title": "Create ReturnGO rg policy",
+      "description": "Create a new rg policy record in ReturnGO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Return eligibility policy rule"
+          },
+          "window_days": {
+            "type": "integer",
+            "description": "Eligible return window days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "name",
+          "window_days"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rg_policy",
+      "title": "Update ReturnGO rg policy",
+      "description": "Update fields on an existing ReturnGO rg policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "ReturnGO rg policy identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Return eligibility policy rule"
+          },
+          "window_days": {
+            "type": "integer",
+            "description": "Eligible return window days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rg_policy",
+      "title": "Delete ReturnGO rg policy",
+      "description": "Permanently delete a rg policy from ReturnGO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "ReturnGO rg policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rg_shipments",
+      "title": "List ReturnGO rg shipments",
+      "description": "Retrieve a paginated list of rg shipments from ReturnGO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rmas/{rma_id}/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_id": {
+            "type": "string",
+            "description": "ReturnGO rma id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rg shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "rma_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rg_shipment",
+      "title": "Get ReturnGO rg shipment",
+      "description": "Fetch full details for one ReturnGO rg shipment by shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rmas/{rma_id}/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_id": {
+            "type": "string",
+            "description": "ReturnGO rma id parameter"
+          },
+          "shipment_id": {
+            "type": "string",
+            "description": "ReturnGO rg shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "rma_id",
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rg_shipment",
+      "title": "Create ReturnGO rg shipment",
+      "description": "Create a new rg shipment record in ReturnGO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rmas/{rma_id}/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_id": {
+            "type": "string",
+            "description": "ReturnGO rma id parameter"
+          },
+          "carrier": {
+            "type": "string",
+            "description": "Return label carrier"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Return tracking code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "rma_id",
+          "carrier",
+          "tracking_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rg_shipment",
+      "title": "Delete ReturnGO rg shipment",
+      "description": "Permanently delete a rg shipment from ReturnGO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rmas/{rma_id}/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_id": {
+            "type": "string",
+            "description": "ReturnGO rma id parameter"
+          },
+          "shipment_id": {
+            "type": "string",
+            "description": "ReturnGO rg shipment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "rma_id",
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_store_credits",
+      "title": "List ReturnGO store credits",
+      "description": "Retrieve a paginated list of store credits from ReturnGO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/store-credits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum store credits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_store_credit",
+      "title": "Get ReturnGO store credit",
+      "description": "Fetch full details for one ReturnGO store credit by credit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/store-credits/{credit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "credit_id": {
+            "type": "string",
+            "description": "ReturnGO store credit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "credit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_store_credit",
+      "title": "Create ReturnGO store credit",
+      "description": "Create a new store credit record in ReturnGO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/store-credits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Issued credit amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "customer_email",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_store_credit",
+      "title": "Delete ReturnGO store credit",
+      "description": "Permanently delete a store credit from ReturnGO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/store-credits/{credit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "credit_id": {
+            "type": "string",
+            "description": "ReturnGO store credit identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "credit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_returngo_rma",
+      "title": "Approve ReturnGO RMA request",
+      "description": "Approve a pending customer return request and generate prepaid return shipping label.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rmas/{rma_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_id": {
+            "type": "string",
+            "description": "RMA ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "rma_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_returngo_received",
+      "title": "Mark ReturnGO RMA received",
+      "description": "Confirm warehouse receipt and trigger automated restock or refund settlement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rmas/{rma_id}/received"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rma_id": {
+            "type": "string",
+            "description": "RMA ID"
+          },
+          "restock": {
+            "type": "boolean",
+            "description": "Restock inventory flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.returngo.ai",
+        "required": [
+          "rma_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "braintree"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/braintree/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Braintree API key"
+      help: "API credential from your Braintree developer settings."
+      helpUrl: "https://developer.paypal.com/braintree/docs/reference/overview"
+  verify:
+    tool: "list_bt_transactions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.paypal.com/braintree/docs/reference/overview"
+    format: "openapi-3"
+    sha256: "98982b549270682d06ca2a864dcffba54dbfb64943c4e6a39a7b1d810aca238f"
+    licence: "Vendor API specification at braintreepayments.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.paypal.com/braintree/docs/reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

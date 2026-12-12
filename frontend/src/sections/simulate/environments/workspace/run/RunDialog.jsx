@@ -436,9 +436,15 @@ export default function RunDialog({
     blocked = TRIALS_COPY.tooManyRuns(calls / planTrials, planTrials, maxCalls);
   // Tools that reach production or readiness checks that hold back every selected case.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
+  const callbackWarning = (plan.data?.warnings || []).find(
+    (entry) =>
+      entry?.code === "public_base_url_missing" ||
+      entry?.code === "public_base_url_invalid",
+  );
   if (!blocked && plan.data && !plan.data.runnable) {
-    blocked =
-      plan.data.blocked_code === "all_cases_blocked"
+    blocked = callbackWarning?.message
+      ? callbackWarning.message
+      : plan.data.blocked_code === "all_cases_blocked"
         ? COPY.allHeld
         : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
   }

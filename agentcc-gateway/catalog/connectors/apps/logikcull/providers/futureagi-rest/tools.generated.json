@@ -1,0 +1,742 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.logikcull.com/",
+    "sha256": "858203c5153dc2f62c56bfb885a4584fc17ca1a86e3bf0020d3d112ff1a5ee69"
+  },
+  "tools": [
+    {
+      "name": "list_lc_projects",
+      "title": "List Logikcull eDiscovery lc projects",
+      "description": "Retrieve a paginated list of lc projects from Logikcull eDiscovery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/archived"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lc projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lc_project",
+      "title": "Get Logikcull eDiscovery lc project",
+      "description": "Fetch full details for one Logikcull eDiscovery lc project by lc_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{lc_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/archived"
+          },
+          "lc_project_id": {
+            "type": "string",
+            "description": "Logikcull eDiscovery lc project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "lc_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lc_project",
+      "title": "Create Logikcull eDiscovery lc project",
+      "description": "Create a new lc project record in Logikcull eDiscovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/archived"
+          },
+          "name": {
+            "type": "string",
+            "description": "Discovery matter name"
+          },
+          "matter_number": {
+            "type": "string",
+            "description": "Firm matter number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lc_project",
+      "title": "Delete Logikcull eDiscovery lc project",
+      "description": "Permanently delete a lc project from Logikcull eDiscovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{lc_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/archived"
+          },
+          "lc_project_id": {
+            "type": "string",
+            "description": "Logikcull eDiscovery lc project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "lc_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lc_uploads",
+      "title": "List Logikcull eDiscovery lc uploads",
+      "description": "Retrieve a paginated list of lc uploads from Logikcull eDiscovery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/uploads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "processing/complete/error"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lc uploads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lc_upload",
+      "title": "Get Logikcull eDiscovery lc upload",
+      "description": "Fetch full details for one Logikcull eDiscovery lc upload by lc_upload_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/uploads/{lc_upload_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "processing/complete/error"
+          },
+          "lc_upload_id": {
+            "type": "string",
+            "description": "Logikcull eDiscovery lc upload identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "lc_upload_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lc_upload",
+      "title": "Create Logikcull eDiscovery lc upload",
+      "description": "Create a new lc upload record in Logikcull eDiscovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/uploads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "processing/complete/error"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "custodian_name": {
+            "type": "string",
+            "description": "Source custodian"
+          },
+          "upload_name": {
+            "type": "string",
+            "description": "PST/Slack/Zip batch label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "project_id",
+          "custodian_name",
+          "upload_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lc_upload",
+      "title": "Update Logikcull eDiscovery lc upload",
+      "description": "Update fields on an existing Logikcull eDiscovery lc upload.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/uploads/{lc_upload_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "processing/complete/error"
+          },
+          "lc_upload_id": {
+            "type": "string",
+            "description": "Logikcull eDiscovery lc upload identifier"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "custodian_name": {
+            "type": "string",
+            "description": "Source custodian"
+          },
+          "upload_name": {
+            "type": "string",
+            "description": "PST/Slack/Zip batch label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "lc_upload_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lc_downloads",
+      "title": "List Logikcull eDiscovery lc downloads",
+      "description": "Retrieve a paginated list of lc downloads from Logikcull eDiscovery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/downloads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "queued/complete"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lc downloads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lc_download",
+      "title": "Get Logikcull eDiscovery lc download",
+      "description": "Fetch full details for one Logikcull eDiscovery lc download by lc_download_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/downloads/{lc_download_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "queued/complete"
+          },
+          "lc_download_id": {
+            "type": "string",
+            "description": "Logikcull eDiscovery lc download identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "lc_download_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lc_download",
+      "title": "Create Logikcull eDiscovery lc download",
+      "description": "Create a new lc download record in Logikcull eDiscovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/downloads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "queued/complete"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Production download title"
+          },
+          "bates_prefix": {
+            "type": "string",
+            "description": "Bates stamp prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "project_id",
+          "name",
+          "bates_prefix"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lc_download",
+      "title": "Update Logikcull eDiscovery lc download",
+      "description": "Update fields on an existing Logikcull eDiscovery lc download.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/downloads/{lc_download_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "queued/complete"
+          },
+          "lc_download_id": {
+            "type": "string",
+            "description": "Logikcull eDiscovery lc download identifier"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Production download title"
+          },
+          "bates_prefix": {
+            "type": "string",
+            "description": "Bates stamp prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "lc_download_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lc_legal_holds",
+      "title": "List Logikcull eDiscovery lc legal holds",
+      "description": "Retrieve a paginated list of lc legal holds from Logikcull eDiscovery.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/holds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/released"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lc legal holds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lc_legal_hold",
+      "title": "Get Logikcull eDiscovery lc legal hold",
+      "description": "Fetch full details for one Logikcull eDiscovery lc legal hold by lc_legal_hold_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/holds/{lc_legal_hold_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/released"
+          },
+          "lc_legal_hold_id": {
+            "type": "string",
+            "description": "Logikcull eDiscovery lc legal hold identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "lc_legal_hold_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lc_legal_hold",
+      "title": "Create Logikcull eDiscovery lc legal hold",
+      "description": "Create a new lc legal hold record in Logikcull eDiscovery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/holds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/released"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Preservation hold title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "project_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lc_legal_hold",
+      "title": "Update Logikcull eDiscovery lc legal hold",
+      "description": "Update fields on an existing Logikcull eDiscovery lc legal hold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/holds/{lc_legal_hold_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/released"
+          },
+          "lc_legal_hold_id": {
+            "type": "string",
+            "description": "Logikcull eDiscovery lc legal hold identifier"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Preservation hold title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "lc_legal_hold_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lc_documents",
+      "title": "Search Logikcull Discovery Docs",
+      "description": "Run faceted Boolean search across culled emails, Slack, and PDFs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Boolean search expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "project_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "tag_lc_privilege",
+      "title": "Apply Logikcull Privilege Tag",
+      "description": "Bulk apply Attorney-Client Privilege or Work Product tags to docs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/tags/bulk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "doc_ids": {
+            "type": "array",
+            "description": "Document UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "Privilege tag label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logikcull.com",
+        "required": [
+          "project_id",
+          "doc_ids",
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

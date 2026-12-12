@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "plain-support"
+version: "1.0.0"
+name: "Plain"
+description: "Modern B2B customer support platform unifying Slack Connect, email, and SLA tiers."
+vendor:
+  name: "Plain"
+  domains:
+    - "plain.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "b2b-support"
+  - "helpdesk"
+  - "developer-support"
+tags:
+  - "b2b-support"
+  - "slack-support"
+  - "threads"
+  - "tiers"
+docsUrl: "https://www.plain.com/docs/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.plain.com/docs/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

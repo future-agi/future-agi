@@ -1,0 +1,734 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.socialbee.com/",
+    "sha256": "a7a6c552bb06a2d755bb2fe57d9a8e1db2a74e9b78028557f9f71f8eba7ac635"
+  },
+  "tools": [
+    {
+      "name": "list_content_categories",
+      "title": "List SocialBee content categories",
+      "description": "Retrieve a paginated list of content categories from SocialBee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum content categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_content_category",
+      "title": "Get SocialBee content category",
+      "description": "Fetch full details for one SocialBee content category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "SocialBee content category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_content_category",
+      "title": "Create SocialBee content category",
+      "description": "Create a new content category record in SocialBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Evergreen content bucket name"
+          },
+          "requeue_after_post": {
+            "type": "boolean",
+            "description": "Auto-requeue posts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_content_category",
+      "title": "Update SocialBee content category",
+      "description": "Update fields on an existing SocialBee content category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "SocialBee content category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Evergreen content bucket name"
+          },
+          "requeue_after_post": {
+            "type": "boolean",
+            "description": "Auto-requeue posts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_content_category",
+      "title": "Delete SocialBee content category",
+      "description": "Permanently delete a content category from SocialBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "SocialBee content category identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sb_posts",
+      "title": "List SocialBee sb posts",
+      "description": "Retrieve a paginated list of sb posts from SocialBee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sb posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sb_post",
+      "title": "Get SocialBee sb post",
+      "description": "Fetch full details for one SocialBee sb post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "SocialBee sb post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sb_post",
+      "title": "Create SocialBee sb post",
+      "description": "Create a new sb post record in SocialBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Content category ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Post caption copy"
+          },
+          "profile_ids": {
+            "type": "array",
+            "description": "Target social profile IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "category_id",
+          "text",
+          "profile_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sb_post",
+      "title": "Update SocialBee sb post",
+      "description": "Update fields on an existing SocialBee sb post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "SocialBee sb post identifier"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Content category ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Post caption copy"
+          },
+          "profile_ids": {
+            "type": "array",
+            "description": "Target social profile IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sb_post",
+      "title": "Delete SocialBee sb post",
+      "description": "Permanently delete a sb post from SocialBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "SocialBee sb post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rss_feeds",
+      "title": "List SocialBee rss feeds",
+      "description": "Retrieve a paginated list of rss feeds from SocialBee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rss-feeds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rss feeds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rss_feed",
+      "title": "Get SocialBee rss feed",
+      "description": "Fetch full details for one SocialBee rss feed by feed_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rss-feeds/{feed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_id": {
+            "type": "string",
+            "description": "SocialBee rss feed identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "feed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rss_feed",
+      "title": "Create SocialBee rss feed",
+      "description": "Create a new rss feed record in SocialBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rss-feeds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Blog RSS/Atom feed URL"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Destination queue category"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "url",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rss_feed",
+      "title": "Delete SocialBee rss feed",
+      "description": "Permanently delete a rss feed from SocialBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/rss-feeds/{feed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feed_id": {
+            "type": "string",
+            "description": "SocialBee rss feed identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "feed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_posting_schedules",
+      "title": "List SocialBee posting schedules",
+      "description": "Retrieve a paginated list of posting schedules from SocialBee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum posting schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_posting_schedule",
+      "title": "Get SocialBee posting schedule",
+      "description": "Fetch full details for one SocialBee posting schedule by schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "SocialBee posting schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_posting_schedule",
+      "title": "Create SocialBee posting schedule",
+      "description": "Create a new posting schedule record in SocialBee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Category ID"
+          },
+          "weekday": {
+            "type": "string",
+            "description": "Day of week"
+          },
+          "time_of_day": {
+            "type": "string",
+            "description": "HH:MM slot"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "category_id",
+          "weekday",
+          "time_of_day"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_posting_schedule",
+      "title": "Update SocialBee posting schedule",
+      "description": "Update fields on an existing SocialBee posting schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/schedules/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "description": "SocialBee posting schedule identifier"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Category ID"
+          },
+          "weekday": {
+            "type": "string",
+            "description": "Day of week"
+          },
+          "time_of_day": {
+            "type": "string",
+            "description": "HH:MM slot"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_socialbee_category",
+      "title": "Pause or resume SocialBee category",
+      "description": "Temporarily pause scheduled publishing for an entire content category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/categories/{category_id}/toggle"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Category ID"
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Pause state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com",
+        "required": [
+          "category_id",
+          "paused"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_socialbee_queue_preview",
+      "title": "Preview upcoming SocialBee queue",
+      "description": "Return the next scheduled evergreen posts across connected social profiles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/queue/preview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "description": "Preview horizon days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.socialbee.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

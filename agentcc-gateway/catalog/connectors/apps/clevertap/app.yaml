@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clevertap"
+version: "1.0.0"
+name: "CleverTap"
+description: "All-in-one customer retention and mobile engagement cloud for cohorts, push, and journeys."
+vendor:
+  name: "CleverTap"
+  domains:
+    - "clevertap.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "mobile-marketing"
+  - "retention"
+  - "customer-engagement"
+tags:
+  - "mobile-retention"
+  - "cohorts"
+  - "push"
+  - "journeys"
+docsUrl: "https://developer.clevertap.com/docs/api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.clevertap.com/docs/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

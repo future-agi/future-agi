@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "uptrace"
+version: "1.0.0"
+name: "Uptrace"
+description: "Query Uptrace OpenTelemetry distributed traces, metric monitors, dashboards, and log spans."
+vendor:
+  name: "Uptrace"
+  domains:
+    - "uptrace.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "opentelemetry"
+  - "distributed-tracing"
+  - "observability"
+tags:
+  - "uptrace"
+  - "otel"
+  - "spans"
+  - "monitors"
+docsUrl: "https://uptrace.dev/get/api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://uptrace.dev/get/api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

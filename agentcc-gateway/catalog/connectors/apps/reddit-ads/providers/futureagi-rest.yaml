@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "reddit-ads"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/reddit-ads/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Reddit Ads API key"
+      help: "API credential from your Reddit Ads developer settings."
+      helpUrl: "https://ads-api.reddit.com/docs/v3/"
+  verify:
+    tool: "list_reddit_campaigns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://ads-api.reddit.com/docs/v3/"
+    format: "openapi-3"
+    sha256: "33f424ad01b5350bec8368d6275e155e3253e41763fffdf4c235a8d13135b131"
+    licence: "Vendor API specification at ads.reddit.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://ads-api.reddit.com/docs/v3/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

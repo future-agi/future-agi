@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sprout-social"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sprout-social/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Sprout Social API key"
+      help: "API credential from your Sprout Social developer settings."
+      helpUrl: "https://api.sproutsocial.com/docs/"
+  verify:
+    tool: "list_sprout_profiles"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.sproutsocial.com/docs/"
+    format: "openapi-3"
+    sha256: "d472c1b68d79e17bf5a380e3ae77a6de2caddf34de291b1bda31c91bad3f1c50"
+    licence: "Vendor API specification at sproutsocial.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.sproutsocial.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

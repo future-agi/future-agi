@@ -1,0 +1,621 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://polygon.io/docs/stocks/getting-started",
+    "sha256": "2a587ae56d64029d56100ec6970e1f54eea4139e8e2e8a819fec123d06d5ab96"
+  },
+  "tools": [
+    {
+      "name": "list_poly_tickers",
+      "title": "List Polygon.io poly tickers",
+      "description": "Retrieve a paginated list of poly tickers from Polygon.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reference/tickers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter actively traded tickers"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum poly tickers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_poly_ticker",
+      "title": "Get Polygon.io poly ticker",
+      "description": "Fetch full details for one Polygon.io poly ticker by poly_ticker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reference/tickers/{poly_ticker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter actively traded tickers"
+          },
+          "poly_ticker_id": {
+            "type": "string",
+            "description": "Polygon.io poly ticker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "poly_ticker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_poly_tickers",
+      "title": "Search Polygon.io poly tickers",
+      "description": "Search and filter Polygon.io poly tickers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reference/tickers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter actively traded tickers"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for poly tickers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_poly_dividends",
+      "title": "List Polygon.io poly dividends",
+      "description": "Retrieve a paginated list of poly dividends from Polygon.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reference/dividends"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ex_dividend_date": {
+            "type": "string",
+            "description": "Ex-dividend YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum poly dividends per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_poly_dividend",
+      "title": "Get Polygon.io poly dividend",
+      "description": "Fetch full details for one Polygon.io poly dividend by poly_dividend_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reference/dividends/{poly_dividend_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ex_dividend_date": {
+            "type": "string",
+            "description": "Ex-dividend YYYY-MM-DD"
+          },
+          "poly_dividend_id": {
+            "type": "string",
+            "description": "Polygon.io poly dividend identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "poly_dividend_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_poly_dividends",
+      "title": "Search Polygon.io poly dividends",
+      "description": "Search and filter Polygon.io poly dividends by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reference/dividends/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ex_dividend_date": {
+            "type": "string",
+            "description": "Ex-dividend YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for poly dividends"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_poly_options_ctrs",
+      "title": "List Polygon.io poly options ctrs",
+      "description": "Retrieve a paginated list of poly options ctrs from Polygon.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reference/options/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_type": {
+            "type": "string",
+            "description": "call or put"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum poly options ctrs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_poly_options_ctr",
+      "title": "Get Polygon.io poly options ctr",
+      "description": "Fetch full details for one Polygon.io poly options ctr by poly_options_ctr_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reference/options/contracts/{poly_options_ctr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_type": {
+            "type": "string",
+            "description": "call or put"
+          },
+          "poly_options_ctr_id": {
+            "type": "string",
+            "description": "Polygon.io poly options ctr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "poly_options_ctr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_poly_options_ctrs",
+      "title": "Search Polygon.io poly options ctrs",
+      "description": "Search and filter Polygon.io poly options ctrs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reference/options/contracts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contract_type": {
+            "type": "string",
+            "description": "call or put"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for poly options ctrs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_poly_alerts_rules",
+      "title": "List Polygon.io poly alerts rules",
+      "description": "Retrieve a paginated list of poly alerts rules from Polygon.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reference/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "string",
+            "description": "Filter by asset market"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum poly alerts rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_poly_alerts_rule",
+      "title": "Get Polygon.io poly alerts rule",
+      "description": "Fetch full details for one Polygon.io poly alerts rule by poly_alerts_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reference/watchlists/{poly_alerts_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "string",
+            "description": "Filter by asset market"
+          },
+          "poly_alerts_rule_id": {
+            "type": "string",
+            "description": "Polygon.io poly alerts rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "poly_alerts_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_poly_alerts_rule",
+      "title": "Create Polygon.io poly alerts rule",
+      "description": "Create a new poly alerts rule record in Polygon.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/reference/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "string",
+            "description": "Filter by asset market"
+          },
+          "name": {
+            "type": "string",
+            "description": "Market monitor list"
+          },
+          "tickers": {
+            "type": "array",
+            "description": "Monitored symbols",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "name",
+          "tickers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_poly_alerts_rule",
+      "title": "Delete Polygon.io poly alerts rule",
+      "description": "Permanently delete a poly alerts rule from Polygon.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/reference/watchlists/{poly_alerts_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "market": {
+            "type": "string",
+            "description": "Filter by asset market"
+          },
+          "poly_alerts_rule_id": {
+            "type": "string",
+            "description": "Polygon.io poly alerts rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "poly_alerts_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_poly_aggs",
+      "title": "Fetch Polygon Aggregate Bars",
+      "description": "Query custom OHLCV bars over any minute, hour, or day span.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/v2/aggs/ticker/{ticker}/range/{multiplier}/{timespan}/{from_date}/{to_date}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Ticker symbol"
+          },
+          "multiplier": {
+            "type": "integer",
+            "description": "Bar multiplier"
+          },
+          "timespan": {
+            "type": "string",
+            "description": "minute/hour/day"
+          },
+          "from_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "to_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "ticker",
+          "multiplier",
+          "timespan",
+          "from_date",
+          "to_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_poly_option_chain",
+      "title": "Fetch Polygon Options Chain Snapshot",
+      "description": "Retrieve live Greeks, IV, open interest, and quotes for an option chain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/snapshot/options/{underlying}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "underlying": {
+            "type": "string",
+            "description": "Underlying stock ticker"
+          },
+          "expiration_date": {
+            "type": "string",
+            "description": "Expiry YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "underlying"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_poly_sec_financials",
+      "title": "Fetch Polygon XBRL Financials",
+      "description": "Retrieve standardized quarterly and annual SEC XBRL financial filings.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/vX/reference/financials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "description": "Stock ticker"
+          },
+          "timeframe": {
+            "type": "string",
+            "description": "quarterly or annual"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.polygon.io",
+        "required": [
+          "ticker"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

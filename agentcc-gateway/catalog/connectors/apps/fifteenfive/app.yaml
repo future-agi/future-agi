@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fifteenfive"
+version: "1.0.0"
+name: "15Five"
+description: "Continuous performance management with weekly check-ins, OKRs, and High Fives."
+vendor:
+  name: "15Five"
+  domains:
+    - "15five.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "performance-management"
+  - "check-ins"
+  - "okrs"
+tags:
+  - "fifteenfive"
+  - "check-ins"
+  - "high-fives"
+  - "performance"
+docsUrl: "https://help.15five.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.15five.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

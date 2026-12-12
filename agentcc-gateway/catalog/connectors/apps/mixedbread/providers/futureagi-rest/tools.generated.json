@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.mixedbread.ai/docs",
+    "sha256": "ac9ed1ae19823c7b166d75ed9ec27049729e78b09c250c9622c26d891d6092da"
+  },
+  "tools": [
+    {
+      "name": "list_mxbai_stores",
+      "title": "List Mixedbread mxbai stores",
+      "description": "Retrieve a paginated list of mxbai stores from Mixedbread.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mxbai stores per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mxbai_store",
+      "title": "Get Mixedbread mxbai store",
+      "description": "Fetch full details for one Mixedbread mxbai store by mxbai_store_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{mxbai_store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mxbai_store_id": {
+            "type": "string",
+            "description": "Mixedbread mxbai store identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "mxbai_store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mxbai_store",
+      "title": "Create Mixedbread mxbai store",
+      "description": "Create a new mxbai store record in Mixedbread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Vector store name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Store description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mxbai_store",
+      "title": "Update Mixedbread mxbai store",
+      "description": "Update fields on an existing Mixedbread mxbai store.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/stores/{mxbai_store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mxbai_store_id": {
+            "type": "string",
+            "description": "Mixedbread mxbai store identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vector store name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Store description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "mxbai_store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mxbai_store",
+      "title": "Delete Mixedbread mxbai store",
+      "description": "Permanently delete a mxbai store from Mixedbread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/stores/{mxbai_store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mxbai_store_id": {
+            "type": "string",
+            "description": "Mixedbread mxbai store identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "mxbai_store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_store_files",
+      "title": "List Mixedbread store files",
+      "description": "Retrieve a paginated list of store files from Mixedbread.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{store_id}/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Store ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum store files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_store_file",
+      "title": "Get Mixedbread store file",
+      "description": "Fetch full details for one Mixedbread store file by store_file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stores/{store_id}/files/{store_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Store ID"
+          },
+          "store_file_id": {
+            "type": "string",
+            "description": "Mixedbread store file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "store_id",
+          "store_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_store_file",
+      "title": "Create Mixedbread store file",
+      "description": "Create a new store file record in Mixedbread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stores/{store_id}/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Store ID"
+          },
+          "file_id": {
+            "type": "string",
+            "description": "Uploaded file ID"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Filter metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "store_id",
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_store_file",
+      "title": "Delete Mixedbread store file",
+      "description": "Permanently delete a store file from Mixedbread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/stores/{store_id}/files/{store_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "description": "Store ID"
+          },
+          "store_file_id": {
+            "type": "string",
+            "description": "Mixedbread store file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "store_id",
+          "store_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_parsing_jobs",
+      "title": "List Mixedbread parsing jobs",
+      "description": "Retrieve a paginated list of parsing jobs from Mixedbread.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/parsing/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum parsing jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_parsing_job",
+      "title": "Get Mixedbread parsing job",
+      "description": "Fetch full details for one Mixedbread parsing job by parsing_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/parsing/jobs/{parsing_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parsing_job_id": {
+            "type": "string",
+            "description": "Mixedbread parsing job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "parsing_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_parsing_job",
+      "title": "Create Mixedbread parsing job",
+      "description": "Create a new parsing job record in Mixedbread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/parsing/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Uploaded PDF or DOCX ID"
+          },
+          "return_format": {
+            "type": "string",
+            "description": "markdown or json"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mxbai_uploads",
+      "title": "List Mixedbread mxbai uploads",
+      "description": "Retrieve a paginated list of mxbai uploads from Mixedbread.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mxbai uploads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mxbai_upload",
+      "title": "Get Mixedbread mxbai upload",
+      "description": "Fetch full details for one Mixedbread mxbai upload by mxbai_upload_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{mxbai_upload_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mxbai_upload_id": {
+            "type": "string",
+            "description": "Mixedbread mxbai upload identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "mxbai_upload_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mxbai_upload",
+      "title": "Create Mixedbread mxbai upload",
+      "description": "Create a new mxbai upload record in Mixedbread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "File name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "filename"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mxbai_upload",
+      "title": "Delete Mixedbread mxbai upload",
+      "description": "Permanently delete a mxbai upload from Mixedbread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/files/{mxbai_upload_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mxbai_upload_id": {
+            "type": "string",
+            "description": "Mixedbread mxbai upload identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "mxbai_upload_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mxbai_store",
+      "title": "Search Mixedbread vector store",
+      "description": "Run hybrid semantic and keyword retrieval across a Mixedbread store.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stores/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "store_identifiers": {
+            "type": "array",
+            "description": "Store IDs or names",
+            "items": {
+              "type": "string"
+            }
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "top_k": {
+            "type": "integer",
+            "description": "Max results"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "store_identifiers",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rerank_mxbai_results",
+      "title": "Rerank with Mixedbread",
+      "description": "Rerank candidate search hits with mxbai-rerank-large-v2.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reranking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Rerank model ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Query string"
+          },
+          "input": {
+            "type": "array",
+            "description": "Candidate documents",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mixedbread.ai",
+        "required": [
+          "model",
+          "query",
+          "input"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

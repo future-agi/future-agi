@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "asknicely"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/asknicely/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-apikey"
+      secret: true
+      label: "AskNicely API key"
+      help: "API credential from your AskNicely developer settings."
+      helpUrl: "https://asknicely.asknice.ly/help/articles/api"
+  verify:
+    tool: "list_nps_contacts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://asknicely.asknice.ly/help/articles/api"
+    format: "openapi-3"
+    sha256: "6be015dd515a73de89b4bb7fa52bd9f400ace03f9d8ba3cf3f745d041a96cf75"
+    licence: "Vendor API specification at asknicely.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://asknicely.asknice.ly/help/articles/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

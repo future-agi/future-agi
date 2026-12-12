@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "beacons-ai"
+version: "1.0.0"
+name: "Beacons"
+description: "All-in-one creator publishing suite combining link-in-bio pages, live media kits, and brand pitches."
+vendor:
+  name: "Beacons AI"
+  domains:
+    - "beacons.ai"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "creator-platform"
+  - "link-in-bio"
+  - "media-kits"
+tags:
+  - "creators"
+  - "media-kits"
+  - "bio-links"
+  - "publishing"
+docsUrl: "https://docs.beacons.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.beacons.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

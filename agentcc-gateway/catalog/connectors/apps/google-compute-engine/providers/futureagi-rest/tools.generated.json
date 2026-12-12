@@ -1,0 +1,870 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/compute/docs/reference/rest/v1",
+    "sha256": "da32daa04f4a83f11279abbc580505920cb090b078c81da7ffa6a1f18e8180a9"
+  },
+  "tools": [
+    {
+      "name": "list_gce_instances",
+      "title": "List Google Compute Engine gce instances",
+      "description": "Retrieve a paginated list of gce instances from Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gce instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gce_instance",
+      "title": "Get Google Compute Engine gce instance",
+      "description": "Fetch full details for one Google Compute Engine gce instance by instance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Compute Engine gce instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gce_instance",
+      "title": "Create Google Compute Engine gce instance",
+      "description": "Create a new gce instance record in Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "name": {
+            "type": "string",
+            "description": "VM instance name"
+          },
+          "machineType": {
+            "type": "string",
+            "description": "Machine type URI"
+          },
+          "disks": {
+            "type": "array",
+            "description": "Attached boot/data disks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone",
+          "name",
+          "machineType",
+          "disks"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gce_instance",
+      "title": "Delete Google Compute Engine gce instance",
+      "description": "Permanently delete a gce instance from Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Compute Engine gce instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gce_disks",
+      "title": "List Google Compute Engine gce disks",
+      "description": "Retrieve a paginated list of gce disks from Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/disks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gce disks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gce_disk",
+      "title": "Get Google Compute Engine gce disk",
+      "description": "Fetch full details for one Google Compute Engine gce disk by disk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/disks/{disk}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "disk": {
+            "type": "string",
+            "description": "Google Compute Engine gce disk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone",
+          "disk"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gce_disk",
+      "title": "Create Google Compute Engine gce disk",
+      "description": "Create a new gce disk record in Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/disks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "name": {
+            "type": "string",
+            "description": "Persistent disk name"
+          },
+          "sizeGb": {
+            "type": "string",
+            "description": "Size in GB"
+          },
+          "type": {
+            "type": "string",
+            "description": "Disk type URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone",
+          "name",
+          "sizeGb"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gce_disk",
+      "title": "Delete Google Compute Engine gce disk",
+      "description": "Permanently delete a gce disk from Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/disks/{disk}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "disk": {
+            "type": "string",
+            "description": "Google Compute Engine gce disk identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone",
+          "disk"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gce_instance_groups",
+      "title": "List Google Compute Engine gce instance groups",
+      "description": "Retrieve a paginated list of gce instance groups from Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/instanceGroupManagers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gce instance groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gce_instance_group",
+      "title": "Get Google Compute Engine gce instance group",
+      "description": "Fetch full details for one Google Compute Engine gce instance group by mig.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/instanceGroupManagers/{mig}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "mig": {
+            "type": "string",
+            "description": "Google Compute Engine gce instance group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone",
+          "mig"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gce_instance_group",
+      "title": "Create Google Compute Engine gce instance group",
+      "description": "Create a new gce instance group record in Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/instanceGroupManagers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "name": {
+            "type": "string",
+            "description": "MIG name"
+          },
+          "instanceTemplate": {
+            "type": "string",
+            "description": "Template URL"
+          },
+          "targetSize": {
+            "type": "integer",
+            "description": "Replica count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone",
+          "name",
+          "instanceTemplate",
+          "targetSize"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gce_instance_group",
+      "title": "Delete Google Compute Engine gce instance group",
+      "description": "Permanently delete a gce instance group from Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/instanceGroupManagers/{mig}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "mig": {
+            "type": "string",
+            "description": "Google Compute Engine gce instance group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone",
+          "mig"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gce_firewalls",
+      "title": "List Google Compute Engine gce firewalls",
+      "description": "Retrieve a paginated list of gce firewalls from Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/projects/{project}/global/firewalls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gce firewalls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gce_firewall",
+      "title": "Get Google Compute Engine gce firewall",
+      "description": "Fetch full details for one Google Compute Engine gce firewall by firewall.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/projects/{project}/global/firewalls/{firewall}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "firewall": {
+            "type": "string",
+            "description": "Google Compute Engine gce firewall identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "firewall"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gce_firewall",
+      "title": "Create Google Compute Engine gce firewall",
+      "description": "Create a new gce firewall record in Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/projects/{project}/global/firewalls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Firewall rule name"
+          },
+          "network": {
+            "type": "string",
+            "description": "VPC network URL"
+          },
+          "allowed": {
+            "type": "array",
+            "description": "Allowed protocol/port rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "name",
+          "network",
+          "allowed"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gce_firewall",
+      "title": "Update Google Compute Engine gce firewall",
+      "description": "Update fields on an existing Google Compute Engine gce firewall.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/compute/v1/projects/{project}/global/firewalls/{firewall}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "firewall": {
+            "type": "string",
+            "description": "Google Compute Engine gce firewall identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Firewall rule name"
+          },
+          "network": {
+            "type": "string",
+            "description": "VPC network URL"
+          },
+          "allowed": {
+            "type": "array",
+            "description": "Allowed protocol/port rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "firewall"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gce_firewall",
+      "title": "Delete Google Compute Engine gce firewall",
+      "description": "Permanently delete a gce firewall from Google Compute Engine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/compute/v1/projects/{project}/global/firewalls/{firewall}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "firewall": {
+            "type": "string",
+            "description": "Google Compute Engine gce firewall identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "firewall"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reset_gce_instance",
+      "title": "Reset GCE VM instance",
+      "description": "Perform a hard reset on a Google Compute Engine virtual machine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/instances/{instance}/reset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "instance": {
+            "type": "string",
+            "description": "VM instance name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resize_gce_mig",
+      "title": "Resize GCE managed instance group",
+      "description": "Scale the target instance count of a GCE managed instance group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/projects/{project}/zones/{zone}/instanceGroupManagers/{mig}/resize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Compute zone"
+          },
+          "mig": {
+            "type": "string",
+            "description": "MIG name"
+          },
+          "size": {
+            "type": "integer",
+            "description": "Target replica size"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://compute.googleapis.com",
+        "required": [
+          "project",
+          "zone",
+          "mig",
+          "size"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

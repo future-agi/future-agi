@@ -1786,7 +1786,51 @@ ALK_GUEST_SETTINGS = (
 )
 
 
-def _platform_simulator_material() -> dict[str, str]:
+def _with_ephemeral_sandbox_key(
+    simulator_env: dict[str, str],
+    *,
+    run_id: str | None = None,
+    ttl_seconds: int | None = None,
+    extra_models: Iterable[str] = (),
+) -> dict[str, str]:
+    """Replace the shared harness gateway key with a per-run short-lived scoped key."""
+    if not run_id:
+        return simulator_env
+    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+
+    fallback_models = [
+        one.strip()
+        for one in str(simulator_env.get("SIMULATOR_LLM_FALLBACK_MODELS") or "").split(
+            ","
+        )
+        if one.strip()
+    ]
+    models = [
+        str(simulator_env.get("SIMULATOR_LLM_MODEL") or "").strip(),
+        str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip(),
+        str(os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "").strip(),
+        *fallback_models,
+        *extra_models,
+    ]
+    ephemeral = issue_ephemeral_sandbox_key(
+        run_id=str(run_id),
+        models=models,
+        ttl_seconds=ttl_seconds,
+    )
+    if ephemeral is None:
+        return simulator_env
+    updated = dict(simulator_env)
+    updated["AGENTCC_API_KEY"] = ephemeral.api_key
+    updated["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
+    return updated
+
+
+def _platform_simulator_material(
+    *,
+    run_id: str | None = None,
+    ttl_seconds: int | None = None,
+    extra_models: Iterable[str] = (),
+) -> dict[str, str]:
     """Return control-process-only simulator config.
 
     These values come from platform deployment configuration, never the customer request.  The
@@ -1833,6 +1877,31 @@ def _platform_simulator_material() -> dict[str, str]:
     authoring_model = str(
         os.environ.get("ALK_HARNESS_MODEL") or default_authoring_model
     ).strip()
+    if run_id:
+        from simulate.services.sandbox_ephemeral_key import (
+            issue_ephemeral_sandbox_key,
+        )
+
+        fallback_models = [
+            one.strip()
+            for one in str(settings.get("SIMULATOR_LLM_FALLBACK_MODELS") or "").split(
+                ","
+            )
+            if one.strip()
+        ]
+        ephemeral = issue_ephemeral_sandbox_key(
+            run_id=str(run_id),
+            models=[
+                model,
+                authoring_model,
+                agentcc_model,
+                *fallback_models,
+                *extra_models,
+            ],
+            ttl_seconds=ttl_seconds,
+        )
+        if ephemeral is not None:
+            agentcc_key = ephemeral.api_key
     values = {
         "ALK_HARNESS": backend,
         "ALK_HARNESS_MODEL": authoring_model,
@@ -2526,6 +2595,7 @@ class FailureCause(StrEnum):
     CHAT_TARGET_FAILED = "chat_target_failed"
     CHAT_INGRESS_UNSUPPORTED = "chat_ingress_unsupported"
     VOICE_TRANSPORT_UNSUPPORTED = "voice_transport_unsupported"
+    TOOL_NOT_BOUND = "tool_not_bound"
 
 
 # Why a candidate failed real-runtime validation, as the harness names it. The only failure
@@ -4968,7 +5038,13 @@ class HostedHarnessGateway:
 
         # Authoring reaches only the model provider and the source host - never the target
         # (LiveKit/Deepgram) media secrets, which belong to the execution sandbox alone.
-        simulator_env = _platform_simulator_material()
+        authoring_key_run_id = f"author-{job.id}"
+        ttl_seconds = _authoring_ttl_seconds(self.client.name)
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
+            run_id=authoring_key_run_id,
+            ttl_seconds=ttl_seconds,
+        )
 
         allowed_domains = _authoring_egress_domains(
             simulator_env,
@@ -4993,7 +5069,6 @@ class HostedHarnessGateway:
             if name not in {*PLATFORM_LIVEKIT_NAMES, *PLATFORM_DIALER_NAMES}
         }
 
-        ttl_seconds = _authoring_ttl_seconds(self.client.name)
         cpu_units, memory_mb, disk_gb = (
             harness_capacity.resolve_fixed_runtime_resources(payload["runtime"])
         )
@@ -5188,6 +5263,11 @@ class HostedHarnessGateway:
                     sandbox.delete()
                 except Exception:  # noqa: BLE001 - best-effort cleanup of throwaway sandbox
                     pass
+            from simulate.services.sandbox_ephemeral_key import (
+                revoke_ephemeral_sandbox_key,
+            )
+
+            revoke_ephemeral_sandbox_key(authoring_key_run_id)
 
     def launch(
         self,
@@ -5379,7 +5459,17 @@ class HostedHarnessGateway:
             payload = resolve_authored_connector(payload, authoring_archive)
         elif build_checkpoint_archive is not None:
             payload = resolve_authored_connector(payload, build_checkpoint_archive)
-        simulator_env = _platform_simulator_material()
+        hosted_agent_model = (
+            str(((payload.get("agent") or {}).get("config") or {}).get("model") or "")
+            if (payload.get("agent") or {}).get("connector") == "hosted_agent"
+            else ""
+        )
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
+            run_id=f"job-{job.id}",
+            ttl_seconds=_execution_ttl_seconds(payload["runtime"], self.client.name),
+            extra_models=(hosted_agent_model,) if hosted_agent_model else (),
+        )
         if release is not None:
             # The manifest froze these at submission; a run never uses later settings.
             apply_frozen_simulator(simulator_env, release.simulator)
@@ -6598,6 +6688,11 @@ class HostedHarnessGateway:
                 and self._should_retry(attempt, "infrastructure")
             )
             if sandbox is None:
+                from simulate.services.sandbox_ephemeral_key import (
+                    revoke_ephemeral_sandbox_key,
+                )
+
+                revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}")
                 job = record_cleanup(
                     attempt.id,
                     provider_ref="",
@@ -6709,7 +6804,13 @@ class HostedHarnessGateway:
         """Start the conversation process beside the job's existing harness process."""
         from simulate.services.harness_designs import design_of
 
-        simulator_env = _platform_simulator_material()
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
+            run_id=f"chat-{conversation.id}",
+            ttl_seconds=_execution_ttl_seconds(
+                job.payload["runtime"], self.client.name
+            ),
+        )
         capability = issue_conversation_capability(
             conversation,
             endpoint_base_url=endpoint_base_url,
@@ -7073,6 +7174,11 @@ class HostedHarnessGateway:
 
     def _delete_chat_sandbox(self, provider_ref: str, conversation_id: Any) -> bool:
         """True if the provider confirmed deletion or the sandbox was already gone."""
+        from simulate.services.sandbox_ephemeral_key import (
+            revoke_ephemeral_sandbox_key,
+        )
+
+        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}")
         try:
             return self.client.delete(
                 self.client.get(
@@ -7092,6 +7198,11 @@ class HostedHarnessGateway:
 
     def _discard_failed_chat_sandbox(self, sandbox: Any, conversation_id: Any) -> None:
         """Dispose of a sandbox that failed setup after taking the start claim."""
+        from simulate.services.sandbox_ephemeral_key import (
+            revoke_ephemeral_sandbox_key,
+        )
+
+        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}")
         ref = str(sandbox.id)
         try:
             if self.client.delete(sandbox, timeout=120, wait=True):
@@ -7179,7 +7290,11 @@ class HostedHarnessGateway:
             if url_gym.is_website_job(job)
             else HostedSourceAcquirer().acquire(job)
         )
-        simulator_env = _platform_simulator_material()
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
+            run_id=f"chat-{conversation.id}",
+            ttl_seconds=_chat_idle_seconds(),
+        )
         platform_host = _hostname_from_url(endpoint_base_url)
         browser_sites = browser_sites_at_pin(job.payload)
         allowed_domains = _resolved_egress_domains(
@@ -10586,6 +10701,11 @@ class HostedHarnessGateway:
                     absent = True
         if after_provider_cleanup is not None:
             after_provider_cleanup()
+        from simulate.services.sandbox_ephemeral_key import (
+            revoke_ephemeral_sandbox_key,
+        )
+
+        revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}")
         job = record_cleanup(
             attempt.id,
             provider_ref=str(attempt.provider_ref),

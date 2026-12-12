@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "microsoft-ads"
+version: "1.0.0"
+name: "Microsoft Advertising"
+description: "Microsoft Advertising API managing Bing search, Audience Network campaigns, keywords, and bids."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "ads.microsoft.com"
+    - "microsoft.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "paid-search"
+  - "advertising"
+  - "performance-marketing"
+tags:
+  - "bing-ads"
+  - "search-ads"
+  - "audience-ads"
+  - "ppc"
+docsUrl: "https://learn.microsoft.com/en-us/advertising/guides/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/advertising/guides/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

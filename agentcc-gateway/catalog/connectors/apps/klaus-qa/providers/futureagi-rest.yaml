@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "klaus-qa"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/klaus-qa/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Klaus API key"
+      help: "API credential from your Klaus developer settings."
+      helpUrl: "https://support.klausapp.com/en/articles/2281915-klaus-api"
+  verify:
+    tool: "list_qa_reviews"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://support.klausapp.com/en/articles/2281915-klaus-api"
+    format: "openapi-3"
+    sha256: "851ee8078dac9b7288fbe813c17251b62058b1e14bf13d981ef167536509fb0e"
+    licence: "Vendor API specification at klausapp.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://support.klausapp.com/en/articles/2281915-klaus-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

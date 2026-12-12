@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "ghost-inspector"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/ghost-inspector/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Ghost Inspector API key"
+      help: "API credential from your Ghost Inspector developer settings."
+      helpUrl: "https://ghostinspector.com/docs/api/"
+  verify:
+    tool: "list_gi_suites"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://ghostinspector.com/docs/api/"
+    format: "openapi-3"
+    sha256: "b86a700fb4f793ff804077a29ff1a5e4c6a72bd4f87a47b5e2874151a11a0791"
+    licence: "Vendor API specification at ghostinspector.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://ghostinspector.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

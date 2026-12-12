@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "browserstack"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/browserstack/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "BrowserStack API key"
+      help: "API credential from your BrowserStack developer settings."
+      helpUrl: "https://www.browserstack.com/docs/automate/api-reference/selenium/introduction"
+  verify:
+    tool: "list_bstack_builds"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.browserstack.com/docs/automate/api-reference/selenium/introduction"
+    format: "openapi-3"
+    sha256: "9f5dcc82fc0101131bbbeda52c7962d3250bbc00b13add7077d489380a51e94d"
+    licence: "Vendor API specification at browserstack.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.browserstack.com/docs/automate/api-reference/selenium/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

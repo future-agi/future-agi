@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "openstreetmap-mcp"
+version: "1.0.0"
+name: "OpenStreetMap MCP"
+description: "Query OpenStreetMap POIs, road networks, building footprints, and geocoding via OSM MCP."
+vendor:
+  name: "OpenStreetMap Foundation"
+  domains:
+    - "openstreetmap.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "geospatial"
+  - "open-maps"
+  - "mcp"
+tags:
+  - "osm"
+  - "overpass"
+  - "nominatim"
+  - "mcp"
+docsUrl: "https://wiki.openstreetmap.org/wiki/API_v0.6"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://wiki.openstreetmap.org/wiki/API_v0.6"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

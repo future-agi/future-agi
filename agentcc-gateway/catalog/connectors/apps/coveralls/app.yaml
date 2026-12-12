@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "coveralls"
+version: "1.0.0"
+name: "Coveralls"
+description: "Track Coveralls test coverage history, repository thresholds, build jobs, and parallel webhooks."
+vendor:
+  name: "Coveralls"
+  domains:
+    - "coveralls.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "code-coverage"
+  - "qa-testing"
+  - "ci-cd"
+tags:
+  - "coveralls"
+  - "coverage"
+  - "builds"
+  - "repos"
+docsUrl: "https://docs.coveralls.io/api-introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.coveralls.io/api-introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

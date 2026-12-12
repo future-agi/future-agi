@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "canopy-servicing"
+version: "1.0.0"
+name: "Canopy Servicing"
+description: "API-first loan and revolving credit servicing platform automating statements, fees, and forbearance."
+vendor:
+  name: "Canopy"
+  domains:
+    - "canopyservicing.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "lending"
+  - "loan-servicing"
+  - "fintech"
+tags:
+  - "canopy"
+  - "credit-servicing"
+  - "statements"
+  - "delinquency"
+docsUrl: "https://docs.canopyservicing.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.canopyservicing.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
