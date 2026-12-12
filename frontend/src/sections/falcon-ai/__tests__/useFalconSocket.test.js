@@ -262,7 +262,7 @@ describe("useFalconSocket event routing", () => {
     expect(state.messages[0].error).toBe("Usage limit exceeded");
   });
 
-  it("keeps the partial text and flags a reply that could not be completed", () => {
+  it("keeps the partial text and flags a reply that could not be completed", async () => {
     const error =
       "The response could not be completed. Any text shown is partial. Please retry.";
     useFalconStore.setState({
@@ -272,6 +272,7 @@ describe("useFalconSocket event routing", () => {
       streamingMessageId: "placeholder",
     });
     renderHook(() => useFalconSocket());
+    await flushTicket();
 
     lastWsInstance.onmessage({
       data: JSON.stringify({

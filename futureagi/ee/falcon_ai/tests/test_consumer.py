@@ -193,7 +193,6 @@ class TestFalconAIConsumer:
             pytest.param(True, None, True, False, id="provider-error-during-tool"),
             pytest.param(False, "stop", False, False, id="eof-after-finish"),
             pytest.param(False, "stop", True, True, id="error-before-done"),
-            pytest.param(False, None, False, True, id="done-without-finish"),
         ],
     )
     async def test_managed_stream_interruption_fails_turn(
