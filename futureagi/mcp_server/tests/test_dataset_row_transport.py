@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.db import DatabaseError
+from django.db import DatabaseError, connections
 
 from mcp_server.models.session import MCPSession
 from mcp_server.tests.test_streamable_transport import (
@@ -65,9 +65,22 @@ def test_stdio_row_append_succeeds_when_usage_insert_fails(
     audit.assert_called_once()
 
 
+@pytest.fixture
+async def sync_thread_connections_closed():
+    """Close the connections the test's ORM calls opened on asgiref's shared sync thread.
+
+    Without an outer sync context, ``sync_to_async`` runs every thread-sensitive call on one
+    process-wide thread. A connection left open there outlives this test: the next test on
+    the worker that reaches that thread (``database_sync_to_async`` checks the connection
+    first) touches the database without access and fails.
+    """
+    yield
+    await sync_to_async(connections.close_all)()
+
+
 @pytest.mark.asyncio
 async def test_mcp_rejects_invalid_rows_and_preserves_75_valid_rows(
-    protocol_client, user, workspace
+    sync_thread_connections_closed, protocol_client, user, workspace
 ):
     @sync_to_async
     def contents(dataset_id):

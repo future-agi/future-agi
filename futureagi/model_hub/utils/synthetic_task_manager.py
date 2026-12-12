@@ -238,6 +238,9 @@ class SyntheticTaskManager:
 
             # Update the progress
             task_data["progress"] = percentage
+            if percentage >= 100.0:
+                task_data["status"] = "completed"
+                task_data.pop("error", None)
             task_data["last_updated"] = str(int(time.time()))
 
             # Store updated task info
@@ -257,11 +260,9 @@ class SyntheticTaskManager:
     def mark_failed(
         self, dataset_id: str, error: str, request_uuid: str | None = None
     ) -> bool:
-        """
-        Mark a synthetic dataset generation task as failed so pollers stop waiting at 0%.
-        """
+        """Record a terminal failure with an actionable error message so polling stops."""
         try:
-            task_key = self._get_task_key(dataset_id)
+            task_key = self._get_task_key(str(dataset_id))
             task_data = cache.get(task_key) or {
                 "task_id": request_uuid or "",
                 "dataset_id": str(dataset_id),
@@ -274,7 +275,7 @@ class SyntheticTaskManager:
             ):
                 logger.warning(
                     "synthetic_task_mark_failed_uuid_mismatch",
-                    dataset_id=dataset_id,
+                    dataset_id=str(dataset_id),
                 )
                 return False
 
@@ -285,14 +286,15 @@ class SyntheticTaskManager:
             cache.set(task_key, task_data, timeout=86400)
             logger.info(
                 "synthetic_task_marked_failed",
-                dataset_id=dataset_id,
+                dataset_id=str(dataset_id),
                 error=task_data["error"],
             )
             return True
-        except (OSError, RuntimeError, ValueError, TypeError):
+        except (OSError, RuntimeError, TypeError, ValueError) as e:
             logger.exception(
                 "synthetic_task_mark_failed_error",
-                dataset_id=dataset_id,
+                dataset_id=str(dataset_id),
+                error=str(e),
             )
             return False
 

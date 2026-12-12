@@ -53,7 +53,23 @@ func (r *StartupRestore) ConfigChanged(orgID string) {
 	}
 }
 
+// ConfigChangedSeededPeriod behaves like ConfigChanged and returns the
+// canonical period seeded from the startup snapshot (or "" if none was seeded).
+func (r *StartupRestore) ConfigChangedSeededPeriod(orgID string) string {
+	period, seed := r.claimWithPeriod(orgID)
+	if seed != nil {
+		seed()
+		return period
+	}
+	return ""
+}
+
 func (r *StartupRestore) claim(orgID string) func() {
+	_, seed := r.claimWithPeriod(orgID)
+	return seed
+}
+
+func (r *StartupRestore) claimWithPeriod(orgID string) (string, func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.ready != nil {
@@ -62,28 +78,105 @@ func (r *StartupRestore) claim(orgID string) func() {
 		} else {
 			delete(r.ready, orgID)
 		}
-		return nil
+		return "", nil
 	}
 	snapshot := r.pending
 	if snapshot == nil {
-		return nil
+		return "", nil
 	}
 	now := time.Now().UTC()
 	if !snapshot.CurrentAt(now) {
 		r.pending = nil // none of the remaining orgs can use this snapshot
-		return nil
+		return "", nil
 	}
 	spend, ok := snapshot.Orgs[orgID]
 	orgCfg := r.plugin.tenantStore.Get(orgID)
 	if !ok || orgCfg == nil {
-		return nil
+		return "", nil
 	}
 	delete(snapshot.Orgs, orgID)
 	if len(snapshot.Orgs) == 0 {
 		r.pending = nil
 	}
 	budgets := orgCfg.Budgets
-	return func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend) }
+	return snapshot.Period, func() { r.plugin.seedOrgSpend(orgID, budgets, snapshot.Period, now, spend) }
+}
+
+// OrgBudgetPeriods returns the distinct canonical periods configured on an
+// org's enabled budgets (org, key, and user levels). Returns nil when budgets
+// are disabled or the org has no active limits.
+func (p *Plugin) OrgBudgetPeriods(orgID string) []string {
+	if p.tenantStore == nil || orgID == "" {
+		return nil
+	}
+	orgCfg := p.tenantStore.Get(orgID)
+	if orgCfg == nil || orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
+		return nil
+	}
+	budgets := orgCfg.Budgets
+	seen := make(map[string]bool)
+	var periods []string
+	add := func(raw string) {
+		cp := budgetpkg.CanonicalPeriod(restorePeriod(budgets, raw))
+		if !seen[cp] {
+			seen[cp] = true
+			periods = append(periods, cp)
+		}
+	}
+	if budgets.OrgLimit > 0 {
+		add(budgets.OrgPeriod)
+	}
+	for _, lc := range budgets.Keys {
+		if lc != nil && lc.Limit > 0 {
+			add(lc.Period)
+		}
+	}
+	for _, lc := range budgets.Users {
+		if lc != nil && lc.Limit > 0 {
+			add(lc.Period)
+		}
+	}
+	return periods
+}
+
+// SeedOrgFromSummary applies a current-period spend summary as a floor on the
+// org's matching in-memory and Redis budget counters.
+func (p *Plugin) SeedOrgFromSummary(orgID string, summary *tenant.SpendSummary) bool {
+	if summary == nil || p.tenantStore == nil || orgID == "" {
+		return false
+	}
+	now := time.Now().UTC()
+	if !summary.CurrentAt(now) {
+		return false
+	}
+	spend, ok := summary.Orgs[orgID]
+	if !ok {
+		return false
+	}
+	orgCfg := p.tenantStore.Get(orgID)
+	if orgCfg == nil || orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
+		return false
+	}
+	p.seedOrgSpend(orgID, orgCfg.Budgets, summary.Period, now, spend)
+	return true
+}
+
+// ReseedOrg refreshes an org's budget counters from current-period spend for
+// every configured budget period (skipping skipPeriod when already seeded).
+// Call this when an org enables budgets or changes its limit/period mid-period
+// so already-recorded spend is enforced immediately.
+func (p *Plugin) ReseedOrg(orgID, skipPeriod string, load func(period string) *tenant.SpendSummary) {
+	if load == nil {
+		return
+	}
+	for _, period := range p.OrgBudgetPeriods(orgID) {
+		if period == skipPeriod {
+			continue
+		}
+		if summary := load(period); summary != nil {
+			p.SeedOrgFromSummary(orgID, summary)
+		}
+	}
 }
 
 func restorePeriod(budgets *tenant.BudgetsConfig, period string) string {
@@ -125,7 +218,7 @@ func (p *Plugin) seedOrgSpend(orgID string, budgets *tenant.BudgetsConfig, summa
 	// window rolls over between checking the period and writing the floor.
 	seed := func(level, key, period string, limit, spend float64, models map[string]float64) {
 		period = restorePeriod(budgets, period)
-		if period != summaryPeriod {
+		if budgetpkg.CanonicalPeriod(period) != summaryPeriod {
 			return
 		}
 		if limit > 0 {

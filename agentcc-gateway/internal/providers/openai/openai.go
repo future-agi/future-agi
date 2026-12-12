@@ -6,13 +6,16 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -73,7 +76,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	}
 
 	transport := &http.Transport{
-		MaxIdleConns:        poolSize,
+		MaxIdleConns:        max(poolSize*2, 200),
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
@@ -195,16 +198,19 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 		return nil, models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/ocr"), bytes.NewReader(body))
-	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("creating request: %v", err))
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if p.apiKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+	buildReq := func() (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/ocr"), bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		if p.apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+		}
+		return httpReq, nil
 	}
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.doWithConnRetry(ctx, buildReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
@@ -218,7 +224,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderErrorWithHeaders(resp.StatusCode, resp.Header, respBody)
 	}
 
 	var out models.OCRResponse
@@ -246,17 +252,19 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 		return nil, models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/completions"), bytes.NewReader(body))
-	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("creating request: %v", err))
+	buildReq := func() (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/completions"), bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		if p.apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+		}
+		return httpReq, nil
 	}
 
-	httpReq.Header.Set("Content-Type", "application/json")
-	if p.apiKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-	}
-
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.doWithConnRetry(ctx, buildReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
@@ -270,7 +278,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderErrorWithHeaders(resp.StatusCode, resp.Header, respBody)
 	}
 
 	var result models.CompletionResponse
@@ -317,17 +325,19 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return nil, models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/chat/completions"), bytes.NewReader(body))
-	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("creating request: %v", err))
+	buildReq := func() (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/chat/completions"), bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		if p.apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+		}
+		return httpReq, nil
 	}
 
-	httpReq.Header.Set("Content-Type", "application/json")
-	if p.apiKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-	}
-
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.doWithConnRetry(ctx, buildReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
@@ -342,7 +352,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, p.chatProviderError(actualModel, resp.StatusCode, respBody)
+		return nil, p.chatProviderErrorWithHeaders(actualModel, resp.StatusCode, resp.Header, respBody)
 	}
 
 	var result models.ChatCompletionResponse
@@ -403,19 +413,20 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			return
 		}
 
-		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/chat/completions"), bytes.NewReader(body))
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("creating request: %v", err))
-			return
+		buildReq := func() (*http.Request, error) {
+			httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/chat/completions"), bytes.NewReader(body))
+			if err != nil {
+				return nil, err
+			}
+			httpReq.Header.Set("Content-Type", "application/json")
+			httpReq.Header.Set("Accept", "text/event-stream")
+			if p.apiKey != "" {
+				httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+			}
+			return httpReq, nil
 		}
 
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Accept", "text/event-stream")
-		if p.apiKey != "" {
-			httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-		}
-
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := p.doWithConnRetry(ctx, buildReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("provider request timed out")
@@ -433,7 +444,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- p.chatProviderError(actualModel, resp.StatusCode, respBody)
+			errs <- p.chatProviderErrorWithHeaders(actualModel, resp.StatusCode, resp.Header, respBody)
 			return
 		}
 
@@ -533,17 +544,19 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 		return nil, models.ErrInternal(fmt.Sprintf("marshaling image request: %v", err))
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/images/generations"), bytes.NewReader(body))
-	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("creating image request: %v", err))
+	buildReq := func() (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/images/generations"), bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		if p.apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+		}
+		return httpReq, nil
 	}
 
-	httpReq.Header.Set("Content-Type", "application/json")
-	if p.apiKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-	}
-
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.doWithConnRetry(ctx, buildReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("image request timed out")
@@ -558,7 +571,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderErrorWithHeaders(resp.StatusCode, resp.Header, respBody)
 	}
 
 	var result models.ImageResponse
@@ -1106,24 +1119,170 @@ func (p *Provider) Close() error {
 	return nil
 }
 
+// doWithConnRetry executes an upstream HTTP request and automatically retries
+// once on a fresh connection when a connection-level failure occurs before any
+// response bytes arrive (e.g. HTTP/2 GOAWAY, reset, EOF, connection refused),
+// even when routing.retry is disabled.
+func (p *Provider) doWithConnRetry(ctx context.Context, buildReq func() (*http.Request, error)) (*http.Response, error) {
+	req, err := buildReq()
+	if err != nil {
+		return nil, err
+	}
+	resp, err := p.httpClient.Do(req)
+	if err == nil || ctx.Err() != nil || !isPreResponseTransportError(err) {
+		return resp, err
+	}
+
+	slog.Warn("retrying upstream request once after pre-response transport error",
+		"provider", p.id, "error", err)
+	p.httpClient.CloseIdleConnections()
+
+	retryReq, buildErr := buildReq()
+	if buildErr != nil {
+		return nil, err
+	}
+	retryReq.Close = true
+	return p.httpClient.Do(retryReq)
+}
+
+// isPreResponseTransportError reports whether err is a connection-level error
+// that arrived before any response headers/bytes were received (such as HTTP/2
+// GOAWAY, stream reset, unexpected EOF, or TCP reset/refused) and is safe to
+// retry once on a fresh connection.
+func isPreResponseTransportError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "GOAWAY") ||
+		strings.Contains(msg, "server sent GOAWAY") ||
+		strings.Contains(msg, "connection reset by peer") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "http2: client connection lost") ||
+		strings.Contains(msg, "http2: server closed idle connection")
+}
+
 func parseProviderError(status int, body []byte) *models.APIError {
-	// Try to parse as OpenAI error format.
-	var errResp models.ErrorResponse
-	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+	return parseProviderErrorWithHeaders(status, nil, body)
+}
+
+// providerErrorEnvelope tolerates OpenRouter and other OpenAI-compatible
+// upstreams that emit numeric error.code values (e.g. "code": 400 or 429) as
+// well as string codes.
+type providerErrorEnvelope struct {
+	Error struct {
+		Message string          `json:"message"`
+		Type    string          `json:"type"`
+		Code    json.RawMessage `json:"code"`
+		Param   *string         `json:"param"`
+	} `json:"error"`
+}
+
+func decodeErrorCode(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s
+	}
+	var n int64
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return strconv.FormatInt(n, 10)
+	}
+	return trimmed
+}
+
+func parseProviderErrorWithHeaders(status int, header http.Header, body []byte) *models.APIError {
+	mappedStatus := mapProviderStatus(status)
+	var retryAfter string
+	if header != nil && (status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable) {
+		retryAfter = strings.TrimSpace(header.Get("Retry-After"))
+	}
+
+	// Try to parse as OpenAI / OpenRouter error format (accepting string or numeric code).
+	var env providerErrorEnvelope
+	if err := json.Unmarshal(body, &env); err == nil && env.Error.Message != "" {
+		errType := env.Error.Type
+		errCode := decodeErrorCode(env.Error.Code)
+		if errType == "" {
+			errType = defaultErrorTypeForStatus(mappedStatus)
+		}
+		if errCode == "" {
+			errCode = defaultErrorCodeForStatus(mappedStatus, status)
+		}
 		return &models.APIError{
-			Status:  mapProviderStatus(status),
-			Type:    errResp.Error.Type,
-			Code:    errResp.Error.Code,
-			Message: errResp.Error.Message,
+			Status:         mappedStatus,
+			Type:           errType,
+			Code:           errCode,
+			Param:          env.Error.Param,
+			Message:        env.Error.Message,
+			RetryAfter:     retryAfter,
+			UpstreamStatus: status,
 		}
 	}
 
-	// Fallback: use raw body as message.
-	msg := string(body)
+	// Fallback: use raw body as message, preserving 400/422 and 429 statuses.
+	msg := strings.TrimSpace(string(body))
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("provider error (HTTP %d): %s", status, msg))
+	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity || status == http.StatusTooManyRequests {
+		if msg == "" {
+			msg = fmt.Sprintf("provider error (HTTP %d)", status)
+		}
+		return &models.APIError{
+			Status:         mappedStatus,
+			Type:           defaultErrorTypeForStatus(mappedStatus),
+			Code:           defaultErrorCodeForStatus(mappedStatus, status),
+			Message:        msg,
+			RetryAfter:     retryAfter,
+			UpstreamStatus: status,
+		}
+	}
+	apiErr := models.ErrUpstreamProvider(status, fmt.Sprintf("provider error (HTTP %d): %s", status, msg))
+	apiErr.RetryAfter = retryAfter
+	apiErr.UpstreamStatus = status
+	return apiErr
+}
+
+func defaultErrorTypeForStatus(mappedStatus int) string {
+	switch mappedStatus {
+	case http.StatusTooManyRequests:
+		return models.ErrTypeRateLimit
+	case http.StatusUnauthorized:
+		return models.ErrTypeAuthentication
+	case http.StatusForbidden:
+		return models.ErrTypePermission
+	case http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusNotFound:
+		return models.ErrTypeInvalidRequest
+	default:
+		return models.ErrTypeUpstream
+	}
+}
+
+func defaultErrorCodeForStatus(mappedStatus, upstreamStatus int) string {
+	switch mappedStatus {
+	case http.StatusTooManyRequests:
+		return "rate_limit_exceeded"
+	case http.StatusForbidden:
+		return "permission_denied"
+	case http.StatusBadRequest:
+		return "invalid_request"
+	default:
+		return fmt.Sprintf("provider_%d", upstreamStatus)
+	}
 }
 
 // streamErrorChunk reports whether a stream chunk is an upstream's error
@@ -1147,12 +1306,14 @@ func resolveModelName(model string) string {
 
 func mapProviderStatus(status int) int {
 	switch {
-	case status == 429:
+	case status == http.StatusTooManyRequests:
 		return http.StatusTooManyRequests
+	case status == http.StatusUnprocessableEntity:
+		return http.StatusBadRequest
 	case status >= 500:
 		return http.StatusBadGateway
 	case status >= 400:
-		return status // pass through 4xx
+		return status // pass through 4xx (including 400)
 	default:
 		return http.StatusBadGateway
 	}
