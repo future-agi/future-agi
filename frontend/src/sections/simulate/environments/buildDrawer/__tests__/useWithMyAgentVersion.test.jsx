@@ -211,6 +211,37 @@ describe("a version that hasn't passed its check", () => {
     actions().forEach((button) => expect(button).toBeDisabled());
   });
 
+  it("is not adapted while another environment is still reading it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      onlyVersion(
+        {
+          preflight_status: "passed",
+          check_step: null,
+          reading_environment: { id: "env-1", name: "Checkout read" },
+        },
+        {
+          preflight_status: "passed",
+          check_step: null,
+          reading_environment: null,
+        },
+      );
+      render();
+      const text =
+        'v1 is still being read for the environment "Checkout read". This updates on its own.';
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(fitVersions()).toEqual([]);
+      actions().forEach((button) => expect(button).toBeDisabled());
+
+      await vi.advanceTimersByTimeAsync(5000);
+
+      await waitFor(() => expect(fitVersions()).toEqual(["version-1"]));
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("is fitted on its own once its read passes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

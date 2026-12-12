@@ -66,14 +66,17 @@ const keyText = (failure, label, keysShown) => {
 export const stillCheckingText = (label, checkStep) =>
   `${label} is still being ${checkStep === "reading" ? "read" : "checked"}. This updates on its own.`;
 
+export const readByEnvironmentText = (label, environmentName) =>
+  `${label} is still being read for the environment "${environmentName}". This updates on its own.`;
+
 function versionFix(check, ctx) {
   const { versionId, version, newVersion, hasOtherVersion } = ctx;
   if (check.status === "in_progress") {
+    const label = version?.label ?? "This version";
     return {
-      text: stillCheckingText(
-        version?.label ?? "This version",
-        version?.checkStep,
-      ),
+      text: version?.readingEnvironment
+        ? readByEnvironmentText(label, version.readingEnvironment.name)
+        : stillCheckingText(label, version?.checkStep),
       action: null,
     };
   }

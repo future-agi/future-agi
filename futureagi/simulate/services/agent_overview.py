@@ -739,9 +739,15 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
     """What the versions list needs beside each row: its side row, how many
     environments have it as their default, and its attached library skills."""
     if not versions:
-        return {"runtimes": {}, "environments_count": {}, "library_skills": {}}
+        return {
+            "runtimes": {},
+            "environments_count": {},
+            "library_skills": {},
+            "reading_environments": {},
+        }
     from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.agent_skills import resolve_version_skills
+    from simulate.services.harness_design_review import reading_environments
     from simulate.services.hosted_harness import current_agent_versions
 
     ids = [version.id for version in versions]
@@ -794,6 +800,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
         "runtimes": runtimes,
         "environments_count": {row["_version"]: row["total"] for row in counts},
         "library_skills": resolve_version_skills(versions),
+        "reading_environments": reading_environments(ids),
     }
 
 

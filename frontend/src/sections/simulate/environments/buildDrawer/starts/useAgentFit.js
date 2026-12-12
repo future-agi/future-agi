@@ -4,7 +4,10 @@ import {
   useHarnessReleaseFit,
 } from "src/api/harness/releases";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
-import { stillCheckingText } from "src/sections/agent-playground/connected/detail/preflightFixes";
+import {
+  readByEnvironmentText,
+  stillCheckingText,
+} from "src/sections/agent-playground/connected/detail/preflightFixes";
 
 // "Use with my agent"'s version pick and fit check, shared with an environment's Connect agent.
 
@@ -12,7 +15,9 @@ const VERSION_CHECK_POLL_MS = 5000;
 
 const anyVersionPending = (data) =>
   (data?.pages || []).some((page) =>
-    (page?.results || []).some((v) => v.preflight_status === "pending"),
+    (page?.results || []).some(
+      (v) => v.preflight_status === "pending" || v.reading_environment,
+    ),
   );
 
 export const versionNotReadyText = (version) => {
@@ -20,6 +25,9 @@ export const versionNotReadyText = (version) => {
   const label = version.version_name_display || `v${version.version_number}`;
   if (version.preflight_status === "pending") {
     return stillCheckingText(label, version.check_step);
+  }
+  if (version.reading_environment) {
+    return readByEnvironmentText(label, version.reading_environment.name);
   }
   if (version.preflight_status === "failed") {
     const reason = (version.check_failure?.message || "")

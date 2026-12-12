@@ -4738,17 +4738,19 @@ def _named_version(
     return _version_of(definition.id, requested)
 
 
+def _runtime_label(runtime: HarnessAgentVersionRuntime) -> str:
+    version = getattr(runtime, "agent_version", None)
+    if version is None:
+        return "This version"
+    return version.version_name or f"v{version.version_number}"
+
+
 def version_not_ready_message(runtime: HarnessAgentVersionRuntime) -> str:
     """Clear status-specific message when a version isn't ready for production or building."""
     if runtime.preflight_status == Status.PENDING:
         from simulate.services.agent_version_steps import STEP_READING, check_step
 
-        version = getattr(runtime, "agent_version", None)
-        label = (
-            version.version_name or f"v{version.version_number}"
-            if version is not None
-            else "This version"
-        )
+        label = _runtime_label(runtime)
         if check_step(runtime) == STEP_READING:
             return (
                 f"{label} is still being read, so nothing was built. Build again"
@@ -4769,13 +4771,17 @@ def version_not_ready_message(runtime: HarnessAgentVersionRuntime) -> str:
     return "This version failed its check; fix the issue and retry the check first."
 
 
-def _require_ready(runtime: HarnessAgentVersionRuntime | None) -> None:
-    from simulate.services.agent_version_steps import check_step
+def _require_ready(
+    runtime: HarnessAgentVersionRuntime | None, *, job_id: Any = None
+) -> None:
+    """Refuse a version whose check hasn't passed, or one an environment other than
+    ``job_id`` is still reading."""
+    from simulate.services.agent_version_steps import STEP_READING, check_step
+    from simulate.services.harness_design_review import reading_environment
 
-    if runtime is not None and runtime.preflight_status not in (
-        Status.PASSED,
-        Status.LEGACY,
-    ):
+    if runtime is None:
+        return
+    if runtime.preflight_status not in (Status.PASSED, Status.LEGACY):
         raise HostedHarnessError(
             "version_not_ready",
             version_not_ready_message(runtime),
@@ -4783,6 +4789,20 @@ def _require_ready(runtime: HarnessAgentVersionRuntime | None) -> None:
             details={
                 "preflight_status": runtime.preflight_status,
                 "check_step": check_step(runtime),
+            },
+        )
+    reader = reading_environment(runtime.agent_version_id, exclude_job_id=job_id)
+    if reader is not None:
+        raise HostedHarnessError(
+            "version_not_ready",
+            f"{_runtime_label(runtime)} is still being read for the environment"
+            f' "{reader["name"]}", so nothing was built. Build again once the read'
+            " finishes; it usually takes a few minutes.",
+            status_code=409,
+            details={
+                "preflight_status": runtime.preflight_status,
+                "check_step": STEP_READING,
+                "reading_environment": reader,
             },
         )
 
@@ -4809,6 +4829,7 @@ def bind_version(
     *,
     organization_id: Any,
     readiness: str,
+    job_id: Any = None,
 ) -> BoundVersion:
     """The one bind step of a build: exactly ``version_id`` of the agent, never a
     version chosen again here. The agent's row is locked first, and locked again
@@ -4824,6 +4845,8 @@ def bind_version(
       started only once it passes.
     - ``reused``: the version's check passed (or it is legacy); a version with no
       runtime row passes. A version still being read or checked is refused.
+    - Under every rule, a version another environment is still reading is refused
+      once its check passed; ``job_id`` is the build's own job, never counted.
     - ``environment``: a runtime row whose check passed (or is legacy).
 
     In ``named`` and ``reused``, a version whose legacy row lists credential names but
@@ -4848,7 +4871,7 @@ def bind_version(
                 "This agent version can't be built from here",
                 status_code=409,
             )
-        _require_ready(runtime)
+        _require_ready(runtime, job_id=job_id)
         return BoundVersion(definition, version, runtime)
     if readiness in (READY_NAMED, READY_HELD):
         require_found_check(definition)
@@ -4857,9 +4880,9 @@ def bind_version(
             and runtime is not None
             and runtime.preflight_status == Status.PENDING
         ):
-            _require_ready(runtime)
+            _require_ready(runtime, job_id=job_id)
     elif readiness == READY_REUSED:
-        _require_ready(runtime)
+        _require_ready(runtime, job_id=job_id)
     else:
         raise ValueError(f"unknown readiness {readiness!r}")
     names = names_without_values(runtime)
@@ -4891,6 +4914,7 @@ def _bind_environment_agent(
         version.id,
         organization_id=job.organization_id,
         readiness=READY_ENVIRONMENT,
+        job_id=job.id,
     )
     # An environment bind refuses a version with no runtime row.
     runtime = cast(HarnessAgentVersionRuntime, bound.runtime)
@@ -5013,6 +5037,7 @@ def _bind_connected_version(
         version.id,
         organization_id=job.organization_id,
         readiness=readiness,
+        job_id=job.id,
     )
     definition, runtime = bound.definition, bound.runtime
     source = dict(payload.get("source") or {})

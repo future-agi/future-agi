@@ -2325,6 +2325,70 @@ class TestOneAgentPerRepository:
         assert _side(connected.version.id).preflight_status == pending
         gates.start.assert_not_called()
 
+    def test_an_admitted_reuse_of_a_version_still_being_read_is_refused(
+        self, client, user, workspace, gates
+    ):
+        connected = _connected_from_agents_page(user, workspace)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=connected.version.id
+        ).update(
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING,
+            preflight_report={"step": "reading"},
+        )
+        label = connected.version.version_name or f"v{connected.version.version_number}"
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        response = _post(client, workspace, _repo())
+
+        assert response.status_code == 409, response.content
+        refused = response.json()
+        assert refused["error"] == "version_not_ready"
+        assert refused["message"].startswith(
+            f"{label} is still being read, so nothing was built."
+        )
+        assert refused["check_step"] == "reading"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        gates.start.assert_not_called()
+
+    def test_an_admitted_reuse_of_a_version_another_environment_is_reading_is_refused(
+        self, client, user, workspace, gates
+    ):
+        connected = _connected_from_agents_page(user, workspace)
+        _check_passed(connected.version)
+        first = _job(_post(client, workspace, _repo()))
+        assert first.agent_version_id == connected.version.id
+        metadata = {
+            **first.payload["metadata"],
+            "design_review": {
+                "status": "reading",
+                "agent_version_id": str(connected.version.id),
+            },
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
+            name="Support read",
+            state=HostedHarnessJob.State.RECEIVED,
+            current_stage="understanding_agent",
+            payload={**first.payload, "metadata": metadata},
+        )
+        label = connected.version.version_name or f"v{connected.version.version_number}"
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+        started = gates.start.call_count
+
+        response = _post(client, workspace, _repo())
+
+        assert response.status_code == 409, response.content
+        refused = response.json()
+        assert refused["error"] == "version_not_ready"
+        assert refused["message"].startswith(
+            f'{label} is still being read for the environment "Support read"'
+        )
+        assert refused["reading_environment"] == {
+            "id": str(first.id),
+            "name": "Support read",
+        }
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        assert gates.start.call_count == started
+
     def test_an_admitted_reuse_of_a_failed_version_is_refused(
         self, client, user, workspace, gates
     ):

@@ -78583,6 +78583,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -78734,6 +78737,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Environments count",
           type: "integer",
           readOnly: true,
+        },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
         },
         source: {
           $ref: "#/definitions/AgentVersionSource",
@@ -140285,6 +140291,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -140470,6 +140479,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
         },
       },
+    },
+    AgentVersionReadingEnvironment: {
+      description:
+        "The environment still reading this version; nothing is built from it until the read finishes.",
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     AgentVersionSource: {
       required: ["kind"],

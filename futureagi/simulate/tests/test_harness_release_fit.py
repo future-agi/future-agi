@@ -1027,6 +1027,51 @@ class TestAdaptationReplay:
         ).exists()
         assert submit.started == []
 
+    def test_a_version_another_environment_is_still_reading_is_refused(
+        self, submit, organization, shopmate
+    ):
+        from simulate.models import HarnessAgentVersionRuntime
+
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=shopmate,
+            agent_definition_id=shopmate.agent_definition_id,
+            organization=organization,
+            hash="sha256:" + "1" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            trigger="creation",
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+        )
+        reader = _adaptation(organization)
+        HostedHarnessJob.no_workspace_objects.filter(id=reader.id).update(
+            name="Shop read",
+            state=HostedHarnessJob.State.RECEIVED,
+            payload={
+                **reader.payload,
+                "metadata": {
+                    "design_review": {
+                        "status": "reading",
+                        "agent_version_id": str(shopmate.id),
+                    }
+                },
+            },
+        )
+
+        for mode in ("review", "run"):
+            refused = submit(key=f"adapt-{mode}-read", mode=mode)
+
+            assert refused.status_code == 409, refused.content
+            assert refused.json()["error"] == "version_not_ready"
+            assert (
+                'v1 is still being read for the environment "Shop read"'
+                in refused.json()["message"]
+            )
+        assert list(
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization=organization
+            ).values_list("id", flat=True)
+        ) == [reader.id]
+        assert submit.started == []
+
     def test_versioning_gives_it_no_agent_and_its_composition_the_same_secrets(
         self, submit, organization, workspace, shopmate, retail, settings, monkeypatch
     ):

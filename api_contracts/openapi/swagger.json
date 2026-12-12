@@ -140648,6 +140648,25 @@
       },
       "x-nullable": true
     },
+    "AgentVersionReadingEnvironment": {
+      "description": "The environment still reading this version; nothing is built from it until the read finishes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        }
+      },
+      "x-nullable": true
+    },
     "AgentVersionCompatibilityResponse": {
       "type": "object",
       "properties": {
@@ -141079,6 +141098,9 @@
           "type": "integer",
           "readOnly": true
         },
+        "reading_environment": {
+          "$ref": "#/definitions/AgentVersionReadingEnvironment"
+        },
         "created_at": {
           "title": "Created at",
           "type": "string",
@@ -141310,6 +141332,9 @@
           "title": "Environments count",
           "type": "integer",
           "readOnly": true
+        },
+        "reading_environment": {
+          "$ref": "#/definitions/AgentVersionReadingEnvironment"
         },
         "source": {
           "$ref": "#/definitions/AgentVersionSource"
@@ -141561,6 +141586,9 @@
           "title": "Environments count",
           "type": "integer",
           "readOnly": true
+        },
+        "reading_environment": {
+          "$ref": "#/definitions/AgentVersionReadingEnvironment"
         },
         "created_at": {
           "title": "Created at",
