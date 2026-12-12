@@ -6,6 +6,9 @@ as the key's identity and permissions after authentication:
 
 * ``org_id`` -> ``key_org_id``: which organization's config and provider
   credentials serve the request (tenant/resolve.go, cache/scope.go).
+* ``user_id`` -> ``key_user_id``: the person the key acts for (the key
+  store's Identity). The platform sets it from the user it provisions the
+  key for, and from the stored key's user on sync.
 * ``type`` -> ``key_type``: internal, managed or byok, which picks the
   providers allowed and whether credits apply (provider_failover.go,
   handlers.go, plugins/credits/credits.go).
@@ -95,12 +98,13 @@ def platform_key_metadata(
 ):
     """Key metadata as the platform sends it to the gateway.
 
-    Reserved names are dropped, ``org_id`` is always the key's own
-    organization, and ``user_id`` is the owning user when known, so a stored
-    value can never point a key at another organization or user or change what
-    kind of key it is. The platform's speech marker is sent only when
-    ``speech_relay`` says the platform marked the key, never from the metadata
-    passed in.
+    Reserved names are dropped and ``org_id`` is always the key's own
+    organization, so a stored value can never point a key at another
+    organization or change what kind of key it is. ``user_id`` is sent only
+    from ``user_id``, the person the platform issues the key for, never from
+    the metadata passed in. The platform's speech marker is sent only when
+    ``speech_relay`` says the platform marked the key, never from the
+    metadata passed in.
     """
     metadata = metadata if isinstance(metadata, dict) else {}
     reserved = set(reserved_key_metadata_names(metadata))

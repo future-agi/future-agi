@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 import structlog
 from django.db.models import Q, QuerySet
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from agentcc.models import AgentccAPIKey
 from agentcc.services.gateway_client import (
@@ -55,10 +56,11 @@ def gateway_key_payload(key):
     Startup sync pulls these from the bulk endpoint and Sync pushes them; the
     raw key never leaves Django.
     """
-    # A stored org_id or reserved name never reaches the gateway: org_id is
-    # always the key's own organization. The platform's speech marker is the
-    # one reserved entry sent, and only when the stored value is the
-    # platform's own for this key.
+    # A stored org_id, user_id or reserved name never reaches the gateway:
+    # org_id is always the key's own organization and user_id the key's own
+    # user, so a sync rebuilds the key with the person it was created for.
+    # The platform's speech marker is the one reserved entry sent, and only
+    # when the stored value is the platform's own for this key.
     metadata = _stringify_metadata(
         platform_key_metadata(
             key.metadata or {},
@@ -122,13 +124,20 @@ def provision_key(
         user_id=user.id if user else None,
     )
 
+    # The gateway binds a key to the person it acts for when the key is
+    # created, from user_id in its metadata. That is the user this key is
+    # provisioned for, set here by the server; a user_id in the caller's
+    # metadata is dropped with the other reserved names. The row keeps the
+    # person in its user field, not in its metadata.
     client = get_gateway_client()
     result = client.create_key(
         name=name,
         owner=owner,
         models=models,
         providers=providers,
-        metadata=gw_metadata,
+        metadata=platform_key_metadata(
+            metadata, org.id if org else None, user_id=user.pk if user else None
+        ),
         metadata_enforcement=metadata_enforcement,
     )
 
@@ -190,7 +199,9 @@ def update_key(api_key, **kwargs):
     """
     if "metadata" in kwargs:
         # The gateway merges metadata into the key, so every update re-sends
-        # the key's own org_id and never a reserved name. A platform speech
+        # the key's own org_id and never a reserved name: the person a key
+        # acts for is set once, at create, and an update never sends user_id,
+        # so the gateway keeps the one it holds. A platform speech
         # marker already on the key stays; the caller cannot add or drop it.
         # The gateway is sent "true"; the row keeps the platform's own value.
         marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
@@ -386,11 +397,31 @@ def sync_keys(org=None):
                     "allowed_providers": gk.get("providers") or [],
                     "metadata": gk.get("metadata") or {},
                     "metadata_enforcement": gk.get("metadata_enforcement") or "off",
+                    # The row records the key's expiry as the gateway holds it.
+                    "expires_at": _gateway_expires_at(gk),
                     "deleted": False,
                 },
             )
 
     return org_key_count + _restore_missing_keys(client, org, gateway_key_ids)
+
+
+def _gateway_expires_at(gateway_key):
+    """The expiry a gateway key list entry carries, as a datetime, or None
+    when it has none."""
+    value = gateway_key.get("expires_at")
+    if not value:
+        return None
+    try:
+        parsed = parse_datetime(value)
+    except (TypeError, ValueError):
+        parsed = None
+    if parsed is None:
+        logger.warning(
+            "sync_keys_unreadable_expiry",
+            gateway_key_id=gateway_key.get("id", ""),
+        )
+    return parsed
 
 
 def _restore_missing_keys(client, org, gateway_key_ids):

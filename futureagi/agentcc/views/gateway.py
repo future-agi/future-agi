@@ -1905,7 +1905,9 @@ class AgentccGatewayViewSet(ViewSet):
                     "Could not sync the active organization config to the gateway"
                 )
 
-            playground_key_id, api_key = self._create_playground_api_key(client, org_id)
+            playground_key_id, api_key = self._create_playground_api_key(
+                client, org_id, user_id=request.user.pk
+            )
             if not api_key:
                 return self._gm.bad_request(
                     "Could not obtain an API key for playground testing"
@@ -1989,15 +1991,18 @@ class AgentccGatewayViewSet(ViewSet):
             log_failure(logger, "playground_config_push_failed", e, org_id=org_id)
             return False
 
-    def _create_playground_api_key(self, client, org_id):
+    def _create_playground_api_key(self, client, org_id, user_id=None):
         playground_key_name = f"__playground_{org_id[:8]}_{uuid.uuid4().hex[:8]}__"
         metadata = {
             "org_id": str(org_id),
             "purpose": "playground-testing",
             "allow_policy_override": "true",
         }
-        user = getattr(getattr(self, "request", None), "user", None)
-        user_id = getattr(user, "id", None)
+        # The gateway binds a key to a person at create (user_id): the
+        # authenticated user running the playground, passed in by the view.
+        if not user_id:
+            user = getattr(getattr(self, "request", None), "user", None)
+            user_id = getattr(user, "id", None)
         if user_id:
             metadata["user_id"] = str(user_id)
         try:

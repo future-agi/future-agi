@@ -1,7 +1,15 @@
 """Authentication-strength permissions used by account-management endpoints."""
 
+from collections.abc import Mapping
+
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import SAFE_METHODS, BasePermission
+
+from tfc.permissions.rbac import (
+    BOUND_KEY_OTHER_WORKSPACE,
+    _is_workspace_bound_key,
+    bound_key_names_other_workspace,
+)
 
 
 class RequiresUserSignIn(BasePermission):
@@ -110,6 +118,36 @@ class RefuseOrgApiKeyChanges(BasePermission):
         if request.method in SAFE_METHODS:
             return True
         refuse_org_api_key_change(request)
+        return True
+
+
+class MemberWorkspaceScope(BasePermission):
+    """Member reads and changes must agree with a key's resolved workspace."""
+
+    message = BOUND_KEY_OTHER_WORKSPACE
+
+    def has_permission(self, request, view):
+        if not _is_workspace_bound_key(request):
+            return True
+        named = (
+            view.kwargs.get("workspace_id"),
+            request.headers.get("X-Workspace-Id"),
+            *request.query_params.getlist("workspace_id"),
+            *request.query_params.getlist("workspaceId"),
+        )
+        if any(bound_key_names_other_workspace(request, ws) for ws in named):
+            return False
+
+        data = request.data
+        if isinstance(data, Mapping):
+            for field in ("workspace_id", "workspaceId"):
+                if field not in data:
+                    continue
+                values = (
+                    data.getlist(field) if hasattr(data, "getlist") else (data[field],)
+                )
+                if any(bound_key_names_other_workspace(request, ws) for ws in values):
+                    return False
         return True
 
 

@@ -7262,15 +7262,19 @@ def _reset_for_hosted_rerun(test_execution, call_execution) -> None:
     runner. One transaction under the execution's row lock, the lock ALK /batch
     allocation takes first, then the call's: no batch sees the call reset and
     claimable before it is the hosted runner's. The execution's other calls,
-    and who records them, are left as they are."""
+    and who records them, are left as they are. A call allocated from a
+    manifest keeps its manifest identity, so /batch adopts that same call."""
     from simulate.services.alk_simulate_ingestion import (
         HOSTED_RUNNER_RESULT_SINK,
+        MANIFEST_CALL_METADATA_KEYS,
         with_result_sink,
     )
 
     with transaction.atomic():
         TestExecution.no_workspace_objects.select_for_update().get(id=test_execution.id)
-        clear_call_for_rerun(call_execution)
+        clear_call_for_rerun(
+            call_execution, keep_metadata_keys=MANIFEST_CALL_METADATA_KEYS
+        )
         call_execution.call_metadata = with_result_sink(
             call_execution.call_metadata, HOSTED_RUNNER_RESULT_SINK
         )

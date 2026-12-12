@@ -2228,6 +2228,7 @@ class HarnessScenarioAmendSerializer(serializers.Serializer):
 
 SCENARIO_AMEND_CODES = (
     "applied",
+    "unchanged",
     "fault_invalid",
     "needs_rework",
     "not_editable",
@@ -2260,7 +2261,8 @@ class HarnessScenarioAmendReceiptSerializer(serializers.Serializer):
     why = serializers.CharField()
     code = serializers.ChoiceField(
         choices=SCENARIO_AMEND_CODES,
-        help_text="applied (also when queued); fault_invalid: the test world cannot apply the test condition; "
+        help_text="applied (also when queued); unchanged: the field already had that value (outcome applied); "
+        "fault_invalid: the test world cannot apply the test condition; "
         "needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: "
         "the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
     )
