@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -70,7 +71,10 @@ func (s *stubHealthProvider) Close() error { return nil }
 func TestRecordProviderOutcomePassesContextSecretsToHealthMonitor(t *testing.T) {
 	orgKey := "health-ctx-unshaped-secret-" + strings.Repeat("f", 16)
 
-	reg := providers.NewRegistry()
+	reg, err := providers.NewRegistry(&config.Config{})
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
 	prov := &stubHealthProvider{id: "openai"}
 	reg.RegisterProvider("openai", prov, []string{"gpt-4o"})
 
