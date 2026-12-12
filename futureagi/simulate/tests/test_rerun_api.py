@@ -3425,3 +3425,1558 @@ def test_the_put_back_waits_for_a_writer_holding_the_call_and_keeps_its_verdict(
     assert call_execution.call_metadata["rerun_dispatch_failed"] == (
         "temporal dispatch timed out"
     )
+
+
+# ============================================================================
+# Bulk Rerun Concurrency Guard Tests
+# ============================================================================
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestBulkRerunConcurrencyGuard:
+    """Deterministic concurrency, rollback, stale-claim recovery, and cross-path
+    tests for POST /simulate/run-tests/<uuid>/rerun-test-executions/."""
+
+    BULK_URL = "/simulate/run-tests/{}/rerun-test-executions/"
+    CALLS_URL = "/simulate/test-executions/{}/rerun-calls/"
+    CANCEL_URL = "/simulate/test-executions/{}/cancel/"
+    CLAIM_KEY = "bulk_rerun_claim"
+    CONFLICT_CODE = "rerun_in_progress"
+    CONFLICT_MESSAGE = "A rerun is already in progress for this execution."
+    PENDING_CONFLICT_MESSAGE = (
+        "An earlier call rerun left calls pending; rerun calls or cancel first."
+    )
+
+    @staticmethod
+    def _make_completed_calls(test_execution, scenario, count):
+        return [
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                phone_number="+1234567890",
+                status=CallExecution.CallStatus.COMPLETED,
+                service_provider_call_id=f"provider-call-{idx}",
+                started_at=timezone.now() - timedelta(minutes=5),
+                completed_at=timezone.now() - timedelta(minutes=4),
+                eval_outputs={"eval1": {"score": 0.9}},
+                call_metadata={
+                    "base_prompt": "You are a test agent",
+                    "voice_settings": {"provider": "elevenlabs"},
+                    "call_direction": "inbound",
+                    "eval_started": True,
+                    "eval_completed": True,
+                },
+            )
+            for idx in range(count)
+        ]
+
+    @staticmethod
+    def _make_hosted_job(test_execution, state):
+        run_test = test_execution.run_test
+        return HostedHarnessJob.no_workspace_objects.create(
+            organization=run_test.organization,
+            workspace=run_test.workspace,
+            run_id=uuid.uuid4(),
+            idempotency_key=f"bulk-guard-{uuid.uuid4()}",
+            request_digest=f"sha256:{'0' * 64}",
+            schema_version="1.4",
+            payload={},
+            state=state,
+            seed=1,
+            scenario_count=1,
+            artifact_level="standard",
+            max_artifact_bytes=1,
+            deadline_at=timezone.now() + timedelta(hours=1),
+            run_test=run_test,
+            test_execution=test_execution,
+        )
+
+    @pytest.mark.parametrize("rerun_type", ["call_and_eval", "eval_only"])
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    @patch("simulate.views.run_test._hosted_execution_eligible", return_value=False)
+    def test_overlapping_bulk_rerun_during_dispatch_window_is_refused_with_409(
+        self,
+        _mock_hosted,
+        _mock_voice_gate,
+        rerun_type,
+        auth_client,
+        run_test,
+        test_execution,
+        scenario,
+    ):
+        """A second bulk rerun arriving while Request A is between DB commit and
+        Temporal dispatch completion is refused with 409 and starts zero calls."""
+        self._make_completed_calls(test_execution, scenario, 30)
+        url = self.BULK_URL.format(run_test.id)
+        payload = {
+            "rerun_type": rerun_type,
+            "test_execution_ids": [str(test_execution.id)],
+        }
+        nested_responses = []
+        mid_dispatch_state = {}
+
+        def dispatch_with_concurrent_overlap(**kwargs):
+            row = TestExecution.no_workspace_objects.get(id=test_execution.id)
+            mid_dispatch_state["status"] = row.status
+            mid_dispatch_state["picked_up"] = row.picked_up_by_executor
+            mid_dispatch_state["has_claim"] = self.CLAIM_KEY in (
+                row.execution_metadata or {}
+            )
+            nested_responses.append(auth_client.post(url, payload, format="json"))
+            return {"workflow_id": "wf-A", "merged": False}
+
+        with patch(
+            "simulate.temporal.client.rerun_call_executions",
+            side_effect=dispatch_with_concurrent_overlap,
+        ) as mock_rerun:
+            response_a = auth_client.post(url, payload, format="json")
+
+        assert response_a.status_code == status.HTTP_200_OK
+        assert response_a.json()["overall_success_count"] == 30
+        assert len(nested_responses) == 1
+        response_b = nested_responses[0]
+        assert response_b.status_code == status.HTTP_409_CONFLICT
+        body_b = response_b.json()
+        assert body_b["status"] is False
+        assert body_b["code"] == self.CONFLICT_CODE
+        assert body_b["result"] == self.CONFLICT_MESSAGE
+
+        expected_mid_status = (
+            TestExecution.ExecutionStatus.EVALUATING
+            if rerun_type == "eval_only"
+            else TestExecution.ExecutionStatus.RUNNING
+        )
+        assert mid_dispatch_state == {
+            "status": expected_mid_status,
+            "picked_up": True,
+            "has_claim": True,
+        }
+        assert mock_rerun.call_count == 1
+        assert (
+            CallExecutionSnapshot.objects.filter(
+                call_execution__test_execution=test_execution
+            ).count()
+            == 30
+        )
+        if rerun_type == "call_and_eval":
+            assert (
+                CreateCallExecution.objects.filter(
+                    call_execution__test_execution=test_execution
+                ).count()
+                == 30
+            )
+        test_execution.refresh_from_db()
+        assert test_execution.status == expected_mid_status
+        assert test_execution.execution_metadata["active_rerun_workflow_id"] == "wf-A"
+        assert self.CLAIM_KEY not in test_execution.execution_metadata
+
+    @pytest.mark.django_db(transaction=True)
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    @patch("simulate.views.run_test._hosted_execution_eligible", return_value=False)
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_concurrent_bulk_rerun_hitting_held_row_lock_fails_fast_with_409(
+        self,
+        mock_rerun,
+        _mock_hosted,
+        _mock_voice_gate,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+    ):
+        """A bulk rerun encountering a held PostgreSQL FOR UPDATE lock on
+        TestExecution fails fast with 409 rather than blocking or double-resetting."""
+        import threading
+
+        from django.db import connections, transaction
+
+        holding = threading.Event()
+        release = threading.Event()
+        errors = []
+
+        def hold_execution_row():
+            try:
+                with transaction.atomic():
+                    TestExecution.no_workspace_objects.select_for_update().get(
+                        id=test_execution.id
+                    )
+                    holding.set()
+                    release.wait(timeout=30)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+            finally:
+                connections.close_all()
+
+        holder = threading.Thread(target=hold_execution_row)
+        holder.start()
+        try:
+            assert holding.wait(timeout=10)
+            response = auth_client.post(
+                self.BULK_URL.format(run_test.id),
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        finally:
+            release.set()
+            holder.join(timeout=10)
+
+        assert not errors
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert response.json()["code"] == self.CONFLICT_CODE
+        mock_rerun.assert_not_called()
+        assert CallExecutionSnapshot.objects.count() == 0
+        assert CreateCallExecution.objects.count() == 0
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.COMPLETED
+
+    @pytest.mark.django_db(transaction=True)
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    @patch("simulate.views.run_test._hosted_execution_eligible", return_value=False)
+    def test_two_threads_racing_bulk_rerun_start_exactly_one_workflow(
+        self,
+        _mock_hosted,
+        _mock_voice_gate,
+        user,
+        workspace,
+        run_test,
+        test_execution,
+        scenario,
+    ):
+        """Two threads synchronized at a barrier racing on the same execution
+        yield one 200 and one 409 with exactly one dispatch and one reset pass."""
+        import threading
+
+        from django.db import connections
+
+        from conftest import WorkspaceAwareAPIClient
+
+        self._make_completed_calls(test_execution, scenario, 10)
+        url = self.BULK_URL.format(run_test.id)
+        payload = {
+            "rerun_type": "call_and_eval",
+            "test_execution_ids": [str(test_execution.id)],
+        }
+        barrier = threading.Barrier(2)
+        dispatch_lock = threading.Lock()
+        dispatched = []
+        results = []
+        errors = []
+
+        clients = []
+        for _ in range(2):
+            client = WorkspaceAwareAPIClient()
+            client.force_authenticate(user=user)
+            client.set_workspace(workspace)
+            clients.append(client)
+
+        def fake_dispatch(**kwargs):
+            with dispatch_lock:
+                dispatched.append(kwargs)
+                idx = len(dispatched)
+            return {"workflow_id": f"wf-race-{idx}", "merged": False}
+
+        def worker(client):
+            try:
+                barrier.wait(timeout=10)
+                resp = client.post(url, payload, format="json")
+                results.append(resp.status_code)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+            finally:
+                connections.close_all()
+
+        try:
+            with patch(
+                "simulate.temporal.client.rerun_call_executions",
+                side_effect=fake_dispatch,
+            ):
+                threads = [
+                    threading.Thread(target=worker, args=(client,))
+                    for client in clients
+                ]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=30)
+        finally:
+            for client in clients:
+                client.stop_workspace_injection()
+
+        assert not errors
+        assert sorted(results) == [status.HTTP_200_OK, status.HTTP_409_CONFLICT]
+        assert len(dispatched) == 1
+        assert (
+            CallExecutionSnapshot.objects.filter(
+                call_execution__test_execution=test_execution
+            ).count()
+            == 10
+        )
+        assert (
+            CreateCallExecution.objects.filter(
+                call_execution__test_execution=test_execution
+            ).count()
+            == 10
+        )
+
+    @pytest.mark.django_db(transaction=True)
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    def test_bulk_rerun_refuses_evaluating_and_hosted_overlap_and_clears_hosted_claim_on_finalize(
+        self,
+        _mock_voice_gate,
+        monkeypatch,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+    ):
+        """EVALUATING runs are refused in both modes; hosted call_and_eval overlap
+        returns 409; finalize_hosted_execution clears claim/workflow metadata so
+        the next rerun succeeds immediately without a 5-minute lockout."""
+        import asyncio
+
+        from simulate.temporal.activities import hosted_runner
+        from simulate.temporal.types.hosted_runner import FinalizeRunnerInput
+
+        url = self.BULK_URL.format(run_test.id)
+
+        # Part A: EVALUATING refuses both eval_only and call_and_eval.
+        test_execution.status = TestExecution.ExecutionStatus.EVALUATING
+        test_execution.save(update_fields=["status"])
+        with patch("simulate.temporal.client.rerun_call_executions") as mock_rerun:
+            for mode in ("eval_only", "call_and_eval"):
+                resp = auth_client.post(
+                    url,
+                    {
+                        "rerun_type": mode,
+                        "test_execution_ids": [str(test_execution.id)],
+                    },
+                    format="json",
+                )
+                assert resp.status_code == status.HTTP_409_CONFLICT
+                assert resp.json()["code"] == self.CONFLICT_CODE
+            mock_rerun.assert_not_called()
+
+        # Part B: Hosted call_and_eval overlap returns 409 during dispatch.
+        test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+        test_execution.save(update_fields=["status"])
+        nested = []
+
+        def hosted_dispatch_with_overlap(te, call_ids):
+            nested.append(
+                auth_client.post(
+                    url,
+                    {
+                        "rerun_type": "call_and_eval",
+                        "test_execution_ids": [str(te.id)],
+                    },
+                    format="json",
+                )
+            )
+            return f"sim-runner-{te.id}"
+
+        with (
+            patch(
+                "simulate.views.run_test._hosted_execution_eligible", return_value=True
+            ),
+            patch(
+                "simulate.views.run_test._dispatch_hosted_rerun",
+                side_effect=hosted_dispatch_with_overlap,
+            ) as mock_hosted_dispatch,
+        ):
+            resp_a = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+
+        assert resp_a.status_code == status.HTTP_200_OK
+        assert len(nested) == 1
+        assert nested[0].status_code == status.HTTP_409_CONFLICT
+        assert mock_hosted_dispatch.call_count == 1
+
+        # Part C: Simulated pre-Tx2 crash leaves claim on RUNNING hosted execution;
+        # finalize_hosted_execution clears both keys so immediate rerun succeeds.
+        async def _inline(fn, /, *args, **kwargs):
+            return fn(*args, **kwargs)
+
+        monkeypatch.setattr(hosted_runner, "_run_db", _inline)
+        monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+
+        test_execution.refresh_from_db()
+        test_execution.status = TestExecution.ExecutionStatus.RUNNING
+        test_execution.picked_up_by_executor = True
+        test_execution.execution_metadata = {
+            self.CLAIM_KEY: {
+                "token": "crash-before-tx2",
+                "rerun_type": "call_and_eval",
+                "workflow_id": f"sim-runner-{test_execution.id}",
+                "claimed_at": timezone.now().isoformat(),
+            },
+            "active_rerun_workflow_id": f"sim-runner-{test_execution.id}",
+        }
+        test_execution.save(
+            update_fields=["status", "picked_up_by_executor", "execution_metadata"]
+        )
+
+        asyncio.run(
+            hosted_runner.finalize_hosted_execution(
+                FinalizeRunnerInput(
+                    test_execution_id=str(test_execution.id),
+                    job_phase="failed",
+                    status_reason="runner_error",
+                )
+            )
+        )
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.FAILED
+        assert test_execution.picked_up_by_executor is False
+        assert self.CLAIM_KEY not in (test_execution.execution_metadata or {})
+        assert "active_rerun_workflow_id" not in (
+            test_execution.execution_metadata or {}
+        )
+
+        with (
+            patch(
+                "simulate.views.run_test._hosted_execution_eligible", return_value=True
+            ),
+            patch(
+                "simulate.views.run_test._dispatch_hosted_rerun",
+                return_value=f"sim-runner-{test_execution.id}",
+            ) as mock_next_dispatch,
+        ):
+            retry_resp = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert retry_resp.status_code == status.HTTP_200_OK
+        mock_next_dispatch.assert_called_once()
+
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    @patch("simulate.views.run_test._hosted_execution_eligible", return_value=False)
+    def test_bulk_rerun_dispatch_failure_rollback_and_ambiguous_timeout_adoption(
+        self,
+        _mock_hosted,
+        _mock_voice_gate,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+    ):
+        """Clean dispatch failures release the claim so retry succeeds; ambiguous
+        TimeoutError where the workflow is live or a call progressed adopts the
+        workflow ID and keeps the run locked so retry returns 409."""
+        url = self.BULK_URL.format(run_test.id)
+
+        # 1. Clean call_and_eval failure -> rollback -> immediate retry succeeds.
+        with (
+            patch(
+                "simulate.temporal.client.rerun_call_executions",
+                side_effect=RuntimeError("temporal unavailable"),
+            ),
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                return_value=False,
+                create=True,
+            ),
+        ):
+            fail_resp = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert fail_resp.status_code == status.HTTP_200_OK
+        assert (
+            fail_resp.json()["results"][0]["dispatch_error"] == "temporal unavailable"
+        )
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.FAILED
+        assert test_execution.picked_up_by_executor is False
+        assert self.CLAIM_KEY not in (test_execution.execution_metadata or {})
+        assert (
+            CreateCallExecution.objects.filter(call_execution=call_execution).count()
+            == 0
+        )
+
+        with patch(
+            "simulate.temporal.client.rerun_call_executions",
+            return_value={"workflow_id": "wf-retry-ok", "merged": False},
+        ):
+            retry_ok = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert retry_ok.status_code == status.HTTP_200_OK
+
+        # 2. Ambiguous TimeoutError (call_and_eval): live workflow + cancel False -> adopt.
+        test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+        test_execution.execution_metadata = {}
+        test_execution.save(update_fields=["status", "execution_metadata"])
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.save(update_fields=["status"])
+        CreateCallExecution.objects.filter(call_execution=call_execution).delete()
+
+        with (
+            patch(
+                "simulate.temporal.client.rerun_call_executions",
+                side_effect=TimeoutError("rpc deadline exceeded"),
+            ),
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                return_value=True,
+                create=True,
+            ),
+            patch(
+                "simulate.temporal.client.cancel_workflow",
+                return_value=False,
+            ) as mock_cancel,
+        ):
+            ambig_resp = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert ambig_resp.status_code == status.HTTP_200_OK
+        assert mock_cancel.call_count == 1
+        assert mock_cancel.call_args.kwargs.get("max_retries") == 1
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
+        assert self.CLAIM_KEY not in test_execution.execution_metadata
+        adopted_wf = test_execution.execution_metadata.get("active_rerun_workflow_id")
+        assert adopted_wf and str(test_execution.id) in adopted_wf
+        assert (
+            CreateCallExecution.objects.filter(call_execution=call_execution).count()
+            == 1
+        )
+
+        with patch("simulate.temporal.client.rerun_call_executions") as mock_second:
+            retry_blocked = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert retry_blocked.status_code == status.HTTP_409_CONFLICT
+        mock_second.assert_not_called()
+
+        # 3. Ambiguous TimeoutError (eval_only) where verdict already landed:
+        # slot-only put-back keeps LANDED + stamps call_metadata["rerun_dispatch_failed"],
+        # AND TestExecution adopts workflow_id and stays EVALUATING so retry gets 409.
+        test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+        test_execution.execution_metadata = {}
+        test_execution.save(update_fields=["status", "execution_metadata"])
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.eval_outputs = {"eval1": {"score": 0.9}}
+        call_execution.call_metadata = {
+            **(call_execution.call_metadata or {}),
+            "eval_started": True,
+            "eval_completed": True,
+        }
+        call_execution.save(update_fields=["status", "eval_outputs", "call_metadata"])
+
+        def land_verdict_then_timeout(**_kwargs):
+            CallExecution.objects.filter(id=call_execution.id).update(
+                eval_outputs={"eval1": LANDED}
+            )
+            raise TimeoutError("eval dispatch timed out")
+
+        with (
+            patch(
+                "simulate.temporal.client.rerun_call_executions",
+                side_effect=land_verdict_then_timeout,
+            ),
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                return_value=False,
+                create=True,
+            ),
+        ):
+            eval_ambig = auth_client.post(
+                url,
+                {
+                    "rerun_type": "eval_only",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert eval_ambig.status_code == status.HTTP_200_OK
+        call_execution.refresh_from_db()
+        assert call_execution.eval_outputs == {"eval1": LANDED}
+        assert (
+            call_execution.call_metadata["rerun_dispatch_failed"]
+            == "eval dispatch timed out"
+        )
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.EVALUATING
+        assert self.CLAIM_KEY not in test_execution.execution_metadata
+        assert test_execution.execution_metadata.get("active_rerun_workflow_id")
+
+        with patch("simulate.temporal.client.rerun_call_executions") as mock_eval_retry:
+            eval_retry = auth_client.post(
+                url,
+                {
+                    "rerun_type": "eval_only",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert eval_retry.status_code == status.HTTP_409_CONFLICT
+        mock_eval_retry.assert_not_called()
+
+        # 4. Ambiguous TimeoutError (call_and_eval) where Temporal probe is False
+        # but a call already transitioned to ONGOING -> adopt and keep RUNNING.
+        test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+        test_execution.execution_metadata = {}
+        test_execution.save(update_fields=["status", "execution_metadata"])
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.save(update_fields=["status"])
+        CreateCallExecution.objects.filter(call_execution=call_execution).delete()
+
+        def progress_call_then_timeout(**_kwargs):
+            CallExecution.objects.filter(id=call_execution.id).update(
+                status=CallExecution.CallStatus.ONGOING
+            )
+            raise TimeoutError("transport dropped")
+
+        with (
+            patch(
+                "simulate.temporal.client.rerun_call_executions",
+                side_effect=progress_call_then_timeout,
+            ),
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                return_value=False,
+                create=True,
+            ),
+        ):
+            prog_resp = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert prog_resp.status_code == status.HTTP_200_OK
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
+        assert test_execution.execution_metadata.get("active_rerun_workflow_id")
+        assert (
+            CreateCallExecution.objects.filter(call_execution=call_execution).count()
+            == 1
+        )
+
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    @patch("simulate.views.run_test._hosted_execution_eligible", return_value=False)
+    def test_bulk_rerun_prepare_db_failure_and_create_call_non_db_failure_isolation(
+        self,
+        _mock_hosted,
+        _mock_voice_gate,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+        call_execution_2,
+    ):
+        """A DB failure mid-Tx1 rolls back all call/queue/snapshot/execution
+        writes; a non-DB error in _create_rerun_call_execution isolates only the
+        failing call without touching its row, transcripts, or snapshots."""
+        from simulate.models.test_execution import CallTranscript
+        from simulate.views import run_test as run_test_view
+
+        url = self.BULK_URL.format(run_test.id)
+
+        # Part A: OperationalError on bulk_update rolls back entire Tx1.
+        with (
+            patch.object(
+                CallExecution.objects,
+                "bulk_update",
+                side_effect=OperationalError("statement timeout"),
+            ),
+            patch("simulate.temporal.client.rerun_call_executions") as mock_rerun,
+        ):
+            resp_err = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+
+        assert resp_err.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        mock_rerun.assert_not_called()
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
+        assert self.CLAIM_KEY not in (test_execution.execution_metadata or {})
+        assert CreateCallExecution.objects.count() == 0
+        assert CallExecutionSnapshot.objects.count() == 0
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.COMPLETED
+
+        # Part B: Non-DB RuntimeError in _create_rerun_call_execution on first call.
+        ordered_calls = sorted([call_execution, call_execution_2], key=lambda c: c.id)
+        failing_call, healthy_call = ordered_calls[0], ordered_calls[1]
+        for call in ordered_calls:
+            CallTranscript.objects.create(
+                call_execution=call,
+                speaker_role=CallTranscript.SpeakerRole.USER,
+                content="Hello there",
+            )
+
+        real_create = run_test_view._create_rerun_call_execution
+
+        def fail_first_call(call):
+            if call.id == failing_call.id:
+                raise RuntimeError("missing phone config")
+            return real_create(call)
+
+        with (
+            patch.object(
+                run_test_view,
+                "_create_rerun_call_execution",
+                side_effect=fail_first_call,
+            ),
+            patch(
+                "simulate.temporal.client.rerun_call_executions",
+                return_value={"workflow_id": "wf-partial", "merged": False},
+            ) as mock_partial_dispatch,
+        ):
+            resp_partial = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+
+        assert resp_partial.status_code == status.HTTP_200_OK
+        data = resp_partial.json()
+        assert data["overall_success_count"] == 1
+        assert data["overall_failure_count"] == 1
+        assert mock_partial_dispatch.call_count == 1
+        assert mock_partial_dispatch.call_args.kwargs["call_execution_ids"] == [
+            str(healthy_call.id)
+        ]
+
+        failing_call.refresh_from_db()
+        healthy_call.refresh_from_db()
+        assert failing_call.status == CallExecution.CallStatus.COMPLETED
+        assert CallTranscript.objects.filter(call_execution=failing_call).count() == 1
+        assert (
+            CallExecutionSnapshot.objects.filter(call_execution=failing_call).count()
+            == 0
+        )
+        assert (
+            CreateCallExecution.objects.filter(call_execution=failing_call).count() == 0
+        )
+
+        assert healthy_call.status == CallExecution.CallStatus.PENDING
+        assert CallTranscript.objects.filter(call_execution=healthy_call).count() == 0
+        assert (
+            CallExecutionSnapshot.objects.filter(call_execution=healthy_call).count()
+            == 1
+        )
+        assert (
+            CreateCallExecution.objects.filter(call_execution=healthy_call).count() == 1
+        )
+
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    def test_expired_orphan_bulk_rerun_claim_recovery_cross_mode_hosted_and_adoption(
+        self,
+        _mock_voice_gate,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+        call_execution_2,
+    ):
+        """Expired claims recover cleanly without blank duplicate snapshots across
+        native, hosted, and eval_only modes; enforce cross-mode safety; adopt live
+        workflows; and fail closed when Temporal is unreachable."""
+        from simulate.services.alk_simulate_ingestion import (
+            HOSTED_RUNNER_RESULT_SINK,
+            RESULT_SINK_KEY,
+        )
+        from simulate.services.harness_run_evals import EVAL_QUEUED_KEY
+
+        url = self.BULK_URL.format(run_test.id)
+        expired_at = timezone.now() - timedelta(minutes=10)
+
+        def plant_expired_claim(exec_status, claim_mode, wf_id):
+            test_execution.status = exec_status
+            test_execution.picked_up_by_executor = True
+            test_execution.execution_metadata = {
+                self.CLAIM_KEY: {
+                    "token": f"expired-{uuid.uuid4().hex[:8]}",
+                    "rerun_type": claim_mode,
+                    "workflow_id": wf_id,
+                    "claimed_at": expired_at.isoformat(),
+                }
+            }
+            test_execution.save(
+                update_fields=["status", "picked_up_by_executor", "execution_metadata"]
+            )
+
+        # (a) Same-mode native call_and_eval: already-reset PENDING call skips blank
+        # snapshot; already-COMPLETED call gets a fresh snapshot.
+        plant_expired_claim(
+            TestExecution.ExecutionStatus.RUNNING,
+            "call_and_eval",
+            f"rerun-coord-{test_execution.id}-dead1",
+        )
+        call_execution.status = CallExecution.CallStatus.PENDING
+        call_execution.started_at = None
+        call_execution.completed_at = None
+        call_execution.save(update_fields=["status", "started_at", "completed_at"])
+        snap1 = CallExecutionSnapshot.objects.create(
+            call_execution=call_execution,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=CallExecution.CallStatus.COMPLETED,
+        )
+        CallExecutionSnapshot.objects.filter(id=snap1.id).update(created_at=expired_at)
+        CreateCallExecution.objects.create(
+            call_execution=call_execution,
+            phone_number_id="",
+            to_number="+1234567890",
+            system_prompt="stale",
+            metadata={},
+            voice_settings={},
+        )
+        snap2 = CallExecutionSnapshot.objects.create(
+            call_execution=call_execution_2,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=CallExecution.CallStatus.COMPLETED,
+        )
+        CallExecutionSnapshot.objects.filter(id=snap2.id).update(created_at=expired_at)
+
+        with (
+            patch(
+                "simulate.views.run_test._hosted_execution_eligible", return_value=False
+            ),
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                return_value=False,
+                create=True,
+            ),
+            patch(
+                "simulate.temporal.client.rerun_call_executions",
+                return_value={"workflow_id": "wf-recovered-native", "merged": False},
+            ),
+        ):
+            rec_native = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert rec_native.status_code == status.HTTP_200_OK
+        assert (
+            CallExecutionSnapshot.objects.filter(call_execution=call_execution).count()
+            == 1
+        )
+        assert (
+            CallExecutionSnapshot.objects.filter(
+                call_execution=call_execution_2
+            ).count()
+            == 2
+        )
+        assert (
+            CreateCallExecution.objects.filter(call_execution=call_execution).count()
+            == 1
+        )
+
+        # (b) Same-mode hosted call_and_eval: zero blank duplicate snapshot & sink set.
+        CallExecutionSnapshot.objects.all().delete()
+        CreateCallExecution.objects.all().delete()
+        plant_expired_claim(
+            TestExecution.ExecutionStatus.RUNNING,
+            "call_and_eval",
+            f"sim-runner-{test_execution.id}",
+        )
+        call_execution.status = CallExecution.CallStatus.PENDING
+        call_execution.started_at = None
+        call_execution.completed_at = None
+        call_execution.call_metadata = {}
+        call_execution.save(
+            update_fields=["status", "started_at", "completed_at", "call_metadata"]
+        )
+        h_snap = CallExecutionSnapshot.objects.create(
+            call_execution=call_execution,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=CallExecution.CallStatus.COMPLETED,
+        )
+        CallExecutionSnapshot.objects.filter(id=h_snap.id).update(created_at=expired_at)
+
+        with (
+            patch(
+                "simulate.views.run_test._hosted_execution_eligible", return_value=True
+            ),
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                return_value=False,
+                create=True,
+            ),
+            patch(
+                "simulate.views.run_test._dispatch_hosted_rerun",
+                return_value=f"sim-runner-{test_execution.id}",
+            ),
+        ):
+            rec_hosted = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert rec_hosted.status_code == status.HTTP_200_OK
+        assert (
+            CallExecutionSnapshot.objects.filter(call_execution=call_execution).count()
+            == 1
+        )
+        call_execution.refresh_from_db()
+        assert (
+            call_execution.call_metadata.get(RESULT_SINK_KEY)
+            == HOSTED_RUNNER_RESULT_SINK
+        )
+
+        # (c) Same-mode eval_only: already-cleared call skips duplicate snapshot &
+        # refreshes eval_queued; already-settled call (eval_completed=True) gets new snapshot.
+        CallExecutionSnapshot.objects.all().delete()
+        plant_expired_claim(
+            TestExecution.ExecutionStatus.EVALUATING,
+            "eval_only",
+            f"rerun-coord-eval-{test_execution.id}-dead2",
+        )
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.eval_outputs = {}
+        call_execution.call_metadata = {
+            "eval_started": False,
+            "eval_completed": False,
+            EVAL_QUEUED_KEY: {"_all": expired_at.isoformat()},
+        }
+        call_execution.save(update_fields=["status", "eval_outputs", "call_metadata"])
+        e_snap1 = CallExecutionSnapshot.objects.create(
+            call_execution=call_execution,
+            rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
+            eval_outputs={"eval1": {"score": 0.9}},
+        )
+        CallExecutionSnapshot.objects.filter(id=e_snap1.id).update(
+            created_at=expired_at
+        )
+
+        call_execution_2.status = CallExecution.CallStatus.COMPLETED
+        call_execution_2.eval_outputs = {"eval1": {"score": 0.5}}
+        call_execution_2.call_metadata = {
+            "eval_started": True,
+            "eval_completed": True,
+        }
+        call_execution_2.save(update_fields=["status", "eval_outputs", "call_metadata"])
+        e_snap2 = CallExecutionSnapshot.objects.create(
+            call_execution=call_execution_2,
+            rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
+            eval_outputs={"eval1": {"score": 0.7}},
+        )
+        CallExecutionSnapshot.objects.filter(id=e_snap2.id).update(
+            created_at=expired_at
+        )
+
+        with (
+            patch(
+                "simulate.views.run_test._hosted_execution_eligible", return_value=False
+            ),
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                return_value=False,
+                create=True,
+            ),
+            patch(
+                "simulate.temporal.client.rerun_call_executions",
+                return_value={"workflow_id": "wf-recovered-eval", "merged": False},
+            ),
+        ):
+            rec_eval = auth_client.post(
+                url,
+                {
+                    "rerun_type": "eval_only",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert rec_eval.status_code == status.HTTP_200_OK
+        assert (
+            CallExecutionSnapshot.objects.filter(call_execution=call_execution).count()
+            == 1
+        )
+        assert (
+            CallExecutionSnapshot.objects.filter(
+                call_execution=call_execution_2
+            ).count()
+            == 2
+        )
+        call_execution.refresh_from_db()
+        assert call_execution.call_metadata["eval_completed"] is False
+        queued_map = call_execution.call_metadata.get(EVAL_QUEUED_KEY) or {}
+        assert queued_map != {"_all": expired_at.isoformat()}
+
+        # (d) Cross-mode call_and_eval expired -> eval_only refused with 409.
+        plant_expired_claim(
+            TestExecution.ExecutionStatus.RUNNING,
+            "call_and_eval",
+            f"rerun-coord-{test_execution.id}-dead3",
+        )
+        with (
+            patch(
+                "simulate.views.run_test._hosted_execution_eligible", return_value=False
+            ),
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                return_value=False,
+                create=True,
+            ),
+            patch(
+                "simulate.temporal.client.rerun_call_executions"
+            ) as mock_cross_refused,
+        ):
+            cross_refused = auth_client.post(
+                url,
+                {
+                    "rerun_type": "eval_only",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert cross_refused.status_code == status.HTTP_409_CONFLICT
+        assert cross_refused.json()["result"] == self.PENDING_CONFLICT_MESSAGE
+        mock_cross_refused.assert_not_called()
+
+        # (e) Cross-mode eval_only expired -> call_and_eval restores eval_outputs
+        # before taking full CALL_AND_EVAL snapshot.
+        CallExecutionSnapshot.objects.all().delete()
+        plant_expired_claim(
+            TestExecution.ExecutionStatus.EVALUATING,
+            "eval_only",
+            f"rerun-coord-eval-{test_execution.id}-dead4",
+        )
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.eval_outputs = {}
+        call_execution.call_metadata = {
+            "base_prompt": "You are a test agent",
+            "voice_settings": {"provider": "elevenlabs"},
+            "call_direction": "inbound",
+            "eval_started": False,
+            "eval_completed": False,
+        }
+        call_execution.save(update_fields=["status", "eval_outputs", "call_metadata"])
+        CallExecutionSnapshot.objects.create(
+            call_execution=call_execution,
+            rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
+            eval_outputs={"eval1": {"score": 0.9}},
+        )
+        with (
+            patch(
+                "simulate.views.run_test._hosted_execution_eligible", return_value=False
+            ),
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                return_value=False,
+                create=True,
+            ),
+            patch(
+                "simulate.temporal.client.rerun_call_executions",
+                return_value={"workflow_id": "wf-cross-ok", "merged": False},
+            ),
+        ):
+            cross_ok = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert cross_ok.status_code == status.HTTP_200_OK
+        full_snap = CallExecutionSnapshot.objects.get(
+            call_execution=call_execution,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+        )
+        assert full_snap.eval_outputs == {"eval1": {"score": 0.9}}
+
+        # (f) Live workflow on expired claim -> adopt into active_rerun_workflow_id + 409.
+        live_wf_id = f"rerun-coord-{test_execution.id}-stilllive"
+        plant_expired_claim(
+            TestExecution.ExecutionStatus.RUNNING,
+            "call_and_eval",
+            live_wf_id,
+        )
+        with (
+            patch(
+                "simulate.views.run_test._hosted_execution_eligible", return_value=False
+            ),
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                return_value=True,
+                create=True,
+            ),
+            patch(
+                "simulate.temporal.client.rerun_call_executions"
+            ) as mock_live_blocked,
+        ):
+            live_resp = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert live_resp.status_code == status.HTTP_409_CONFLICT
+        mock_live_blocked.assert_not_called()
+        test_execution.refresh_from_db()
+        assert (
+            test_execution.execution_metadata.get("active_rerun_workflow_id")
+            == live_wf_id
+        )
+        assert self.CLAIM_KEY not in test_execution.execution_metadata
+
+        # (g) Temporal unreachable on expired claim -> fail closed 409.
+        plant_expired_claim(
+            TestExecution.ExecutionStatus.RUNNING,
+            "call_and_eval",
+            f"rerun-coord-{test_execution.id}-unknown",
+        )
+        with (
+            patch(
+                "simulate.views.run_test._hosted_execution_eligible", return_value=False
+            ),
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                side_effect=RuntimeError("temporal unreachable"),
+                create=True,
+            ),
+            patch("simulate.temporal.client.rerun_call_executions") as mock_unreachable,
+        ):
+            unreach_resp = auth_client.post(
+                url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert unreach_resp.status_code == status.HTTP_409_CONFLICT
+        mock_unreachable.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
+    @patch("simulate.views.run_test._voice_sim_gate_response", return_value=None)
+    @patch("simulate.views.run_test._hosted_execution_eligible", return_value=False)
+    def test_finalizer_ownership_cancel_window_mixed_batch_and_rerun_calls_interactions(
+        self,
+        _mock_hosted,
+        _mock_voice_gate,
+        monkeypatch,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+        test_execution_2,
+        call_execution_te2,
+    ):
+        """Stale finalizers cannot clobber a newer rerun's claim; cancel works
+        during the Tx1->Tx2 window (including un-dispatched harness eval_only);
+        mixed batch, select_all exclusions, terminal repository filtering, and
+        CallExecutionRerunView 409/locked-save interactions all hold."""
+        import asyncio
+        from types import SimpleNamespace
+
+        from simulate.temporal.activities.rerun import (
+            cancel_rerun_calls,
+            finalize_rerun_execution,
+        )
+        from simulate.temporal.activities.test_execution import finalize_test_execution
+        from simulate.temporal.types.activities import FinalizeInput
+        from simulate.temporal.types.rerun import (
+            CancelRerunCallsInput,
+            FinalizeRerunInput,
+        )
+
+        monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+        bulk_url = self.BULK_URL.format(run_test.id)
+        calls_url = self.CALLS_URL.format(test_execution.id)
+        cancel_url = self.CANCEL_URL.format(test_execution.id)
+
+        # (a) Stale finalizers from wf-old do NOT clobber wf-new's active claim.
+        new_claim = {
+            "token": "tok-new",
+            "rerun_type": "call_and_eval",
+            "workflow_id": "rerun-coord-new",
+            "claimed_at": timezone.now().isoformat(),
+        }
+        test_execution.status = TestExecution.ExecutionStatus.RUNNING
+        test_execution.picked_up_by_executor = True
+        test_execution.execution_metadata = {self.CLAIM_KEY: new_claim}
+        test_execution.save(
+            update_fields=["status", "picked_up_by_executor", "execution_metadata"]
+        )
+
+        with (
+            patch(
+                "temporalio.activity.info",
+                return_value=SimpleNamespace(workflow_id="rerun-coord-old"),
+            ),
+            patch("tfc.temporal.common.client.get_client"),
+        ):
+            asyncio.run(
+                finalize_rerun_execution(
+                    FinalizeRerunInput(test_execution_id=str(test_execution.id))
+                )
+            )
+            asyncio.run(
+                cancel_rerun_calls(
+                    CancelRerunCallsInput(
+                        test_execution_id=str(test_execution.id),
+                        call_execution_ids=[],
+                        rerun_id="old",
+                        reason="stale cancel",
+                    )
+                )
+            )
+            asyncio.run(
+                finalize_test_execution(
+                    FinalizeInput(
+                        test_execution_id=str(test_execution.id),
+                        status="failed",
+                        completed_calls=0,
+                        failed_calls=1,
+                    )
+                )
+            )
+
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
+        assert test_execution.picked_up_by_executor is True
+        assert test_execution.execution_metadata.get(self.CLAIM_KEY) == new_claim
+
+        # Matching finalize_rerun_execution clears claim and unlocks next rerun.
+        with patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id="rerun-coord-new"),
+        ):
+            asyncio.run(
+                finalize_rerun_execution(
+                    FinalizeRerunInput(test_execution_id=str(test_execution.id))
+                )
+            )
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
+        assert test_execution.picked_up_by_executor is False
+        assert self.CLAIM_KEY not in (test_execution.execution_metadata or {})
+        assert "active_rerun_workflow_id" not in (
+            test_execution.execution_metadata or {}
+        )
+
+        # Matching finalize_test_execution (RerunCoordinatorWorkflow._fail path)
+        # clears BOTH claim and active_rerun_workflow_id.
+        test_execution.status = TestExecution.ExecutionStatus.RUNNING
+        test_execution.picked_up_by_executor = True
+        test_execution.execution_metadata = {
+            self.CLAIM_KEY: {
+                "token": "tok-fail",
+                "rerun_type": "call_and_eval",
+                "workflow_id": "rerun-coord-fail",
+                "claimed_at": timezone.now().isoformat(),
+            },
+            "active_rerun_workflow_id": "rerun-coord-fail",
+        }
+        test_execution.save(
+            update_fields=["status", "picked_up_by_executor", "execution_metadata"]
+        )
+        with patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id="rerun-coord-fail"),
+        ):
+            asyncio.run(
+                finalize_test_execution(
+                    FinalizeInput(
+                        test_execution_id=str(test_execution.id),
+                        status="failed",
+                        completed_calls=0,
+                        failed_calls=1,
+                    )
+                )
+            )
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.FAILED
+        assert test_execution.picked_up_by_executor is False
+        assert self.CLAIM_KEY not in (test_execution.execution_metadata or {})
+        assert "active_rerun_workflow_id" not in (
+            test_execution.execution_metadata or {}
+        )
+
+        # (b1) Cancel succeeds on un-dispatched bulk_rerun_claim during harness eval_only
+        # and clears the claim so it is immediately rerunnable.
+        call_execution.service_provider_call_id = None
+        call_execution.save(update_fields=["service_provider_call_id"])
+        harness_job = self._make_hosted_job(
+            test_execution, HostedHarnessJob.State.COMPLETED
+        )
+        test_execution.status = TestExecution.ExecutionStatus.EVALUATING
+        test_execution.picked_up_by_executor = True
+        test_execution.execution_metadata = {
+            self.CLAIM_KEY: {
+                "token": "tok-harness-stuck",
+                "rerun_type": "eval_only",
+                "workflow_id": f"rerun-coord-eval-{test_execution.id}-stuck",
+                "claimed_at": timezone.now().isoformat(),
+            }
+        }
+        test_execution.save(
+            update_fields=["status", "picked_up_by_executor", "execution_metadata"]
+        )
+        cancel_harness = auth_client.post(cancel_url, {}, format="json")
+        assert cancel_harness.status_code == status.HTTP_200_OK
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
+        assert self.CLAIM_KEY not in (test_execution.execution_metadata or {})
+        harness_job.delete()
+
+        # (b2) Cancel arriving during Tx1->Tx2 window cancels claimed workflow_id
+        # and Tx2 does NOT revert CANCELLED back to RUNNING.
+        test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+        test_execution.execution_metadata = {}
+        test_execution.save(update_fields=["status", "execution_metadata"])
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.save(update_fields=["status"])
+        cancelled_wf_ids = []
+
+        def fake_cancel_wf(workflow_id, cancel_signal=None, max_retries=3):
+            cancelled_wf_ids.append((workflow_id, max_retries))
+            return False
+
+        def cancel_mid_dispatch(**kwargs):
+            cancel_resp = auth_client.post(cancel_url, {}, format="json")
+            assert cancel_resp.status_code == status.HTTP_200_OK
+            return {"workflow_id": "wf-cancelled-mid-flight", "merged": False}
+
+        with (
+            override_settings(TEMPORAL_TEST_EXECUTION_ENABLED=True),
+            patch("simulate.temporal.client.cancel_test_execution", return_value=False),
+            patch(
+                "simulate.temporal.client.cancel_simulation_runner_workflow",
+                return_value=False,
+            ),
+            patch(
+                "simulate.temporal.client.cancel_workflow",
+                side_effect=fake_cancel_wf,
+            ),
+            patch(
+                "simulate.temporal.client.rerun_call_executions",
+                side_effect=cancel_mid_dispatch,
+            ),
+        ):
+            bulk_resp = auth_client.post(
+                bulk_url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert bulk_resp.status_code == status.HTTP_200_OK
+        test_execution.refresh_from_db()
+        assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
+        assert self.CLAIM_KEY not in (test_execution.execution_metadata or {})
+        assert any(
+            wf == "wf-cancelled-mid-flight" and retries == 1
+            for wf, retries in cancelled_wf_ids
+        )
+        assert any(str(test_execution.id) in wf for wf, _retries in cancelled_wf_ids)
+
+        # (c) Mixed batch [E_completed, E_running] returns 200 (E_running skipped);
+        # select_all excluding every execution returns 400; repository_executions
+        # excludes expired-claim RUNNING rows.
+        test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+        test_execution.execution_metadata = {}
+        test_execution.save(update_fields=["status", "execution_metadata"])
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.save(update_fields=["status"])
+        test_execution_2.status = TestExecution.ExecutionStatus.RUNNING
+        test_execution_2.save(update_fields=["status"])
+
+        with patch(
+            "simulate.temporal.client.rerun_call_executions",
+            return_value={"workflow_id": "wf-mixed", "merged": False},
+        ):
+            mixed_resp = auth_client.post(
+                bulk_url,
+                {
+                    "rerun_type": "eval_only",
+                    "test_execution_ids": [
+                        str(test_execution.id),
+                        str(test_execution_2.id),
+                    ],
+                },
+                format="json",
+            )
+        assert mixed_resp.status_code == status.HTTP_200_OK
+        by_id = {r["test_execution_id"]: r for r in mixed_resp.json()["results"]}
+        assert by_id[str(test_execution.id)]["success_count"] == 1
+        assert by_id[str(test_execution_2.id)]["skipped"] is True
+
+        all_excluded = auth_client.post(
+            bulk_url,
+            {
+                "rerun_type": "eval_only",
+                "select_all": True,
+                "test_execution_ids": [
+                    str(test_execution.id),
+                    str(test_execution_2.id),
+                ],
+            },
+            format="json",
+        )
+        assert all_excluded.status_code == status.HTTP_400_BAD_REQUEST
+
+        # Repository harness row retained only for expired claim must NOT trigger
+        # _dispatch_repository_harness_rerun.
+        test_execution.status = TestExecution.ExecutionStatus.RUNNING
+        test_execution.execution_metadata = {
+            "harness_job_id": str(uuid.uuid4()),
+            self.CLAIM_KEY: {
+                "token": "tok-exp-repo",
+                "rerun_type": "call_and_eval",
+                "workflow_id": f"rerun-coord-{test_execution.id}-oldrepo",
+                "claimed_at": (timezone.now() - timedelta(minutes=10)).isoformat(),
+            },
+        }
+        test_execution.save(update_fields=["status", "execution_metadata"])
+        with (
+            patch(
+                "simulate.views.run_test._dispatch_repository_harness_rerun"
+            ) as mock_repo_dispatch,
+            patch(
+                "simulate.temporal.client.is_workflow_running",
+                return_value=True,
+                create=True,
+            ),
+        ):
+            repo_resp = auth_client.post(
+                bulk_url,
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+        assert repo_resp.status_code == status.HTTP_409_CONFLICT
+        mock_repo_dispatch.assert_not_called()
+
+        # (d1) CallExecutionRerunView returns 409 (error + code + message + result + retryable)
+        # for both call_and_eval and unfinished_only while a bulk claim is active.
+        test_execution.status = TestExecution.ExecutionStatus.RUNNING
+        test_execution.execution_metadata = {
+            self.CLAIM_KEY: {
+                "token": "tok-active-bulk",
+                "rerun_type": "call_and_eval",
+                "workflow_id": f"rerun-coord-{test_execution.id}-active",
+                "claimed_at": timezone.now().isoformat(),
+            }
+        }
+        test_execution.save(update_fields=["status", "execution_metadata"])
+
+        for req_body in (
+            {
+                "rerun_type": "call_and_eval",
+                "call_execution_ids": [str(call_execution.id)],
+            },
+            {
+                "rerun_type": "call_and_eval",
+                "unfinished_only": True,
+            },
+        ):
+            calls_resp = auth_client.post(calls_url, req_body, format="json")
+            assert calls_resp.status_code == status.HTTP_409_CONFLICT
+            calls_body = calls_resp.json()
+            assert calls_body["error"] == self.CONFLICT_CODE
+            assert calls_body["code"] == self.CONFLICT_CODE
+            assert calls_body["message"] == self.CONFLICT_MESSAGE
+            assert calls_body["result"] == self.CONFLICT_MESSAGE
+            assert calls_body["retryable"] is True
+
+        # (d2) CallExecutionRerunView locked post-dispatch save does NOT wipe a
+        # concurrent bulk_rerun_claim written during dispatch (both modes).
+        for single_mode in ("eval_only", "call_and_eval"):
+            test_execution.status = TestExecution.ExecutionStatus.COMPLETED
+            test_execution.execution_metadata = {}
+            test_execution.save(update_fields=["status", "execution_metadata"])
+            call_execution.status = CallExecution.CallStatus.COMPLETED
+            call_execution.save(update_fields=["status"])
+            concurrent_claim = {
+                "token": f"tok-bulk-took-over-{single_mode}",
+                "rerun_type": single_mode,
+                "workflow_id": f"rerun-coord-{test_execution.id}-{single_mode}",
+                "claimed_at": timezone.now().isoformat(),
+            }
+            mid_status = (
+                TestExecution.ExecutionStatus.EVALUATING
+                if single_mode == "eval_only"
+                else TestExecution.ExecutionStatus.RUNNING
+            )
+
+            def plant_bulk_claim_mid_calls_dispatch(
+                _claim=concurrent_claim,
+                _status=mid_status,
+                _mode=single_mode,
+                **_kwargs,
+            ):
+                TestExecution.no_workspace_objects.filter(id=test_execution.id).update(
+                    status=_status,
+                    picked_up_by_executor=True,
+                    execution_metadata={self.CLAIM_KEY: _claim},
+                )
+                return {"workflow_id": f"wf-single-{_mode}", "merged": False}
+
+            with patch(
+                "simulate.temporal.client.rerun_call_executions",
+                side_effect=plant_bulk_claim_mid_calls_dispatch,
+            ):
+                single_resp = auth_client.post(
+                    calls_url,
+                    {
+                        "rerun_type": single_mode,
+                        "call_execution_ids": [str(call_execution.id)],
+                    },
+                    format="json",
+                )
+            assert single_resp.status_code == status.HTTP_200_OK
+            test_execution.refresh_from_db()
+            assert (
+                test_execution.execution_metadata.get(self.CLAIM_KEY)
+                == concurrent_claim
+            )
