@@ -4233,6 +4233,7 @@ export interface DeploymentInfoResultApi {
   host_update_status: boolean;
   sdk_urls: SdkUrlsApi | null;
   account_exists?: boolean | null;
+  public_signup_open?: boolean | null;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -5900,6 +5901,9 @@ export interface MCPConnectorCreateApi {
   /** @maxLength 100 */
   auth_header_name?: string;
   auth_header_value?: string;
+  /** @maxLength 500 */
+  oauth_client_id?: string;
+  oauth_client_secret?: string;
 }
 
 export type MCPConnectorDetailApiTransport =
@@ -5940,6 +5944,9 @@ export interface MCPConnectorDetailApi {
   auth_type?: MCPConnectorDetailApiAuthType;
   /** @maxLength 100 */
   auth_header_name?: string;
+  /** @maxLength 500 */
+  oauth_client_id?: string;
+  readonly has_oauth_client_secret?: boolean;
   is_active?: boolean;
   is_verified?: boolean;
   discovered_tools?: MCPConnectorDetailApiDiscoveredTools;
@@ -5983,6 +5990,9 @@ export interface MCPConnectorUpdateRequestApi {
   /** @maxLength 100 */
   auth_header_name?: string;
   auth_header_value?: string;
+  /** @maxLength 500 */
+  oauth_client_id?: string;
+  oauth_client_secret?: string;
   is_active?: boolean;
 }
 
