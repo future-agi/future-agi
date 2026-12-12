@@ -32172,6 +32172,10 @@ export type HarnessEnvironmentApiStatus =
 
 export const HarnessEnvironmentApiStatus = {
   reading: "reading",
+  reading_sources: "reading_sources",
+  applying_sources: "applying_sources",
+  source_failed: "source_failed",
+  needs_review: "needs_review",
   building: "building",
   designing: "designing",
   awaiting_approval: "awaiting_approval",
@@ -32232,6 +32236,10 @@ export interface HarnessEnvironmentApi {
 
 export interface HarnessEnvironmentStatusCountsApi {
   reading: number;
+  reading_sources: number;
+  applying_sources: number;
+  source_failed: number;
+  needs_review: number;
   awaiting_approval: number;
   needs_input: number;
   building: number;
@@ -32440,6 +32448,10 @@ export type HarnessEnvironmentOverviewApiStatus =
 
 export const HarnessEnvironmentOverviewApiStatus = {
   reading: "reading",
+  reading_sources: "reading_sources",
+  applying_sources: "applying_sources",
+  source_failed: "source_failed",
+  needs_review: "needs_review",
   building: "building",
   designing: "designing",
   awaiting_approval: "awaiting_approval",
@@ -42267,13 +42279,14 @@ export const HarnessScenarioAmendReceiptApiOutcome = {
 } as const;
 
 /**
- * applied (also when queued); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.
+ * applied (also when queued); unchanged: the field already had that value (outcome applied); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.
  */
 export type HarnessScenarioAmendReceiptApiCode =
   (typeof HarnessScenarioAmendReceiptApiCode)[keyof typeof HarnessScenarioAmendReceiptApiCode];
 
 export const HarnessScenarioAmendReceiptApiCode = {
   applied: "applied",
+  unchanged: "unchanged",
   fault_invalid: "fault_invalid",
   needs_rework: "needs_rework",
   not_editable: "not_editable",
@@ -42303,7 +42316,7 @@ export interface HarnessScenarioAmendReceiptApi {
   outcome: HarnessScenarioAmendReceiptApiOutcome;
   /** @minLength 1 */
   why: string;
-  /** applied (also when queued); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed. */
+  /** applied (also when queued); unchanged: the field already had that value (outcome applied); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed. */
   code: HarnessScenarioAmendReceiptApiCode;
   /**
    * The scenario field the receipt is about: `faults` for a test condition, `persona`, or the set field; null for a whole-scenario change.
@@ -71005,6 +71018,10 @@ export type SimulateApiHarnessEnvironmentsListStatus =
 
 export const SimulateApiHarnessEnvironmentsListStatus = {
   reading: "reading",
+  reading_sources: "reading_sources",
+  applying_sources: "applying_sources",
+  source_failed: "source_failed",
+  needs_review: "needs_review",
   awaiting_approval: "awaiting_approval",
   needs_input: "needs_input",
   building: "building",

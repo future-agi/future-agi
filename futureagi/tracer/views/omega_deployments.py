@@ -9,18 +9,22 @@ monitors, the answer is still 200 with the project: ``alerts`` is empty and
 ``alertsDeferred`` says why, for the Deployments tab to show.
 """
 
+import hmac
+import os
 import re
 import uuid
 
 import structlog
 from django.urls import path
-from omega_rollout.enforce import require_product
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.utils import resolve_org_role
 from omega_rollout import products as rollout_products
+from omega_rollout.enforce import require_product
+from tfc.constants.roles import OrganizationRoles
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, StrictInputSerializer
 from tfc.utils.error_codes import get_error_message
@@ -30,6 +34,10 @@ from tracer.models.omega_deployment_link import (
     OmegaDeploymentObserveLink,
 )
 from tracer.serializers.monitor import threshold_words
+from tracer.services.deployment_ownership import (
+    DeploymentOwnershipError,
+    verify_deployment_workspace_ownership,
+)
 from tracer.services.omega_deployments.ensure import (
     DAILY_TOKENS,
     ERRORS_SPIKE,
@@ -40,6 +48,7 @@ from tracer.services.omega_deployments.ensure import (
     ensure_observe_link,
 )
 from tracer.services.omega_deployments.ensure.expected_org import (
+    EXPECTED_ORGANIZATION_HEADER,
     expected_organization_matches,
 )
 from tracer.services.omega_deployments.run_event_outcomes import (
@@ -196,6 +205,26 @@ class DeploymentsRolloutWall:
         require_product(rollout_products.DEPLOYMENTS, request)
 
 
+_ADMIN_OBSERVE_LINK_ROLES = frozenset(
+    {OrganizationRoles.OWNER, OrganizationRoles.ADMIN}
+)
+
+
+def _is_ee_service_request(request) -> bool:
+    """Return True when the request carries Omega EE's internal service token and expected-org header."""
+    expected_token = (os.getenv("OMEGA_EE_INTERNAL_TOKEN") or "").strip()
+    if not expected_token:
+        return False
+    provided = (
+        request.headers.get("X-Omega-Service-Token")
+        or request.headers.get("X-FI-Service-Token")
+        or ""
+    ).strip()
+    if not provided or not hmac.compare_digest(provided, expected_token):
+        return False
+    return bool((request.headers.get(EXPECTED_ORGANIZATION_HEADER) or "").strip())
+
+
 class OmegaDeploymentObserveView(DeploymentsRolloutWall, APIView):
     """Get or create the Observe project and default monitors for one workspace deployment."""
 
@@ -206,6 +235,7 @@ class OmegaDeploymentObserveView(DeploymentsRolloutWall, APIView):
         responses={
             200: OmegaDeploymentObserveResponseSerializer,
             400: ApiErrorResponseSerializer,
+            403: ApiErrorResponseSerializer,
             404: ApiErrorResponseSerializer,
             409: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
@@ -235,6 +265,40 @@ class OmegaDeploymentObserveView(DeploymentsRolloutWall, APIView):
                 workspace_id=str(workspace.id),
             )
             return self._gm.not_found(get_error_message(DeploymentNotInWorkspace.code))
+        if not _is_ee_service_request(request):
+            org_role = resolve_org_role(request.user, workspace.organization)
+            if org_role not in _ADMIN_OBSERVE_LINK_ROLES:
+                logger.info(
+                    "omega_deployment_observe_refused",
+                    reason="admin_role_required",
+                    ee_deployment_id=deployment_id,
+                    workspace_id=str(workspace.id),
+                )
+                return self._gm.forbidden_response(
+                    get_error_message("UNAUTHORIZED_ACCESS")
+                )
+            try:
+                verify_deployment_workspace_ownership(
+                    deployment_id=deployment_id,
+                    organization_id=str(workspace.organization_id),
+                    workspace_id=str(workspace.id),
+                )
+            except DeploymentOwnershipError as refusal:
+                logger.info(
+                    "omega_deployment_observe_refused",
+                    reason=refusal.code,
+                    ee_deployment_id=deployment_id,
+                    workspace_id=str(workspace.id),
+                )
+                if refusal.status_code in (403, 404):
+                    return self._gm.not_found(
+                        get_error_message(DeploymentNotInWorkspace.code)
+                    )
+                if refusal.status_code == 400:
+                    return self._gm.bad_request(str(refusal))
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE, str(refusal)
+                )
         try:
             target = ensure_observe_link(
                 organization=workspace.organization,

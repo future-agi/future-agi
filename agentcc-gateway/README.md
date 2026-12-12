@@ -1110,7 +1110,7 @@ routing:
     gpt-4o: [claude-sonnet-4]
 ```
 
-See [`config.example.yaml`](./config.example.yaml) for the full reference.
+See [`config.example.yaml`](./config.example.yaml) for the full reference. When shared Redis state is enabled (`redis.enabled: true`), uploaded Files API records expire after `redis.file_ttl` (default `168h` / 7 days; override via `AGENTCC_REDIS_FILE_TTL`) and include `expires_at` in file metadata.
 
 ### CAT-2 catalogue activation
 

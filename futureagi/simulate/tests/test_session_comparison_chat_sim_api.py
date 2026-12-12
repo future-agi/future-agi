@@ -312,6 +312,123 @@ class TestSessionComparisonChatSimAPI:
         assert isinstance(transcripts["base_session_transcripts"], list)
         assert isinstance(transcripts["comparison_call_transcripts"], list)
 
+    def test_chat_replay_compares_intent_only_row_in_source_project(
+        self,
+        auth_client,
+        completed_text_call_execution,
+        dataset_row,
+        base_trace,
+        session_reader,
+    ):
+        session_id = str(base_trace.session_id)
+        project_id = str(base_trace.project_id)
+        dataset_row.metadata = {"intent_id": session_id}
+        dataset_row.save(update_fields=["metadata"])
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+
+        response = auth_client.get(url)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["result"] == "No session ID found for comparison"
+        session_reader.aggregate_by_session_ids.assert_not_called()
+
+        scenario = completed_text_call_execution.scenario
+        scenario.metadata = {"created_from": "replay_session", "project_id": project_id}
+        scenario.save(update_fields=["metadata"])
+        response = auth_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        baseline = result["comparison_transcripts"]["base_session_transcripts"]
+        assert [item["messages"] for item in baseline] == [["hello"], ["hi there"]]
+        metrics = result["comparison_metrics"]
+        tokens = next(m for m in metrics if m["metric"] == "tokens")
+        assert tokens["change"] == -50
+        session_reader.aggregate_by_session_ids.assert_called_once_with(
+            [session_id], project_id=project_id
+        )
+
+    @pytest.mark.parametrize("link", ["linked", "regenerated"])
+    def test_chat_trace_replay_rejects_trace_intent_as_session(
+        self,
+        auth_client,
+        completed_text_call_execution,
+        dataset_row,
+        base_trace,
+        session_reader,
+        link,
+    ):
+        trace_id = str(base_trace.pk)
+        assert trace_id != str(base_trace.session_id)
+        dataset_row.metadata = {"intent_id": trace_id}
+        dataset_row.save(update_fields=["metadata"])
+        scenario = completed_text_call_execution.scenario
+        scenario.metadata = {
+            "created_from": "replay_session",
+            "project_id": str(base_trace.project_id),
+        }
+        scenario.save(update_fields=["metadata"])
+        replay = ReplaySession.objects.create(
+            project=base_trace.project,
+            scenario=scenario,
+            replay_type=ReplayType.TRACE,
+            ids=[trace_id],
+        )
+        if link == "regenerated":
+            # Generating again moves the trace replay to a new scenario, so the
+            # call's scenario keeps its replay marker but no trace replay link.
+            replay.scenario = Scenarios.objects.create(
+                name="Second replay scenario",
+                source="Session Replay",
+                organization=scenario.organization,
+                workspace=scenario.workspace,
+                metadata=scenario.metadata,
+            )
+            replay.save(update_fields=["scenario"])
+
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+        response = auth_client.get(url)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["result"] == "No session ID found for comparison"
+        session_reader.aggregate_by_session_ids.assert_not_called()
+        session_reader.count_with_filters.assert_not_called()
+
+    def test_chat_all_sessions_replay_rejects_intent_without_session_data(
+        self,
+        auth_client,
+        completed_text_call_execution,
+        dataset_row,
+        base_trace,
+        session_reader,
+    ):
+        # A session replay over voice traces keys its rows by trace ID, and a
+        # replay of all sessions resolves the project for any intent ID.
+        trace_id = str(base_trace.pk)
+        project_id = str(base_trace.project_id)
+        dataset_row.metadata = {"intent_id": trace_id}
+        dataset_row.save(update_fields=["metadata"])
+        scenario = completed_text_call_execution.scenario
+        scenario.metadata = {"created_from": "replay_session", "project_id": project_id}
+        scenario.save(update_fields=["metadata"])
+        ReplaySession.objects.create(
+            project=base_trace.project,
+            scenario=scenario,
+            replay_type=ReplayType.SESSION,
+            select_all=True,
+        )
+
+        call_id = completed_text_call_execution.pk
+        url = f"/simulate/call-executions/{call_id}/session-comparison/"
+        response = auth_client.get(url)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["result"] == "No session ID found for comparison"
+        session_reader.aggregate_by_session_ids.assert_called_once_with(
+            [trace_id], project_id=project_id
+        )
+
     @pytest.mark.parametrize(
         "binding",
         ["trace", "replay", "all_sessions", "scenario_only"],

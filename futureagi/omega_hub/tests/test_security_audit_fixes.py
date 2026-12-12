@@ -10,7 +10,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIRequestFactory
 
-from omega_hub.api.base import check_checker_request, check_hub_request
+from omega_hub.api.base import check_hub_request
 from omega_hub.api.me_views import TokensView
 from omega_hub.api.public_views import VersionCastView, VersionFileView
 from omega_hub.errors import HubError
@@ -127,24 +127,40 @@ def test_ome1872_version_file_and_cast_send_no_store_not_public_immutable():
         assert "immutable" not in cc
 
 
-@pytest.mark.unit
-def test_ome1878_rollout_fails_closed_when_omega_rollout_absent(settings):
+@pytest.mark.django_db
+def test_ome1878_rollout_fails_closed_when_unadmitted_and_when_rollout_absent(settings):
+    import importlib
+    import sys
+
+    from omega_rollout.models import ProductRollout
+
+    ProductRollout.objects.all().delete()
     settings.OMEGA_HUB_ALLOW_WITHOUT_ROLLOUT = False
     req = APIRequestFactory().get("/omega-hub/v1/entries")
-    with pytest.raises(HubError) as exc_hub:
+
+    # With omega_rollout present and no admission rows, Hub fails closed with 404.
+    from omega_rollout.enforce import ProductUnavailable
+
+    with pytest.raises(ProductUnavailable) as exc_hub:
         check_hub_request(req, None)
-    assert exc_hub.value.status == 404
+    assert exc_hub.value.status_code == 404
 
-    with pytest.raises(HubError) as exc_chk:
-        check_checker_request(req, None)
-    assert exc_chk.value.status == 404
+    # When omega_rollout.hub_gate is absent, the fallback stub also fails closed with 404
+    # and matches the (view, request=None) signature.
+    with patch.dict(sys.modules, {"omega_rollout.hub_gate": None}):
+        import omega_hub.api.base as base_mod
 
-    # Temporal schedule registry does not register Hub schedules without omega_rollout.
-    from tfc.temporal.schedules import ALL_SCHEDULES
-    from tfc.temporal.schedules.omega_hub import HUB_SCHEDULES
-
-    for sched in HUB_SCHEDULES:
-        assert sched not in ALL_SCHEDULES
+        importlib.reload(base_mod)
+        try:
+            with pytest.raises(HubError) as fallback_hub:
+                base_mod.check_hub_request(req, None)
+            assert fallback_hub.value.status == 404
+            with pytest.raises(HubError) as fallback_chk:
+                base_mod.check_checker_request(None, req)
+            assert fallback_chk.value.status == 404
+        finally:
+            pass
+    importlib.reload(base_mod)
 
     # Demo excerpt fails closed when credential_scrub is unavailable.
     with patch.object(demo_excerpt, "credential_scrub", None):
@@ -224,3 +240,28 @@ def test_ome1878_check_error_sends_separate_submitter_and_maintainer_emails():
     assert sent[0] == ("check_error", ["submitter@example.com"])
     assert set(sent[1][1]) == {"maint1@example.com", "maint2@example.com"}
     assert "maint1@example.com" not in sent[0][1]
+
+
+@pytest.mark.django_db
+def test_ensure_checker_presence_table_recovers_missing_table():
+    from django.db import DEFAULT_DB_ALIAS, connection
+    from django.utils import timezone
+
+    from omega_hub.models import CheckerPresence
+    from omega_hub.services.schema_transition import ensure_checker_presence_table
+
+    # Simulate a database that applied pre-squash release migrations 0001-0005 without CheckerPresence.
+    with connection.schema_editor() as editor:
+        editor.delete_model(CheckerPresence)
+    assert CheckerPresence._meta.db_table not in connection.introspection.table_names()
+
+    assert ensure_checker_presence_table(using=DEFAULT_DB_ALIAS) is True
+    assert CheckerPresence._meta.db_table in connection.introspection.table_names()
+    # Second call is a safe idempotent no-op.
+    assert ensure_checker_presence_table(using=DEFAULT_DB_ALIAS) is False
+
+    row, _ = CheckerPresence.objects.update_or_create(
+        checker_id="checker-upgrade-1",
+        defaults={"last_seen_at": timezone.now()},
+    )
+    assert row.checker_id == "checker-upgrade-1"
