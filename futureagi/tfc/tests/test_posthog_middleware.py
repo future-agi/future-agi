@@ -31,6 +31,19 @@ from tfc.middleware.posthog_middleware import (
 from tfc.middleware.workspace_context import workspace_context
 
 
+@pytest.fixture(autouse=True)
+def _analytics_opted_in(monkeypatch):
+    """Analytics on, whatever off switch the shell or CI exports.
+
+    Telemetry is opt-in, so without an explicit opt-in the tracker is off
+    whenever the deployment mode reads as self-hosted, and that mode is detected
+    once per process. Opting in here keeps every test independent of it.
+    """
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
+    for name in ("DO_NOT_TRACK", "FUTURE_AGI_TELEMETRY_DISABLED"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def _authenticated_user():
     user = MagicMock()
     user.id = uuid.uuid4()
@@ -46,13 +59,6 @@ def test_api_request_distinct_id_is_the_user_id_not_the_email(monkeypatch):
     from analytics.posthog_util import PostHogTracker
 
     monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
-    # Analytics on, whatever off switch the shell or CI exports.
-    for name in (
-        "DO_NOT_TRACK",
-        "FUTURE_AGI_ANALYTICS",
-        "FUTURE_AGI_TELEMETRY_DISABLED",
-    ):
-        monkeypatch.delenv(name, raising=False)
     user = _authenticated_user()
     request = RequestFactory().get("/model-hub/datasets/")
     request.user = user
