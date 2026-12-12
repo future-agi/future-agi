@@ -133,8 +133,13 @@ def test_api_key_cannot_change_members_roles_or_invitations(
 @pytest.mark.integration
 @pytest.mark.django_db
 def test_api_key_cannot_create_a_workspace_with_members(
-    api_client, user, organization, workspace
+    api_client, user, organization, workspace, monkeypatch
 ):
+    # The plan's workspace limit is checked before the invite; this test is
+    # about the invite, so the organization has room for another workspace.
+    monkeypatch.setattr(
+        "accounts.views.workspace._check_workspace_plan_limit", lambda org: None
+    )
     key = _key(organization, workspace, None, "system")
 
     response = _with_key(api_client, key).post(
