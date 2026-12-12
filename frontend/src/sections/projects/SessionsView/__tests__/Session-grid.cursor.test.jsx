@@ -48,10 +48,12 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("notistack", () => ({
   enqueueSnackbar: (...args) => enqueueSnackbarMock(...args),
 }));
-vi.mock("../../TracesDrawer/TracesDrawer", () => ({ default: (props) => {
-  gridState.drawer = props;
-  return null;
-} }));
+vi.mock("../../TracesDrawer/TracesDrawer", () => ({
+  default: (props) => {
+    gridState.drawer = props;
+    return null;
+  },
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "workspace-1" }),
 }));
@@ -238,7 +240,8 @@ const completionGrid = async (datasource) => {
   return {
     api,
     reads,
-    replace: (source) => act(() => api.setGridOption("serverSideDatasource", track(source))),
+    replace: (source) =>
+      act(() => api.setGridOption("serverSideDatasource", track(source))),
     close: () => {
       act(() => api.destroy());
       host.remove();
@@ -257,23 +260,33 @@ describe("SessionGrid completion regression", () => {
   const userFilter = {
     column_id: "user_id",
     filter_config: {
-      filter_type: "text", filter_op: "equals", filter_value: "shared@example.test",
+      filter_type: "text",
+      filter_op: "equals",
+      filter_value: "shared@example.test",
     },
   };
-  const today = [userFilter, {
-    column_id: "created_at",
-    filter_config: {
-      filter_type: "datetime", filter_op: "between",
-      filter_value: ["2026-09-09T00:00:00Z", "2026-09-09T23:59:59Z"],
+  const today = [
+    userFilter,
+    {
+      column_id: "created_at",
+      filter_config: {
+        filter_type: "datetime",
+        filter_op: "between",
+        filter_value: ["2026-09-09T00:00:00Z", "2026-09-09T23:59:59Z"],
+      },
     },
-  }];
-  const pastSevenDays = [userFilter, {
-    column_id: "created_at",
-    filter_config: {
-      filter_type: "datetime", filter_op: "between",
-      filter_value: ["2026-09-03T00:00:00Z", "2026-09-09T23:59:59Z"],
+  ];
+  const pastSevenDays = [
+    userFilter,
+    {
+      column_id: "created_at",
+      filter_config: {
+        filter_type: "datetime",
+        filter_op: "between",
+        filter_value: ["2026-09-03T00:00:00Z", "2026-09-09T23:59:59Z"],
+      },
     },
-  }];
+  ];
   const subject = (props, filters) => (
     <SessionGrid
       updateObj={{ session_id: true }}
@@ -290,7 +303,9 @@ describe("SessionGrid completion regression", () => {
     async (outcome) => {
       const old = deferredCompletion();
       const current = deferredCompletion();
-      getMock.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+      getMock
+        .mockReturnValueOnce(old.promise)
+        .mockReturnValueOnce(current.promise);
       const props = { ref: React.createRef(), setColumns: vi.fn() };
       const view = render(subject(props, today));
       const grid = await completionGrid(gridState.props.serverSideDatasource);
@@ -301,12 +316,18 @@ describe("SessionGrid completion regression", () => {
         // Let the real AG Grid loader dispatch the new range, not the test.
         grid.replace(gridState.props.serverSideDatasource);
         expect(oldSignal.aborted).toBe(true);
-        await act(async () => { await grid.reads[0].settled; });
+        await act(async () => {
+          await grid.reads[0].settled;
+        });
         await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
         expect(grid.reads[0].fail).toHaveBeenCalledOnce();
         expect(grid.reads[0].success).not.toHaveBeenCalled();
-        expect(JSON.parse(getMock.mock.calls[1][1].params.filters)).toEqual(pastSevenDays);
-        expect(getMock.mock.calls[1][1].params).not.toHaveProperty("project_id");
+        expect(JSON.parse(getMock.mock.calls[1][1].params.filters)).toEqual(
+          pastSevenDays,
+        );
+        expect(getMock.mock.calls[1][1].params).not.toHaveProperty(
+          "project_id",
+        );
         await act(async () => {
           if (outcome === "success") old.resolve(sessionResponse());
           else old.reject(new Error("obsolete transport failure"));
@@ -341,7 +362,8 @@ describe("SessionGrid completion regression", () => {
     async (outcome) => {
       const old = deferredCompletion();
       const current = deferredCompletion();
-      const loadPage = vi.spyOn(listCursorPagination, "loadExactListPage")
+      const loadPage = vi
+        .spyOn(listCursorPagination, "loadExactListPage")
         .mockReturnValueOnce(old.promise);
       getMock.mockReturnValueOnce(current.promise);
       const props = { ref: React.createRef(), setColumns: vi.fn() };
@@ -353,7 +375,8 @@ describe("SessionGrid completion regression", () => {
         grid.replace(gridState.props.serverSideDatasource);
         props.setColumns.mockClear();
         await act(async () => {
-          if (outcome === "success") old.resolve({ rows: [], response: { data: {} }, isLastPage: true });
+          if (outcome === "success")
+            old.resolve({ rows: [], response: { data: {} }, isLastPage: true });
           else old.reject(new Error("obsolete page failure"));
           await grid.reads[0].settled;
         });
@@ -383,9 +406,12 @@ describe("SessionGrid completion regression", () => {
 
   it("discards a queued manual reload when filters advance the generation", async () => {
     const old = deferredCompletion();
-    const loadPage = vi.spyOn(listCursorPagination, "loadExactListPage")
+    const loadPage = vi
+      .spyOn(listCursorPagination, "loadExactListPage")
       .mockReturnValueOnce(old.promise);
-    getMock.mockResolvedValue(sessionResponse({ rows: [row(99)], hasMore: false, nextCursor: null }));
+    getMock.mockResolvedValue(
+      sessionResponse({ rows: [row(99)], hasMore: false, nextCursor: null }),
+    );
     const props = { ref: React.createRef(), setColumns: vi.fn() };
     const view = render(subject(props, today));
     const grid = await completionGrid(gridState.props.serverSideDatasource);
@@ -399,10 +425,14 @@ describe("SessionGrid completion regression", () => {
         old.resolve({ rows: [], response: { data: {} }, isLastPage: true });
         await grid.reads[0].settled;
       });
-      await waitFor(() => expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(row(99)));
+      await waitFor(() =>
+        expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(row(99)),
+      );
       expect(refresh).not.toHaveBeenCalled();
       expect(getMock).toHaveBeenCalledOnce();
-      expect(JSON.parse(getMock.mock.calls[0][1].params.filters)).toEqual(pastSevenDays);
+      expect(JSON.parse(getMock.mock.calls[0][1].params.filters)).toEqual(
+        pastSevenDays,
+      );
       expect(grid.reads[0].fail).toHaveBeenCalledOnce();
       expect(grid.reads[0].success).not.toHaveBeenCalled();
       expect(enqueueSnackbarMock).not.toHaveBeenCalled();
@@ -424,7 +454,9 @@ describe("SessionGrid completion regression", () => {
     const params = makeParams();
     gridState.api = params.api;
     let read;
-    act(() => { read = gridState.props.serverSideDatasource.getRows(params); });
+    act(() => {
+      read = gridState.props.serverSideDatasource.getRows(params);
+    });
     try {
       await waitFor(() => expect(getMock).toHaveBeenCalledOnce());
       const dead = makeParams();
@@ -456,7 +488,9 @@ describe("SessionGrid refresh cache regression", () => {
   it("does not refresh a remounted grid through a reused forwarded ref after cancellation", async () => {
     const old = deferredCompletion();
     const current = deferredCompletion();
-    getMock.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+    getMock
+      .mockReturnValueOnce(old.promise)
+      .mockReturnValueOnce(current.promise);
     const ref = React.createRef();
     const oldView = renderGrid({ ref });
     const oldParams = makeParams();
@@ -466,7 +500,9 @@ describe("SessionGrid refresh cache regression", () => {
     let oldRead;
     let currentRead;
     let currentView;
-    act(() => { oldRead = gridState.props.serverSideDatasource.getRows(oldParams); });
+    act(() => {
+      oldRead = gridState.props.serverSideDatasource.getRows(oldParams);
+    });
     try {
       await waitFor(() => expect(getMock).toHaveBeenCalledOnce());
       const oldSignal = getMock.mock.calls[0][1].signal;
@@ -481,9 +517,14 @@ describe("SessionGrid refresh cache regression", () => {
       gridState.api = currentParams.api;
       currentView = renderGrid({ ref, projectId: "project-2" });
       expect(ref.current.api).toBe(currentParams.api);
-      act(() => { currentRead = gridState.props.serverSideDatasource.getRows(currentParams); });
+      act(() => {
+        currentRead =
+          gridState.props.serverSideDatasource.getRows(currentParams);
+      });
 
-      await act(async () => { await oldRead; });
+      await act(async () => {
+        await oldRead;
+      });
       await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
       expect(currentParams.api.refreshServerSide).not.toHaveBeenCalled();
       expect(currentParams.api.paginationGoToFirstPage).not.toHaveBeenCalled();
@@ -496,11 +537,22 @@ describe("SessionGrid refresh cache regression", () => {
       expect(enqueueSnackbarMock).not.toHaveBeenCalled();
 
       await act(async () => {
-        old.resolve(sessionResponse({ rows: [row(1)], hasMore: false, nextCursor: null }));
-        current.resolve(sessionResponse({ rows: [row(99)], hasMore: false, nextCursor: null }));
+        old.resolve(
+          sessionResponse({ rows: [row(1)], hasMore: false, nextCursor: null }),
+        );
+        current.resolve(
+          sessionResponse({
+            rows: [row(99)],
+            hasMore: false,
+            nextCursor: null,
+          }),
+        );
         await currentRead;
       });
-      expect(currentParams.success).toHaveBeenCalledExactlyOnceWith({ rowData: [row(99)], rowCount: 1 });
+      expect(currentParams.success).toHaveBeenCalledExactlyOnceWith({
+        rowData: [row(99)],
+        rowCount: 1,
+      });
       expect(oldParams.fail).toHaveBeenCalledOnce();
       expect(oldParams.success).not.toHaveBeenCalled();
       expect(currentParams.api.refreshServerSide).not.toHaveBeenCalled();
@@ -509,7 +561,13 @@ describe("SessionGrid refresh cache regression", () => {
       currentView?.unmount();
       await act(async () => {
         old.resolve(sessionResponse());
-        current.resolve(sessionResponse({ rows: [row(99)], hasMore: false, nextCursor: null }));
+        current.resolve(
+          sessionResponse({
+            rows: [row(99)],
+            hasMore: false,
+            nextCursor: null,
+          }),
+        );
         await Promise.all([oldRead, currentRead]);
       });
     }
@@ -520,14 +578,18 @@ describe("SessionGrid refresh cache regression", () => {
     async (eventName) => {
       const replacement = deferredCompletion();
       getMock
-        .mockResolvedValueOnce(sessionResponse({ rows: [row(1)], hasMore: false, nextCursor: null }))
+        .mockResolvedValueOnce(
+          sessionResponse({ rows: [row(1)], hasMore: false, nextCursor: null }),
+        )
         .mockReturnValueOnce(replacement.promise);
       renderGrid();
       const datasource = gridState.props.serverSideDatasource;
       const grid = await completionGrid(datasource);
       const refresh = vi.spyOn(grid.api, "refreshServerSide");
       try {
-        await waitFor(() => expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(row(1)));
+        await waitFor(() =>
+          expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(row(1)),
+        );
         expect(getMock).toHaveBeenCalledOnce();
 
         act(() => window.dispatchEvent(new Event(eventName)));
@@ -537,20 +599,29 @@ describe("SessionGrid refresh cache regression", () => {
         expect(gridState.props.loading).toBe(false);
         expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(row(1));
         expect(grid.reads[1].success).not.toHaveBeenCalled();
-        expect(getMock.mock.calls[1][1].params).toEqual(getMock.mock.calls[0][1].params);
+        expect(getMock.mock.calls[1][1].params).toEqual(
+          getMock.mock.calls[0][1].params,
+        );
 
         await act(async () => {
-          replacement.resolve(sessionResponse({ rows: [], hasMore: false, nextCursor: null }));
+          replacement.resolve(
+            sessionResponse({ rows: [], hasMore: false, nextCursor: null }),
+          );
           await grid.reads[1].settled;
         });
-        expect(grid.reads[1].success).toHaveBeenCalledExactlyOnceWith({ rowData: [], rowCount: 0 });
+        expect(grid.reads[1].success).toHaveBeenCalledExactlyOnceWith({
+          rowData: [],
+          rowCount: 0,
+        });
         expect(grid.reads[1].fail).not.toHaveBeenCalled();
         expect(grid.api.getDisplayedRowCount()).toBe(0);
         expect(enqueueSnackbarMock).not.toHaveBeenCalled();
       } finally {
         grid.close();
         await act(async () => {
-          replacement.resolve(sessionResponse({ rows: [], hasMore: false, nextCursor: null }));
+          replacement.resolve(
+            sessionResponse({ rows: [], hasMore: false, nextCursor: null }),
+          );
           await Promise.all(grid.reads.map((read) => read.settled));
         });
         refresh.mockRestore();
@@ -561,15 +632,28 @@ describe("SessionGrid refresh cache regression", () => {
   it("retains cached reads and page-2 cursors until manual reload, while auto refresh stays paused", async () => {
     const firstRows = Array.from({ length: 25 }, (_, index) => row(index));
     getMock
-      .mockResolvedValueOnce(sessionResponse({ rows: firstRows, hasMore: true, nextCursor: "opaque-page-2" }))
-      .mockResolvedValueOnce(sessionResponse({ rows: [row(25)], hasMore: false, nextCursor: null }))
-      .mockResolvedValueOnce(sessionResponse({ rows: [row(99)], hasMore: false, nextCursor: null }));
+      .mockResolvedValueOnce(
+        sessionResponse({
+          rows: firstRows,
+          hasMore: true,
+          nextCursor: "opaque-page-2",
+        }),
+      )
+      .mockResolvedValueOnce(
+        sessionResponse({ rows: [row(25)], hasMore: false, nextCursor: null }),
+      )
+      .mockResolvedValueOnce(
+        sessionResponse({ rows: [row(99)], hasMore: false, nextCursor: null }),
+      );
     renderGrid();
     const first = makeParams();
     await getRows(first);
     await getRows(first);
     expect(getMock).toHaveBeenCalledOnce();
-    expect(first.success).toHaveBeenLastCalledWith({ rowData: firstRows, rowCount: 26 });
+    expect(first.success).toHaveBeenLastCalledWith({
+      rowData: firstRows,
+      rowCount: 26,
+    });
 
     await userEvent.click(screen.getByRole("button", { name: "Next page" }));
     const second = makeParams({ startRow: 25 });
@@ -581,16 +665,26 @@ describe("SessionGrid refresh cache regression", () => {
     expect(second.api.paginationGoToFirstPage).not.toHaveBeenCalled();
     await getRows(second);
     expect(getMock).toHaveBeenCalledTimes(2);
-    expect(second.success).toHaveBeenLastCalledWith({ rowData: [row(25)], rowCount: 26 });
+    expect(second.success).toHaveBeenLastCalledWith({
+      rowData: [row(25)],
+      rowCount: 26,
+    });
 
     act(() => window.dispatchEvent(new Event("observe-refresh")));
     expect(second.api.paginationGoToFirstPage).toHaveBeenCalledOnce();
-    expect(second.api.refreshServerSide).toHaveBeenCalledExactlyOnceWith({ purge: false });
+    expect(second.api.refreshServerSide).toHaveBeenCalledExactlyOnceWith({
+      purge: false,
+    });
     const reloaded = makeParams();
     await getRows(reloaded);
     expect(getMock).toHaveBeenCalledTimes(3);
-    expect(getMock.mock.calls[2][1].params).toEqual(getMock.mock.calls[0][1].params);
-    expect(reloaded.success).toHaveBeenCalledExactlyOnceWith({ rowData: [row(99)], rowCount: 1 });
+    expect(getMock.mock.calls[2][1].params).toEqual(
+      getMock.mock.calls[0][1].params,
+    );
+    expect(reloaded.success).toHaveBeenCalledExactlyOnceWith({
+      rowData: [row(99)],
+      rowCount: 1,
+    });
   });
 
   it.each(["success", "failure"])(
@@ -598,7 +692,9 @@ describe("SessionGrid refresh cache regression", () => {
     async (outcome) => {
       const old = deferredCompletion();
       const current = deferredCompletion();
-      getMock.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+      getMock
+        .mockReturnValueOnce(old.promise)
+        .mockReturnValueOnce(current.promise);
       renderGrid();
       const grid = await completionGrid(gridState.props.serverSideDatasource);
       const refresh = vi.spyOn(grid.api, "refreshServerSide");
@@ -620,7 +716,8 @@ describe("SessionGrid refresh cache regression", () => {
         expect(grid.reads[0].success).not.toHaveBeenCalled();
         refresh.mockClear();
         await act(async () => {
-          if (outcome === "success") old.resolve(sessionResponse({ rows: [row(1)], hasMore: false }));
+          if (outcome === "success")
+            old.resolve(sessionResponse({ rows: [row(1)], hasMore: false }));
           else old.reject(new Error("obsolete transport failure"));
           await grid.reads[0].settled;
         });
@@ -663,28 +760,65 @@ describe("SessionGrid cursor continuation", () => {
     gridState.api = null;
   });
 
-  it.each(["project-1", null])("hands the successful %s list context to the drawer", async (projectId) => {
-    const filters = [{ column_id: "created_at", filter_config: { filter_type: "datetime",
-      filter_op: "between", filter_value: ["2026-07-01", "2026-08-01"] } },
-      { column_id: "company_id", property_id: "custom_attribute:company_id", source: "traces", filter_config: {
-        col_type: "SPAN_ATTRIBUTE", filter_type: "text", filter_op: "in", filter_value: [2, 5, 10],
-        attribute_value_types: ["number", "number", "number"] } }];
-    const selected = row(1);
-    getMock.mockResolvedValue(sessionResponse({ rows: [selected], hasMore: false }));
-    renderGrid({ projectId, filters, userIdForUserMode: projectId ? undefined : "public-user" });
-    await waitFor(() => expect(gridState.props).not.toBeNull());
-    const params = makeParams({ sortModel: [{ colId: "total_tokens", sort: "asc" }] });
-    await getRows(params);
-    await act(async () => gridState.props.onRowClicked({ data: params.success.mock.calls[0][0].rowData[0] }));
-    expect(gridState.drawer.navigationContext).toEqual({
-      project_id: projectId, workspace_id: "workspace-1", filters,
-      sort_params: [{ column_id: "total_tokens", direction: "asc" }],
-      cursor_mode: false,
-      ...(projectId ? {} : { user_id: "public-user" }),
-    });
-    filters[1].filter_config.filter_value[0] = 99;
-    expect(gridState.drawer.navigationContext.filters[1].filter_config.filter_value).toEqual([2, 5, 10]);
-  });
+  it.each(["project-1", null])(
+    "hands the successful %s list context to the drawer",
+    async (projectId) => {
+      const filters = [
+        {
+          column_id: "created_at",
+          filter_config: {
+            filter_type: "datetime",
+            filter_op: "between",
+            filter_value: ["2026-07-01", "2026-08-01"],
+          },
+        },
+        {
+          column_id: "company_id",
+          property_id: "custom_attribute:company_id",
+          source: "traces",
+          filter_config: {
+            col_type: "SPAN_ATTRIBUTE",
+            filter_type: "text",
+            filter_op: "in",
+            filter_value: [2, 5, 10],
+            attribute_value_types: ["number", "number", "number"],
+          },
+        },
+      ];
+      const selected = row(1);
+      getMock.mockResolvedValue(
+        sessionResponse({ rows: [selected], hasMore: false }),
+      );
+      renderGrid({
+        projectId,
+        filters,
+        userIdForUserMode: projectId ? undefined : "public-user",
+      });
+      await waitFor(() => expect(gridState.props).not.toBeNull());
+      const params = makeParams({
+        sortModel: [{ colId: "total_tokens", sort: "asc" }],
+      });
+      await getRows(params);
+      await act(async () =>
+        gridState.props.onRowClicked({
+          data: params.success.mock.calls[0][0].rowData[0],
+        }),
+      );
+      expect(gridState.drawer.navigationContext).toEqual({
+        project_id: projectId,
+        workspace_id: "workspace-1",
+        filters,
+        sort_params: [{ column_id: "total_tokens", direction: "asc" }],
+        cursor_mode: false,
+        ...(projectId ? {} : { user_id: "public-user" }),
+      });
+      filters[1].filter_config.filter_value[0] = 99;
+      expect(
+        gridState.drawer.navigationContext.filters[1].filter_config
+          .filter_value,
+      ).toEqual([2, 5, 10]);
+    },
+  );
 
   it("keeps cache purging enabled with a fixed row height", async () => {
     renderGrid();
@@ -699,7 +833,7 @@ describe("SessionGrid cursor continuation", () => {
     expect(gridState.props.cacheBlockSize).toBe(25);
     expect(gridState.props.maxBlocksInCache).toBe(5);
     expect(gridState.props.maxConcurrentDatasourceRequests).toBe(1);
-    expect(screen.getByLabelText("Results per page")).toHaveTextContent("25");
+    expect(screen.getByLabelText("Rows per page")).toHaveTextContent("25");
   });
 
   it("refreshes visible session rows without purging them", async () => {
@@ -895,7 +1029,12 @@ describe("SessionGrid cursor continuation", () => {
         }),
       )
       .mockResolvedValueOnce(
-        sessionResponse({ rows: [row(50)], hasMore: false, nextCursor: null, totalRows: 51 }),
+        sessionResponse({
+          rows: [row(50)],
+          hasMore: false,
+          nextCursor: null,
+          totalRows: 51,
+        }),
       );
     renderGrid();
     await waitFor(() => expect(gridState.props).not.toBeNull());
@@ -937,10 +1076,9 @@ describe("SessionGrid cursor continuation", () => {
     expect(
       screen.queryByRole("button", { name: "Go to page 3" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Go to page 1" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    expect(
+      screen.getByRole("button", { name: "Go to page 1" }),
+    ).toHaveAttribute("aria-current", "page");
   });
 
   it("falls back to numbered pagination when an explicit cursor page is rejected by an older API", async () => {
@@ -1318,7 +1456,9 @@ describe("SessionGrid cursor continuation", () => {
       await waitFor(() => expect(settled).toHaveBeenCalledOnce());
       expect(oldSignal.aborted).toBe(true);
       expect(screen.getByRole("status")).toHaveTextContent("Loading page…");
-      expect(screen.getByRole("button", { name: "Go to page 2" })).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Go to page 2" }),
+      ).toBeDisabled();
       expect(oldParams.success).not.toHaveBeenCalled();
       expect(oldParams.fail).toHaveBeenCalledOnce();
       expect(currentParams.success).not.toHaveBeenCalled();
