@@ -243,7 +243,15 @@ def retry_failed_build(
         else:
             # The stored job is sent again as it is: check its agent the way a
             # new build is checked, completing it only from its pinned version.
-            changed = _checked_agent(locked)
+            _checked_agent(locked)
+            # The retried build gets the infrastructure retry budget of a new
+            # build, not what the stopped attempts left.
+            payload = dict(locked.payload or {})
+            payload["metadata"] = {
+                **(payload.get("metadata") or {}),
+                "attempt_cycle_start": locked.current_attempt_number + 1,
+            }
+            locked.payload = payload
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = "queued"
             locked.failure = None
@@ -258,7 +266,7 @@ def retry_failed_build(
                     "terminal_at",
                     "cancel_requested_at",
                     "cancel_reason",
-                    *(["payload"] if changed else []),
+                    "payload",
                     "updated_at",
                 ]
             )
