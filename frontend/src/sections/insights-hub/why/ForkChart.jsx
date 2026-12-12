@@ -410,13 +410,23 @@ function observedSeries(model) {
   if (forkLines.length || onset === null || onset > model.to) return series;
   const index = points.findIndex((p) => p.x >= onset);
   if (index < 1) return series;
+  // Apex aligns line series by index. Shorter, offset arrays can make
+  // the final path close down to the axis. Both strokes must share the
+  // same time grid, with explicit gaps outside each observed interval.
   return [
-    { ...series[0], data: points.slice(0, index) },
+    {
+      ...series[0],
+      data: points.map((point, i) =>
+        i < index ? point : { ...point, y: null },
+      ),
+    },
     {
       name: "After change",
       role: "movement",
       type: "line",
-      data: points.slice(index - 1),
+      data: points.map((point, i) =>
+        i >= index - 1 ? point : { ...point, y: null },
+      ),
     },
   ];
 }
@@ -429,6 +439,7 @@ function percentScale(series) {
   let hi = -Infinity;
   for (const line of series) {
     for (const { y } of line.data) {
+      if (y == null) continue;
       const [low, high] = Array.isArray(y) ? y : [y, y];
       lo = Math.min(lo, low);
       hi = Math.max(hi, high);

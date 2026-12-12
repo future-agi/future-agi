@@ -3,7 +3,8 @@
 
 Each needs the Topics entitlement (402 without it), answers 404 while
 Topics is off, for a project or topic the caller can't read and for an
-unknown topic, and 409 until Topics is live. Viewers may read. Bad windows,
+unknown topic, and 409 before initial discovery. Viewers may read previously
+sorted results while processing is paused for credits. Bad windows,
 measures, comparisons and attributes are 400. Hub filters narrow through
 the filters' reader (faked here through sys.modules). The routes are
 mounted here too, so the tests run before the shared urls.py gains them.
@@ -282,7 +283,7 @@ def test_other_projects_and_unknown_topics_are_not_found(
         None,
         TopicConfigStatus.OFF,
         TopicConfigStatus.BACKFILLING,
-        TopicConfigStatus.PAUSED_CREDITS,
+        TopicConfigStatus.PREVIEWING,
     ],
 )
 def test_conflicts_until_topics_is_live(auth_client, observe_project, config_status):
@@ -298,14 +299,23 @@ def test_conflicts_until_topics_is_live(auth_client, observe_project, config_sta
     assert response.json()["code"] == "topics_off"
 
 
-def test_a_viewer_may_read(organization, workspace, observe_project):
-    live(observe_project)
+@pytest.mark.parametrize(
+    "config_status", [TopicConfigStatus.LIVE, TopicConfigStatus.PAUSED_CREDITS]
+)
+def test_a_viewer_may_read(organization, workspace, observe_project, config_status):
+    config = TopicConfig.objects.create(
+        project=observe_project, enabled=True, status=config_status
+    )
     refunds = topic(observe_project, "Refund status")
     sorted_into(observe_project, refunds, 2)
     client = viewer(organization, workspace)
 
-    assert get(client, observe_project, refunds.id).status_code == 200
+    response = get(client, observe_project, refunds.id)
+    assert response.status_code == 200
+    assert response.json()["result"]["topic"]["sessions"] == 2
     assert get(client, observe_project, refunds.id, "units/").status_code == 200
+    config.refresh_from_db()
+    assert config.status == config_status
 
 
 @pytest.mark.parametrize(

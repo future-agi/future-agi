@@ -1,7 +1,49 @@
 import { reportDays } from "./topicsFromInsights";
+import { versionMarker } from "./exploreModel";
 
 const DAY_MS = 86_400_000;
 const unixDay = (day) => Date.parse(`${day}T00:00:00Z`);
+
+// Reuse the dashboard's prior run only while it is fresh and still readable.
+// Never interpret a share delta as a change in resolution or spend.
+export function priorCategory(run, topic, state) {
+  const prior = state?.data;
+  if (
+    state?.status !== "success" ||
+    state.isInvalidated ||
+    state.fetchFailureCount ||
+    !(Date.now() - state.dataUpdatedAt < 60000) ||
+    !run.project_id ||
+    !run.config_id ||
+    !prior?.id ||
+    prior.id !== run.result?.changes?.previous_run_id ||
+    prior.config_id !== run.config_id ||
+    prior.project_id !== run.project_id ||
+    prior.status !== "completed"
+  )
+    return null;
+  return prior.result?.categories?.find((c) => c.id === topic.id) ?? null;
+}
+
+export function detailMarker(topic, run, units = []) {
+  const attrs = run.settings?.attributes ?? [];
+  if (!attrs.length || !topic.stats?.count) return null;
+  const parentOf = new Map(
+    (run.result?.categories ?? []).map((c) => [c.id, c.parent_id]),
+  );
+  const rows = units.filter(
+    (u) =>
+      (topic.level === 2
+        ? u.sub_category_id
+        : u.category_id || parentOf.get(u.sub_category_id)) === topic.id,
+  );
+  if (
+    rows.length !== topic.stats.count ||
+    new Set(rows.map((u) => u.unit_id)).size !== rows.length
+  )
+    return null;
+  return versionMarker(rows, attrs);
+}
 
 // Report totals are authoritative. A partial units read, or old report whose
 // units have expired, must not multiply a handful of examples into a rate.

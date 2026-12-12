@@ -81,6 +81,7 @@ vi.mock(
 );
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
+  useFeatureAllowed: () => ({ allowed: true }),
   useFeatureDenied: (feature) => state.denied.has(feature),
 }));
 vi.mock("src/sections/projects/Insights/CategoryExplorer", () => {

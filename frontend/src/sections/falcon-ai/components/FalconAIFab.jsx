@@ -33,6 +33,9 @@ export default function FalconAIFab() {
   const { pathname } = useLocation();
   const skillsRoot = paths.dashboard.skills.root;
   const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
+  const insightsRoot = paths.dashboard.insightsHub.root;
+  const inInsights =
+    pathname === insightsRoot || pathname.startsWith(`${insightsRoot}/`);
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
   const openFalconAI = useOpenFalconAI();
 
@@ -56,10 +59,9 @@ export default function FalconAIFab() {
   // Hide FAB when sidebar is open
   if (isSidebarOpen) return null;
 
-  // Skills, at every width: no floating button, so nothing ever floats over
-  // body text, tables or footers. The same action sits in the Skills
-  // navigation row (SkillsWorkspaceLayout); Cmd+K above stays mounted.
-  if (inSkills) return null;
+  // Skills and Insights put this action in the navigation row so it cannot
+  // obscure table cells or map controls. Cmd+K above stays active.
+  if (inSkills || inInsights) return null;
 
   return (
     <CustomTooltip title="Chat (⌘K)" show={true} placement="left" arrow>

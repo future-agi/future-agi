@@ -21,7 +21,7 @@ import {
   projectGroup,
   summarizePoints,
 } from "../conversationLayout";
-import { detailTrend } from "../topicDetailData";
+import { detailMarker, detailTrend, priorCategory } from "../topicDetailData";
 
 const state = vi.hoisted(() => ({ query: {} }));
 vi.mock("../useRunUnits", () => ({ useRunUnits: () => state.query }));
@@ -217,6 +217,53 @@ describe("conversation map", () => {
 });
 
 describe("topic overview trend", () => {
+  it("draws a first-seen marker only with the topic's complete sample", () => {
+    const versioned = {
+      ...run,
+      settings: { attributes: [{ key: "prompt_version" }] },
+    };
+    const rows = units.map((u, i) => ({
+      ...u,
+      facets: { ...u.facets, attributes: { prompt_version: i ? "v2" : "v1" } },
+    }));
+    expect(detailMarker(topic, versioned, rows.slice(0, 1))).toBeNull();
+    state.query = { data: rows };
+    render(
+      <ThemeProvider theme={theme}>
+        <TopicDetailSummary topic={topic} run={versioned} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText("Prompt v2 · first seen Nov 3")).toBeVisible();
+  });
+
+  it("uses only prior evidence for the same project, report and category", () => {
+    const current = {
+      project_id: "p",
+      config_id: "c",
+      result: { changes: { previous_run_id: "prior" } },
+    };
+    const data = {
+      id: "prior",
+      project_id: "p",
+      config_id: "c",
+      status: "completed",
+      result: { categories: [topic] },
+    };
+    const cache = { data, status: "success", dataUpdatedAt: Date.now() };
+    expect(priorCategory(current, topic, cache)).toBe(topic);
+    expect(
+      priorCategory(current, topic, { ...cache, status: "error" }),
+    ).toBeNull();
+    expect(
+      priorCategory(current, topic, {
+        ...cache,
+        data: { ...data, project_id: "other" },
+      }),
+    ).toBeNull();
+    expect(
+      priorCategory(current, topic, { ...cache, dataUpdatedAt: 0 }),
+    ).toBeNull();
+  });
   it("leaves gaps on quiet days and omits rates when only partial evidence remains", () => {
     expect(detailTrend(topic, run, units)).toEqual([
       { day: "2026-11-01", sessions: 1, resolution: 1 },

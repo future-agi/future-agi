@@ -337,8 +337,11 @@ describe("ForkChart", () => {
       );
       const { options, series } = state.apex.at(-1);
       expect(options.yaxis).toMatchObject({ min: 0, max: 100, tickAmount: 4 });
-      expect(series[0].data.map((p) => p.y)).toEqual([0, 0]);
-      expect(series[1].data.map((p) => p.y)).toEqual([0, 100, 100]);
+      expect(series[0].data.map((p) => p.y)).toEqual([0, 0, null, null]);
+      expect(series[1].data.map((p) => p.y)).toEqual([null, 0, 100, 100]);
+      expect(series[1].data.map((p) => p.x)).toEqual(
+        points.map((point) => Date.parse(point.t)),
+      );
       expect(options.colors[1]).toBe(
         themeFor(mode).palette.status.danger.solid,
       );

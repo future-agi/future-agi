@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import HubActionSlot from "../../HubActionSlot";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Alert,
@@ -366,15 +367,8 @@ function ReadyDashboard({
   const breakdown = split && !breakDown.isError ? breakDown.data : null;
   const cards = !showHero || changes.isError ? null : changes.data;
   const topics = useMemo(
-    () =>
-      liveRows(
-        source,
-        cards,
-        breakdown,
-        basic,
-        volumeView ? Number(periods.id) : 14,
-      ),
-    [source, cards, breakdown, basic, volumeView, periods.id],
+    () => liveRows(source, cards, breakdown, basic, Number(periods.id)),
+    [source, cards, breakdown, basic, periods.id],
   );
   const shown = useMemo(() => findTopics(topics, query), [topics, query]);
   const columns = breakdown?.values?.map((item) => item.label || item.v) ?? [];
@@ -615,19 +609,21 @@ function ReadyDashboard({
               onSelect={(id) => change({ compare: id })}
             />
           )}
-        <Choice
-          label="Time range"
-          icon="solar:calendar-linear"
-          options={periodsAvailable}
-          value={periods.id}
-          onSelect={(days) => change({ days })}
-        />
-        <ScopeFilter
-          projectId={projectId}
-          rows={rows}
-          onApply={setRows}
-          unit={config.unit}
-        />
+        <HubActionSlot name="scopeActions">
+          <Choice
+            label="Time range"
+            icon="solar:calendar-linear"
+            options={periodsAvailable}
+            value={periods.id}
+            onSelect={(days) => change({ days })}
+          />
+          <ScopeFilter
+            projectId={projectId}
+            rows={rows}
+            onApply={setRows}
+            unit={config.unit}
+          />
+        </HubActionSlot>
         {grid && (
           <SortButton
             sort={sort}

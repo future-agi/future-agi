@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useState } from "react";
 import PropTypes from "prop-types";
+import HubActionSlot from "../../HubActionSlot";
 import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import Iconify from "src/components/iconify";
@@ -187,40 +188,42 @@ export default function LiveBoundary({ projectId, children }) {
         />
       ) : (
         <>
-          <Stack
-            direction="row"
-            alignItems="center"
-            flexWrap="wrap"
-            gap={1.5}
-            sx={{ mx: { xs: 1.5, sm: 3 }, mt: 1, mb: 1.5 }}
-          >
-            <Typography variant="s1" color="text.secondary" sx={{ flex: 1 }}>
-              Saved reports
-            </Typography>
-            {active ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                onClick={() => toSource(null)}
-              >
-                View live Topics
-              </Button>
-            ) : canWrite ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                onClick={() => setSettings(true)}
-              >
-                Set up live Topics
-              </Button>
-            ) : (
-              <Typography variant="s1" color="text.secondary">
-                Ask an admin to enable live Topics.
+          <HubActionSlot name="sourceActions">
+            <Stack
+              direction="row"
+              alignItems="center"
+              flexWrap="wrap"
+              gap={1.5}
+              sx={{ mx: 1.5, "@media (max-width:1039px)": { mt: 1 } }}
+            >
+              <Typography variant="s1" color="text.secondary" sx={{ flex: 1 }}>
+                Saved reports
               </Typography>
-            )}
-          </Stack>
+              {active ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  onClick={() => toSource(null)}
+                >
+                  View live Topics
+                </Button>
+              ) : canWrite ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  onClick={() => setSettings(true)}
+                >
+                  Set up live Topics
+                </Button>
+              ) : (
+                <Typography variant="s1" color="text.secondary">
+                  Ask an admin to enable live Topics.
+                </Typography>
+              )}
+            </Stack>
+          </HubActionSlot>
           {children}
         </>
       )}

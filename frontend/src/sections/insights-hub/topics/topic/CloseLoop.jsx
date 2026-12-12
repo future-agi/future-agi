@@ -60,7 +60,7 @@ const NOT_YET = "Not available yet.";
 const taskPath = (id) => `/dashboard/tasks/${id}`;
 
 /** One step: its number (a check once done), title and a short status. */
-const StepTile = forwardRef(function StepTile(
+export const StepTile = forwardRef(function StepTile(
   { n, title, meta, done = false, tip, onClick, unavailable = false },
   ref,
 ) {
@@ -73,7 +73,12 @@ const StepTile = forwardRef(function StepTile(
         onClick={unavailable ? undefined : onClick}
         sx={{
           justifyContent: "flex-start",
-          gap: 1.5,
+          alignItems: "center",
+          width: "100%",
+          height: "100%",
+          minWidth: 0,
+          minHeight: 64,
+          gap: 1.25,
           p: 1.5,
           borderRadius: 1,
           border: "1px solid",
@@ -114,11 +119,15 @@ const StepTile = forwardRef(function StepTile(
             variant="s1"
             fontWeight="fontWeightMedium"
             color={unavailable ? "text.secondary" : "text.primary"}
-            noWrap
+            sx={{ whiteSpace: "normal", overflowWrap: "anywhere" }}
           >
             {title}
           </Typography>
-          <Typography variant="s3" color="text.secondary" noWrap>
+          <Typography
+            variant="s3"
+            color="text.secondary"
+            sx={{ whiteSpace: "normal", overflowWrap: "anywhere" }}
+          >
             {meta}
           </Typography>
         </Stack>

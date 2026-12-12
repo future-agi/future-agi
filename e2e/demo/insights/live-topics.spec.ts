@@ -191,6 +191,8 @@ test('Discover live topics from raw conversations and classify a later batch', a
     await expect(page.locator('a[href*="source=live"]').first()).toBeVisible();
     await expect(page.getByText(/108 (of 108 )?sessions sorted/)).toBeVisible();
     expect(premature).toEqual([]);
+    await expect(page.getByRole('slider',{name:'Daily sessions'})).toHaveAttribute('aria-valuemax','7');
+    await expect(button('Ask Falcon AI')).toBeInViewport();
     await snapshot('02-live-discovery');
   });
   await test.step('Send genuinely later sessions through the same collector',async()=>{
@@ -268,7 +270,18 @@ test('Discover live topics from raw conversations and classify a later batch', a
     await choose('View','Map');
     const map=page.getByRole('region',{name:'Conversation map'});
     await expect(map.getByRole('status')).toContainText('mapped examples');
-    await map.scrollIntoViewIfNeeded();
+    await map.evaluate(el => el.scrollIntoView({block:'start'}));
+    // The accessible input sits in the thumb and is visually clipped by MUI.
+    // Check the visible timeline and exercise the real keyboard interaction.
+    const slider=map.getByRole('slider',{name:'Include sessions through'});
+    await expect(map.locator('.MuiSlider-root')).toBeInViewport({ratio:0.99});
+    await expect(slider).toHaveValue('6');
+    await slider.press('ArrowLeft');
+    await expect(slider).toHaveValue('5');
+    await slider.press('End');
+    await expect(slider).toHaveValue('6');
+    await slider.blur();
+    await expect(button('Ask Falcon AI')).toBeInViewport();
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1);
     await snapshot('07-live-mobile-map');
     const [row]=await probe.pg<{n:number}>(

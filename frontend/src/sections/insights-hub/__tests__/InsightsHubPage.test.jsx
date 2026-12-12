@@ -56,6 +56,7 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
+  useFeatureAllowed: () => ({ allowed: true }),
   useFeatureDenied: (feature) => state.denied.has(feature),
 }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
@@ -244,6 +245,7 @@ describe("InsightsHubPage", () => {
     renderHub("/dashboard/insights/p1/reports");
     expect(screen.getByText("reports page")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Insights" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask Falcon AI" })).toBeVisible();
     const tabs = within(tabRow()).getAllByRole("button");
     expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
       "Ask",

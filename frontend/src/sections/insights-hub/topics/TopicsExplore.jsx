@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import HubActionSlot from "../HubActionSlot";
 import {
   Link as RouterLink,
   useNavigate,
@@ -352,24 +353,29 @@ export default function TopicsExplore({
               }}
             />
           )}
-        </Stack>
-        <Stack {...toolbar}>
-          {dateOptions.length > 1 && complete && (
-            <Choice
-              label="Time range"
-              value={days}
-              options={dateOptions}
-              onSelect={(id) => {
-                setDays(id);
-                if (id === "1" && ["time", "matrix"].includes(active))
-                  chooseView("bars");
-              }}
-              icon="solar:calendar-linear"
-            />
-          )}
-          {run.scope?.window?.length === 2 && (complete || rows.length > 0) && (
-            <ScopeFilter projectId={projectId} rows={rows} onApply={setRows} />
-          )}
+          <HubActionSlot name="scopeActions">
+            {dateOptions.length > 1 && complete && (
+              <Choice
+                label="Time range"
+                value={days}
+                options={dateOptions}
+                onSelect={(id) => {
+                  setDays(id);
+                  if (id === "1" && ["time", "matrix"].includes(active))
+                    chooseView("bars");
+                }}
+                icon="solar:calendar-linear"
+              />
+            )}
+            {run.scope?.window?.length === 2 &&
+              (complete || rows.length > 0) && (
+                <ScopeFilter
+                  projectId={projectId}
+                  rows={rows}
+                  onApply={setRows}
+                />
+              )}
+          </HubActionSlot>
           <SortButton
             sort={sort}
             measured={overview.topics.some((t) => t.outcomes)}

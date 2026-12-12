@@ -135,6 +135,10 @@ test('Inspect the refund regression across Topics, Map, Ask and Reports', async 
     await expect(attention.getByRole('slider', { name: 'Resolution rate' })).toHaveAttribute('aria-valuemax', '14');
     await expect(attention).toContainText(/↓\s*\d+(?:\.\d+)? pp/);
     await expect(page.getByRole('link', { name: /^Cancel subscription/ }).first()).toContainText('New');
+    const range = page.getByRole('button', { name: /^Time range:/ });
+    const tabBar = await tabs.boundingBox();
+    await expect(range).toBeVisible();
+    expect((await range.boundingBox())!.y).toBeLessThan(tabBar!.y);
     await capture('01-topics');
   });
 
@@ -194,6 +198,12 @@ test('Inspect the refund regression across Topics, Map, Ask and Reports', async 
     await expect(page.getByRole('slider', { name: 'Inspect daily sessions' })).toHaveAttribute('aria-valuemax', '14');
     await expect(page.getByRole('columnheader', { name: 'Summary' })).toBeVisible();
     await expect(page.getByRole('cell', { name: /return arrived|track a refund|pending refund/i }).first()).toBeVisible();
+    const plan = page.getByRole('region', {name: 'Close the loop'});
+    const tiles = plan.getByRole('button', {name: /Create eval|Build dataset|Simulate fix|Watch after release/});
+    await expect(tiles).toHaveCount(4);
+    const heights = await tiles.evaluateAll(els => els.map(el => el.getBoundingClientRect().height));
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(64);
+    expect(new Set(heights).size).toBe(1);
     await capture('06-refund-detail');
   });
 

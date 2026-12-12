@@ -8,6 +8,7 @@ import {
   IconButton,
   TextField,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
 import { enqueueSnackbar } from "notistack";
@@ -23,6 +24,10 @@ import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import InsightsReplayScope from "src/components/insights-replay-scope";
+import {
+  FalconIcon,
+  useOpenFalconAI,
+} from "src/sections/falcon-ai/components/FalconAIFab";
 import HubFirstVisitStrip from "./HubFirstVisitStrip";
 import { InsightsHubContext } from "./hubContext";
 import { HUB_TABS, hubPath } from "./insightsHubLinks";
@@ -499,6 +504,10 @@ export default function HubFrame({
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const fitButtonRef = useRef(null);
+  const openAssistant = useOpenFalconAI();
+  const desktop = useMediaQuery("(min-width: 1040px)");
+  const [scopeActions, setScopeActions] = React.useState(null);
+  const [sourceActions, setSourceActions] = React.useState(null);
   const topicsOn = useTopicsTabEnabled();
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
@@ -560,8 +569,10 @@ export default function HubFrame({
       projectId: projectId ?? null,
       hasReports,
       setProject,
+      scopeActions,
+      sourceActions,
     }),
-    [projectId, hasReports, setProject],
+    [projectId, hasReports, setProject, scopeActions, sourceActions],
   );
 
   // Session Replay records the hub as an empty box, portals included.
@@ -597,7 +608,15 @@ export default function HubFrame({
                 ) : undefined
               }
               actions={
-                <ProjectPicker projectId={projectId} onChange={setProject} />
+                <>
+                  <ProjectPicker projectId={projectId} onChange={setProject} />
+                  {desktop && (
+                    <Box
+                      ref={setScopeActions}
+                      sx={{ display: "flex", alignItems: "center", gap: 1 }}
+                    />
+                  )}
+                </>
               }
             />
           </Box>
@@ -617,62 +636,87 @@ export default function HubFrame({
             </HubFirstVisitStrip>
           )}
           <Box
-            role="navigation"
-            aria-label="Insights tabs"
             sx={{
               display: "flex",
               alignItems: "center",
-              gap: { xs: 0, sm: 1 },
               mx: { xs: 1.5, sm: 3 },
               mb: 1,
               borderBottom: "1px solid",
               borderColor: "divider",
-              overflowX: "auto",
               flexShrink: 0,
-              "& > .MuiButtonBase-root": {
-                height: 34,
-                px: { xs: 0.75, sm: 1.25 },
-                gap: 0.75,
-                border: 0,
-                borderRadius: 0,
-                flexShrink: 0,
-                bgcolor: "transparent",
-                position: "relative",
-                "& .MuiTypography-root, & .MuiBox-root": { color: "inherit" },
-                "& .MuiTypography-root": { fontFamily: "inherit" },
-                "&:focus-visible": {
-                  outline: "2px solid",
-                  outlineColor: "border.focus",
-                  outlineOffset: -2,
-                },
-              },
-              [`& > .MuiButtonBase-root:not(:nth-of-type(${tabs.indexOf(activeTab) + 1}))`]:
-                { color: "text.secondary" },
-              [`& > .MuiButtonBase-root:nth-of-type(${tabs.indexOf(activeTab) + 1})::after`]:
-                {
-                  content: '""',
-                  position: "absolute",
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  height: 2,
-                  borderRadius: "2px",
-                  bgcolor: "primary.main",
-                },
             }}
           >
-            {tabs.map((key) => (
-              <FixedTab
-                key={key}
-                tabKey={key}
-                label={TAB_META[key].label}
-                icon={TAB_META[key].icon}
-                tooltip={TAB_QUESTION[key]}
-                isActive={key === activeTab}
-                locked={denied[TAB_META[key].feature]}
-                onClick={handleTab}
+            <Box
+              role="navigation"
+              aria-label="Insights tabs"
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: { xs: 0, sm: 1 },
+                overflowX: "auto",
+                minWidth: 0,
+                flex: 1,
+                "& > .MuiButtonBase-root": {
+                  height: 34,
+                  px: { xs: 0.75, sm: 1.25 },
+                  gap: 0.75,
+                  border: 0,
+                  borderRadius: 0,
+                  flexShrink: 0,
+                  bgcolor: "transparent",
+                  position: "relative",
+                  "& .MuiTypography-root, & .MuiBox-root": { color: "inherit" },
+                  "& .MuiTypography-root": { fontFamily: "inherit" },
+                  "&:focus-visible": {
+                    outline: "2px solid",
+                    outlineColor: "border.focus",
+                    outlineOffset: -2,
+                  },
+                },
+                [`& > .MuiButtonBase-root:not(:nth-of-type(${tabs.indexOf(activeTab) + 1}))`]:
+                  { color: "text.secondary" },
+                [`& > .MuiButtonBase-root:nth-of-type(${tabs.indexOf(activeTab) + 1})::after`]:
+                  {
+                    content: '""',
+                    position: "absolute",
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    height: 2,
+                    borderRadius: "2px",
+                    bgcolor: "primary.main",
+                  },
+              }}
+            >
+              {tabs.map((key) => (
+                <FixedTab
+                  key={key}
+                  tabKey={key}
+                  label={TAB_META[key].label}
+                  icon={TAB_META[key].icon}
+                  tooltip={TAB_QUESTION[key]}
+                  isActive={key === activeTab}
+                  locked={denied[TAB_META[key].feature]}
+                  onClick={handleTab}
+                />
+              ))}
+            </Box>
+            {desktop && (
+              <Box
+                ref={setSourceActions}
+                sx={{ display: "flex", alignItems: "center", gap: 1 }}
               />
-            ))}
+            )}
+            <CustomTooltip title="Falcon AI (⌘K)" show placement="bottom" arrow>
+              <IconButton
+                aria-label="Ask Falcon AI"
+                onClick={openAssistant}
+                size="small"
+                sx={{ flexShrink: 0, color: "text.secondary" }}
+              >
+                <FalconIcon sx={{ fontSize: 18 }} />
+              </IconButton>
+            </CustomTooltip>
           </Box>
           <Box
             sx={{

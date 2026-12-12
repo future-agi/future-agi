@@ -1,4 +1,4 @@
-import React, { useId, useState } from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -89,7 +89,6 @@ Delta.propTypes = {
 
 function Trend({ topic, measure }) {
   const theme = useTheme();
-  const id = useId().replaceAll(":", "");
   const [cursor, setCursor] = useState(null);
   const observations = topic.daily.filter((d) => Number.isFinite(d.value));
   const daily = observations.length >= 2;
@@ -146,6 +145,8 @@ function Trend({ topic, measure }) {
   const onset =
     daily && topic.marker && points.find((p) => p.date === topic.marker.date);
   const cut = onset ? points.indexOf(onset) : 0;
+  // The first observation after a release already includes its effect.
+  const beforeChange = Math.max(0, cut - 1);
   const fraction = (p) => `${(100 * x(p)) / 600}%`;
   return (
     <Box
@@ -154,7 +155,7 @@ function Trend({ topic, measure }) {
         display: "flex",
         flexDirection: "column",
         mt: 1,
-        minHeight: { xs: 156, md: 186 },
+        minHeight: { xs: 156, md: 204 },
       }}
     >
       <Stack
@@ -162,7 +163,10 @@ function Trend({ topic, measure }) {
         justifyContent="space-between"
         sx={{ ...caption, mb: 0.75 }}
       >
-        <span>{label}</span>
+        <span>
+          {label}
+          {!daily && topic.basic && ` · ${points.length} days`}
+        </span>
         {cursor != null ? (
           <span>
             {valueText}
@@ -248,12 +252,6 @@ function Trend({ topic, measure }) {
               overflow: "visible",
             }}
           >
-            <defs>
-              <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={line} stopOpacity=".12" />
-                <stop offset="100%" stopColor={line} stopOpacity=".01" />
-              </linearGradient>
-            </defs>
             {[4, 37, 70, 103, 136].map((v) => (
               <line
                 key={v}
@@ -277,14 +275,10 @@ function Trend({ topic, measure }) {
                 vectorEffect="non-scaling-stroke"
               />
             )}
-            <polygon
-              points={`2,136 ${coordinates.join(" ")} 598,136`}
-              fill={`url(#${id})`}
-            />
             {cut > 0 && (
               <>
                 <polyline
-                  points={coordinates.slice(0, cut + 1).join(" ")}
+                  points={coordinates.slice(0, beforeChange + 1).join(" ")}
                   stroke={color}
                   fill="none"
                   strokeWidth="2"
@@ -303,7 +297,7 @@ function Trend({ topic, measure }) {
               </>
             )}
             <polyline
-              points={coordinates.slice(cut).join(" ")}
+              points={coordinates.slice(beforeChange).join(" ")}
               stroke={line}
               strokeWidth="2"
               strokeLinejoin="round"
@@ -416,11 +410,6 @@ function Side({ topic, measure, volume, onOpen }) {
             New
           </Box>
         )}
-        <Iconify
-          icon="solar:arrow-right-linear"
-          width={15}
-          sx={{ color: "text.secondary" }}
-        />
       </Stack>
       <Stack {...horizontal} alignItems="baseline">
         <Box sx={number}>
@@ -485,6 +474,15 @@ function Side({ topic, measure, volume, onOpen }) {
           <OutcomeBar topic={topic} max={topic.sessions || 1} />
         )}
       </Box>
+      <Stack
+        direction="row"
+        alignItems="center"
+        gap={0.5}
+        sx={{ ...caption, mt: 0.5 }}
+      >
+        Open topic
+        <Iconify icon="solar:arrow-right-linear" width={14} />
+      </Stack>
     </ButtonBase>
   );
 }
@@ -512,6 +510,12 @@ export default function TopicAttention({
     : highlights(topics, measure);
   if (!lead) return null;
   const volume = lead.measure.value == null;
+  const declining =
+    Number.isFinite(lead.measure.delta) &&
+    measure.higher_is_better != null &&
+    (measure.higher_is_better
+      ? lead.measure.delta < 0
+      : lead.measure.delta > 0);
   return (
     <Box component="section" aria-label="Worth your attention">
       <Stack {...horizontal} sx={{ mb: 1.25 }}>
@@ -549,8 +553,16 @@ export default function TopicAttention({
               }}
             >
               {lead.headline || lead.name}
+              {!lead.headline && declining && measure.id === "resolution_rate"
+                ? " · Resolution fell"
+                : ""}
             </Typography>
-            <Box sx={number}>
+            <Box
+              sx={{
+                ...number,
+                color: declining ? "error.main" : "text.primary",
+              }}
+            >
               {volume
                 ? formatCount(lead.sessions)
                 : metric(lead.measure.value, measure.unit)}
@@ -569,7 +581,7 @@ export default function TopicAttention({
           <Stack
             {...horizontal}
             flexWrap="wrap"
-            justifyContent="space-between"
+            justifyContent="flex-end"
             sx={{ mt: 1.5 }}
           >
             {onFix && (
@@ -578,6 +590,7 @@ export default function TopicAttention({
                 variant="contained"
                 color="inherit"
                 disabled={busy || !lead.sessions}
+                sx={{ mr: "auto" }}
                 onClick={() => onFix(lead)}
                 startIcon={<Iconify icon="solar:play-linear" width={15} />}
               >

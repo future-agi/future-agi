@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from "react";
+import React, { useContext, useMemo, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography, useTheme } from "@mui/material";
 import { seriesColor } from "src/theme/data-colors";
@@ -9,7 +10,8 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { categoryResolution } from "./topicsFromInsights";
-import { detailTrend } from "./topicDetailData";
+import { detailMarker, detailTrend, priorCategory } from "./topicDetailData";
+import { insightsKeys } from "src/sections/projects/Insights/insightsApi";
 import { useRunUnits } from "./useRunUnits";
 
 const DAY = new Intl.DateTimeFormat("en-US", {
@@ -26,30 +28,64 @@ const area = {
 };
 const numbers = { fontVariantNumeric: "tabular-nums" };
 
+function changeText(current, prior, points = false) {
+  if (
+    !Number.isFinite(current) ||
+    !Number.isFinite(prior) ||
+    (!points && prior <= 0)
+  )
+    return null;
+  const change = ((current - prior) * 100) / (points ? 1 : prior);
+  const magnitude = Math.abs(change);
+  if (magnitude < 0.05) return null;
+  return `${change < 0 ? "↓" : "↑"} ${Number(magnitude.toFixed(1))}${points ? " pp" : "%"}`;
+}
+
 function TopicNumbers({ topic, run }) {
+  const client = useContext(QueryClientContext);
+  const id = run.result?.changes?.previous_run_id;
+  const prior = priorCategory(
+    run,
+    topic,
+    id && client?.getQueryState(insightsKeys.run(id)),
+  );
   const stats = topic.stats;
   const change = run.result?.changes?.categories?.find(
     (c) => c.category_id === topic.id,
   );
-  const prev = change?.previous_count;
+  const prev = change?.previous_count ?? prior?.stats?.count;
+  const before = change?.is_new ? null : prior?.stats;
   const values = [
     [
       "Sessions",
       formatCount(stats.count),
       !change?.is_new && Number.isFinite(prev)
-        ? `Previous run · ${formatCount(prev)}`
+        ? changeText(stats.count, prev) ?? `Previous run · ${formatCount(prev)}`
         : null,
     ],
-    ["Resolution rate", formatPercent(categoryResolution(topic))],
-    ["Users", formatCount(stats.users)],
+    [
+      "Resolution rate",
+      formatPercent(categoryResolution(topic)),
+      changeText(
+        categoryResolution(topic),
+        before && categoryResolution(prior),
+        true,
+      ),
+    ],
+    ["Users", formatCount(stats.users), changeText(stats.users, before?.users)],
     [
       "Escalated",
       Object.keys(stats.outcomes ?? {}).length
         ? formatCount(stats.outcomes.escalated ?? 0)
         : "–",
+      changeText(stats.outcomes?.escalated, before?.outcomes?.escalated),
     ],
     // The Insights stats endpoint supplies the mean cost per analysed unit.
-    ["Cost per session", formatCost(stats.cost)],
+    [
+      "Cost per session",
+      formatCost(stats.cost),
+      changeText(stats.cost, before?.cost),
+    ],
   ];
   return (
     <Box
@@ -99,7 +135,21 @@ function TopicNumbers({ topic, run }) {
             <Typography
               component="dd"
               variant="s1"
-              sx={{ m: 0, mt: 0.25 }}
+              title={
+                note.startsWith("Previous")
+                  ? undefined
+                  : "Compared with the previous report"
+              }
+              sx={{
+                m: 0,
+                mt: 0.5,
+                display: "inline-block",
+                px: 0.75,
+                py: 0.25,
+                borderRadius: "4px",
+                bgcolor: "action.hover",
+                ...numbers,
+              }}
               color="text.secondary"
             >
               {note}
@@ -125,7 +175,7 @@ const pointLabel = ({ day, resolution, sessions }) =>
     .filter(Boolean)
     .join(" · ");
 
-function DetailChart({ series, pending, retry }) {
+function DetailChart({ series, marker, pending, retry }) {
   const theme = useTheme();
   const stroke = seriesColor(theme, 0);
   const [hover, setHover] = useState(null);
@@ -136,6 +186,9 @@ function DetailChart({ series, pending, retry }) {
   const max = Math.max(1, ...series.map((p) => p.sessions));
   const rate = valid.length > 0;
   const x = (i) => 100 * ((i + 0.5) / series.length);
+  const firstSeen = marker
+    ? series.findIndex((p) => p.day === marker.date)
+    : -1;
   const y = (r) => 100 * (1 - r);
   const lines = series.flatMap((p, i) =>
     p.resolution == null
@@ -164,7 +217,7 @@ function DetailChart({ series, pending, retry }) {
         flexWrap="wrap"
         alignItems="center"
         gap={1.5}
-        sx={{ mb: 3 }}
+        sx={{ mb: firstSeen >= 0 ? 4.5 : 3 }}
       >
         <Typography component="h3" variant="m3" sx={{ fontWeight: 600 }}>
           {lineLabel}
@@ -210,6 +263,35 @@ function DetailChart({ series, pending, retry }) {
         </Stack>
       </Stack>
       <Box sx={{ position: "relative", height: 190, mx: 4.5, mb: 3 }}>
+        {firstSeen >= 0 && (
+          <Box
+            sx={{
+              position: "absolute",
+              insetBlock: 0,
+              left: `${x(firstSeen)}%`,
+              borderLeft: "1px dashed",
+              borderColor: "text.secondary",
+              zIndex: 1,
+              pointerEvents: "none",
+            }}
+          >
+            <Typography
+              variant="s1"
+              color="text.secondary"
+              noWrap
+              sx={{
+                position: "absolute",
+                top: -23,
+                left: 0,
+                transform: x(firstSeen) > 50 ? "translateX(-100%)" : "none",
+                maxWidth: { xs: "35vw", sm: "26vw" },
+                fontSize: 11,
+              }}
+            >
+              {marker.label} · first seen {dayLabel(marker.date)}
+            </Typography>
+          </Box>
+        )}
         {marks.map((mark) => (
           <Box
             key={mark}
@@ -373,6 +455,7 @@ function DetailChart({ series, pending, retry }) {
 
 DetailChart.propTypes = {
   series: PropTypes.array.isRequired,
+  marker: PropTypes.object,
   pending: PropTypes.bool,
   retry: PropTypes.func,
 };
@@ -388,12 +471,17 @@ export default function TopicDetailSummary({ topic, run }) {
     () => detailTrend(topic, run, units.isError ? [] : units.data),
     [topic, run, units.data, units.isError],
   );
+  const marker = useMemo(
+    () => (units.isError ? null : detailMarker(topic, run, units.data)),
+    [topic, run, units.data, units.isError],
+  );
   if (!available) return null;
   return (
     <Stack spacing={2.5} sx={{ px: 2, py: 2 }}>
       <TopicNumbers topic={topic} run={run} />
       <DetailChart
         series={series}
+        marker={marker}
         pending={units.isLoading}
         retry={units.isError ? units.refetch : undefined}
       />

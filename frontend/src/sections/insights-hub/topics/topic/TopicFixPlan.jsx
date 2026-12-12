@@ -24,7 +24,7 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
-import { CLOSE_LOOP_ID, CreateEvalStep } from "./CloseLoop";
+import { CLOSE_LOOP_ID, CreateEvalStep, StepTile } from "./CloseLoop";
 import { useEvalStep, evalQuestion } from "./closeLoopApi";
 
 const ObserveHandoff = lazy(
@@ -57,40 +57,6 @@ export function caseIds(rows, topicId, live) {
   }
   return [...ids];
 }
-
-function Tile({ title, detail, onClick, disabled = false }) {
-  return (
-    <Button
-      onClick={onClick}
-      disabled={disabled}
-      size="small"
-      color="inherit"
-      variant="outlined"
-      sx={{
-        justifyContent: "flex-start",
-        textAlign: "left",
-        px: 1.5,
-        py: 1.25,
-        minWidth: 0,
-      }}
-    >
-      <Stack gap={0.25}>
-        <Typography variant="s1" fontWeight={600}>
-          {title}
-        </Typography>
-        <Typography variant="s3" color="text.secondary">
-          {detail}
-        </Typography>
-      </Stack>
-    </Button>
-  );
-}
-Tile.propTypes = {
-  title: PropTypes.string.isRequired,
-  detail: PropTypes.string.isRequired,
-  onClick: PropTypes.func,
-  disabled: PropTypes.bool,
-};
 
 export default function TopicFixPlan({
   projectId,
@@ -270,33 +236,50 @@ export default function TopicFixPlan({
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,170px),1fr))",
+          gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,220px),1fr))",
+          gridAutoRows: "1fr",
+          alignItems: "stretch",
           gap: 1,
         }}
       >
         {!askDenied && onEval && (
-          <Tile title="Create eval" detail="Review in Ask" onClick={onEval} />
+          <StepTile
+            n={1}
+            title="Create eval"
+            meta="Review in Ask"
+            tip="Review a question over this topic’s sessions in Ask."
+            onClick={onEval}
+          />
         )}
-        <Tile
+        <StepTile
+          n={2}
           title={created ? "Open dataset" : "Build dataset"}
-          detail={created ? "Check processing" : "Review failed cases"}
+          meta={created ? "Check processing" : "Review failed cases"}
+          tip={
+            created
+              ? "Open the dataset to check row processing."
+              : "Review failed cases before creating a dataset."
+          }
           onClick={() =>
             created
               ? navigate(`/dashboard/develop/${created}?tab=data`)
               : setActive("dataset")
           }
         />
-        <Box ref={simulator} sx={{ display: "grid" }}>
-          <Tile
-            title="Simulate fix"
-            detail="Use an environment"
-            onClick={() => setActive("simulate")}
-          />
-        </Box>
+        <StepTile
+          ref={simulator}
+          n={3}
+          title="Simulate fix"
+          meta="Use an environment"
+          tip="Review failed cases before choosing an environment."
+          onClick={() => setActive("simulate")}
+        />
         {live ? (
-          <Tile
+          <StepTile
+            n={4}
             title="Watch after release"
-            detail={
+            tip="Review the threshold and recipient before saving an alert."
+            meta={
               alarm
                 ? "Manage alert"
                 : basic

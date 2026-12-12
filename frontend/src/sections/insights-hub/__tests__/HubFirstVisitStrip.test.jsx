@@ -51,6 +51,7 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
+  useFeatureAllowed: () => ({ allowed: true }),
   useFeatureDenied: () => false,
 }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
