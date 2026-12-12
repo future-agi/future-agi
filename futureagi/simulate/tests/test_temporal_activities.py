@@ -2833,6 +2833,9 @@ _PERMANENT_ANSWERS: dict[str, Callable[[], Response]] = {
     "not-found": lambda: _vapi_response(404),
     "other-call-id": lambda: _vapi_response(200, _vapi_call("other-call")),
     "missing-call-id": lambda: _vapi_response(200, {"status": "ended"}),
+    "null-call-id": lambda: _vapi_response(200, {"id": None, "status": "ended"}),
+    "integer-call-id": lambda: _vapi_response(200, {"id": 123, "status": "ended"}),
+    "empty-call-id": lambda: _vapi_response(200, {"id": "", "status": "ended"}),
     "malformed-json": lambda: _raw_response(200, b"{"),
     "redirect": lambda: _vapi_response(
         302, location="https://elsewhere.example/call/other-call"
@@ -3090,6 +3093,105 @@ class TestVapiResultRead:
         # Step 5 saves nothing: no rehosted recording and no linked status.
         assert call_execution.recording_url != "s3://recording"
         assert not call_execution.recording_available
+        assert linked.status == CreateCallExecution.CallStatus.FAILED
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_persist_merges_provider_data_written_before_the_lock(
+        self, call_execution: CallExecution
+    ) -> None:
+        activity = _ee_voice_large().fetch_and_persist_call_result
+        call_execution.provider_call_data = {"initial": "before"}
+        await call_execution.asave(update_fields=["provider_call_data"])
+
+        real_select_for_update = CallExecution.objects.select_for_update
+        updated = False
+
+        def commit_before_lock(*args: Any, **kwargs: Any) -> Any:
+            nonlocal updated
+            if not updated:
+                updated = True
+                CallExecution.objects.filter(pk=call_execution.pk).update(
+                    provider_call_data={"initial": "before", "assistant_id": "a-1"}
+                )
+            return real_select_for_update(*args, **kwargs)
+
+        http = _VapiHttp(_vapi_response(200, _vapi_call("vapi-call")))
+        with (
+            patch.dict(os.environ, VAPI_TEST_ENV),
+            _serve_vapi(http),
+            _rehost_stub(),
+            patch("ee.usage.services.emitter.emit"),
+            patch.object(
+                CallExecution.objects,
+                "select_for_update",
+                side_effect=commit_before_lock,
+            ),
+        ):
+            result = await _result_read_env().run(activity, _read_input(call_execution))
+
+        assert result.success, result.error
+        assert updated
+        await call_execution.arefresh_from_db()
+        assert call_execution.provider_call_data["initial"] == "before"
+        assert call_execution.provider_call_data["assistant_id"] == "a-1"
+        assert call_execution.provider_call_data["vapi"]["id"] == "vapi-call"
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_deadline_passing_while_waiting_for_the_lock_writes_nothing(
+        self, call_execution: CallExecution
+    ) -> None:
+        from ee.voice.exceptions import VapiCallDataFetchError
+
+        activity = _ee_voice_large().fetch_and_persist_call_result
+        linked = await CreateCallExecution.objects.acreate(
+            phone_number_id="phone-id",
+            to_number="+15555550100",
+            system_prompt="",
+            metadata={},
+            voice_settings={},
+            call_execution=call_execution,
+            status=CreateCallExecution.CallStatus.FAILED,
+        )
+        call_execution.status = CallExecution.CallStatus.FAILED
+        await call_execution.asave(update_fields=["status"])
+        http = _VapiHttp(_vapi_response(200, _vapi_call("vapi-call")))
+        clock = _Clock(0)
+        real_select_for_update = CallExecution.objects.select_for_update
+        waited_for_lock = False
+
+        def expire_during_lock_wait(*args: Any, **kwargs: Any) -> Any:
+            nonlocal waited_for_lock
+            waited_for_lock = True
+            # The deadline passes while persist() waits for the row lock.
+            clock.offsets = [80.0]
+            return real_select_for_update(*args, **kwargs)
+
+        with (
+            patch.dict(os.environ, VAPI_TEST_ENV),
+            _serve_vapi(http),
+            patch("ee.voice.services.vapi_service._utc_now", clock),
+            patch.object(
+                CallExecution.objects,
+                "select_for_update",
+                side_effect=expire_during_lock_wait,
+            ),
+            _rehost_stub() as rehost,
+            patch("ee.usage.services.emitter.emit") as emit,
+            pytest.raises(VapiCallDataFetchError),
+        ):
+            await _result_read_env().run(activity, _read_input(call_execution))
+
+        assert waited_for_lock
+        assert len(http.requests) == 1
+        rehost.assert_not_awaited()
+        emit.assert_not_called()
+        await call_execution.arefresh_from_db()
+        await linked.arefresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.FAILED
+        assert call_execution.provider_call_data is None
+        assert not await call_execution.transcripts.aexists()
         assert linked.status == CreateCallExecution.CallStatus.FAILED
 
 
@@ -3930,6 +4032,97 @@ class TestVerifiedClientCallData:
             )
         assert not result.success
 
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_sip_outbound_enrichment_retry_stores_tool_calls_once(
+        self, call_execution: CallExecution
+    ) -> None:
+        from ee.voice.temporal.activities.voice_xl import (
+            fetch_verified_client_call_data,
+        )
+        from simulate.models.test_execution import CallTranscript
+
+        await CallTranscript.objects.abulk_create(
+            [
+                CallTranscript(
+                    call_execution=call_execution,
+                    speaker_role=CallTranscript.SpeakerRole.ASSISTANT,
+                    content="Hello",
+                    start_time_ms=1000,
+                    end_time_ms=1500,
+                ),
+                CallTranscript(
+                    call_execution=call_execution,
+                    speaker_role=CallTranscript.SpeakerRole.USER,
+                    content="Hi there",
+                    start_time_ms=2000,
+                    end_time_ms=2500,
+                ),
+            ]
+        )
+        leg = _customer_leg("sip-call")
+        leg["artifact"]["messages"].append(
+            {
+                "role": "tool_call_result",
+                "result": {"order": "42"},
+                "secondsFromStart": 4,
+            }
+        )
+        leg["artifact"]["logUrl"] = "https://r.example/sip-call.log"
+        http = _VapiHttp(_vapi_response(200, leg))
+        arg = _enrichment_input(
+            call_execution,
+            call_type=CallType.OUTBOUND.value,
+            expected_provider_call_id="sip-call",
+            read_initiated_call=True,
+        )
+        real_select_for_update = CallExecution.objects.select_for_update
+        lock_calls = 0
+
+        def track_lock(*args: Any, **kwargs: Any) -> Any:
+            nonlocal lock_calls
+            lock_calls += 1
+            return real_select_for_update(*args, **kwargs)
+
+        interrupted = False
+
+        async def interrupt_first_log_ingest(*_args: Any, **_kwargs: Any) -> None:
+            nonlocal interrupted
+            if not interrupted:
+                interrupted = True
+                raise asyncio.CancelledError
+
+        expected_rows = [
+            (CallTranscript.SpeakerRole.ASSISTANT, "Hello"),
+            (CallTranscript.SpeakerRole.USER, "Hi there"),
+            (CallTranscript.SpeakerRole.TOOL_CALLS, "lookup_order"),
+            (CallTranscript.SpeakerRole.TOOL_CALL_RESULT, '{"order": "42"}'),
+        ]
+        with (
+            patch.dict(os.environ, VAPI_TEST_ENV),
+            _serve_vapi(http),
+            patch.object(
+                CallExecution.objects,
+                "select_for_update",
+                side_effect=track_lock,
+            ),
+            patch(
+                "ee.voice.temporal.activities.voice_xl._ingest_customer_logs",
+                new=AsyncMock(side_effect=interrupt_first_log_ingest),
+            ),
+        ):
+            with pytest.raises(asyncio.CancelledError):
+                await _result_read_env().run(fetch_verified_client_call_data, arg)
+            assert await _transcript_rows(call_execution) == expected_rows
+
+            result = await _result_read_env(attempt=2).run(
+                fetch_verified_client_call_data, arg
+            )
+
+        assert result.success, result.error
+        assert lock_calls >= 2
+        assert await _transcript_rows(call_execution) == expected_rows
+
 
 @pytest.mark.integration
 @pytest.mark.requires_ee
@@ -4039,6 +4232,29 @@ class TestVerifiedDerivations:
 
         assert not monitored.success and monitored.unreadable
         assert set(http.urls) == {"https://vapi.example/call/vapi-call"}
+
+    @pytest.mark.parametrize(
+        ("requested_id", "body"),
+        [
+            pytest.param("vapi-call", {"id": None, "status": "ended"}, id="null-id"),
+            pytest.param("123", {"id": 123, "status": "ended"}, id="integer-id"),
+            pytest.param("vapi-call", {"id": "", "status": "ended"}, id="empty-id"),
+            pytest.param("", {"id": "", "status": "ended"}, id="empty-requested-id"),
+        ],
+    )
+    def test_fetch_call_refuses_invalid_or_empty_ids(
+        self, requested_id: str, body: dict[str, Any]
+    ) -> None:
+        from ee.voice.services.vapi_service import VapiCallIdentityError, VapiService
+
+        http = _VapiHttp(_vapi_response(200, body))
+        with patch.dict(os.environ, VAPI_TEST_ENV), _serve_vapi(http):
+            service = VapiService(api_key="customer-key")
+            with pytest.raises(VapiCallIdentityError):
+                service.fetch_call(requested_id)
+
+        if requested_id:
+            assert http.urls == [f"https://vapi.example/call/{requested_id}"]
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
@@ -4569,35 +4785,109 @@ class TestCallResultTrustWorkflow:
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("outbound", "client_provider", "provider", "bridge", "main", "cleanup"),
+        (
+            "outbound",
+            "client_provider",
+            "provider",
+            "bridge",
+            "client_api_key",
+            "main",
+            "cleanup",
+        ),
         [
             pytest.param(
                 True,
                 "vapi",
                 "livekit",
                 None,
+                "customer-key",
                 _CUSTOMER_KEY,
                 _CUSTOMER_KEY,
                 id="vapi-sip",
             ),
-            pytest.param(True, "bland", "livekit", None, {}, {}, id="bland-sip"),
             pytest.param(
-                True, "bland", "vapi", None, _CUSTOMER_KEY, {}, id="bland-sip-polled"
+                True,
+                "vapi",
+                "vapi",
+                None,
+                "customer-key",
+                _CUSTOMER_KEY,
+                _CUSTOMER_KEY,
+                id="vapi-sip-vapi-provider",
+            ),
+            pytest.param(
+                True,
+                "vapi",
+                "livekit",
+                None,
+                None,
+                {},
+                {},
+                id="vapi-sip-no-client-key",
+            ),
+            pytest.param(
+                True,
+                "vapi",
+                "vapi",
+                None,
+                "",
+                {},
+                {},
+                id="vapi-sip-vapi-provider-empty-client-key",
+            ),
+            pytest.param(
+                True, "bland", "livekit", None, "customer-key", {}, {}, id="bland-sip"
+            ),
+            pytest.param(
+                True,
+                "bland",
+                "vapi",
+                None,
+                "customer-key",
+                _CUSTOMER_KEY,
+                {},
+                id="bland-sip-polled",
             ),
             pytest.param(
                 True,
                 "retell",
                 "livekit",
                 "web_retell",
+                "customer-key",
                 {},
                 {},
                 id="retell-sip-bridge",
             ),
-            pytest.param(True, "retell", "livekit", None, {}, {}, id="retell-sip"),
             pytest.param(
-                True, "bland", "vapi", "web_vapi", {}, {}, id="vapi-owned-bridge"
+                True,
+                "retell",
+                "livekit",
+                None,
+                "customer-key",
+                {},
+                {},
+                id="retell-sip",
             ),
-            pytest.param(False, "bland", "vapi", None, {}, {}, id="vapi-inbound"),
+            pytest.param(
+                True,
+                "bland",
+                "vapi",
+                "web_vapi",
+                "customer-key",
+                {},
+                {},
+                id="vapi-owned-bridge",
+            ),
+            pytest.param(
+                False,
+                "bland",
+                "vapi",
+                None,
+                "customer-key",
+                {},
+                {},
+                id="vapi-inbound",
+            ),
         ],
     )
     async def test_read_credentials_per_result_owner(
@@ -4607,6 +4897,7 @@ class TestCallResultTrustWorkflow:
         client_provider: str,
         provider: str,
         bridge: str | None,
+        client_api_key: str | None,
         main: dict[str, str],
         cleanup: dict[str, str],
     ) -> None:
@@ -4620,7 +4911,7 @@ class TestCallResultTrustWorkflow:
                 "is_outbound": outbound,
                 "provider": provider,
                 "client_provider": client_provider,
-                "client_api_key": "customer-key",
+                "client_api_key": client_api_key,
             },
             "initiate": {
                 "success": True,

@@ -2826,7 +2826,9 @@ class VapiService(VoiceServiceBlueprint):
 
         Transcripts are written once per call execution and run: the main read
         replaces the rows it finds, and a ``cleanup`` read inserts rows only
-        when there are none, both under the call execution's row lock.
+        when there are none, both under the call execution's row lock. Under
+        that lock, the row is re-read before merging ``provider_call_data`` and
+        ``write_deadline`` is checked again before any write.
 
         Returns (message_count, has_agent_message, has_customer_message).
         """
@@ -2836,7 +2838,7 @@ class VapiService(VoiceServiceBlueprint):
         from simulate.models.test_execution import CallExecution, CallTranscript
 
         call = await CallExecution.objects.aget(id=call_execution_id)
-        update_fields: list[str] = []
+        field_updates: dict[str, Any] = {}
         unavailable = "VAPI call data unavailable."
 
         # Fetch from VAPI API
@@ -2881,75 +2883,51 @@ class VapiService(VoiceServiceBlueprint):
         if fagi_call_data:
             provider_key = ProviderChoices.VAPI.value
 
-            # Deep-merge provider data to preserve metadata written by
-            # initiate_outbound_call (assistant_id, phone config, etc.)
-            existing_data = call.provider_call_data or {}
-            if isinstance(fagi_call_data.raw_log, dict):
-                existing_data.update(fagi_call_data.raw_log)
-            else:
-                existing_data = fagi_call_data.raw_log
-            call.provider_call_data = existing_data
-            call.customer_cost_breakdown = {}
-            call.service_provider_call_id = fagi_call_data.call_id
-            call.call_summary = fagi_call_data.summary
-            update_fields.extend(
-                [
-                    "provider_call_data",
-                    "customer_cost_breakdown",
-                    "service_provider_call_id",
-                    "call_summary",
-                ]
-            )
+            field_updates["customer_cost_breakdown"] = {}
+            field_updates["service_provider_call_id"] = fagi_call_data.call_id
+            field_updates["call_summary"] = fagi_call_data.summary
 
             if fagi_call_data.assistant_id:
-                call.assistant_id = fagi_call_data.assistant_id
-                update_fields.append("assistant_id")
+                field_updates["assistant_id"] = fagi_call_data.assistant_id
 
             if fagi_call_data.customer_phone_number:
-                call.customer_number = fagi_call_data.customer_phone_number
-                update_fields.append("customer_number")
+                field_updates["customer_number"] = fagi_call_data.customer_phone_number
 
             if fagi_call_data.call_type:
-                call.call_type = (
+                field_updates["call_type"] = (
                     fagi_call_data.call_type.value
                     if hasattr(fagi_call_data.call_type, "value")
                     else fagi_call_data.call_type
                 )
-                update_fields.append("call_type")
 
             # Store ended_reason
             if fagi_call_data.ended_reason:
-                call.ended_reason = fagi_call_data.ended_reason
+                field_updates["ended_reason"] = fagi_call_data.ended_reason
             elif end_reason:
-                call.ended_reason = end_reason
-            update_fields.append("ended_reason")
+                field_updates["ended_reason"] = end_reason
 
             # Store timestamps
             if fagi_call_data.started_at:
                 try:
-                    call.started_at = datetime.fromisoformat(
+                    field_updates["started_at"] = datetime.fromisoformat(
                         fagi_call_data.started_at.replace("Z", "+00:00")
                     )
-                    update_fields.append("started_at")
                 except (ValueError, AttributeError):
                     pass
 
             if fagi_call_data.ended_at:
                 try:
-                    call.ended_at = datetime.fromisoformat(
+                    field_updates["ended_at"] = datetime.fromisoformat(
                         fagi_call_data.ended_at.replace("Z", "+00:00")
                     )
-                    update_fields.append("ended_at")
                 except (ValueError, AttributeError):
                     from django.utils import timezone
 
-                    call.ended_at = timezone.now()
-                    update_fields.append("ended_at")
+                    field_updates["ended_at"] = timezone.now()
             else:
                 from django.utils import timezone
 
-                call.ended_at = timezone.now()
-                update_fields.append("ended_at")
+                field_updates["ended_at"] = timezone.now()
 
             # Save transcripts.
             transcript_data = fagi_call_data.transcript.get(provider_key, {})
@@ -3002,46 +2980,56 @@ class VapiService(VoiceServiceBlueprint):
         else:
             # No provider data — store basic fields
             if end_reason:
-                call.ended_reason = end_reason
-                update_fields.append("ended_reason")
+                field_updates["ended_reason"] = end_reason
             from django.utils import timezone
 
-            call.ended_at = timezone.now()
-            update_fields.append("ended_at")
+            field_updates["ended_at"] = timezone.now()
 
         # Store duration and status
         if duration_seconds is not None:
-            call.duration_seconds = int(duration_seconds)
-            update_fields.append("duration_seconds")
+            field_updates["duration_seconds"] = int(duration_seconds)
 
         # NOTE: Unlike LiveKit (where the workflow owns status transitions),
         # VAPI sets status here because the old Celery path relied on it.
         # The Temporal workflow's update_call_status activity will overwrite
         # this with the final status shortly after.
-        call.status = status
-        update_fields.append("status")
-
-        call.transcript_available = message_count > 0
-        call.message_count = message_count
-        update_fields.extend(["transcript_available", "message_count"])
+        field_updates["status"] = status
+        field_updates["transcript_available"] = message_count > 0
+        field_updates["message_count"] = message_count
 
         def persist() -> None:
             with transaction.atomic():
                 # One writer at a time per call execution, so retries of this
                 # read and the cleanup read never leave two transcript sets.
-                list(
-                    CallExecution.objects.select_for_update()
-                    .filter(pk=call.pk)
-                    .values_list("pk", flat=True)
-                )
+                locked_call = CallExecution.objects.select_for_update().get(pk=call.pk)
+                if write_deadline_reached(write_deadline):
+                    raise VapiCallDataFetchError(unavailable)
+                update_fields = list(field_updates)
+                for field_name, value in field_updates.items():
+                    setattr(locked_call, field_name, value)
                 if fagi_call_data:
-                    stored = CallTranscript.objects.filter(call_execution_id=call.pk)
+                    # Deep-merge provider data under the lock to preserve
+                    # metadata written by initiate_outbound_call or other steps.
+                    if isinstance(fagi_call_data.raw_log, dict):
+                        existing_data = (
+                            dict(locked_call.provider_call_data)
+                            if isinstance(locked_call.provider_call_data, dict)
+                            else {}
+                        )
+                        existing_data.update(fagi_call_data.raw_log)
+                        locked_call.provider_call_data = existing_data
+                    else:
+                        locked_call.provider_call_data = fagi_call_data.raw_log
+                    update_fields.append("provider_call_data")
+                    stored = CallTranscript.objects.filter(
+                        call_execution_id=locked_call.pk
+                    )
                     if not cleanup:
                         stored.delete()
                         CallTranscript.objects.bulk_create(transcript_records)
                     elif transcript_records and not stored.exists():
                         CallTranscript.objects.bulk_create(transcript_records)
-                call.save(update_fields=update_fields)
+                locked_call.save(update_fields=update_fields)
 
         await sync_to_async(persist)()
 
