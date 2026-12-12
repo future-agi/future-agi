@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: mollie
+version: 1.0.0
+name: Mollie
+description: "Payments, customers, subscriptions and settlements."
+vendor:
+  name: Mollie
+  domains: [mollie.com]
+eeCategory: data
+group: other
+categories: [finance, payments]
+tags: [payments, subscriptions]
+docsUrl: https://docs.mollie.com/docs/mollie-mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.mollie.com/docs/mollie-mcp-server
+    fetchedAt: 2026-11-19

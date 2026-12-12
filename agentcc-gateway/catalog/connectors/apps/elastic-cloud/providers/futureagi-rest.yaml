@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "elastic-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/elastic-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "ApiKey "
+      secret: true
+      label: "Elastic Cloud Observability API key"
+      help: "API credential from your Elastic Cloud Observability developer settings."
+      helpUrl: "https://www.elastic.co/guide/en/cloud/current/ec-restful-api.html"
+  verify:
+    tool: "list_ec_deployments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.elastic.co/guide/en/cloud/current/ec-restful-api.html"
+    format: "openapi-3"
+    sha256: "a22463d90f2f93cbf8c5c043f27dd24a29a2854984fd418afe000cb0da41b4fd"
+    licence: "Vendor API specification at elastic.co"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.elastic.co/guide/en/cloud/current/ec-restful-api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

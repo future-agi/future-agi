@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "harness"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/harness/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-api-key"
+      secret: true
+      label: "Harness API key"
+      help: "API credential from your Harness developer settings."
+      helpUrl: "https://apidocs.harness.io/"
+  verify:
+    tool: "list_harness_pipelines"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.harness.io/"
+    format: "openapi-3"
+    sha256: "246364fd46d2c63fe9604d943672432b490d216204f65b64199d5e078df1359e"
+    licence: "Vendor API specification at harness.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.harness.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

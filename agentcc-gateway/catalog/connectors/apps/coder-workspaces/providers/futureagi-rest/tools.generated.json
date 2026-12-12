@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://coder.com/docs/reference/api",
+    "sha256": "9f1484f5a005d19d7eb8cf344f74b23a7d4dd192efdf8b2e6436749422003a77"
+  },
+  "tools": [
+    {
+      "name": "list_coder_workspaces",
+      "title": "List Coder coder workspaces",
+      "description": "Retrieve a paginated list of coder workspaces from Coder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coder workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coder_workspace",
+      "title": "Get Coder coder workspace",
+      "description": "Fetch full details for one Coder coder workspace by workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Coder coder workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coder_workspace",
+      "title": "Create Coder coder workspace",
+      "description": "Create a new coder workspace record in Coder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Template UUID"
+          },
+          "rich_parameter_values": {
+            "type": "array",
+            "description": "Template input params",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "name",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coder_workspace",
+      "title": "Update Coder coder workspace",
+      "description": "Update fields on an existing Coder coder workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Coder coder workspace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Template UUID"
+          },
+          "rich_parameter_values": {
+            "type": "array",
+            "description": "Template input params",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coder_workspace",
+      "title": "Delete Coder coder workspace",
+      "description": "Permanently delete a coder workspace from Coder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Coder coder workspace identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coder_templates",
+      "title": "List Coder coder templates",
+      "description": "Retrieve a paginated list of coder templates from Coder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/organizations/{org_id}/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coder org UUID or default"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coder templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coder_template",
+      "title": "Get Coder coder template",
+      "description": "Fetch full details for one Coder coder template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/organizations/{org_id}/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coder org UUID or default"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Coder coder template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "org_id",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coder_template",
+      "title": "Create Coder coder template",
+      "description": "Create a new coder template record in Coder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/organizations/{org_id}/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coder org UUID or default"
+          },
+          "name": {
+            "type": "string",
+            "description": "Template slug"
+          },
+          "version_id": {
+            "type": "string",
+            "description": "Active Terraform version UUID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Template summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "org_id",
+          "name",
+          "version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coder_template",
+      "title": "Update Coder coder template",
+      "description": "Update fields on an existing Coder coder template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/organizations/{org_id}/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coder org UUID or default"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Coder coder template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Template slug"
+          },
+          "version_id": {
+            "type": "string",
+            "description": "Active Terraform version UUID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Template summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "org_id",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coder_template",
+      "title": "Delete Coder coder template",
+      "description": "Permanently delete a coder template from Coder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/organizations/{org_id}/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coder org UUID or default"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Coder coder template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "org_id",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coder_provisioners",
+      "title": "List Coder coder provisioners",
+      "description": "Retrieve a paginated list of coder provisioners from Coder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/organizations/{org_id}/provisionerdaemons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coder org UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coder provisioners per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coder_provisioner",
+      "title": "Get Coder coder provisioner",
+      "description": "Fetch full details for one Coder coder provisioner by daemon_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/organizations/{org_id}/provisionerdaemons/{daemon_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Coder org UUID"
+          },
+          "daemon_id": {
+            "type": "string",
+            "description": "Coder coder provisioner identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "org_id",
+          "daemon_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coder_audit_logs",
+      "title": "List Coder coder audit logs",
+      "description": "Retrieve a paginated list of coder audit logs from Coder.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/audit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coder audit logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coder_audit_log",
+      "title": "Get Coder coder audit log",
+      "description": "Fetch full details for one Coder coder audit log by audit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/audit/{audit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audit_id": {
+            "type": "string",
+            "description": "Coder coder audit log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "audit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_coder_workspace",
+      "title": "Start Coder dev workspace",
+      "description": "Trigger a workspace start build to boot a developer's cloud container or VM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/workspaces/{workspace_id}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "transition": {
+            "type": "string",
+            "description": "start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "workspace_id",
+          "transition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_coder_workspace",
+      "title": "Stop Coder dev workspace",
+      "description": "Shut down an idle Coder cloud development environment cleanly.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/workspaces/{workspace_id}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "transition": {
+            "type": "string",
+            "description": "stop"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "workspace_id",
+          "transition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extend_coder_deadline",
+      "title": "Extend Coder workspace autostop",
+      "description": "Delay automatic shutdown deadline on an active Coder workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v2/workspaces/{workspace_id}/extend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "deadline": {
+            "type": "string",
+            "description": "New ISO deadline"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-coder.coder.com",
+        "required": [
+          "workspace_id",
+          "deadline"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,214 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview",
+    "sha256": "c1b056c28fb673deeb38fd603ea15e727190be86428fa9b960f68e79e5143c4a"
+  },
+  "tools": [
+    {
+      "name": "list_task_lists",
+      "title": "List Microsoft To Do lists",
+      "description": "List task lists in the user's Microsoft To Do account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "Tasks.ReadWrite"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/me/todo/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tasks",
+      "title": "List Microsoft To Do tasks",
+      "description": "List tasks inside a Microsoft To Do task list.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "Tasks.ReadWrite"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/me/todo/lists/{todoTaskListId}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "todoTaskListId": {
+            "type": "string",
+            "description": "Task list ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "todoTaskListId"
+        ],
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_task",
+      "title": "Create Microsoft To Do task",
+      "description": "Create a new task in a Microsoft To Do list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "Tasks.ReadWrite"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/me/todo/lists/{todoTaskListId}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "todoTaskListId": {
+            "type": "string",
+            "description": "Task list ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Task title"
+          },
+          "importance": {
+            "type": "string",
+            "description": "Importance",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "todoTaskListId",
+          "title"
+        ],
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_task",
+      "title": "Update Microsoft To Do task",
+      "description": "Mark complete or edit a Microsoft To Do task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "Tasks.ReadWrite"
+      ],
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/me/todo/lists/{todoTaskListId}/tasks/{taskId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "todoTaskListId": {
+            "type": "string",
+            "description": "Task list ID"
+          },
+          "taskId": {
+            "type": "string",
+            "description": "Task ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "Status",
+            "enum": [
+              "notStarted",
+              "inProgress",
+              "completed"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "todoTaskListId",
+          "taskId"
+        ],
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_task",
+      "title": "Delete Microsoft To Do task",
+      "description": "Delete a task from a Microsoft To Do list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "scopes": [
+        "Tasks.ReadWrite"
+      ],
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/me/todo/lists/{todoTaskListId}/tasks/{taskId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "todoTaskListId": {
+            "type": "string",
+            "description": "Task list ID"
+          },
+          "taskId": {
+            "type": "string",
+            "description": "Task ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "todoTaskListId",
+          "taskId"
+        ],
+        "x-origin": "https://graph.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

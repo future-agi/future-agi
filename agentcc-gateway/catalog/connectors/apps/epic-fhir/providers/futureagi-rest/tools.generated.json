@@ -1,0 +1,631 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://fhir.epic.com/Documentation",
+    "sha256": "74b103ad5554f795ca11896a2f0b91c157c673b822d49b8dc21a2d99a05304bf"
+  },
+  "tools": [
+    {
+      "name": "list_fhir_patients",
+      "title": "List Epic FHIR fhir patients",
+      "description": "Retrieve a paginated list of fhir patients from Epic FHIR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Patient"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fhir patients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fhir_patient",
+      "title": "Get Epic FHIR fhir patient",
+      "description": "Fetch full details for one Epic FHIR fhir patient by patient_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Patient/{patient_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "Epic FHIR fhir patient identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fhir_patients",
+      "title": "Search Epic FHIR fhir patients",
+      "description": "Search and filter Epic FHIR fhir patients by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Patient/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fhir patients"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fhir_patient",
+      "title": "Create Epic FHIR fhir patient",
+      "description": "Create a new fhir patient record in Epic FHIR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Patient"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "family_name": {
+            "type": "string",
+            "description": "Patient legal surname"
+          },
+          "birth_date": {
+            "type": "string",
+            "description": "DOB YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "family_name",
+          "birth_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fhir_encounters",
+      "title": "List Epic FHIR fhir encounters",
+      "description": "Retrieve a paginated list of fhir encounters from Epic FHIR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Encounter"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fhir encounters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fhir_encounter",
+      "title": "Get Epic FHIR fhir encounter",
+      "description": "Fetch full details for one Epic FHIR fhir encounter by encounter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Encounter/{encounter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encounter_id": {
+            "type": "string",
+            "description": "Epic FHIR fhir encounter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "encounter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fhir_encounters",
+      "title": "Search Epic FHIR fhir encounters",
+      "description": "Search and filter Epic FHIR fhir encounters by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Encounter/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fhir encounters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fhir_encounter",
+      "title": "Update Epic FHIR fhir encounter",
+      "description": "Update fields on an existing Epic FHIR fhir encounter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Encounter/{encounter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encounter_id": {
+            "type": "string",
+            "description": "Epic FHIR fhir encounter identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "FHIR encounter status code"
+          },
+          "class_code": {
+            "type": "string",
+            "description": "AMB, IMP, or EMER"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "encounter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vital_observations",
+      "title": "List Epic FHIR vital observations",
+      "description": "Retrieve a paginated list of vital observations from Epic FHIR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Observation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vital observations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vital_observation",
+      "title": "Get Epic FHIR vital observation",
+      "description": "Fetch full details for one Epic FHIR vital observation by obs_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Observation/{obs_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "obs_id": {
+            "type": "string",
+            "description": "Epic FHIR vital observation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "obs_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vital_observations",
+      "title": "Search Epic FHIR vital observations",
+      "description": "Search and filter Epic FHIR vital observations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Observation/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for vital observations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vital_observation",
+      "title": "Create Epic FHIR vital observation",
+      "description": "Create a new vital observation record in Epic FHIR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Observation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "loinc_code": {
+            "type": "string",
+            "description": "LOINC observation code"
+          },
+          "value_quantity": {
+            "type": "number",
+            "description": "Numeric vital sign reading"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "loinc_code",
+          "value_quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_med_requests",
+      "title": "List Epic FHIR med requests",
+      "description": "Retrieve a paginated list of med requests from Epic FHIR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/MedicationRequest"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum med requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_med_request",
+      "title": "Get Epic FHIR med request",
+      "description": "Fetch full details for one Epic FHIR med request by med_req_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/MedicationRequest/{med_req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "med_req_id": {
+            "type": "string",
+            "description": "Epic FHIR med request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "med_req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_med_requests",
+      "title": "Search Epic FHIR med requests",
+      "description": "Search and filter Epic FHIR med requests by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/MedicationRequest/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for med requests"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_med_request",
+      "title": "Delete Epic FHIR med request",
+      "description": "Permanently delete a med request from Epic FHIR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/MedicationRequest/{med_req_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "med_req_id": {
+            "type": "string",
+            "description": "Epic FHIR med request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "med_req_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_patient_everything",
+      "title": "Export Epic patient $everything",
+      "description": "Retrieve a comprehensive FHIR Bundle of longitudinal patient records.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/Patient/{patient_id}/$everything"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "Epic FHIR patient ID"
+          },
+          "start": {
+            "type": "string",
+            "description": "Optional ISO start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "patient_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "file_clinical_note",
+      "title": "File Epic DocumentReference note",
+      "description": "Submit a signed clinical progress note into an Epic patient chart.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/interconnect-fhir-oauth/api/FHIR/R4/DocumentReference"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "description": "FHIR patient reference"
+          },
+          "note_type_loinc": {
+            "type": "string",
+            "description": "Clinical note LOINC code"
+          },
+          "content_b64": {
+            "type": "string",
+            "description": "Base64 clinical document payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir.epic.com",
+        "required": [
+          "patient_id",
+          "note_type_loinc",
+          "content_b64"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

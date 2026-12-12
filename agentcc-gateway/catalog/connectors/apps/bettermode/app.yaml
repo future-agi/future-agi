@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bettermode"
+version: "1.0.0"
+name: "Bettermode"
+description: "Modular customer community platform for branded discussion spaces, badges, and Q&A hubs."
+vendor:
+  name: "Bettermode"
+  domains:
+    - "bettermode.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "customer-community"
+  - "discussions"
+  - "publishing"
+tags:
+  - "tribe"
+  - "community"
+  - "spaces"
+  - "gamification"
+docsUrl: "https://developers.bettermode.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.bettermode.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,681 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.forethought.ai/",
+    "sha256": "e9a1a9f3095a7ea145ec666b3438edfb90f36334b7baff7f07bb91dce8dfdb5f"
+  },
+  "tools": [
+    {
+      "name": "list_triage_models",
+      "title": "List Forethought triage models",
+      "description": "Retrieve a paginated list of triage models from Forethought.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/triage/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum triage models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_triage_model",
+      "title": "Get Forethought triage model",
+      "description": "Fetch full details for one Forethought triage model by model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/triage/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Forethought triage model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_triage_model",
+      "title": "Create Forethought triage model",
+      "description": "Create a new triage model record in Forethought.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/triage/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ticket classification model name"
+          },
+          "target_field": {
+            "type": "string",
+            "description": "Helpdesk field predicted"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "name",
+          "target_field"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_triage_model",
+      "title": "Update Forethought triage model",
+      "description": "Update fields on an existing Forethought triage model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/triage/models/{model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Forethought triage model identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ticket classification model name"
+          },
+          "target_field": {
+            "type": "string",
+            "description": "Helpdesk field predicted"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_solve_workflows",
+      "title": "List Forethought solve workflows",
+      "description": "Retrieve a paginated list of solve workflows from Forethought.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/solve/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum solve workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_solve_workflow",
+      "title": "Get Forethought solve workflow",
+      "description": "Fetch full details for one Forethought solve workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/solve/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Forethought solve workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_solve_workflow",
+      "title": "Create Forethought solve workflow",
+      "description": "Create a new solve workflow record in Forethought.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/solve/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Deflection workflow title"
+          },
+          "intent_label": {
+            "type": "string",
+            "description": "Customer intent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "name",
+          "intent_label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_solve_workflow",
+      "title": "Update Forethought solve workflow",
+      "description": "Update fields on an existing Forethought solve workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/solve/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Forethought solve workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deflection workflow title"
+          },
+          "intent_label": {
+            "type": "string",
+            "description": "Customer intent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_solve_workflow",
+      "title": "Delete Forethought solve workflow",
+      "description": "Permanently delete a solve workflow from Forethought.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/solve/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Forethought solve workflow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_discover_clusters",
+      "title": "List Forethought discover clusters",
+      "description": "Retrieve a paginated list of discover clusters from Forethought.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/discover/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum discover clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_discover_cluster",
+      "title": "Get Forethought discover cluster",
+      "description": "Fetch full details for one Forethought discover cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/discover/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Forethought discover cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_discover_clusters",
+      "title": "Search Forethought discover clusters",
+      "description": "Search and filter Forethought discover clusters by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/discover/clusters/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for discover clusters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_discover_cluster",
+      "title": "Delete Forethought discover cluster",
+      "description": "Permanently delete a discover cluster from Forethought.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/discover/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Forethought discover cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_assist_snippets",
+      "title": "List Forethought assist snippets",
+      "description": "Retrieve a paginated list of assist snippets from Forethought.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assist/macros"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum assist snippets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_assist_snippet",
+      "title": "Get Forethought assist snippet",
+      "description": "Fetch full details for one Forethought assist snippet by snippet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assist/macros/{snippet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snippet_id": {
+            "type": "string",
+            "description": "Forethought assist snippet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "snippet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_assist_snippet",
+      "title": "Create Forethought assist snippet",
+      "description": "Create a new assist snippet record in Forethought.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/assist/macros"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Agent assist reply snippet"
+          },
+          "body": {
+            "type": "string",
+            "description": "Suggested reply body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "title",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_assist_snippet",
+      "title": "Update Forethought assist snippet",
+      "description": "Update fields on an existing Forethought assist snippet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/assist/macros/{snippet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snippet_id": {
+            "type": "string",
+            "description": "Forethought assist snippet identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Agent assist reply snippet"
+          },
+          "body": {
+            "type": "string",
+            "description": "Suggested reply body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "snippet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "predict_forethought_triage",
+      "title": "Predict ticket triage fields",
+      "description": "Run Forethought Triage AI to predict intent, urgency, and routing queue.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/triage/predict"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "description": {
+            "type": "string",
+            "description": "Ticket body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "subject",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "suggest_forethought_reply",
+      "title": "Generate Forethought Assist reply",
+      "description": "Draft an agent reply grounded in historical solved tickets and docs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/assist/draft"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "External ticket ID"
+          },
+          "customer_message": {
+            "type": "string",
+            "description": "Latest customer message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.forethought.ai",
+        "required": [
+          "ticket_id",
+          "customer_message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

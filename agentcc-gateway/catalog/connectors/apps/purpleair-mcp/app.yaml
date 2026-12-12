@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "purpleair-mcp"
+version: "1.0.0"
+name: "PurpleAir Sensors MCP"
+description: "Read live crowdsourced outdoor and indoor air particulate sensor networks via PurpleAir MCP."
+vendor:
+  name: "PurpleAir"
+  domains:
+    - "purpleair.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "air-quality"
+  - "iot-sensors"
+  - "mcp"
+tags:
+  - "purpleair"
+  - "particulates"
+  - "crowdsourced"
+  - "mcp"
+docsUrl: "https://api.purpleair.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.purpleair.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

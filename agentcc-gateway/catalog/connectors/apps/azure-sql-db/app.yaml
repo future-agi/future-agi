@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "azure-sql-db"
+version: "1.0.0"
+name: "Azure SQL Database"
+description: "Provision Azure SQL logical servers, serverless databases, elastic pools, and geo-failover groups."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "azure.microsoft.com"
+    - "azure.com"
+    - "microsoft.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "relational-db"
+  - "sql-server"
+  - "azure"
+tags:
+  - "azure"
+  - "mssql"
+  - "elastic-pools"
+  - "failover"
+docsUrl: "https://learn.microsoft.com/en-us/rest/api/sql/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/rest/api/sql/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

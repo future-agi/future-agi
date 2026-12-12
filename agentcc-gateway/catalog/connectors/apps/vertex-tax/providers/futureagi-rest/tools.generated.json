@@ -1,0 +1,712 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.vertexinc.com/",
+    "sha256": "008c29a684922bce93fa27165427da55dfd810a946017d77de3270dfe1ed733f"
+  },
+  "tools": [
+    {
+      "name": "list_vertex_tax_quotes",
+      "title": "List Vertex Indirect Tax vertex tax quotes",
+      "description": "Retrieve a paginated list of vertex tax quotes from Vertex Indirect Tax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vertex-ws/v2/supplies/quotations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_date": {
+            "type": "string",
+            "description": "ISO tax date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vertex tax quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vertex_tax_quote",
+      "title": "Get Vertex Indirect Tax vertex tax quote",
+      "description": "Fetch full details for one Vertex Indirect Tax vertex tax quote by vertex_tax_quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vertex-ws/v2/supplies/quotations/{vertex_tax_quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_date": {
+            "type": "string",
+            "description": "ISO tax date"
+          },
+          "vertex_tax_quote_id": {
+            "type": "string",
+            "description": "Vertex Indirect Tax vertex tax quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "vertex_tax_quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vertex_tax_quote",
+      "title": "Create Vertex Indirect Tax vertex tax quote",
+      "description": "Create a new vertex tax quote record in Vertex Indirect Tax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vertex-ws/v2/supplies/quotations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_date": {
+            "type": "string",
+            "description": "ISO tax date"
+          },
+          "seller_company": {
+            "type": "string",
+            "description": "Taxpayer entity code"
+          },
+          "customer_code": {
+            "type": "string",
+            "description": "Buyer tax code"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Taxable supply lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "seller_company",
+          "customer_code",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vertex_tax_quote",
+      "title": "Update Vertex Indirect Tax vertex tax quote",
+      "description": "Update fields on an existing Vertex Indirect Tax vertex tax quote.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/vertex-ws/v2/supplies/quotations/{vertex_tax_quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_date": {
+            "type": "string",
+            "description": "ISO tax date"
+          },
+          "vertex_tax_quote_id": {
+            "type": "string",
+            "description": "Vertex Indirect Tax vertex tax quote identifier"
+          },
+          "seller_company": {
+            "type": "string",
+            "description": "Taxpayer entity code"
+          },
+          "customer_code": {
+            "type": "string",
+            "description": "Buyer tax code"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Taxable supply lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "vertex_tax_quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vertex_tax_invoices",
+      "title": "List Vertex Indirect Tax vertex tax invoices",
+      "description": "Retrieve a paginated list of vertex tax invoices from Vertex Indirect Tax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vertex-ws/v2/supplies/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "posting_status": {
+            "type": "string",
+            "description": "POSTED/REVERSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vertex tax invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vertex_tax_invoice",
+      "title": "Get Vertex Indirect Tax vertex tax invoice",
+      "description": "Fetch full details for one Vertex Indirect Tax vertex tax invoice by vertex_tax_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vertex-ws/v2/supplies/invoices/{vertex_tax_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "posting_status": {
+            "type": "string",
+            "description": "POSTED/REVERSED"
+          },
+          "vertex_tax_invoice_id": {
+            "type": "string",
+            "description": "Vertex Indirect Tax vertex tax invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "vertex_tax_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vertex_tax_invoice",
+      "title": "Create Vertex Indirect Tax vertex tax invoice",
+      "description": "Create a new vertex tax invoice record in Vertex Indirect Tax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vertex-ws/v2/supplies/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "posting_status": {
+            "type": "string",
+            "description": "POSTED/REVERSED"
+          },
+          "document_number": {
+            "type": "string",
+            "description": "Invoice code"
+          },
+          "seller_company": {
+            "type": "string",
+            "description": "Taxpayer code"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Invoiced lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "document_number",
+          "seller_company",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vertex_tax_invoice",
+      "title": "Update Vertex Indirect Tax vertex tax invoice",
+      "description": "Update fields on an existing Vertex Indirect Tax vertex tax invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/vertex-ws/v2/supplies/invoices/{vertex_tax_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "posting_status": {
+            "type": "string",
+            "description": "POSTED/REVERSED"
+          },
+          "vertex_tax_invoice_id": {
+            "type": "string",
+            "description": "Vertex Indirect Tax vertex tax invoice identifier"
+          },
+          "document_number": {
+            "type": "string",
+            "description": "Invoice code"
+          },
+          "seller_company": {
+            "type": "string",
+            "description": "Taxpayer code"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Invoiced lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "vertex_tax_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vertex_tax_areas",
+      "title": "List Vertex Indirect Tax vertex tax areas",
+      "description": "Retrieve a paginated list of vertex tax areas from Vertex Indirect Tax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vertex-ws/v2/tax-areas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "postal_code": {
+            "type": "string",
+            "description": "Postal lookup code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vertex tax areas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vertex_tax_area",
+      "title": "Get Vertex Indirect Tax vertex tax area",
+      "description": "Fetch full details for one Vertex Indirect Tax vertex tax area by vertex_tax_area_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vertex-ws/v2/tax-areas/{vertex_tax_area_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "postal_code": {
+            "type": "string",
+            "description": "Postal lookup code"
+          },
+          "vertex_tax_area_id": {
+            "type": "string",
+            "description": "Vertex Indirect Tax vertex tax area identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "vertex_tax_area_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vertex_tax_areas",
+      "title": "Search Vertex Indirect Tax vertex tax areas",
+      "description": "Search and filter Vertex Indirect Tax vertex tax areas by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vertex-ws/v2/tax-areas/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "postal_code": {
+            "type": "string",
+            "description": "Postal lookup code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for vertex tax areas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vertex_exemp_certs",
+      "title": "List Vertex Indirect Tax vertex exemp certs",
+      "description": "Retrieve a paginated list of vertex exemp certs from Vertex Indirect Tax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vertex-ws/v2/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/EXPIRED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vertex exemp certs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vertex_exemp_cert",
+      "title": "Get Vertex Indirect Tax vertex exemp cert",
+      "description": "Fetch full details for one Vertex Indirect Tax vertex exemp cert by vertex_exemp_cert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/vertex-ws/v2/certificates/{vertex_exemp_cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/EXPIRED"
+          },
+          "vertex_exemp_cert_id": {
+            "type": "string",
+            "description": "Vertex Indirect Tax vertex exemp cert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "vertex_exemp_cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vertex_exemp_cert",
+      "title": "Create Vertex Indirect Tax vertex exemp cert",
+      "description": "Create a new vertex exemp cert record in Vertex Indirect Tax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/vertex-ws/v2/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/EXPIRED"
+          },
+          "customer_code": {
+            "type": "string",
+            "description": "Customer code"
+          },
+          "jurisdiction": {
+            "type": "string",
+            "description": "State or country"
+          },
+          "certificate_number": {
+            "type": "string",
+            "description": "Exemption ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "customer_code",
+          "jurisdiction",
+          "certificate_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vertex_exemp_cert",
+      "title": "Delete Vertex Indirect Tax vertex exemp cert",
+      "description": "Permanently delete a vertex exemp cert from Vertex Indirect Tax.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/vertex-ws/v2/certificates/{vertex_exemp_cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/EXPIRED"
+          },
+          "vertex_exemp_cert_id": {
+            "type": "string",
+            "description": "Vertex Indirect Tax vertex exemp cert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "vertex_exemp_cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vertex_tax_doc",
+      "title": "Reverse Vertex Tax Invoice",
+      "description": "Post a reversal document in Vertex Tax Journal for a voided invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/vertex-ws/v2/supplies/invoices/{doc_number}/reverse"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_number": {
+            "type": "string",
+            "description": "Invoice document number"
+          },
+          "seller_company": {
+            "type": "string",
+            "description": "Taxpayer entity code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "doc_number",
+          "seller_company"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_vertex_tax_area",
+      "title": "Lookup Vertex Tax Area ID",
+      "description": "Resolve street address to a 9-digit Vertex Tax Area ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/vertex-ws/v2/tax-areas/lookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "street_address": {
+            "type": "string",
+            "description": "Street line"
+          },
+          "city": {
+            "type": "string",
+            "description": "City name"
+          },
+          "main_division": {
+            "type": "string",
+            "description": "State code"
+          },
+          "postal_code": {
+            "type": "string",
+            "description": "Postal code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vertexsmb.com",
+        "required": [
+          "street_address",
+          "city",
+          "main_division",
+          "postal_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

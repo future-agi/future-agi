@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-elasticache"
+version: "1.0.0"
+name: "Amazon ElastiCache"
+description: "Manage Amazon ElastiCache Valkey, Redis OSS, and Memcached serverless caches and replication groups."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "in-memory"
+  - "cache"
+  - "aws"
+tags:
+  - "aws"
+  - "elasticache"
+  - "valkey"
+  - "memcached"
+docsUrl: "https://docs.aws.amazon.com/AmazonElastiCache/latest/APIReference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/AmazonElastiCache/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

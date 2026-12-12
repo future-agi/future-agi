@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "human-api"
+version: "1.0.0"
+name: "Human API"
+description: "Aggregate consumer-permissioned EHR clinical records and biometric wellness feeds via Human API."
+vendor:
+  name: "LexisNexis Human API"
+  domains:
+    - "humanapi.co"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "patient-data"
+  - "underwriting"
+tags:
+  - "humanapi"
+  - "ehr-connect"
+  - "biometrics"
+  - "health-records"
+docsUrl: "https://reference.humanapi.co/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://reference.humanapi.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

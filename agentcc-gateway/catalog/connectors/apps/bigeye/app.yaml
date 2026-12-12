@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bigeye"
+version: "1.0.0"
+name: "Bigeye"
+description: "Enterprise data observability for automated metric thresholds, SLAs, and RCA."
+vendor:
+  name: "Bigeye"
+  domains:
+    - "bigeye.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-observability"
+  - "data-quality"
+  - "sla"
+tags:
+  - "bigeye"
+  - "metrics"
+  - "slas"
+  - "observability"
+docsUrl: "https://docs.bigeye.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.bigeye.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

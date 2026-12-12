@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "smartcar"
+version: "1.0.0"
+name: "Smartcar"
+description: "Read OEM connected-car odometer, EV battery, tire pressure, and lock controls across 35+ brands."
+vendor:
+  name: "Smartcar"
+  domains:
+    - "smartcar.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "connected-vehicles"
+  - "mobility"
+  - "iot"
+tags:
+  - "smartcar"
+  - "oem-telematics"
+  - "ev-soc"
+  - "odometer"
+docsUrl: "https://smartcar.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://smartcar.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

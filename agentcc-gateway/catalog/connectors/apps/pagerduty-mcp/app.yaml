@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pagerduty-mcp"
+version: "1.0.0"
+name: "PagerDuty Remote MCP"
+description: "Official PagerDuty hosted MCP server for incident triage, on-call lookups, and escalation ops."
+vendor:
+  name: "PagerDuty"
+  domains:
+    - "pagerduty.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "incident-management"
+  - "on-call"
+  - "mcp"
+tags:
+  - "pagerduty"
+  - "incidents"
+  - "schedules"
+  - "mcp"
+docsUrl: "https://developer.pagerduty.com/docs/mcp-server"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.pagerduty.com/docs/mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

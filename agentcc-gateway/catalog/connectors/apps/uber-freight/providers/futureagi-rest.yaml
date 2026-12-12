@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "uber-freight"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/uber-freight/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Uber Freight API key"
+      help: "API credential from your Uber Freight developer settings."
+      helpUrl: "https://developer.uberfreight.com/"
+  verify:
+    tool: "list_ftl_quotes"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.uberfreight.com/"
+    format: "openapi-3"
+    sha256: "1b29ce5c56937378650481f9394e8afd3d51b81404815d8951ff0e55f835b133"
+    licence: "Vendor API specification at uberfreight.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.uberfreight.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

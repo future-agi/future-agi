@@ -1,0 +1,171 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.metabase.com/docs/latest/api-documentation",
+    "sha256": "2f35be130369a45b8b0ba870d2528636a4e85d4dcd7790ecf8fb3877457800f4"
+  },
+  "tools": [
+    {
+      "name": "list_databases",
+      "title": "List Metabase databases",
+      "description": "List connected SQL databases and warehouses configured in Metabase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/database"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://your-workspace.metabaseapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cards",
+      "title": "List Metabase saved questions",
+      "description": "List saved BI questions (cards) in Metabase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/card"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://your-workspace.metabaseapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_card_query",
+      "title": "Run Metabase saved question",
+      "description": "Execute a saved Metabase question (card) and return its result table.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/card/{card_id}/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "description": "Card ID"
+          },
+          "parameters": {
+            "type": "array",
+            "description": "Filter parameters",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "card_id"
+        ],
+        "x-origin": "https://your-workspace.metabaseapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dashboards",
+      "title": "List Metabase dashboards",
+      "description": "List BI dashboards in Metabase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/dashboard"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://your-workspace.metabaseapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_dataset_query",
+      "title": "Run ad-hoc Metabase dataset query",
+      "description": "Run an MBQL or native SQL query through Metabase /api/dataset.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/dataset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "integer",
+            "description": "Database ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "Query type",
+            "enum": [
+              "native",
+              "query"
+            ]
+          },
+          "native": {
+            "type": "object",
+            "description": "{query: sql}",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "database",
+          "type"
+        ],
+        "x-origin": "https://your-workspace.metabaseapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

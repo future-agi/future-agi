@@ -749,15 +749,15 @@ class TestEnvironmentList:
 
         assert identifier in self._ids(auth_client)
 
-    def test_only_an_adaptation_in_review_is_listed(
+    def test_review_and_pending_automatic_adaptations_are_listed(
         self, auth_client, organization, workspace
     ):
         review = self._job(organization, workspace, adaptation={"mode": "review"})
-        for hidden in ({"mode": "run"}, {}):
-            self._job(organization, workspace, adaptation=hidden)
+        automatic = self._job(organization, workspace, adaptation={"mode": "run"})
+        self._job(organization, workspace, adaptation={})
         self._job(organization, workspace, "completed", adaptation={"mode": "review"})
 
-        assert self._ids(auth_client) == {review}
+        assert self._ids(auth_client) == {review, automatic}
 
 
 # --- settling an adaptation ---------------------------------------------------------------------
@@ -919,6 +919,22 @@ class TestSettled:
 
 @pytest.mark.django_db
 class TestRunMode:
+    def test_worker_launches_once_without_browser_polling_or_approval(
+        self, organization, composed, output, dispatched, runs
+    ):
+        # Only worker completion runs here: no HTTP requests, browser polling,
+        # or second approval is needed after the original Run choice.
+        job = _adaptation(organization, mode="run")
+        finished = releases.complete_adaptation(job, output)
+        child = runs.get()
+        assert dispatched == [str(child.id)]
+        assert finished.payload["metadata"]["adaptation_result"]["run"][
+            "job_id"
+        ] == str(child.id)
+        releases.complete_adaptation(job, output)
+        assert runs.count() == 1
+        assert dispatched == [str(child.id)]
+
     def test_a_run_created_but_not_started_is_started(
         self, organization, composed, output, dispatched, runs, monkeypatch
     ):

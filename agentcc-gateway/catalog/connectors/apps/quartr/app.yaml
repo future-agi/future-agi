@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "quartr"
+version: "1.0.0"
+name: "Quartr"
+description: "Earnings call audio, searchable transcripts, slide decks, and global public company filings."
+vendor:
+  name: "Quartr"
+  domains:
+    - "quartr.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "earnings-calls"
+  - "investor-relations"
+  - "research"
+tags:
+  - "quartr"
+  - "transcripts"
+  - "slide-decks"
+  - "filings"
+docsUrl: "https://quartr.com/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://quartr.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

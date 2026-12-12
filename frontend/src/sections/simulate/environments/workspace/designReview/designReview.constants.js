@@ -191,16 +191,23 @@ export const BUILD_COPY = {
     [
       name ? `Building environment ${name}` : "Building environment",
       phase,
-      step,
+      step !== phase && step,
     ]
       .filter(Boolean)
       .join(" · "),
   stoppingLine: (name, phase, step) =>
-    [name ? `Stopping the build of ${name}` : "Stopping the build", phase, step]
+    [
+      name ? `Stopping the build of ${name}` : "Stopping the build",
+      phase,
+      step !== phase && step,
+    ]
       .filter(Boolean)
       .join(" · "),
   stoppingAfter: "Stopping takes a moment",
   count: (no, total) => ` · ${no} of ${total}`,
+  brief: (text) => `Requested environment: ${text}`,
+  briefMore: "Show more",
+  briefLess: "Show less",
   after: (elapsed) => `Runs start once it's ready · ${elapsed} so far`,
   afterNoClock: "Runs start once it's ready",
   // A manual Run it again also counts up the attempt, so this doesn't say "retrying".
