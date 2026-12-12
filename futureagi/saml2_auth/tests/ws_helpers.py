@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import types
 from typing import Any
+from unittest.mock import patch
 
 try:
     from channels.testing import WebsocketCommunicator
@@ -27,11 +28,28 @@ except ModuleNotFoundError as exc:
     from channels.testing import WebsocketCommunicator
 
 
+def _load_asgi_application() -> Any:
+    """Import ``tfc.asgi.application`` without turning on process-global OTel.
+
+    ``tfc/asgi.py`` runs ``init_telemetry`` and ``instrument_for_django()``
+    at import time when OTel is enabled, which inserts OpenTelemetry's
+    ``SqlCommenter`` middleware (appending raw ``str`` SQL entries to
+    ``connection.queries_log`` on debug cursors) and instruments psycopg and
+    HTTP clients for the remainder of the pytest worker. Stub
+    ``init_telemetry`` during the import, matching the other ASGI tests.
+    """
+    if "tfc.asgi" in sys.modules:
+        return sys.modules["tfc.asgi"].application
+    with patch("tfc.telemetry.init_telemetry", return_value=None):
+        from tfc.asgi import application
+
+        return application
+
+
 async def graph_socket(token: str) -> WebsocketCommunicator:
     """Connect to the real graph route through ``tfc.asgi.application``."""
 
-    from tfc.asgi import application
-
+    application = _load_asgi_application()
     communicator = WebsocketCommunicator(application, f"/ws/graphs/?token={token}")
     connected, detail = await communicator.connect()
     assert connected, f"graph websocket was rejected: {detail!r}"
