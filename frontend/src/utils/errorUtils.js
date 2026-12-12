@@ -28,7 +28,7 @@ export function getGatewayAuthenticationErrorMessage(error) {
     : GATEWAY_AUTHENTICATION_REMEDY;
 }
 
-const VIEWER_READ_ONLY_CODE = "viewer_read_only";
+export const VIEWER_READ_ONLY_CODE = "viewer_read_only";
 
 const DEFAULT_RATE_LIMIT_MESSAGE = "Rate limit reached.";
 const DEFAULT_RETRY_GUIDANCE = "Please try again in a few minutes.";
