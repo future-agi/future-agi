@@ -95,10 +95,15 @@ class TestUnifiedFeatureCheck:
 
         assert Entitlements.has_feature_unified("org-1", "protect") is False
 
+    def test_oss_denies_scim(self):
+        from ee.usage.services.entitlements import Entitlements
+
+        assert Entitlements.has_feature_unified("org-1", "scim") is False
+
     def test_oss_allows_unlocked_paid_feature(self):
         from ee.usage.services.entitlements import Entitlements
 
-        assert Entitlements.has_feature_unified("org-1", "scim") is True
+        assert Entitlements.has_feature_unified("org-1", "optimization") is True
 
     def test_unregistered_feature_is_not_gated(self):
         from ee.usage.services.entitlements import Entitlements

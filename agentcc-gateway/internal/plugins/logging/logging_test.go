@@ -288,7 +288,7 @@ func TestBuildRecord_MidStreamClientCanceled(t *testing.T) {
 	rc := newRC()
 	rc.IsStream = true
 	rc.Response = &models.ChatCompletionResponse{}
-	rc.Metadata["outcome"] = "cancelled"
+	rc.Metadata["stream_outcome"] = "cancelled"
 
 	rec := buildRecord(rc, enabledCfg())
 

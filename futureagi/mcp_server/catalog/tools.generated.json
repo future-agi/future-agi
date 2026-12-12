@@ -11195,6 +11195,19 @@
                   }
                 ]
               },
+              "entry": {
+                "anyOf": [
+                  {
+                    "title": "Entry",
+                    "type": "string",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "archive_artifact_id": {
                 "anyOf": [
                   {
@@ -11493,6 +11506,11 @@
           },
           "source_selection": {
             "$ref": "#/definitions/HarnessDesignSourceSelection"
+          },
+          "hold_until_checked": {
+            "title": "Hold until checked",
+            "description": "When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready.",
+            "type": "boolean"
           },
           "schema_version": {
             "title": "Schema version",
@@ -12066,6 +12084,19 @@
                   }
                 ]
               },
+              "entry": {
+                "anyOf": [
+                  {
+                    "title": "Entry",
+                    "type": "string",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "archive_artifact_id": {
                 "anyOf": [
                   {
@@ -12323,6 +12354,7 @@
           "body": [
             "test_focus",
             "source_selection",
+            "hold_until_checked",
             "schema_version",
             "run_id",
             "source",
@@ -21507,10 +21539,6 @@
             "maxLength": 255,
             "description": "Gateway key id (not the API key's UUID primary key)."
           },
-          "account_pool_id": {
-            "type": "string",
-            "description": "Comma-separated connected account pool IDs."
-          },
           "request_id": {
             "type": "string"
           },
@@ -21603,7 +21631,6 @@
             "user_id",
             "session_id",
             "api_key_id",
-            "account_pool_id",
             "request_id",
             "model",
             "provider",

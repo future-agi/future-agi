@@ -86,6 +86,10 @@ type APIError struct {
 	// providerFailure); retry, failover and classification never read it.
 	// Never written to the client.
 	ProviderStatus int
+	// SyntheticType/SyntheticCode mark adapter-filled defaults when the
+	// provider omitted error.type or error.code in its JSON body.
+	SyntheticType bool `json:"-"`
+	SyntheticCode bool `json:"-"`
 	// Provider is the ID of the provider whose answer this error is, set
 	// where the gateway called that provider; "" when unknown. Never written
 	// to the client.
