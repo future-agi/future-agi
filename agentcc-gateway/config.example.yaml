@@ -1092,6 +1092,7 @@ guardrails:
 #   pool_size: 20
 #   timeout: 2s
 #   prefix: "agentcc:"
+#   file_ttl: 168h                   # shared Files API retention TTL (default 7d; env: AGENTCC_REDIS_FILE_TTL)
 
 # Edge / region-aware routing.
 # edge:

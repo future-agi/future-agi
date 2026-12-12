@@ -34,7 +34,7 @@ from __future__ import annotations
 import math
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.db.models import Q
 
@@ -183,11 +183,13 @@ def list_scores(
     # public query serializers that read this module's limits.
     from tfc.utils.workspace_scope import model_has_workspace_data
 
+    import model_hub.utils.annotation_queue_helpers as _queue_helpers
     from model_hub.models.score import Score
-    from model_hub.utils.annotation_queue_helpers import (
-        scores_in_their_own_organization,
-    )
     from tfc.middleware.workspace_context import workspace_scope_is_empty
+
+    scores_in_their_own_organization = cast(
+        Any, _queue_helpers
+    ).scores_in_their_own_organization
 
     if window_on not in WINDOW_ON_CHOICES:
         raise ValueError(f"unknown window_on: {window_on!r}")

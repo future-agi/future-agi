@@ -5912,6 +5912,9 @@ class HostedHarnessGateway:
         launched = launched_attempt(job.id)
         if launched is not None:
             return launched
+        refused = self._finish_refused_cleanup(job)
+        if refused is not None:
+            return refused
         provided_bundle = bool(
             (job.payload.get("metadata") or {}).get("provided_bundle")
         )
@@ -7276,11 +7279,7 @@ class HostedHarnessGateway:
             # infrastructure. Retrying the identical launch only delays the useful diagnosis.
             # Timeouts, transport errors, rate limits, and provider 5xx responses remain eligible
             # for the job's bounded durable retry policy.
-            provider_rejects_retry = (
-                isinstance(provider_status_code, int)
-                and 400 <= provider_status_code < 500
-                and provider_status_code not in {408, 429}
-            )
+            provider_rejects_retry = _refuses_retry(provider_status_code)
             retry_pending = (
                 not provider_rejects_retry
                 and (not isinstance(exc, HostedHarnessError) or exc.retryable)
@@ -7302,7 +7301,19 @@ class HostedHarnessGateway:
                 if job.state in _ENDED_JOB_STATES or retry_pending:
                     _release_remote_browser_semaphore_best_effort(job)
             else:
-                job = self._delete_and_record(attempt, retry_pending=retry_pending)
+                try:
+                    job = self._delete_and_record(attempt, retry_pending=retry_pending)
+                except Exception:  # noqa: BLE001 - the delete is asked once more below
+                    logger.exception(
+                        "hosted failed launch could not delete sandbox "
+                        "attempt=%s provider_ref=%s",
+                        attempt.id,
+                        attempt.provider_ref,
+                    )
+                    # A failed delete is its own cleanup: asked again here, and past
+                    # that a replayed launch finishes it (see _finish_refused_cleanup)
+                    # instead of starting a new attempt.
+                    job = self._delete_and_record(attempt, retry_pending=retry_pending)
             forget_attempt_redaction_values(attempt.id)
             # Launch failures are part of the same durable retry protocol as guest crashes.
             # Returning the recorded attempt lets the workflow observe RETRY_WAIT and create a
@@ -7366,6 +7377,32 @@ class HostedHarnessGateway:
                 sandbox.id,
             )
         attempt.job.refresh_from_db()
+        return attempt
+
+    def _finish_refused_cleanup(
+        self, job: HostedHarnessJob
+    ) -> HostedHarnessAttempt | None:
+        """For a launch replayed after one a 4xx refused whose sandbox delete failed:
+        delete that sandbox and settle the job without a retry, as the first launch
+        would have. Without this the replay starts a new attempt for a refusal that is
+        never retried. Returns None when the latest attempt is not such a launch."""
+        attempt = (
+            HostedHarnessAttempt.no_workspace_objects.filter(job_id=job.id)
+            .order_by("-attempt_number")
+            .first()
+        )
+        if (
+            attempt is None
+            or attempt.state != HostedHarnessAttempt.State.FAILED
+            or attempt.cleanup_verified_at is not None
+            or not attempt.provider_ref
+        ):
+            return None
+        details = (attempt.terminal_failure or {}).get("details") or {}
+        if not _refuses_retry(details.get("provider_status_code")):
+            return None
+        attempt.job = self._delete_and_record(attempt)
+        forget_attempt_redaction_values(attempt.id)
         return attempt
 
     def _complete_without_sandbox(
@@ -8423,6 +8460,11 @@ class HostedHarnessGateway:
                 if payload.get("operation") == "provision":
                     result = provision_scenarios(attempt, payload)
                 elif payload.get("operation") == "begin":
+                    # An earlier request in this pass may have committed provisioning;
+                    # check the begin against the job as it is now, not a stale copy.
+                    attempt.job = HostedHarnessJob.no_workspace_objects.get(
+                        id=attempt.job_id
+                    )
                     result = begin_scenarios(attempt, payload)
                 else:
                     raise HostedHarnessError(
@@ -11016,9 +11058,16 @@ class HostedHarnessGateway:
     def _finish_certify_only(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
         """A validation's guest exited 0: completed when its bundle was filled."""
         from simulate.services.harness_versioning import assembly as bundle_cache
+        from simulate.services.harness_versioning.validation import (
+            proving_only,
+            reading_only,
+        )
 
         if bundle_cache.assembled_bundle_ready(attempt.job):
-            self._keep_tool_routing(attempt)
+            # Only a job that ran the qualification wrote routing; the file in a
+            # prove-only or read-only sandbox is a stale copy from the build.
+            if not (proving_only(attempt.job) or reading_only(attempt.job)):
+                self._keep_tool_routing(attempt)
             self._keep_scenario_proofs(attempt)
             attempt.terminal_stage = "completed"
             attempt.terminal_failure = None
@@ -11324,6 +11373,16 @@ class HostedHarnessGateway:
             bundle_cache.release_certify_claim_best_effort(job)
         self._cleanup_conversation_runtime(job)
         return job
+
+
+def _refuses_retry(status_code: object) -> bool:
+    """A 4xx other than a timeout or rate limit is a decision on the request, not
+    transient infrastructure: the same launch is not retried."""
+    return (
+        isinstance(status_code, int)
+        and 400 <= status_code < 500
+        and status_code not in {408, 429}
+    )
 
 
 def _empty_source_archive() -> bytes:
@@ -13348,6 +13407,15 @@ def _archive_parts(name: str) -> tuple[str, ...]:
     return tuple(part for part in Path(name).parts if part not in {"", "."})
 
 
+def _keys_sorted(value: Any) -> Any:
+    """``value`` with every object's keys in sorted order; lists keep their order."""
+    if isinstance(value, dict):
+        return {key: _keys_sorted(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [_keys_sorted(one) for one in value]
+    return value
+
+
 def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None:
     """The archive with the suite's edits applied, or None when the result would break a run."""
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as source:
@@ -13385,9 +13453,9 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
 
     out = io.BytesIO()
     written: set[tuple[str, ...]] = set()
-    # A fixed gzip time, and an index with sorted keys (the suite's key order is the
-    # database's): the same suite gives the same bytes, so the same content-keyed
-    # object, whenever it is written. A case's file keeps its own key order.
+    # Fix the gzip time and sort the index keys. Each case file keeps its own key
+    # order for the suite hash; fields added by an edit follow in sorted order, and
+    # so do the keys inside them.
     with (
         gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as zipped,
         tarfile.open(fileobj=zipped, mode="w") as target,
@@ -13405,16 +13473,20 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
                 edit = _edit_for(parts[1], document, suite)
                 if isinstance(document, dict) and edit is not None:
                     # The case's own fields only: the edit is its suite index entry, whose bookkeeping stays there.
+                    own = {
+                        key: value
+                        for key, value in edit.items()
+                        if key not in {"scenario_key", "scenario_id"}
+                    }
+                    merged = {
+                        **document,
+                        **{key: own[key] for key in own if key in document},
+                    }
+                    added = {key: own[key] for key in own if key not in document}
+                    merged.update(_keys_sorted(added))
                     document = {
                         key: value
-                        for key, value in {
-                            **document,
-                            **{
-                                key: value
-                                for key, value in edit.items()
-                                if key not in {"scenario_key", "scenario_id"}
-                            },
-                        }.items()
+                        for key, value in merged.items()
                         if key not in INDEX_ONLY_FIELDS
                     }
                     data = json.dumps(document, indent=2).encode("utf-8")
@@ -13715,7 +13787,67 @@ _FINGERPRINT_METADATA = "source-fingerprint"
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 
 
-def store_source_archive(organization, files, paths, name: str) -> dict[str, Any]:
+def validate_source_links(
+    files: AbstractSet[str], links: Mapping[str, str], directories: Iterable[str] = ()
+) -> None:
+    """Check the tree in memory. No file may be unpacked at or through a link."""
+    if not links:
+        return
+    invalid = HostedHarnessError("fix_tree_invalid", "the tree has an unsafe symlink")
+    for path, target in links.items():
+        if (
+            not target
+            or target.startswith("/")
+            or re.match(r"^[A-Za-z]:", target)
+            or re.match(r"^[A-Za-z]:", path)
+            or "\\" in target
+            or "\0" in target
+            or _safe_source_member(path) != path
+            or any(part.lower() == ".git" for part in (path + "/" + target).split("/"))
+        ):
+            raise invalid
+    leaf = None
+    for path in sorted([*files, *links, *directories], key=path_order):
+        if leaf is not None and (path == leaf or path.startswith(leaf + "/")):
+            raise HostedHarnessError("fix_tree_invalid", "the tree has colliding paths")
+        leaf = path if path in files or path in links else None
+
+    # Resolve components against the link map, not the host. A '..' after a
+    # directory link climbs from its target, not from its name in the archive.
+    for path, target in links.items():
+        parent = posixpath.dirname(path)
+        pending = target.split("/")[::-1]
+        hops = 1
+        while pending:
+            part = pending.pop()
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not parent:
+                    raise invalid
+                parent = posixpath.dirname(parent)
+                continue
+            child = posixpath.join(parent, part)
+            if child in links:
+                hops += 1
+                if hops > 40:
+                    raise invalid
+                pending.extend(reversed(links[child].split("/")))
+            else:
+                parent = child
+
+
+def source_link_member(path: str, target: str) -> tarfile.TarInfo:
+    member = tarfile.TarInfo(f"source/{path}")
+    member.type = tarfile.SYMTYPE
+    member.linkname = target
+    member.mode = 0o777
+    return member
+
+
+def store_source_archive(
+    organization, files, paths, name: str, *, links: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     """Pack an uploaded folder into a `source/`-rooted tar.gz in object storage.
 
     Returns the descriptor the caller echoes to the client, all but its
@@ -13736,9 +13868,16 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
                 status_code=400,
             )
         members[relative] = uploaded
+    links = links or {}
+    validate_source_links(members.keys(), links)
     fingerprint = SourceFingerprint()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-        for relative in sorted(members, key=path_order):
+        for relative in sorted([*members, *links], key=path_order):
+            if relative in links:
+                target = links[relative]
+                fingerprint.add_symlink(relative, target)
+                tar.addfile(source_link_member(relative, target))
+                continue
             data = members[relative].read()
             fingerprint.add(relative, data)
             total += len(data)

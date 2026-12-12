@@ -1,11 +1,13 @@
 import uuid
+from contextlib import nullcontext
 from enum import Enum
 from uuid import uuid4
 
 from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, router, transaction
+from django.utils import timezone
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import validator
 
@@ -255,6 +257,12 @@ class PromptTemplate(BaseModel):
         with template_saving(self, kwargs.get("update_fields")):
             super().save(*args, **kwargs)
 
+    @classmethod
+    def lock_for_default_selection(cls, template_id, *, using=None):
+        # Always lock the parent before any versions, including on the first insert.
+        parents = cls._base_manager.using(using).select_for_update(no_key=True)
+        parents.values_list("pk", flat=True).get(pk=template_id)
+
 
 class PromptVersion(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
@@ -311,18 +319,42 @@ class PromptVersion(BaseModel):
         super().refresh_from_db(*args, **kwargs)
         self._loaded_flags = None  # unknown again (a refresh may cover some fields only): the next save locks
 
-    def save(self, *args, **kwargs):
+    def save(
+        self, force_insert=False, force_update=False, using=None, update_fields=None
+    ):
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
         # A committed insert, a draft becoming committed, or a soft delete is reported to the one prompt writer,
         # which publishes the webhook event (webhooks DESIGN.md section 14.3).
         from model_hub.services.prompt_label import version_saving
 
-        with version_saving(self, kwargs.get("update_fields")):
-            if self.is_default:
-                PromptVersion.objects.filter(
-                    original_template=self.original_template
-                ).exclude(id=self.id).update(is_default=False)
+        # A run saving its results may still hold the old default flag.
+        selects_default = (
+            (update_fields is None or "is_default" in update_fields)
+            and self.is_default
+            and self.original_template_id is not None
+        )
+        using = using or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using) if selects_default else nullcontext():
+            if selects_default:
+                PromptTemplate.lock_for_default_selection(
+                    self.original_template_id, using=using
+                )
+            with version_saving(self, update_fields):
+                if selects_default:
+                    defaults = PromptVersion.objects.using(using).filter(
+                        original_template_id=self.original_template_id, is_default=True
+                    )
+                    defaults.exclude(pk=self.pk).update(
+                        is_default=False, updated_at=timezone.now()
+                    )
 
-            super().save(*args, **kwargs)
+                super().save(
+                    force_insert=force_insert,
+                    force_update=force_update,
+                    using=using,
+                    update_fields=update_fields,
+                )
 
     def add_label(self, label):
         """Put a label on this prompt version (moving it off the prompt's other versions), through the one writer."""

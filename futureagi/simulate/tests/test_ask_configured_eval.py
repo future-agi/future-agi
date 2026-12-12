@@ -320,6 +320,74 @@ def test_an_eval_whose_version_holds_its_criteria_and_leaves_an_input_unnamed_is
 
 
 @pytest.mark.django_db
+def test_configured_input_matches_each_grouped_calls_situation(
+    organization,
+    workspace,
+    user,
+    scenario,
+    calls,
+    selection,
+    gate_passes,
+    queued,
+    agent_model,
+):
+    from model_hub.models.develop_dataset import Cell
+    from simulate.services.alk_simulate_ingestion import (
+        GROUPED_SCENARIOS_ORIGIN,
+        _build_persona_scenario_dataset,
+    )
+
+    first = "The caller wants a refund for a duplicate charge."
+    second = "The caller wants to exchange a damaged item."
+    dataset, (row_a, row_b) = _build_persona_scenario_dataset(
+        organization,
+        scenario.name,
+        [{"situation": first}, {"situation": second}],
+        workspace=workspace,
+    )
+    scenario.dataset = dataset
+    scenario.source = first
+    scenario.scenario_type = scenario.ScenarioTypes.DATASET
+    scenario.metadata = {"origin": GROUPED_SCENARIOS_ORIGIN}
+    scenario.save(update_fields=["dataset", "source", "scenario_type", "metadata"])
+
+    calls[0].row_id = row_a.id
+    calls[0].call_metadata["row_data"] = {"situation": first}
+    calls[1].row_id = row_b.id
+    calls[1].call_metadata["row_id"] = str(row_a.id)
+    for call in calls:
+        call.save(update_fields=["row_id", "call_metadata"])
+    Cell.objects.filter(row=row_a, column__name="situation").update(
+        value="Edited after the run."
+    )
+
+    template = _agent_template(
+        organization,
+        workspace,
+        user,
+        criteria=OWN_CRITERIA + " {{input}}",
+        keys=("input",),
+    )
+    ask = _launch(
+        selection,
+        organization,
+        workspace,
+        user,
+        configured_eval("c1", template, modality="voice"),
+    )
+    results = {row.call_execution_id: row.id for row in _rows(ask)}
+    with patch.object(
+        typed.engine, "run_eval_func", wraps=typed.engine.run_eval_func
+    ) as evaluator:
+        for call in calls:
+            grade_row(str(results[call.id]))
+
+    inputs = [sent.args[1]["input"] for sent in evaluator.call_args_list]
+    assert inputs == [first, second]
+    assert all(row.state == STATE.ANSWERED for row in _rows(ask))
+
+
+@pytest.mark.django_db
 def test_a_marker_at_the_end_of_long_instructions_the_criteria_do_not_name_reaches_the_agent_model_whole(
     organization,
     workspace,

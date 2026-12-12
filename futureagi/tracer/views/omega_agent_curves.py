@@ -31,17 +31,17 @@ from datetime import UTC, date, datetime, time, timedelta
 import structlog
 from django.urls import path
 from django.utils import timezone
+from omega_rollout import products as rollout_products
+from omega_rollout import readiness
 from omega_rollout.enforce import log_refusal, not_admitted, require_product
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
-
-from omega_rollout import products as rollout_products
-from omega_rollout import readiness
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, StrictInputSerializer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+
 from tracer.models.project import Project
 from tracer.serializers.omega_agent_curves import OmegaAgentCurvesResponseSerializer
 from tracer.services.omega_agents.curves.aggregate import curves

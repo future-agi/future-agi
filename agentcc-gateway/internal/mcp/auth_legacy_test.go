@@ -276,7 +276,7 @@ func TestNoKeyAuthServesWithoutAKey(t *testing.T) {
 	t.Run("a credential that is sent is still checked", func(t *testing.T) {
 		s := keylessStaticServer(t)
 		requireAuthError(t, postMCP(t, s, toolsListMsg(), bearer("not-a-key")), AuthInvalidAPIKey, "a bad key with request auth off")
-		requireAuthError(t, postMCP(t, s, toolsListMsg(), map[string]string{"x-api-key": m8KeyExpired}), AuthKeyExpired, "an expired key with request auth off")
+		requireAuthError(t, postMCP(t, s, toolsListMsg(), map[string]string{"x-api-key": m8KeyExpired}), AuthInvalidAPIKey, "an expired key with request auth off")
 		keySession := initializeSessionWith(t, s, bearer(m8KeyShared))
 		p, w := principalAt(t, s, withHeaders(bearer(m8KeyShared), "MCP-Session-Id", keySession))
 		if w.Code != http.StatusOK || p.Kind != PrincipalKey || p.OrgID != m8Org {

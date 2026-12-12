@@ -774,6 +774,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         )
 
     @staticmethod
+    @staticmethod
     def _latest_state_packed_columns(consumer_sql):
         """The stored columns one latest-state winner tuple carries.
 

@@ -49,7 +49,7 @@ class ApiKeyResponseSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The provider's error class for that rejection.",
     )
-    source = serializers.ChoiceField(
+    source = serializers.ChoiceField(  # type: ignore[assignment]
         choices=("model_hub", "gateway"),
         required=False,
         default="model_hub",
@@ -78,7 +78,7 @@ class ApiKeySerializer(serializers.ModelSerializer):
         write_only=True,
     )
     masked_actual_key = serializers.SerializerMethodField()
-    source = serializers.SerializerMethodField()
+    source = serializers.SerializerMethodField()  # type: ignore[assignment]
     # The refusal's sentence when the stored key or configuration holds a
     # reference (such as os.environ/... or oidc/...) instead of a literal
     # value; null otherwise.

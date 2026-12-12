@@ -40,7 +40,7 @@ class RunSummaryCostSerializer(serializers.Serializer):
         ref_name = "TracerRunSummaryCost"
 
     estimated_usd = serializers.FloatField()
-    source = serializers.ChoiceField(choices=["traces"])
+    source = serializers.ChoiceField(choices=["traces"])  # type: ignore[assignment]  # shadows Field.source
 
 
 class RunSummarySerializer(serializers.Serializer):
@@ -52,7 +52,7 @@ class RunSummarySerializer(serializers.Serializer):
     window_start = serializers.DateTimeField()
     window_end = serializers.DateTimeField()
     runs = serializers.IntegerField(min_value=0)
-    errors = serializers.IntegerField(min_value=0)
+    errors = serializers.IntegerField(min_value=0)  # type: ignore[assignment]  # shadows Serializer.errors
     error_rate = serializers.FloatField(min_value=0, max_value=1, allow_null=True)
     latency_ms = RunSummaryLatencySerializer(allow_null=True)
     cost = RunSummaryCostSerializer(allow_null=True)

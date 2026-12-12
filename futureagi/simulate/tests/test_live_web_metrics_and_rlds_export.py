@@ -24,6 +24,7 @@ from simulate.services.hosted_harness_ingestion import (
     sanitize_remote_browser_metadata,
 )
 from simulate.views.run_results_v3 import RunExportV3RequestSerializer
+from tfc.settings.settings import UPLOAD_BUCKET_NAME
 
 EXPORT_URL = "/simulate/v3/test-executions/{}/export/"
 CALLS_URL = "/simulate/v3/test-executions/{}/calls/"
@@ -664,7 +665,7 @@ class TestRunExportV3AndSummaryMetrics:
                     "action": {"type": "click", "x": 120, "y": 340},
                     "reward": 1.0,
                     "is_terminal": True,
-                    "private_shot": "https://storage.example.com/harness-trial-media/org-1/job-1/secret.png",
+                    "private_shot": f"https://storage.example.com/{UPLOAD_BUCKET_NAME}/harness-trial-media/org-1/job-1/secret.png",
                 }
             ],
         )

@@ -4879,6 +4879,38 @@ class FullStackProductionTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("update available: run ./bin/update --production apply --stage", out)
 
+    def test_reupgrade_after_rollback_refuses_changed_stage_configuration(self):
+        # Use the CLI (including real planning, receipts and bindings), not a
+        # fabricated stage. Roll back and stage the same release a second time.
+        apply = f"./bin/update --production apply --manifest {shlex.quote(str(self.manifests[self.NEW]))}"
+        for command in (apply + ' --stage', apply + ' --acknowledge-stale-stage',
+                        './bin/update --production rollback --yes', apply + ' --stage'):
+            code, _, err = self.paste(command)
+            self.assertEqual(code, 0, err)
+        with self.env_file.open('a') as stream:
+            stream.write('LOCAL_SETTING=do-not-print-this-setting\n')
+        before = self.env_file.read_bytes(), self.engine.container_ids(), self.receipts(), self.backups()
+        for suffix in ('', ' --acknowledge-stale-stage'):
+            with self.subTest(suffix=suffix):
+                code, _, err = self.paste(apply + suffix)
+                self.assertEqual(code, 3, err)
+                self.assertIn('configuration changed since this update was staged', err)
+                self.assertIn('Rolling back abandons the stage so it can be staged again', err)
+                self.assertIn('`./bin/update --production rollback --yes`', err)
+                self.assertIn(f"`./bin/update --production apply --stage --manifest {shlex.quote(str(self.manifests[self.NEW]))}`", err)
+                self.assertNotIn('bin/install --no-up', err)
+                self.assertNotIn('do-not-print-this-setting', err)
+                self.assertEqual((self.env_file.read_bytes(), self.engine.container_ids(), self.receipts(),
+                                  self.backups()), before)
+
+        # The signed release data still parses to the same manifest. Raw byte
+        # drift alongside the config change must show only the immutable reason.
+        with self.manifests[self.NEW].open('a') as stream:
+            stream.write('\n')
+        code, _, err = self.paste(apply + ' --acknowledge-stale-stage')
+        self.assertEqual((code, err), (3, 'bin/update: immutable_release_changed\n'))
+        self.assertEqual((self.env_file.read_bytes(), self.engine.container_ids(), self.receipts(), self.backups()), before)
+
     def run_printed_stage(self, command):
         code, out, err = self.paste(command)
         self.assertEqual(code, 0, err)
@@ -4913,7 +4945,9 @@ class FullStackProductionTests(unittest.TestCase):
 
         # Even acknowledgment cannot waive configuration identity drift.
         code, out, err = self.paste(finish + ' --acknowledge-stale-stage')
-        self.assertEqual((code, err), (3, 'bin/update: immutable_release_changed\n'))
+        self.assertEqual(code, 3, err)
+        self.assertIn('bin/update: configuration changed since this update was staged', err)
+        self.assertIn(finish.replace('apply --manifest', 'apply --stage --manifest'), err)
         self.settings(manifest=self.NEW)
         code, out, err = self.paste(finish + ' --acknowledge-stale-stage')
         self.assertEqual(code, 0, err)

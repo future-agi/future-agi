@@ -61,8 +61,8 @@ def _scoped_project_ids(request, project_ids):
     return [project_id for project_id in project_ids if project_id in visible]
 
 
-class _RunSummaryMixin:
-    permission_classes = [IsAuthenticated]
+class _RunSummaryMixin(APIView):
+    permission_classes = (IsAuthenticated,)
     _gm = GeneralMethods()
 
     def _window(self, request):
@@ -102,7 +102,7 @@ class _RunSummaryMixin:
             )
 
 
-class ProjectRunSummaryView(_RunSummaryMixin, APIView):
+class ProjectRunSummaryView(_RunSummaryMixin):
     @validated_request(
         query_serializer=RunSummaryQuerySerializer,
         operation_id="tracer_project_run_summary_read",
@@ -121,7 +121,7 @@ class ProjectRunSummaryView(_RunSummaryMixin, APIView):
         return self._gm.success_response(summaries[0])
 
 
-class ProjectRunSummaryBatchView(_RunSummaryMixin, APIView):
+class ProjectRunSummaryBatchView(_RunSummaryMixin):
     @validated_request(
         query_serializer=RunSummaryBatchQuerySerializer,
         operation_id="tracer_project_run_summary_batch",

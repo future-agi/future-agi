@@ -24,7 +24,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from ee.falcon_ai import views_connectors
+from ee.falcon_ai import outbound, views_connectors
 from ee.falcon_ai.credentials import decrypt_falcon_token, encrypt_falcon_token
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.tests import test_connector_calls_through_the_address_check as calls
@@ -480,7 +480,7 @@ def test_finding_out_how_a_connector_signs_in_opens_no_connection_to_a_refused_a
     assert connects == []
     assert response.status_code == 200
     assert response.data["status"] is False
-    assert response.data["message"] == "MCP request failed"
+    assert response.data["message"] == outbound.URL_NOT_ALLOWED
     stored = row(record)
     assert stored.last_error == "Connection failed"
     assert stored.auth_type == "none"
