@@ -1786,6 +1786,45 @@ ALK_GUEST_SETTINGS = (
 )
 
 
+def _with_ephemeral_sandbox_key(
+    simulator_env: dict[str, str],
+    *,
+    run_id: str | None = None,
+    ttl_seconds: int | None = None,
+    extra_models: Iterable[str] = (),
+) -> dict[str, str]:
+    """Replace the shared harness gateway key with a per-run short-lived scoped key."""
+    if not run_id:
+        return simulator_env
+    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+
+    fallback_models = [
+        one.strip()
+        for one in str(simulator_env.get("SIMULATOR_LLM_FALLBACK_MODELS") or "").split(
+            ","
+        )
+        if one.strip()
+    ]
+    models = [
+        str(simulator_env.get("SIMULATOR_LLM_MODEL") or "").strip(),
+        str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip(),
+        str(os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "").strip(),
+        *fallback_models,
+        *extra_models,
+    ]
+    ephemeral = issue_ephemeral_sandbox_key(
+        run_id=str(run_id),
+        models=models,
+        ttl_seconds=ttl_seconds,
+    )
+    if ephemeral is None:
+        return simulator_env
+    updated = dict(simulator_env)
+    updated["AGENTCC_API_KEY"] = ephemeral.api_key
+    updated["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
+    return updated
+
+
 def _platform_simulator_material(
     *,
     run_id: str | None = None,
@@ -5000,7 +5039,8 @@ class HostedHarnessGateway:
         # (LiveKit/Deepgram) media secrets, which belong to the execution sandbox alone.
         authoring_key_run_id = f"author-{job.id}"
         ttl_seconds = _authoring_ttl_seconds(self.client.name)
-        simulator_env = _platform_simulator_material(
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
             run_id=authoring_key_run_id,
             ttl_seconds=ttl_seconds,
         )
@@ -5423,7 +5463,8 @@ class HostedHarnessGateway:
             if (payload.get("agent") or {}).get("connector") == "hosted_agent"
             else ""
         )
-        simulator_env = _platform_simulator_material(
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
             run_id=f"job-{job.id}",
             ttl_seconds=_execution_ttl_seconds(payload["runtime"], self.client.name),
             extra_models=(hosted_agent_model,) if hosted_agent_model else (),
@@ -6762,7 +6803,8 @@ class HostedHarnessGateway:
         """Start the conversation process beside the job's existing harness process."""
         from simulate.services.harness_designs import design_of
 
-        simulator_env = _platform_simulator_material(
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
             run_id=f"chat-{conversation.id}",
             ttl_seconds=_execution_ttl_seconds(
                 job.payload["runtime"], self.client.name
@@ -7247,7 +7289,8 @@ class HostedHarnessGateway:
             if url_gym.is_website_job(job)
             else HostedSourceAcquirer().acquire(job)
         )
-        simulator_env = _platform_simulator_material(
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
             run_id=f"chat-{conversation.id}",
             ttl_seconds=_chat_idle_seconds(),
         )

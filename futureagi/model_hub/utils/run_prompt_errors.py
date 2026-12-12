@@ -84,7 +84,10 @@ def _classify_single_provider_error(error):
     except ImportError:
         ModelRouteError = None
 
-    if isinstance(error, (MissingProviderKeyError, InvalidProviderKeyError, InvalidCustomModelKeyError)):
+    if isinstance(
+        error,
+        (MissingProviderKeyError, InvalidProviderKeyError, InvalidCustomModelKeyError),
+    ):
         return provider_key_error_message(error)
     if isinstance(error, UnavailableModelError):
         return unavailable_model_message(getattr(error, "model_name", None))

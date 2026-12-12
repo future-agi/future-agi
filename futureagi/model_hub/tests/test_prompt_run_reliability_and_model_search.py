@@ -30,13 +30,13 @@ pytestmark = pytest.mark.django_db
 
 def _setup_org_user_template():
     org = Organization.objects.create(name="Prompt Reliability Org")
-    ws = Workspace.objects.create(name="Default WS", organization=org)
     user = User.objects.create(
         email="prompt-reliability@example.com",
         first_name="Prompt",
         last_name="Tester",
         organization=org,
     )
+    ws = Workspace.objects.create(name="Default WS", organization=org, created_by=user)
     template = PromptTemplate.objects.create(
         name="Reliability Prompt",
         organization=org,
