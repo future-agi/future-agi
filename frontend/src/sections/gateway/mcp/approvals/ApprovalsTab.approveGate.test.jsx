@@ -38,6 +38,10 @@ const TOOL = "mailgun/send_message";
 const SENT = "These are the arguments that will be sent";
 const NOT_SHOWN =
   "This request can't be approved here because its arguments are not shown.";
+const UNAVAILABLE =
+  "Approving isn't available in this version yet, so this request can only be denied.";
+const FINGERPRINT_ONLY =
+  "The gateway keeps a fingerprint of this call's arguments, not the arguments themselves.";
 const shown = (extra = {}) => ({
   recorded: true,
   reason: "recorded",
@@ -77,7 +81,6 @@ beforeEach(() => {
 
 describe("Approve is offered only for arguments shown in full", () => {
   it.each([
-    ["no stored call", undefined],
     ["arguments not recorded", { recorded: false, reason: "not_recorded" }],
     ["arguments not matched", { recorded: false, reason: "not_matched" }],
     ["record still on its way", { recorded: false, reason: "awaiting_record" }],
@@ -96,6 +99,7 @@ describe("Approve is offered only for arguments shown in full", () => {
     expect(approveButton()).toBeNull();
     expect(within(card()).getByRole("button", { name: "Deny" })).toBeEnabled();
     expect(card()).toHaveTextContent(NOT_SHOWN);
+    expect(card()).not.toHaveTextContent(UNAVAILABLE);
     expect(card()).not.toHaveTextContent(SENT);
   });
 
@@ -127,6 +131,63 @@ describe("Approve is offered only for arguments shown in full", () => {
       within(dialog).getAllByRole("button", { name: /approve/i }),
     ).toHaveLength(1);
     expect(within(dialog).queryByRole("button", { name: /deny/i })).toBeNull();
+  });
+});
+
+// This version keeps no record of a held call's arguments, so its requests
+// come with no stored call. Approving is not offered, and the card says so
+// beside Deny rather than blaming capture settings.
+describe("a request with no stored call", () => {
+  it("says approving isn't available in this version beside Deny, and offers no Approve", () => {
+    state.rows = [row(undefined)];
+    render(<ApprovalsTab gatewayId="gw" />);
+    expect(approveButton()).toBeNull();
+    const deny = within(card()).getByRole("button", { name: "Deny" });
+    expect(deny).toBeEnabled();
+    // In the action row, where Approve would be.
+    expect(within(deny.parentElement).getByText(UNAVAILABLE)).toBeVisible();
+    expect(card()).toHaveTextContent(FINGERPRINT_ONLY);
+    // No second reason that contradicts the first.
+    expect(card()).not.toHaveTextContent(NOT_SHOWN);
+    expect(card()).not.toHaveTextContent("Turn on full content capture");
+    expect(card()).not.toHaveTextContent(SENT);
+  });
+
+  it("shows the note only on that request, and Approve still on one with a matching recorded call", () => {
+    const NO_CALL_TOOL = "mailgun/list_messages";
+    state.rows = [
+      row(shown()),
+      row(undefined, { approval_id: "test-approval-32", tool: NO_CALL_TOOL }),
+    ];
+    render(<ApprovalsTab gatewayId="gw" />);
+    expect(approveButton()).toBeEnabled();
+    expect(card()).toHaveTextContent(SENT);
+    expect(card()).not.toHaveTextContent(UNAVAILABLE);
+    const noCall = screen.getByRole("article", {
+      name: `Approval for ${NO_CALL_TOOL}`,
+    });
+    expect(
+      within(noCall).queryByRole("button", { name: "Approve" }),
+    ).toBeNull();
+    expect(noCall).toHaveTextContent(UNAVAILABLE);
+  });
+
+  it("keeps the deny confirmation free of the arguments-not-shown reason and sends the same deny", async () => {
+    state.rows = [row(undefined)];
+    render(<ApprovalsTab gatewayId="gw" />);
+    fireEvent.click(within(card()).getByRole("button", { name: "Deny" }));
+    const dialog = screen.getByRole("dialog", { name: "Deny tool call?" });
+    expect(dialog).toHaveTextContent(FINGERPRINT_ONLY);
+    expect(dialog).not.toHaveTextContent(NOT_SHOWN);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Deny request" }),
+    );
+    await vi.waitFor(() =>
+      expect(state.mutateAsync).toHaveBeenCalledExactlyOnceWith({
+        approvalId: "test-approval-31",
+        decision: "deny",
+      }),
+    );
   });
 });
 
