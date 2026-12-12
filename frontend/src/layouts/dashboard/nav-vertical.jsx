@@ -1,5 +1,5 @@
-import React from "react";
-import { useEffect, useRef } from "react";
+import React, { useRef } from "react";
+import { useEffect } from "react";
 import PropTypes from "prop-types";
 
 import Box from "@mui/material/Box";
@@ -11,57 +11,37 @@ import { usePathname } from "src/routes/hooks";
 import { useResponsive } from "src/hooks/use-responsive";
 import { useAuthContext } from "src/auth/hooks";
 
+import Logo from "src/components/logo";
 import Scrollbar from "src/components/scrollbar";
 import { NavSectionVertical } from "src/components/nav-section";
 
 import { NAV } from "../config-layout";
 import {
+  useNavData,
   useNavUpgradeData,
   useNavSettingsData,
   useNavDashBoardData,
-  useNavGatewayData,
   useWorkspaceSettingsNav,
 } from "./config-navigation";
-import { useShellNavData } from "./useShellNavData";
 import WorkspaceSwitcher from "./WorkspaceSwitcher/WorkspaceSwitcher";
-import { useSettingsOpen, syncSettingsOpen } from "./states";
-import NavBrandRow from "src/sections/omega/shell/NavBrandRow";
-import { isGatewayPath } from "src/sections/omega/shell/products";
+import { useSettingsOpen, useGatewayOpen } from "./states";
 
-import { Button, IconButton, Typography } from "@mui/material";
+import { Button, Typography } from "@mui/material";
 import SVGColor from "src/components/svg-color";
 import { useNavigate } from "react-router";
 
 // ----------------------------------------------------------------------
 
-// The Settings panel's list (the Settings menu, or one workspace's settings)
-// takes the height left under its back button and scrolls there, so a short
-// window or a long "Your Workspaces" group never cuts a row off.
-const PANEL_LIST_SX = {
-  flex: 1,
-  minHeight: 0,
-  overflowX: "hidden",
-  overflowY: "auto",
-};
-
-export default function NavVertical({
-  openNav,
-  onCloseNav,
-  temporary = false,
-}) {
+export default function NavVertical({ openNav, onCloseNav }) {
   const { user } = useAuthContext();
   const pathname = usePathname();
-  const mdUp = useResponsive("up", "md");
+  const lgUp = useResponsive("up", "md");
   const navigate = useNavigate();
-  const navData = useShellNavData();
+  const navData = useNavData();
   const navUpgradeData = useNavUpgradeData();
   const navSettingsData = useNavSettingsData();
   const navDashboardData = useNavDashBoardData();
-  const navGatewayData = useNavGatewayData();
   const { settingOpen, setSettingOpen } = useSettingsOpen();
-  // On /dashboard/gateway/* the AI Gateway is the open product: its rail
-  // replaces the Future AGI nav (the product switcher on top switches back).
-  const onGateway = isGatewayPath(pathname);
 
   // Detect workspace-specific settings route
   const wsMatch = pathname.match(
@@ -69,41 +49,34 @@ export default function NavVertical({
   );
   const activeWorkspaceId = wsMatch ? wsMatch[1] : null;
   const workspaceNav = useWorkspaceSettingsNav(activeWorkspaceId);
-  // Below md the menu is a touch drawer: its rows are 44 px tap targets.
-  // The desktop sidebar keeps its dense 24 px rows.
-  const navSlotProps = {
-    currentRole: user?.role,
-    gap: 0,
-    ...(!mdUp && { rowHeight: 44 }),
-  };
+  const { gatewayOpen, setGatewayOpen } = useGatewayOpen();
 
-  // Close the drawer after a navigation, not the moment it opens.
-  const lastPathnameRef = useRef(pathname);
+  const previousPath = useRef(pathname);
   useEffect(() => {
-    if (lastPathnameRef.current === pathname) return;
-    lastPathnameRef.current = pathname;
-    if (openNav) {
-      onCloseNav();
-    }
-  }, [onCloseNav, openNav, pathname]);
+    if (previousPath.current !== pathname) onCloseNav();
+    previousPath.current = pathname;
+  }, [onCloseNav, pathname]);
 
-  // Keep the gateway rail; elsewhere the settings panel follows the URL both ways.
+  // Settings sidebar follows the URL, so a redirect out of settings closes it.
   useEffect(() => {
-    if (isGatewayPath(pathname)) {
-      setSettingOpen(false);
-    } else {
-      syncSettingsOpen(pathname, setSettingOpen);
-    }
+    setSettingOpen(pathname.includes("/settings/"));
   }, [pathname, setSettingOpen]);
+
+  // Auto-open gateway panel when on gateway routes, close when leaving
+  useEffect(() => {
+    const isGatewayRoute = pathname.startsWith("/dashboard/gateway");
+    if (isGatewayRoute && !gatewayOpen && !settingOpen) {
+      setGatewayOpen(true);
+    } else if (!isGatewayRoute && gatewayOpen) {
+      setGatewayOpen(false);
+    }
+  }, [pathname, gatewayOpen, settingOpen, setGatewayOpen]);
 
   const renderContent = (
     <Box
-      component="nav"
-      id="dashboard-navigation"
-      aria-label="Main navigation"
       sx={{
         height: 1,
-        width: 1,
+        width: NAV.W_VERTICAL - 40,
         position: "relative",
         overflow: "hidden",
         display: "flex",
@@ -122,250 +95,221 @@ export default function NavVertical({
           pt: "8px",
         }}
       >
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-        >
-          <NavBrandRow showCollapse={!temporary && mdUp} />
-          {(temporary || !mdUp) && (
-            <IconButton
-              aria-label="Close navigation"
-              onClick={onCloseNav}
-              sx={{ mr: 1 }}
-            >
-              <SVGColor src="/assets/icons/ic_close.svg" />
-            </IconButton>
-          )}
-        </Stack>
+        <Logo sx={{ mb: 0 }} />
         <WorkspaceSwitcher />
+        <NavSectionVertical
+          data={navDashboardData}
+          slotProps={{
+            currentRole: user?.role,
+            gap: 0,
+          }}
+        />
       </Stack>
 
-      {/* Below the switcher: the app navigation, and the Settings panel that
-          replaces it on Settings pages. The panel is sized to this box, not
-          to the whole sidebar, so it never lies over the brand row or the
-          workspace switcher. */}
+      {/* Scrollable Navigation Content */}
+      <Box sx={{ flex: 1, overflow: "hidden" }}>
+        <Scrollbar
+          sx={{
+            height: 1,
+            "& .simplebar-content": {
+              height: "auto",
+              minHeight: 1,
+              display: "flex",
+              flexDirection: "column",
+              paddingBottom: 0.5,
+            },
+          }}
+        >
+          <NavSectionVertical
+            data={navData}
+            slotProps={{
+              currentRole: user?.role,
+              gap: 0,
+            }}
+          />
+        </Scrollbar>
+      </Box>
+
+      {/* Fixed Bottom Section */}
       <Box
         sx={{
-          position: "relative",
-          flex: 1,
-          minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
+          flexShrink: 0,
+          bgcolor: "background.default",
+          borderTop: (theme) => `1px solid ${theme.palette.border.subtle}`,
+          pt: 1,
+          pb: 1,
         }}
       >
-        {/* The command palette's own button, on every page. It sits below
-            the head (the head is the product and workspace switchers and
-            nothing else), 12px under it. */}
-        <Box sx={{ flexShrink: 0, pt: "12px" }}>
-        </Box>
-        {!onGateway && (
-          <NavSectionVertical
-            label="Home"
-            data={navDashboardData}
-            slotProps={navSlotProps}
-            sx={{ flexShrink: 0, pt: "4px" }}
-          />
-        )}
+        <NavSectionVertical
+          data={navUpgradeData}
+          slotProps={{
+            currentRole: user?.role,
+            gap: 0,
+          }}
+          isBottomSection={true}
+        />
+      </Box>
 
-        {/* Scrollable Navigation Content */}
-        {onGateway ? (
-          // The rail fades at the bottom while more items are below.
-          <NavSectionVertical data={navGatewayData} slotProps={{ currentRole: user?.role }} />
-        ) : (
-          <Box sx={{ flex: 1, overflow: "hidden" }}>
-            <Scrollbar
-              sx={{
-                height: 1,
-                "& .simplebar-content": {
-                  height: "auto",
-                  minHeight: 1,
+      {/* Settings Panel */}
+      <Box
+        sx={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: "100%",
+          height: "100%",
+          display: "flex",
+          flexDirection: "column",
+          bgcolor: "background.default",
+          transform: settingOpen ? "translateX(0)" : "translateX(100%)",
+          visibility: settingOpen ? "visible" : "hidden",
+          pointerEvents: settingOpen ? "auto" : "none",
+          transition: (theme) =>
+            theme.transitions.create(["transform", "visibility"], {
+              duration: theme.transitions.duration.shorter,
+              easing: theme.transitions.easing.easeInOut,
+            }),
+          gap: 1,
+        }}
+      >
+        {workspaceNav ? (
+          <>
+            <Box sx={{ padding: 1 }}>
+              <Box
+                sx={{
+                  borderBottom: "1px solid",
+                  borderColor: "divider",
                   display: "flex",
-                  flexDirection: "column",
-                  paddingBottom: 0.5,
-                },
-              }}
-            >
+                  alignItems: "center",
+                  paddingBottom: 1,
+                }}
+              >
+                <Button
+                  onClick={() =>
+                    navigate("/dashboard/settings/profile-settings")
+                  }
+                  startIcon={
+                    <SVGColor
+                      src="/assets/icons/custom/lucide--chevron-right.svg"
+                      sx={{ transform: "rotate(180deg)" }}
+                      width={20}
+                      height={20}
+                    />
+                  }
+                  size="small"
+                >
+                  Back to Settings
+                </Button>
+              </Box>
+              <Typography
+                variant="subtitle1"
+                fontWeight={600}
+                sx={{ mt: 1.5, px: 1.5 }}
+              >
+                {workspaceNav.name}
+              </Typography>
+            </Box>
+            <Box sx={{ flex: 1, overflow: "hidden" }}>
               <NavSectionVertical
-                label="Main"
-                data={navData}
-                slotProps={navSlotProps}
+                data={workspaceNav.data}
+                slotProps={{
+                  currentRole: user?.role,
+                  gap: 0,
+                }}
+                sx={{
+                  paddingTop: 1,
+                }}
               />
-            </Scrollbar>
-          </Box>
+            </Box>
+          </>
+        ) : (
+          <>
+            <Box sx={{ padding: 1 }}>
+              <Box
+                sx={{
+                  borderBottom: "1px solid",
+                  borderColor: "divider",
+                  display: "flex",
+                  alignItems: "center",
+                  paddingBottom: 1,
+                }}
+              >
+                <Button
+                  onClick={() => {
+                    const appRedirectUrl = localStorage.getItem(
+                      "redirect-url-from-settings",
+                    );
+                    navigate(appRedirectUrl || "/dashboard/develop");
+                    setSettingOpen(false);
+                    localStorage.removeItem("redirect-url-from-settings");
+                  }}
+                  startIcon={
+                    <SVGColor
+                      src="/assets/icons/custom/lucide--chevron-right.svg"
+                      sx={{ transform: "rotate(180deg)" }}
+                      width={20}
+                      height={20}
+                    />
+                  }
+                  size="small"
+                >
+                  Back to app
+                </Button>
+              </Box>
+            </Box>
+            <Box sx={{ flex: 1, overflow: "hidden" }}>
+              <NavSectionVertical
+                data={navSettingsData}
+                slotProps={{
+                  currentRole: user?.role,
+                  gap: 0,
+                }}
+                sx={{
+                  paddingTop: 1.5,
+                }}
+              />
+            </Box>
+          </>
         )}
-
-        {/* Fixed Bottom Section */}
-        <Box
-          sx={{
-            flexShrink: 0,
-            bgcolor: "background.default",
-            borderTop: (theme) => `1px solid ${theme.palette.border.subtle}`,
-            pt: 1,
-            pb: 1,
-          }}
-        >
-          <NavSectionVertical
-            label="Resources"
-            data={navUpgradeData}
-            slotProps={navSlotProps}
-            isBottomSection={true}
-          />
-        </Box>
-
-        {/* Settings Panel */}
-        <Box
-          sx={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            width: "100%",
-            height: "100%",
-            display: "flex",
-            flexDirection: "column",
-            bgcolor: "background.default",
-            transform: settingOpen ? "translateX(0)" : "translateX(100%)",
-            visibility: settingOpen ? "visible" : "hidden",
-            pointerEvents: settingOpen ? "auto" : "none",
-            transition: (theme) =>
-              theme.transitions.create(["transform", "visibility"], {
-                duration: theme.transitions.duration.shorter,
-                easing: theme.transitions.easing.easeInOut,
-              }),
-            gap: 1,
-          }}
-        >
-          {workspaceNav ? (
-            <>
-              <Box sx={{ padding: 1 }}>
-                <Box
-                  sx={{
-                    borderBottom: "1px solid",
-                    borderColor: "divider",
-                    display: "flex",
-                    alignItems: "center",
-                    paddingBottom: 1,
-                  }}
-                >
-                  <Button
-                    onClick={() =>
-                      navigate("/dashboard/settings/profile-settings")
-                    }
-                    startIcon={
-                      <SVGColor
-                        src="/assets/icons/custom/lucide--chevron-right.svg"
-                        sx={{ transform: "rotate(180deg)" }}
-                        width={20}
-                        height={20}
-                      />
-                    }
-                    size="small"
-                  >
-                    Back to Settings
-                  </Button>
-                </Box>
-                <Typography
-                  variant="subtitle1"
-                  fontWeight={600}
-                  sx={{ mt: 1.5, px: 1.5 }}
-                >
-                  {workspaceNav.name}
-                </Typography>
-              </Box>
-              <Box sx={PANEL_LIST_SX}>
-                <NavSectionVertical
-                  label="Workspace settings"
-                  data={workspaceNav.data}
-                  slotProps={navSlotProps}
-                  sx={{
-                    paddingTop: 1,
-                  }}
-                />
-              </Box>
-            </>
-          ) : (
-            <>
-              <Box sx={{ padding: 1 }}>
-                <Box
-                  sx={{
-                    borderBottom: "1px solid",
-                    borderColor: "divider",
-                    display: "flex",
-                    alignItems: "center",
-                    paddingBottom: 1,
-                  }}
-                >
-                  <Button
-                    onClick={() => {
-                      const appRedirectUrl = localStorage.getItem(
-                        "redirect-url-from-settings",
-                      );
-                      navigate(appRedirectUrl || "/dashboard/develop");
-                      setSettingOpen(false);
-                      localStorage.removeItem("redirect-url-from-settings");
-                    }}
-                    startIcon={
-                      <SVGColor
-                        src="/assets/icons/custom/lucide--chevron-right.svg"
-                        sx={{ transform: "rotate(180deg)" }}
-                        width={20}
-                        height={20}
-                      />
-                    }
-                    size="small"
-                  >
-                    Back to app
-                  </Button>
-                </Box>
-              </Box>
-              <Box sx={PANEL_LIST_SX}>
-                <NavSectionVertical
-                  label="Settings"
-                  data={navSettingsData}
-                  slotProps={navSlotProps}
-                  sx={{
-                    paddingTop: 1.5,
-                  }}
-                />
-              </Box>
-            </>
-          )}
-        </Box>
       </Box>
     </Box>
   );
 
-  // Narrow Omega, gateway and compact Settings shells reserve no drawer width.
-  if (temporary || !mdUp) {
-    return (
-      <Drawer
-        open={!!openNav}
-        onClose={onCloseNav}
-        PaperProps={{
-          sx: { width: NAV.W_VERTICAL - 40, maxWidth: "calc(100vw - 32px)" },
-        }}
-      >
-        {renderContent}
-      </Drawer>
-    );
-  }
-
   return (
-    // The sidebar is one landmark (a11y "region"): the logo link and the
-    // workspace switcher sit in it with the named nav landmarks.
     <Box
-      component="aside"
-      aria-label="Sidebar"
       sx={{
-        flexShrink: 0,
-        width: NAV.W_VERTICAL - 40,
+        flexShrink: { xs: 0 },
+        width: { xs: 0, md: NAV.W_VERTICAL - 40 },
         position: "relative",
-        bgcolor: "background.default",
-        height: "calc(100dvh - var(--fa-proto-label-h, 0px))",
+        backgroundColor: "background.default",
+        height: "100vh",
       }}
     >
-      {renderContent}
+      {lgUp ? (
+        <Stack
+          sx={{
+            height: 1,
+            // position: "fixed",
+            width: NAV.W_VERTICAL - 40,
+            background: "background.paper",
+            marginBottom: "1rem",
+          }}
+        >
+          {renderContent}
+        </Stack>
+      ) : (
+        <Drawer
+          open={openNav}
+          onClose={onCloseNav}
+          PaperProps={{
+            sx: {
+              width: NAV.W_VERTICAL - 40,
+            },
+          }}
+        >
+          {renderContent}
+        </Drawer>
+      )}
     </Box>
   );
 }
@@ -373,5 +317,4 @@ export default function NavVertical({
 NavVertical.propTypes = {
   openNav: PropTypes.bool,
   onCloseNav: PropTypes.func,
-  temporary: PropTypes.bool,
 };
