@@ -47,6 +47,8 @@ def encrypt_delivery_credential(value: str | None) -> str | None:
 
 
 def decrypt_delivery_credential(value: str | None) -> str | None:
+    if value is None or value == "":
+        return value
     return decrypt_delivery_value(value)
 
 
