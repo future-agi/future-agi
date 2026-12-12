@@ -196,6 +196,12 @@ type RequestContext struct {
 	// finds there sets them.
 	FallbackCandidates []string
 
+	// FallbackAlternateProvider reports whether the bound fallback model has
+	// another eligible provider (other than the bound one) that satisfies
+	// allowed. Engine.Process calls it only when a plugin refuses the bound
+	// fallback's provider while admitting the fallback model itself.
+	FallbackAlternateProvider func(allowed func(providerID string) bool) bool
+
 	// FallbackRefusal is the error a request fails with when no fallback model
 	// is admitted: the error the requested model failed to resolve with. The
 	// refusal itself names the fallback model, which the caller did not ask for.
@@ -350,6 +356,7 @@ func (rc *RequestContext) Release() {
 	rc.OrgModelFallbacks = nil
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
+	rc.FallbackAlternateProvider = nil
 	rc.FallbackRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""

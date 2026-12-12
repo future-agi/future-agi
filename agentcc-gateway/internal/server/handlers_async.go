@@ -55,6 +55,20 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		orgID = rc.Metadata["org_id"]
 	}
 
+	queuedReq := rc.Request
+	jobMeta := copyMetadata(rc.Metadata)
+	if rc.FallbackModel != "" {
+		// Preserve the requested model so the async worker runs the full
+		// fallback resolution and admission walk instead of treating the
+		// queue-time fallback as the requested model.
+		reqCopy := *rc.Request
+		reqCopy.Model = rc.Model
+		queuedReq = &reqCopy
+		delete(jobMeta, "original_model")
+		delete(jobMeta, "fallback_model")
+		delete(jobMeta, "org_provider_model_match")
+	}
+
 	now := time.Now()
 	job := &async.Job{
 		ID:           async.GenerateJobID(),
@@ -62,8 +76,8 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		OrgID:        orgID,
 		Principal:    caller.principal,
 		EndpointType: rc.EndpointType,
-		Request:      rc.Request,
-		Metadata:     copyMetadata(rc.Metadata),
+		Request:      queuedReq,
+		Metadata:     jobMeta,
 		CreatedAt:    now,
 		TTL:          ttl,
 		ExpiresAt:    now.Add(ttl + 24*time.Hour), // extra buffer before GC

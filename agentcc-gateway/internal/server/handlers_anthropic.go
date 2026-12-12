@@ -382,17 +382,20 @@ func rewriteRequestModel(body []byte, model string) ([]byte, error) {
 // ─── Native pass-through helpers (unchanged from original) ───────────────────
 
 func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
 	var respBody []byte
 	var rejection *models.APIError
 
-	err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+	callNative := func(ctx context.Context, rc *models.RequestContext, target providers.AnthropicNativeProvider, reqBody []byte) error {
+		rejection = nil
 		var statusCode int
 		var callErr error
-		respBody, statusCode, callErr = ap.CreateAnthropicMessage(ctx, body, headers)
+		respBody, statusCode, callErr = target.CreateAnthropicMessage(ctx, reqBody, headers)
 		if callErr != nil {
 			return callErr
 		}
-		recordServedBy(rc, ap)
+		recordServedBy(rc, target)
 		if rejection = models.NativeRelayStatusError(statusCode); rejection != nil {
 			return rejection
 		}
@@ -400,6 +403,68 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 		rc.GuardrailResponse = assistantText(anthropicResponseText(respBody))
 		setNativeOutputProjection(rc, "anthropic", respBody)
 		return nil
+	}
+
+	err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			return h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, upstreamModel string) error {
+				if fbAP, ok := p.(providers.AnthropicNativeProvider); ok {
+					fbBody, err := rewriteRequestModel(body, upstreamModel)
+					if err != nil {
+						return err
+					}
+					return callNative(ctx, rc, fbAP, fbBody)
+				}
+				rejection = nil
+				translator, ok := translation.InboundFor("anthropic")
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				canonicalReq, _, err := translator.RequestToCanonical(body)
+				if err != nil {
+					return errFallbackProviderUnsupported
+				}
+				canonicalReq.TranslatedFrom = "anthropic"
+				canonicalReq.Model = upstreamModel
+				canonicalReq.Stream = false
+				mapping := takeToolNameMapping(canonicalReq)
+				noteRouteDrops(w, rc, p, canonicalReq)
+				canonicalResp, callErr := p.ChatCompletion(ctx, canonicalReq)
+				if callErr != nil {
+					return callErr
+				}
+				recordServedBy(rc, p)
+				rc.Response = canonicalResp
+				if canonicalResp.Model != "" {
+					rc.ResolvedModel = canonicalResp.Model
+				}
+				wireResp := canonicalResp
+				if alias := rc.Metadata["model_alias"]; alias != "" {
+					copyResp := *canonicalResp
+					copyResp.Model = alias
+					wireResp = &copyResp
+				}
+				var out []byte
+				if mapping != nil {
+					if mr, ok := translator.(MappingRestorer); ok {
+						out, err = mr.ResponseFromCanonicalWithMapping(wireResp, mapping)
+					} else {
+						out, err = translator.ResponseFromCanonical(wireResp)
+					}
+				} else {
+					out, err = translator.ResponseFromCanonical(wireResp)
+				}
+				if err != nil {
+					return err
+				}
+				respBody = out
+				applyAnthropicUsage(rc, respBody)
+				rc.GuardrailResponse = assistantText(anthropicResponseText(respBody))
+				setNativeOutputProjection(rc, "anthropic", respBody)
+				return nil
+			})
+		}
+		return callNative(ctx, rc, ap, body)
 	})
 	if err != nil {
 		if rejection != nil {
@@ -473,18 +538,32 @@ func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.
 }
 
 func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, ap providers.AnthropicNativeProvider, body []byte, headers map[string]string) {
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
 	var stream io.ReadCloser
 	var rejection *models.APIError
+	var canonicalTranslator translation.InboundTranslator
+	var canonicalMapping map[string]string
+	var canonicalRawCh <-chan models.StreamChunk
+	var canonicalErrCh <-chan error
+	var canonicalFirst *models.StreamChunk
+	var canonicalStreamCtx context.Context
+	var canonicalStreamCancel context.CancelFunc
+	defer func() {
+		if canonicalStreamCancel != nil {
+			canonicalStreamCancel()
+		}
+	}()
 
-	// Post-plugins wait for the close, when the counts are known.
-	if err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+	callNative := func(ctx context.Context, rc *models.RequestContext, target providers.AnthropicNativeProvider, reqBody []byte) error {
+		rejection = nil
 		var statusCode int
 		var callErr error
-		stream, statusCode, callErr = ap.StreamAnthropicMessage(ctx, body, headers)
+		stream, statusCode, callErr = target.StreamAnthropicMessage(ctx, reqBody, headers)
 		if callErr != nil {
 			return callErr
 		}
-		recordServedBy(rc, ap)
+		recordServedBy(rc, target)
 		if rejection = models.NativeRelayStatusError(statusCode); rejection != nil {
 			if stream != nil {
 				stream.Close()
@@ -493,6 +572,59 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			return rejection
 		}
 		return nil
+	}
+
+	// Post-plugins wait for the close, when the counts are known.
+	if err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			return h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, upstreamModel string) error {
+				if fbAP, ok := p.(providers.AnthropicNativeProvider); ok {
+					fbBody, err := rewriteRequestModel(body, upstreamModel)
+					if err != nil {
+						return err
+					}
+					return callNative(ctx, rc, fbAP, fbBody)
+				}
+				rejection = nil
+				translator, ok := translation.InboundFor("anthropic")
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				canonicalReq, _, err := translator.RequestToCanonical(body)
+				if err != nil {
+					return errFallbackProviderUnsupported
+				}
+				canonicalReq.TranslatedFrom = "anthropic"
+				canonicalReq.Model = upstreamModel
+				canonicalReq.Stream = true
+				mapping := takeToolNameMapping(canonicalReq)
+				attemptCtx, attemptCancel := context.WithCancel(ctx)
+				noteRouteDrops(w, rc, p, canonicalReq)
+				rawCh, errCh := p.StreamChatCompletion(attemptCtx, canonicalReq)
+				if rawCh == nil {
+					attemptCancel()
+					return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
+				}
+				chunk, err := waitForFirstStreamChunk(attemptCtx, rawCh, errCh)
+				if err != nil {
+					attemptCancel()
+					if attemptCtx.Err() != nil {
+						return deadlineAsTimeout(attemptCtx, err)
+					}
+					return err
+				}
+				recordServedBy(rc, p)
+				canonicalTranslator = translator
+				canonicalMapping = mapping
+				canonicalRawCh = rawCh
+				canonicalErrCh = errCh
+				canonicalFirst = chunk
+				canonicalStreamCtx = attemptCtx
+				canonicalStreamCancel = attemptCancel
+				return nil
+			})
+		}
+		return callNative(ctx, rc, ap, body)
 	}); err != nil {
 		if stream != nil {
 			stream.Close()
@@ -501,6 +633,11 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			h.setAgentccHeaders(w, rc)
 		}
 		writeAnthropicErrorFromError(w, err)
+		return
+	}
+
+	if canonicalFirst != nil {
+		h.relayAnthropicCanonicalStream(ctx, canonicalStreamCtx, canonicalStreamCancel, w, rc, canonicalTranslator, canonicalMapping, canonicalRawCh, canonicalErrCh, canonicalFirst)
 		return
 	}
 
@@ -666,19 +803,35 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 ) {
 	// Without this the pipeline sees a nil rc.Request.
 	rc.Request = canonicalReq
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
+	originalModel := canonicalReq.Model
 	mapping := takeToolNameMapping(canonicalReq)
 
 	var canonicalResp *models.ChatCompletionResponse
-	err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
-		noteRouteDrops(w, rc, provider, canonicalReq)
+	callCanonical := func(ctx context.Context, rc *models.RequestContext, target providers.Provider) error {
+		noteRouteDrops(w, rc, target, canonicalReq)
 		var callErr error
-		canonicalResp, callErr = provider.ChatCompletion(ctx, canonicalReq)
+		canonicalResp, callErr = target.ChatCompletion(ctx, canonicalReq)
 		if callErr != nil {
 			return callErr
 		}
-		recordServedBy(rc, provider)
+		recordServedBy(rc, target)
 		rc.Response = canonicalResp
 		return nil
+	}
+	err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, upstreamModel string) error {
+				canonicalReq.Model = upstreamModel
+				return callCanonical(ctx, rc, p)
+			})
+			if err != nil {
+				canonicalReq.Model = originalModel
+			}
+			return err
+		}
+		return callCanonical(ctx, rc, provider)
 	})
 	if err != nil {
 		var apiErr *models.APIError
@@ -783,6 +936,9 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	canonicalReq *models.ChatCompletionRequest,
 ) {
 	rc.Request = canonicalReq
+	h.prepareFallbackCandidates(ctx, rc, nil)
+	boundFallback := rc.FallbackModel
+	originalModel := canonicalReq.Model
 	mapping := takeToolNameMapping(canonicalReq)
 	streamCtx, streamCancel := context.WithCancel(ctx)
 	defer streamCancel()
@@ -791,22 +947,20 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	var errCh <-chan error
 	var firstChunk *models.StreamChunk
 
-	// Pre-plugins run before the upstream stream opens; post-plugins wait for
-	// the final chunk, which is where usage arrives.
-	if err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+	startStream := func(ctx context.Context, rc *models.RequestContext, target providers.Provider) error {
 		// Do not commit a 200/SSE response until the upstream has actually
 		// produced a chunk. Vertex can terminate before its first chunk (for
 		// example, an unexpected EOF), which must remain a retryable HTTP error.
-		noteRouteDrops(w, rc, provider, canonicalReq)
+		noteRouteDrops(w, rc, target, canonicalReq)
 		for attempt := 0; attempt < 2; attempt++ {
-			rawChunkCh, errCh = provider.StreamChatCompletion(streamCtx, canonicalReq)
+			rawChunkCh, errCh = target.StreamChatCompletion(streamCtx, canonicalReq)
 			if rawChunkCh == nil {
 				return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
 			}
 			chunk, err := waitForFirstStreamChunk(streamCtx, rawChunkCh, errCh)
 			if err == nil {
 				firstChunk = chunk
-				recordServedBy(rc, provider)
+				recordServedBy(rc, target)
 				return nil
 			}
 			// A stream that never started because the deadline passed is a
@@ -826,6 +980,22 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			}
 		}
 		return models.ErrInternal("upstream stream did not start")
+	}
+
+	// Pre-plugins run before the upstream stream opens; post-plugins wait for
+	// the final chunk, which is where usage arrives.
+	if err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, nil, func(p providers.Provider, upstreamModel string) error {
+				canonicalReq.Model = upstreamModel
+				return startStream(ctx, rc, p)
+			})
+			if err != nil {
+				canonicalReq.Model = originalModel
+			}
+			return err
+		}
+		return startStream(ctx, rc, provider)
 	}); err != nil {
 		writeAnthropicErrorFromError(w, err)
 		return
@@ -841,6 +1011,21 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		writeAnthropicErrorFromError(w, models.ErrInternal("no stream from provider"))
 		return
 	}
+	h.relayAnthropicCanonicalStream(ctx, streamCtx, streamCancel, w, rc, translator, mapping, rawChunkCh, errCh, firstChunk)
+}
+
+func (h *Handlers) relayAnthropicCanonicalStream(
+	ctx context.Context,
+	streamCtx context.Context,
+	streamCancel context.CancelFunc,
+	w http.ResponseWriter,
+	rc *models.RequestContext,
+	translator translation.InboundTranslator,
+	mapping map[string]string,
+	rawChunkCh <-chan models.StreamChunk,
+	errCh <-chan error,
+	firstChunk *models.StreamChunk,
+) {
 	// Reinsert the already-observed first chunk for the usage tee and
 	// Anthropic translator. Stop forwarding promptly if the client leaves.
 	startedChunks := make(chan models.StreamChunk)

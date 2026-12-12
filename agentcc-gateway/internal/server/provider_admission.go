@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -10,6 +11,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
+
+// errFallbackProviderUnsupported tells walkModelFallbacks that a candidate
+// provider does not implement the endpoint's interface so the walk excludes
+// that provider and tries the next provider or model.
+var errFallbackProviderUnsupported = errors.New("provider does not support endpoint")
 
 // admitProvider uses a traversal's registry snapshot and canonical configured ID.
 // Adapter identity chooses credentials; it never becomes a scope key.
@@ -134,6 +140,49 @@ func (h *Handlers) fallbackCandidates(rc *models.RequestContext) []string {
 	return candidates
 }
 
+// prepareFallbackCandidates arms Engine.Process to walk later permitted
+// fallbacks, or another permitted provider for the bound fallback, if a
+// plugin refuses the fallback resolved before the pipeline ran.
+func (h *Handlers) prepareFallbackCandidates(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig) {
+	rc.FallbackCandidates = h.fallbackCandidates(rc)
+	rc.FallbackAlternateProvider = h.alternateFallbackProviderCheck(ctx, rc, orgCfg)
+}
+
+// alternateFallbackProviderCheck returns a lazy predicate for Engine.Process
+// reporting whether the bound fallback model has another eligible provider
+// (other than the bound one) that satisfies allowed.
+func (h *Handlers) alternateFallbackProviderCheck(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig) func(func(string) bool) bool {
+	if rc.FallbackModel == "" || rc.Provider == "" || h.registry == nil {
+		return nil
+	}
+	model := rc.FallbackModel
+	boundProvider := rc.Provider
+	if orgCfg == nil && h.tenantStore != nil {
+		orgCfg = h.tenantStore.Get(rc.Metadata["org_id"])
+	}
+	return func(allowed func(string) bool) bool {
+		excluded := map[string]bool{boundProvider: true}
+		for ctx.Err() == nil {
+			_, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, model, excluded)
+			if !ok || excluded[id] {
+				return false
+			}
+			excluded[id] = true
+			refusal, stop := scheduledCandidateRefusal(ctx, model, upstream, id, h.scheduledGroupsFor(model))
+			if stop {
+				return false
+			}
+			if refusal != nil || !h.keyProviderAllowed(rc, id) {
+				continue
+			}
+			if allowed == nil || allowed(id) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 // resolvedFallbackRefused reports whether the pipeline refused the fallback
 // model the provider was resolved for, bound, or that provider, and put
 // another candidate in its place. The provider bound for it must then not be
@@ -167,14 +216,32 @@ func refusedFallbackError(rc *models.RequestContext) error {
 // and that arrives here already as a dispatch rejection; a key that is gone,
 // changed or inactive by the time a candidate is checked refuses the job too.
 func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, originalModel string, firstErr error, ordinaryEligible bool, call func(providers.Provider) error) error {
+	return h.walkModelFallbacks(ctx, rc, orgCfg, originalModel, firstErr, ordinaryEligible, func(p providers.Provider, _ string) error {
+		return call(p)
+	})
+}
+
+// callResolvedModelFallbacks walks the fallback chain after Engine.Process
+// refused the fallback model or provider bound before the pipeline ran. Each
+// candidate passes key and pipeline model/provider checks before dispatch is
+// invoked with the resolved provider and upstream model name.
+func (h *Handlers) callResolvedModelFallbacks(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, dispatch func(providers.Provider, string) error) error {
+	return h.walkModelFallbacks(ctx, rc, orgCfg, rc.Model, refusedFallbackError(rc), true, dispatch)
+}
+
+func (h *Handlers) walkModelFallbacks(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, originalModel string, firstErr error, ordinaryEligible bool, dispatch func(providers.Provider, string) error) error {
 	if rejected := routing.DispatchRejection(firstErr); rejected != nil {
 		return rejected
 	}
 	if ctx.Err() != nil || (!routing.IsAdmissionRefusal(firstErr) && !ordinaryEligible) {
 		return firstErr
 	}
+	if orgCfg == nil && h.tenantStore != nil {
+		orgCfg = h.tenantStore.Get(rc.Metadata["org_id"])
+		rc.AddLogSecrets(orgCfg.ProviderSecrets()...)
+	}
 	originalProvider := rc.Provider
-	originalMatch := rc.Metadata["org_provider_model_match"]
+	originalMatch, hadMatch := rc.Metadata["org_provider_model_match"]
 	originalOverride := rc.Flags.UpstreamOverride
 	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	originalFallback := rc.FallbackModel
@@ -190,7 +257,7 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 		}
 		for ctx.Err() == nil {
 			p, id, resolvedModel, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, model, excluded)
-			if !ok || ctx.Err() != nil {
+			if !ok || excluded[id] || ctx.Err() != nil {
 				break
 			}
 			// Check the candidate against the key as it is now, before anything
@@ -211,12 +278,20 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 				excluded[id] = true
 				continue
 			}
-			rc.Provider, rc.Request.Model = id, resolvedModel
+			rc.Provider = id
+			if rc.Request != nil {
+				rc.Request.Model = resolvedModel
+			}
+			if base, exists := h.registry.GetProvider(id); !exists || base != p {
+				rc.Metadata["org_provider_model_match"] = model
+			} else {
+				delete(rc.Metadata, "org_provider_model_match")
+			}
 			// The upstream name serves the candidate's own logical model, which
 			// the key was just checked against.
 			rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: model, Upstream: resolvedModel}
 			rc.Flags.FallbackAccessGroupModel = model
-			err := call(p)
+			err := dispatch(p, resolvedModel)
 			if err == nil {
 				rc.Flags.FallbackUsed = true
 				// Spend is charged to the model that served the request.
@@ -224,6 +299,10 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 				rc.Metadata["original_model"] = originalModel
 				rc.Metadata["fallback_model"] = resolvedModel
 				return nil
+			}
+			if errors.Is(err, errFallbackProviderUnsupported) {
+				excluded[id] = true
+				continue
 			}
 			if rejected := routing.DispatchRejection(err); rejected != nil {
 				return rejected
@@ -237,8 +316,15 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 			excluded[id] = true
 		}
 	}
-	rc.Request.Model, rc.Provider = originalModel, originalProvider
-	rc.Metadata["org_provider_model_match"] = originalMatch
+	if rc.Request != nil {
+		rc.Request.Model = originalModel
+	}
+	rc.Provider = originalProvider
+	if hadMatch {
+		rc.Metadata["org_provider_model_match"] = originalMatch
+	} else {
+		delete(rc.Metadata, "org_provider_model_match")
+	}
 	rc.Flags.UpstreamOverride = originalOverride
 	rc.Flags.FallbackAccessGroupModel = originalGroupModel
 	rc.FallbackModel = originalFallback

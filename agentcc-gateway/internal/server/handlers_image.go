@@ -68,6 +68,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// Resolve provider.
@@ -104,13 +105,33 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := ip.CreateImage(ctx, rc.ImageRequest)
+	h.prepareFallbackCandidates(ctx, rc, orgCfg)
+	boundFallback := rc.FallbackModel
+	originalModel := rc.ImageRequest.Model
+	callImage := func(ctx context.Context, rc *models.RequestContext, target providers.ImageProvider) error {
+		resp, err := target.CreateImage(ctx, rc.ImageRequest)
 		if err != nil {
 			return err
 		}
 		rc.ImageResponse = resp
 		return nil
+	}
+	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
+		if resolvedFallbackRefused(rc, boundFallback) {
+			err := h.callResolvedModelFallbacks(ctx, rc, orgCfg, func(p providers.Provider, upstreamModel string) error {
+				fbIP, ok := p.(providers.ImageProvider)
+				if !ok {
+					return errFallbackProviderUnsupported
+				}
+				rc.ImageRequest.Model = upstreamModel
+				return callImage(ctx, rc, fbIP)
+			})
+			if err != nil {
+				rc.ImageRequest.Model = originalModel
+			}
+			return err
+		}
+		return callImage(ctx, rc, ip)
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
