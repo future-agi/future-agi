@@ -815,10 +815,15 @@ def test_rl_sessions_record_call_stores_visual_digest_pointers_without_image_byt
     from simulate.services import rl_sessions
 
     captured_updates: list[dict] = []
-    fake_session = SimpleNamespace(moves=[], finished_at=None)
+    fake_session = SimpleNamespace(
+        moves=[], finished_at=None, speech_tool="say", moves_truncated=False
+    )
 
     class _FakeQS:
-        def select_for_update(self):
+        def select_for_update(self, *args, **kwargs):
+            return self
+
+        def select_related(self, *args, **kwargs):
             return self
 
         def get(self, **kwargs):

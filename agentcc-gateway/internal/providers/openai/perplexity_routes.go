@@ -65,8 +65,12 @@ func (p *Provider) UnsupportedChatRoute(req *models.ChatCompletionRequest) *mode
 // body, for a model it does not serve on chat completions; that is the
 // request's route, not an outage, so it is a 400 rather than a 502.
 func (p *Provider) chatProviderError(model string, status int, body []byte) *models.APIError {
-	apiErr := parseProviderError(status, body)
-	if status != http.StatusNotFound || apiErr.Status != http.StatusBadGateway || !p.isPerplexity() {
+	return p.chatProviderErrorWithHeaders(model, status, nil, body)
+}
+
+func (p *Provider) chatProviderErrorWithHeaders(model string, status int, header http.Header, body []byte) *models.APIError {
+	apiErr := parseProviderErrorWithHeaders(status, header, body)
+	if status != http.StatusNotFound || !p.isPerplexity() {
 		return apiErr
 	}
 	routeErr := models.ErrBadRequest("route_not_supported_upstream", fmt.Sprintf(

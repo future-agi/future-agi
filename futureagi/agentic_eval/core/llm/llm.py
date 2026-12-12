@@ -357,6 +357,9 @@ class LLM:
             # Left as None, not an SDK client, when no OpenRouter key is set.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             if openrouter_key is not None:
+                self.provider_api_keys["openrouter"] = openrouter_key
+                if self.api_key is None:
+                    self.api_key = openrouter_key
                 self.llm_client = OpenAI(
                     base_url="https://openrouter.ai/api/v1",
                     api_key=openrouter_key,
@@ -371,6 +374,9 @@ class LLM:
             # requests check for it with _require_direct_client.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             if xai_key is not None:
+                self.provider_api_keys["xai"] = xai_key
+                if self.api_key is None:
+                    self.api_key = xai_key
                 self.llm_client = OpenAI(
                     base_url="https://api.x.ai/v1",
                     api_key=xai_key,
@@ -464,14 +470,28 @@ class LLM:
     def _endpoint_key(self, api_key: Any, env_var: str) -> str | None:
         """Key for an OpenAI-compatible client on ``self.provider``'s endpoint.
 
-        A string key from the caller wins, then ``env_var``. A dict credential
-        (a custom model's JSON, sent through litellm with its own api_base) is
-        never used for this endpoint: with no env key, ``None`` is returned and
-        no direct client is built. Any other missing key raises ``ValueError``.
+        A string key from the caller wins, then ``env_var``, then the
+        organization's AI Gateway BYOK key when ``self.org_id`` is set. A dict
+        credential (a custom model's JSON, sent through litellm with its own
+        api_base) is never used for this endpoint: with no env key, ``None`` is
+        returned and no direct client is built. Any other missing key raises
+        ``ValueError``.
         """
         if isinstance(api_key, dict):
-            return optional_provider_key(None, env_var)
-        return required_provider_key(self.provider, api_key, env_var)
+            return optional_provider_key(
+                None,
+                env_var,
+                provider=self.provider,
+                organization_id=getattr(self, "org_id", None),
+                workspace_id=getattr(self, "workspace_id", None),
+            )
+        return required_provider_key(
+            self.provider,
+            api_key,
+            env_var,
+            organization_id=getattr(self, "org_id", None),
+            workspace_id=getattr(self, "workspace_id", None),
+        )
 
     def _require_direct_client(self, attr: str) -> None:
         """Raise before a direct-client request when no client was built."""
