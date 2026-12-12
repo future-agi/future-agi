@@ -34,7 +34,7 @@ func (s *Server) HandleSSE(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.Header.Get("MCP-Session-Id")
 	session, err := s.resumeSession(r.Context(), sessionID, r)
 	if err != nil {
-		http.Error(w, "session store unavailable", http.StatusServiceUnavailable)
+		http.Error(w, "session store unavailable, try again", http.StatusServiceUnavailable)
 		return
 	}
 	if session == nil {

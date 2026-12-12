@@ -22,6 +22,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/files"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/tenancy"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
@@ -65,6 +66,7 @@ func newSharedStoreReplica(t *testing.T, upstreamURL string, client *redisstate.
 
 	keys := auth.NewKeyStore(cfg.Auth)
 	orgs := tenant.NewStore()
+	orgs.Set("alpha", &tenant.OrgConfig{})
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +79,11 @@ func newSharedStoreReplica(t *testing.T, upstreamURL string, client *redisstate.
 		srv = New(cfg, "", registry, engine, keys, nil, nil, nil, testModelDBPtr(), orgs, nil)
 	}
 	srv.ready.Store(true)
+	if m := srv.MCP(); m != nil {
+		mgr := tenancy.New(tenancy.Options{Store: srv.TenantStore, MCP: cfg.MCP, Deps: m.Deps, Adopt: m.StaticClients, Publish: m.SetStaticClient})
+		m.SetTenancy(mgr)
+		t.Cleanup(func() { _ = mgr.Close(context.Background()) })
+	}
 
 	var stopOnce sync.Once
 	var stopErr error
@@ -461,9 +468,9 @@ func TestSharedStores_CrossReplicaAndRestartHTTP(t *testing.T) {
 	if wMCPListB.Code != http.StatusOK {
 		t.Fatalf("MCP tools/list on B: %d %s", wMCPListB.Code, wMCPListB.Body.String())
 	}
-	wMCPStatusB := doReplicaHTTP(replicaB, http.MethodGet, "/-/mcp/status", replicaAdminToken, nil, nil)
-	if wMCPStatusB.Code != http.StatusOK || !strings.Contains(wMCPStatusB.Body.String(), `"sessions":1`) {
-		t.Fatalf("MCP status on B: %d %s", wMCPStatusB.Code, wMCPStatusB.Body.String())
+	wMCPStatusB := doReplicaHTTP(replicaB, http.MethodGet, "/-/mcp/status?org_id=alpha", replicaAdminToken, nil, nil)
+	if wMCPStatusB.Code != http.StatusOK || replicaB.mcp.SessionCount() != 1 {
+		t.Fatalf("MCP status on B: %d %s (sessions=%d)", wMCPStatusB.Code, wMCPStatusB.Body.String(), replicaB.mcp.SessionCount())
 	}
 
 	// --- 6. Queued async takeover after replica A's worker stops (non-bearer auth re-binding on B) ---

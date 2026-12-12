@@ -145,6 +145,16 @@ func matchesHostOrSubdomain(host, blocked string) bool {
 	return host == blocked || strings.HasSuffix(host, "."+blocked)
 }
 
+// knownProductionDevHosts are official production SaaS API origins whose
+// canonical vendor hostname uses a "dev" label (e.g. Microsoft Azure DevOps).
+var knownProductionDevHosts = map[string]bool{
+	"dev.azure.com":     true,
+	"dev.to":            true,
+	"dev.dixa.io":       true,
+	"dev.slicktext.com": true,
+	"dev.zuplo.com":     true,
+}
+
 func isNonProductionHostLabel(label string) bool {
 	switch label {
 	case "demo", "sandbox", "example", "try", "test", "uat", "staging", "stage", "dev":
@@ -173,8 +183,16 @@ func CheckBlockedFixedRestOrigin(host, appID string, hasHostSelector bool) strin
 		}
 	}
 	isPlaceholder := false
-	for _, label := range strings.Split(h, ".") {
-		if isNonProductionHostLabel(label) {
+	labels := strings.Split(h, ".")
+	// Exclude the TLD (final label) from non-production label checks so
+	// legitimate .dev production domains (e.g. api.depot.dev) are allowed,
+	// while subdomain/registrable labels like dev.example.com or demo.goharbor.io remain blocked.
+	checkCount := len(labels)
+	if checkCount >= 2 {
+		checkCount--
+	}
+	for i, label := range labels {
+		if i < checkCount && isNonProductionHostLabel(label) && !(label == "dev" && knownProductionDevHosts[h]) {
 			return fmt.Sprintf("targets a non-production/demo/test host label %q and cannot be shipped as a fixed origin", label)
 		}
 		if strings.HasPrefix(label, "your-") {

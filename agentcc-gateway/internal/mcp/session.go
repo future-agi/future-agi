@@ -327,6 +327,9 @@ func (sm *SessionManager) resume(ctx context.Context, store SessionStore, id str
 	if err != nil {
 		return nil, err
 	}
+	if sm.redis != nil && sm.redis.exec == nil {
+		return nil, errSessionStore
+	}
 	payload, err := codec.Open(StatePurposeSession, id)
 	if err != nil {
 		return nil, nil
@@ -474,10 +477,20 @@ func (sm *SessionManager) Delete(id string) {
 
 // DeleteErr removes a session, returning a *StoreError on backend failure.
 func (sm *SessionManager) DeleteErr(id string) error {
+	sm.sessions.Delete(id)
 	if sm.redis != nil {
+		if codec, err := sm.codec(); err == nil {
+			if payload, err := codec.Open(StatePurposeSession, id); err == nil {
+				var tok sessionToken
+				if json.Unmarshal(payload, &tok) == nil {
+					if delErr := sm.redis.Delete(context.Background(), sessionKey(tok.Org, SessionHash(id))); delErr != nil {
+						return delErr
+					}
+				}
+			}
+		}
 		return sm.redis.delete(id)
 	}
-	sm.sessions.Delete(id)
 	return nil
 }
 

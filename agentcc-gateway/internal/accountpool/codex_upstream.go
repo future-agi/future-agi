@@ -15,10 +15,7 @@ import (
 )
 
 const (
-	// DefaultCodexResponsesURL is OpenAI's official ChatGPT Codex backend endpoint.
-	DefaultCodexResponsesURL = "https://chatgpt.com/backend-api/codex/responses"
-	codexOriginatorHeader    = "codex_cli_rs"
-	codexOpenAIBetaHeader    = "responses=experimental"
+	codexOriginatorHeader = "codex_cli_rs"
 )
 
 // IsCodexOAuthAccount reports whether acct/creds represent an OpenAI Codex OAuth
@@ -94,7 +91,7 @@ func (p *CodexUpstreamProvider) Close() error { return nil }
 // ListModels returns the default Codex subscription models.
 func (p *CodexUpstreamProvider) ListModels(_ context.Context) ([]models.ModelObject, error) {
 	now := time.Now().Unix()
-	list := DefaultCodexModels()
+	list := codexFallbackModels()
 	out := make([]models.ModelObject, 0, len(list))
 	for _, id := range list {
 		out = append(out, models.ModelObject{

@@ -171,6 +171,9 @@ func writeSessionStoreUnavailable(w http.ResponseWriter, id json.RawMessage) {
 func (s *Server) sessionStore() SessionStore {
 	switch st := s.Deps().SessionStore.(type) {
 	case nil, *memorySessionStore:
+		if s.sessions != nil && s.sessions.redis != nil {
+			return s.sessions.redis
+		}
 		return s.sessions.mem
 	default:
 		return st

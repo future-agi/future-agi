@@ -595,9 +595,9 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 	}
 }
 
-// DefaultCodexModels returns the static fallback model list for OpenAI Codex OAuth subscriptions
+// codexFallbackModels returns the static fallback model list for OpenAI Codex OAuth subscriptions
 // when live provider model discovery is unavailable.
-func DefaultCodexModels() []string {
+func codexFallbackModels() []string {
 	return []string{"gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "o4-mini"}
 }
 
@@ -606,7 +606,7 @@ func DefaultCodexModels() []string {
 func DefaultModelsForProvider(provider string) []string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "openai-codex", "codex", "chatgpt":
-		return DefaultCodexModels()
+		return codexFallbackModels()
 	case "openai", "openai-oidc":
 		return []string{"gpt-6.2-sol", "gpt-6.1-terra", "gpt-4.1", "gpt-4o", "gpt-4o-mini"}
 	case "anthropic":

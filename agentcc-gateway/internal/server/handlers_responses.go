@@ -87,7 +87,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// pipeline, so no output check here can read it: the guardrail
 	// plugin refuses the request when a check on the answer would block.
 	background := false
-	if raw, ok := req.Extra["background"]; ok && bytes.Equal(bytes.TrimSpace(raw), []byte("true")) {
+	if (req.Background != nil && *req.Background) || bytes.Equal(bytes.TrimSpace(req.Extra["background"]), []byte("true")) {
 		background = true
 		rc.MarkAnswerUnavailable(answerOfBackgroundResponse)
 	}
@@ -513,7 +513,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	// is not a response is the upstream's error: it is stored and served
 	// with its URL credentials removed.
 	respBody = redactResponsesBody(respBody)
-	h.rememberResponse(respBody, ownerOrgID, continuation, true)
+	h.rememberResponse(respBody, ownerOrgID, continuation, true, false)
 
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
@@ -680,7 +680,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		answer.holdAll()
 	}
 	usage := responsesStreamUsage{onResponse: func(body []byte) {
-		h.rememberResponse(body, ownerOrgID, continuation, false)
+		h.rememberResponse(body, ownerOrgID, continuation, false, true)
 	}}
 	// A budgeted key's stream is priced however it ends (CN22c), and any
 	// stream that relayed output is priced when it ends without usage: the
@@ -836,7 +836,7 @@ relay:
 	// rememberResponse also enforces the request and response storage opt-outs
 	// and keeps the same tenant and upstream binding as non-streamed responses.
 	if ended && usage.completed && !usage.finalSkipped && pipelineErr(rc, nil) == nil {
-		h.rememberResponse(usage.response, ownerOrgID, continuation, true)
+		h.rememberResponse(usage.response, ownerOrgID, continuation, true, true)
 	}
 	if terminal != nil {
 		// The terminal event the metadata waited on, now that the

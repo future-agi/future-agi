@@ -579,7 +579,7 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 			return nil, err
 		}
 	} else if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "openai-codex" {
-		modelsList = DefaultCodexModels()
+		modelsList = codexFallbackModels()
 	} else {
 		modelsList = DefaultModelsForProvider(provider)
 	}
@@ -1938,7 +1938,7 @@ func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, se
 	if IsCodexOAuthAccount(acct, CredentialMaterial{}) {
 		// ChatGPT/Codex OAuth tokens do not expose api.openai.com/v1/models;
 		// report static fallback honestly rather than counting as live-synced.
-		return DefaultCodexModels(), true, nil
+		return codexFallbackModels(), true, nil
 	}
 	if m.refreshClient == nil {
 		return nil, false, errors.New("model refresh HTTP client unavailable")

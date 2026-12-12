@@ -56,9 +56,10 @@ func (ks *KeyStore) BindScheduledKey(ctx context.Context, id ScheduledIdentity) 
 		DeniedTools:      append([]string(nil), key.DeniedTools...),
 		MCPAllowedTools:  append([]string(nil), key.MCPAllowedTools...),
 		MCPDeniedTools:   append([]string(nil), key.MCPDeniedTools...),
-		RateLimitRPM:     key.RateLimitRPM,
-		RateLimitTPM:     key.RateLimitTPM,
-		CreatedAt:        key.CreatedAt,
+		RateLimitRPM:        key.RateLimitRPM,
+		RateLimitTPM:        key.RateLimitTPM,
+		MetadataEnforcement: key.MetadataEnforcement,
+		CreatedAt:           key.CreatedAt,
 		UpdatedAt:        key.UpdatedAt,
 		ExpiresAt:        key.ExpiresAt,
 	}

@@ -55,7 +55,7 @@ func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers
 // A streaming created/in-progress event records ownership before exposing its
 // ID, but not a retrievable body: GET must not bypass output checks. The final
 // body is published only after those checks pass, as for non-streamed answers.
-func (h *Handlers) rememberResponse(body []byte, ownerOrgID string, c responseContinuation, readable bool) {
+func (h *Handlers) rememberResponse(body []byte, ownerOrgID string, c responseContinuation, readable bool, honorResponseOptOut bool) {
 	if h.responsesStore == nil || !c.store {
 		return
 	}
@@ -64,7 +64,7 @@ func (h *Handlers) rememberResponse(body []byte, ownerOrgID string, c responseCo
 		Store  *bool  `json:"store"`
 		Status string `json:"status"`
 	}
-	if json.Unmarshal(body, &parsed) != nil || parsed.ID == "" || (parsed.Store != nil && !*parsed.Store) {
+	if json.Unmarshal(body, &parsed) != nil || parsed.ID == "" || (honorResponseOptOut && parsed.Store != nil && !*parsed.Store) {
 		return
 	}
 	var refresh func(context.Context) ([]byte, error)
