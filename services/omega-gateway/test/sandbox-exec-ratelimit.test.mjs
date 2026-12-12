@@ -1,0 +1,214 @@
+// Agent sandbox exec/code/files rate class (`sandbox-exec`):
+// Verifies that /exec, /code, and /files are no longer throttled by the 5/s interactive
+// `write` bucket, sustain >= 40 concurrent exec/s per API key through the live gateway,
+// return 429 with `rateClass: "sandbox-exec"` when burst is exceeded, and fail closed
+// when the shared Redis store is unavailable.
+import test from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadConfig } from "../src/policy.mjs";
+import {
+  bucketsFor,
+  createMemoryStore,
+  createRateLimiter,
+  FALLBACK_CLASSES,
+  RATE_CLASSES,
+  STORE_OUTAGE_RETRY_SECONDS,
+} from "../src/ratelimit.mjs";
+import { compileRoutePolicy, loadRoutePolicy } from "../src/route-policy.mjs";
+import { rateClassOf } from "../src/rate-class.mjs";
+import {
+  cloudEnv,
+  fixtureManifest,
+  mintKeyAssertion,
+  startGateway,
+} from "./helpers.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const SELFHOST_POLICY_FILE = path.join(
+  here,
+  "..",
+  "config",
+  "selfhost-route-policy.json",
+);
+
+const IDENTITY = {
+  sub: "00000001-1111-4111-8111-111111111111",
+  orgId: "66666666-6666-4666-8666-666666666666",
+  workspaceId: "77777777-7777-4777-8777-777777777777",
+  ip: "198.51.100.42",
+};
+
+const EXEC_TEMPLATE = "/workspace/x-fixture/sandboxes/{id}/exec";
+const EXEC_PATH = "/workspace/x-fixture/sandboxes/sbx-1/exec";
+
+const manifest = fixtureManifest((raw) => ({
+  ...raw,
+  routes: [
+    ...raw.routes,
+    {
+      method: "POST",
+      path: EXEC_TEMPLATE,
+      role: "member",
+      body: "json",
+      timeout: "stream",
+      rate: "write",
+    },
+  ],
+}));
+
+const routePolicy = compileRoutePolicy({
+  schemaVersion: "omega-gateway-route-policy/v1",
+  about: "sandbox-exec rate class test policy",
+  products: {
+    schemaVersion: "omega-route-products/v1",
+    about: "sandbox-exec test products",
+    products: ["sandboxes"],
+    routes: [{ prefix: "/workspace/x-fixture/sandboxes", product: "sandboxes" }],
+    whilePaused: [],
+  },
+  sessionOnly: [],
+  rateClasses: {
+    [`POST ${EXEC_TEMPLATE}`]: "sandbox-exec",
+  },
+  triggerSignature: [],
+});
+
+const configFor = (t) => loadConfig(cloudEnv(t));
+
+test("sandbox-exec rate class provides agent-grade throughput and fails closed on store outage", async () => {
+  assert.deepEqual(RATE_CLASSES["sandbox-exec"], [
+    { scope: "user", capacity: 100, perSecond: 50 },
+    { scope: "workspace", capacity: 300, perSecond: 150 },
+  ]);
+  assert.equal(FALLBACK_CLASSES.includes("sandbox-exec"), false);
+
+  const broken = {
+    kind: "redis",
+    async take() {
+      throw new Error("redis unavailable");
+    },
+    close() {},
+  };
+  const limiter = createRateLimiter({ store: broken });
+  assert.deepEqual(await limiter.take("sandbox-exec", IDENTITY), {
+    allowed: false,
+    unavailable: true,
+    retryAfterSeconds: STORE_OUTAGE_RETRY_SECONDS,
+    store: "unavailable",
+  });
+});
+
+test("selfhost-route-policy.json maps sandbox exec, code, and file writes to sandbox-exec", () => {
+  const { policy, reason } = loadRoutePolicy(SELFHOST_POLICY_FILE);
+  assert.equal(reason, undefined);
+  assert.ok(policy);
+  for (const id of [
+    "POST /workspace/sandboxes/{sandbox}/exec",
+    "POST /workspace/sandboxes/{sandbox}/code",
+    "PUT /workspace/sandboxes/{sandbox}/files/{filePath}",
+    "PUT /workspace/sandboxes/{sandbox}/upload/{filePath}",
+    "DELETE /workspace/sandboxes/{sandbox}/files/{filePath}",
+    "POST /workspace/sandboxes/{sandbox}/move",
+  ]) {
+    assert.equal(policy.rateClasses[id], "sandbox-exec", id);
+  }
+  assert.equal(
+    rateClassOf(
+      { method: "POST", path: "/workspace/sandboxes/{sandbox}/exec", rate: "write" },
+      policy.rateClasses,
+    ),
+    "sandbox-exec",
+  );
+});
+
+test("live gateway sustains > 40 concurrent sandbox exec/s per member without write-class 429s and enforces sandbox-exec burst cap", async (t) => {
+  const { base, calls } = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+  });
+
+  // Fire 60 concurrent /exec requests (6x the old 10-burst interactive write limit).
+  // Under the old `write` class (5/s, burst 10), 50 of 60 failed with 429 rateClass="write"!
+  const t0 = performance.now();
+  const batch = await Promise.all(
+    Array.from({ length: 60 }, (_, idx) => {
+      const token = mintKeyAssertion({
+        sub: IDENTITY.sub,
+        org_id: IDENTITY.orgId,
+        workspace_id: IDENTITY.workspaceId,
+        role: "member",
+        products: { sandboxes: "active" },
+      });
+      return fetch(`${base}${EXEC_PATH}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ command: "echo ok" }),
+      });
+    }),
+  );
+  const elapsedSec = (performance.now() - t0) / 1000;
+  const okCount = batch.filter((res) => res.status === 200).length;
+  const throughput = okCount / elapsedSec;
+  assert.equal(okCount, 60, `expected all 60 execs to pass, got ${okCount}`);
+  assert.equal(calls.upstream.length, 60);
+  assert.ok(
+    throughput >= 40,
+    `expected >= 40 exec/s through live gateway, measured ${throughput.toFixed(1)}/s`,
+  );
+
+  // Confirm 429 through live gateway reports rateClass "sandbox-exec" once burst is exhausted.
+  const tightClasses = {
+    ...RATE_CLASSES,
+    "sandbox-exec": [
+      { scope: "user", capacity: 3, perSecond: 0.001 },
+      { scope: "workspace", capacity: 10, perSecond: 0.001 },
+    ],
+  };
+  const tight = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ classes: tightClasses }),
+  });
+  const callExec = (idx) =>
+    fetch(`${tight.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${mintKeyAssertion({
+          sub: IDENTITY.sub,
+          org_id: IDENTITY.orgId,
+          workspace_id: IDENTITY.workspaceId,
+          role: "member",
+          products: { sandboxes: "active" },
+        })}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+  for (let i = 0; i < 3; i++) assert.equal((await callExec(i)).status, 200);
+  const refused = await callExec(4);
+  assert.equal(refused.status, 429);
+  const body = await refused.json();
+  assert.equal(body.error, "omega_rate_limited");
+  assert.equal(body.rateClass, "sandbox-exec");
+  assert.ok(Number(refused.headers.get("retry-after")) >= 1);
+  assert.equal(tight.calls.upstream.length, 3);
+
+  // Confirm bucket math directly for the real 100-burst user bucket.
+  const store = createMemoryStore();
+  const buckets = bucketsFor("sandbox-exec", IDENTITY);
+  const now = 9_000_000;
+  for (let i = 0; i < 100; i++) {
+    assert.equal((await store.take(buckets, now)).allowed, true);
+  }
+  const over = await store.take(buckets, now);
+  assert.equal(over.allowed, false);
+  assert.ok(over.retryAfterMs > 0);
+});

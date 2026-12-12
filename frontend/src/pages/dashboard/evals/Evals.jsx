@@ -77,6 +77,7 @@ const Evals = () => {
         />
         <EvalsListView />
       </Box>
+
       <Drawer
         anchor="right"
         open={drawerOpen}
@@ -101,6 +102,7 @@ const Evals = () => {
           {outlet}
         </EvalDrawerContext.Provider>
       </Drawer>
+
       <ConfirmDialog
         open={confirmDiscardOpen}
         onClose={handleKeepEditing}

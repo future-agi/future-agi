@@ -5,16 +5,11 @@ from typing import Any
 
 import structlog
 
+from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
-from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
-from tfc.utils.safe_traceback import sanitized_exception_traceback
-
-logger = structlog.get_logger(__name__)
-from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
@@ -22,10 +17,15 @@ from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
+    _is_deterministic_code_eval,
     _without_unconfigured_jev_label,
 )
-from tracer.utils.inline_evals import trigger_inline_eval
 from tfc.constants.api_calls import APICallStatusChoices
+from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
+from tfc.utils.safe_traceback import sanitized_exception_traceback
+from tracer.utils.inline_evals import trigger_inline_eval
+
+logger = structlog.get_logger(__name__)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -248,10 +248,11 @@ def _run_composite_eval(
     *,
     organization=None,
 ):
-    """Execute a composite EvalTemplate via the shared composite runner.
+    """Execute a composite eval template via the shared synchronous composite runner.
 
-    Returns the same dict shape as ``_run_eval`` so both sync and async SDK
-    evaluation paths work uniformly.
+    Children are metered and billed individually inside ``execute_composite_children_sync``
+    while the parent writes no duplicate parent charge. Returns the same dict shape as
+    ``_run_eval`` so both sync and async SDK evaluation paths work uniformly.
     """
     from model_hub.models.evals_metric import CompositeEvalChild
     from model_hub.utils.composite_execution import (
@@ -266,20 +267,26 @@ def _run_composite_eval(
         .order_by("order")
     )
     if not child_links:
-        raise StandaloneEvaluationError("Composite eval has no children.")
+        raise StandaloneEvalRequestError(
+            400,
+            "composite_eval_empty",
+            "Composite eval has no children.",
+        )
 
     prepared_children = {
         str(link.child_id): prepare_composite_child(link, org=organization)
         for link in child_links
     }
-    _params = (eval_config or {}).get("params") or {}
-    if isinstance(_params, dict) and _params:
-        _engine_runtime_config = {
-            **(eval_config or {}),
-            **{k: v for k, v in _params.items() if k not in ("params",)},
-        }
-    else:
-        _engine_runtime_config = eval_config or {}
+    _engine_runtime_config: dict[str, Any] = {}
+    if isinstance(eval_config, dict):
+        _params = eval_config.get("params") or {}
+        if isinstance(_params, dict) and _params:
+            _engine_runtime_config = {
+                **eval_config,
+                **{k: v for k, v in _params.items() if k != "params"},
+            }
+        else:
+            _engine_runtime_config = dict(eval_config)
 
     start_time = time.time()
     try:
@@ -599,23 +606,37 @@ def _run_eval(
                     ),
                 )
             ):
+                event_type = _get_billing_event_type(
+                    api_call_type,
+                    # The caller's model counts only while the run
+                    # keeps its Jev label.
+                    model
+                    if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
+                    else None,
+                    getattr(result, "model_used", None),
+                    evaluator=evaluator,
+                    eval_template=eval_template,
+                )
+                # Deterministic hosted code checks emit 1 completed check count
+                # (rated at $0.0005/check in Pricing V2), not fractional credit
+                # quantities on a judge meter.
+                is_code_check = _is_deterministic_code_eval(
+                    eval_template=eval_template,
+                    evaluator=evaluator,
+                    model=model,
+                    model_used=getattr(result, "model_used", None),
+                )
                 emit(
                     UsageEvent(
                         org_id=str(organization.id),
-                        event_type=_get_billing_event_type(
-                            api_call_type,
-                            # The caller's model counts only while the run
-                            # keeps its Jev label.
-                            model
-                            if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
-                            else None,
-                            getattr(result, "model_used", None),
-                            evaluator=evaluator,
-                        ),
-                        amount=credits,
+                        event_type=event_type,
+                        amount=1,
                         properties={
                             "source": "standalone_v2",
                             "source_id": str(eval_template.id),
+                            "unit": "check" if is_code_check else "run",
+                            "count_is_runs": True,
+                            "legacy_credits": str(credits),
                             "raw_cost_usd": str(actual_cost),
                             "log_id": str(api_call_log_row.log_id)
                             if api_call_log_row
@@ -655,6 +676,9 @@ def _format_standalone_eval_result(
         "output_type": eval_result.get("output", ""),
         "eval_id": eval_id,
     }
+    data = eval_result.get("data")
+    if isinstance(data, dict) and "children" in data:
+        result["data"] = data
     if skipped_step is not None:
         result[SKIPPED_STEP_KEY] = skipped_step
 
@@ -1068,10 +1092,13 @@ def _run_protect(
                             event_type=_get_api_call_type(
                                 "protect_flash" if protect_flash else "protect"
                             ),
-                            amount=credits,
+                            amount=1,
                             properties={
                                 "source": "standalone_v2",
                                 "source_id": str(eval_template.id),
+                                "unit": "check",
+                                "count_is_runs": True,
+                                "legacy_credits": str(credits),
                                 "raw_cost_usd": str(actual_cost),
                                 **token_usage_properties(token_usage),
                             },

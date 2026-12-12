@@ -892,6 +892,13 @@ func TestCircuitBreakerAuthoringAndReloadDefaults(t *testing.T) {
 	if cb := example.Routing.CircuitBreaker; cb.Enabled || cb.HalfOpenMaxProbes != 1 || !cb.GateDirectCalls {
 		t.Fatalf("copying the example must persist new-config settings with breakers off: %+v", cb)
 	}
+	rawExample, err := os.ReadFile("../../config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawExample), "X-Project-Name:") || !strings.Contains(string(rawExample), "project_name:") {
+		t.Fatal("config.example.yaml otel block must include X-Project-Name and project_name so the Future AGI collector accepts exported spans")
+	}
 	path := filepath.Join(t.TempDir(), "gateway.yaml")
 	for _, test := range []struct {
 		name    string
