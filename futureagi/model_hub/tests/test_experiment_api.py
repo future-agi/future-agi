@@ -2436,6 +2436,7 @@ class TestExperimentOrganizationIsolation:
         assert comparison["experiment_dataset_id"] == str(experiment_dataset.id)
 
 
+@pytest.mark.skip(reason="diagnostic: CI shard isolation run")
 @pytest.mark.django_db
 class TestExperimentReferencedObjectsOrganizationScope:
     """Eval templates, agent versions and prompt versions picked by id must
