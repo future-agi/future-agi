@@ -63,12 +63,27 @@ export type RunFromCodeTab = TabBase &
   );
 
 // The SDK releases after these carry `client.simulation.environments.run` and
-// `client.simulation.epochs`. Write the released numbers here when they ship.
+// `client.simulation.epochs`; the CLI needs this release or later. Both the
+// Needs line and the install commands are built from these, so an install
+// can't bring in an older release. Once those SDK releases ship, name each by
+// its first release, as the CLI is.
+const SDK_LAST_WITHOUT = Object.freeze({ python: "0.8.1", node: "0.3.1" });
+const CLI_FIRST_WITH = "0.3.0";
+
 export const CLIENT_NEEDS = Object.freeze({
-  python: "the futureagi Python SDK release after 0.8.1",
-  node: "the @future-agi/sdk release after 0.3.1",
-  cli: "@future-agi/cli 0.3.0 or later",
+  python: `the futureagi Python SDK release after ${SDK_LAST_WITHOUT.python}`,
+  node: `the @future-agi/sdk release after ${SDK_LAST_WITHOUT.node}`,
+  cli: `@future-agi/cli ${CLI_FIRST_WITH} or later`,
 });
+
+// Quoted, so the shell reads > as part of the version, not as a redirect.
+const CLIENT_INSTALL = Object.freeze({
+  python: `pip install --upgrade "futureagi>${SDK_LAST_WITHOUT.python}"`,
+  node: `npm install "@future-agi/sdk@>${SDK_LAST_WITHOUT.node}"`,
+  cli: `npm install -g "@future-agi/cli@>=${CLI_FIRST_WITH}"`,
+});
+
+const CLI_INSTALL_AND_SIGN_IN = `${CLIENT_INSTALL.cli} && fagi auth login`;
 
 export const RUN_FROM_CODE_COPY = Object.freeze({
   title: "Run from code",
@@ -94,13 +109,13 @@ export const RUN_FROM_CODE_COPY = Object.freeze({
 const baseUrlExport = (comment: string, sdkUrls?: SdkUrls | null) =>
   sdkUrls ? `\n${comment} export FI_BASE_URL="${sdkUrls.apiUrl}"` : "";
 
-const pySetup = (sdkUrls?: SdkUrls | null) => `# pip install --upgrade futureagi
+const pySetup = (sdkUrls?: SdkUrls | null) => `# ${CLIENT_INSTALL.python}
 # export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"${baseUrlExport("#", sdkUrls)}
 from fi import Client
 
 client = Client()`;
 
-const jsSetup = (sdkUrls?: SdkUrls | null) => `// npm install @future-agi/sdk
+const jsSetup = (sdkUrls?: SdkUrls | null) => `// ${CLIENT_INSTALL.node}
 // export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"${baseUrlExport("//", sdkUrls)}
 import { Client } from "@future-agi/sdk";
 
@@ -117,7 +132,7 @@ export function cliSteps({
     {
       title: "Install and sign in",
       body: "Once per machine. Sign in with an API key pair from Keys; in CI set FI_API_KEY and FI_SECRET_KEY instead.",
-      cmd: "npm install -g @future-agi/cli && fagi auth login",
+      cmd: CLI_INSTALL_AND_SIGN_IN,
     },
     {
       title: "Preview and estimate cost",
@@ -251,7 +266,7 @@ export function improveSteps({ envId }: RunFromCodeInput): RunFromCodeStep[] {
     {
       title: "Install and sign in",
       body: "Once per machine. Sign in with an API key pair from Keys; in CI set FI_API_KEY and FI_SECRET_KEY instead.",
-      cmd: "npm install -g @future-agi/cli && fagi auth login",
+      cmd: CLI_INSTALL_AND_SIGN_IN,
     },
     {
       title: "Start an Epoch",

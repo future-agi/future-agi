@@ -294,6 +294,45 @@ describe("Run from code", () => {
     ).toBeVisible();
   });
 
+  it("enforces client requirements in every copyable install", async () => {
+    renderMenu();
+    const { user, panel } = await openPanel();
+    const cliInstall =
+      'npm install -g "@future-agi/cli@>=0.3.0" && fagi auth login';
+    const tabs = [
+      {
+        tab: "CLI",
+        needs: "Needs @future-agi/cli 0.3.0 or later.",
+        install: cliInstall,
+      },
+      {
+        tab: "Python",
+        needs: "Needs the futureagi Python SDK release after 0.8.1.",
+        install: '# pip install --upgrade "futureagi>0.8.1"',
+      },
+      {
+        tab: "Node",
+        needs: "Needs the @future-agi/sdk release after 0.3.1.",
+        install: '// npm install "@future-agi/sdk@>0.3.1"',
+      },
+      {
+        tab: "Improve",
+        needs: "Needs @future-agi/cli 0.3.0 or later.",
+        install: cliInstall,
+      },
+    ];
+    for (const { tab, needs, install } of tabs) {
+      await user.click(within(panel).getByRole("button", { name: tab }));
+      expect(within(panel).getByText(needs)).toBeVisible();
+      // Every install line in the tab's code blocks, as it is copied.
+      const installs = within(panel)
+        .getAllByText((_, el) => el?.tagName === "PRE")
+        .flatMap((pre) => (pre.textContent ?? "").split("\n"))
+        .filter((line) => /\b(pip|npm) install\b/.test(line));
+      expect(installs).toEqual([install]);
+    }
+  });
+
   it("asks the coding agent about this environment and links the MCP setting", async () => {
     renderMenu();
     const { user, panel } = await openPanel();
