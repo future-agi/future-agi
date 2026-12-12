@@ -484,7 +484,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Set up Files API store.
 	var fileStore *files.Store
 	if redisClient != nil {
-		fileStore = files.NewRedisStore(redisClient, redisPrefix+"files:v1:")
+		fileStore = files.NewRedisStoreWithTTL(redisClient, redisPrefix+"files:v1:", cfg.Redis.FileTTL)
 	} else {
 		fileStore = files.NewStore()
 	}

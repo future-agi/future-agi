@@ -95,7 +95,7 @@ def audit_deletion(
     actor,
     source: str,
     api_key=None,
-    action: str = AuditAction.TRACES_DELETED,
+    action: str = getattr(AuditAction, "TRACES_DELETED", "traces.deleted"),
 ) -> None:
     AuditLog.objects.create(
         organization_id=project.organization_id,

@@ -13,8 +13,9 @@ import (
 
 const defaultRedisOpTimeout = 5 * time.Second
 
-// redisBackend stores Responses API records in Redis under {id}:resp hashes
-// with native TTL expiration so any gateway replica can read or delete them.
+// redisBackend stores Responses API records in Redis under {org_id:id}:resp
+// hashes with native TTL expiration so any gateway replica can read or delete
+// them while keeping identical upstream response IDs isolated per org.
 type redisBackend struct {
 	client *redisstate.Client
 	prefix string
@@ -34,7 +35,9 @@ func newRedisBackend(client *redisstate.Client, prefix string, ttl time.Duration
 	return b
 }
 
-func (b *redisBackend) respKey(id string) string { return b.prefix + "{" + id + "}:resp" }
+func (b *redisBackend) respKey(orgID, id string) string {
+	return b.prefix + "{" + orgID + ":" + id + "}:resp"
+}
 
 func (b *redisBackend) do(op string, fn func(rdb redis.UniversalClient) error) error {
 	if b.exec == nil {
@@ -58,7 +61,7 @@ return 1
 	respDeleteScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
 local stored_org = redis.call('HGET', KEYS[1], 'org_id') or ''
-if stored_org ~= '' and ARGV[1] ~= '' and stored_org ~= ARGV[1] then
+if stored_org ~= ARGV[1] then
   return 0
 end
 redis.call('DEL', KEYS[1])
@@ -77,7 +80,7 @@ func (b *redisBackend) put(rec *StoredResponse) error {
 
 	return b.do("put", func(rdb redis.UniversalClient) error {
 		return respPutScript.Run(ctx, rdb,
-			[]string{b.respKey(rec.ID)},
+			[]string{b.respKey(rec.OrgID, rec.ID)},
 			rec.OrgID,
 			rec.Body,
 			strconv.FormatInt(rec.CreatedAt.UnixNano(), 10),
@@ -93,7 +96,7 @@ func (b *redisBackend) get(id, orgID string) (*StoredResponse, error) {
 
 	var result *StoredResponse
 	err := b.do("get", func(rdb redis.UniversalClient) error {
-		fields, err := rdb.HGetAll(ctx, b.respKey(id)).Result()
+		fields, err := rdb.HGetAll(ctx, b.respKey(orgID, id)).Result()
 		if err != nil {
 			return err
 		}
@@ -101,7 +104,7 @@ func (b *redisBackend) get(id, orgID string) (*StoredResponse, error) {
 			return nil
 		}
 		storedOrg := fields["org_id"]
-		if storedOrg != "" && orgID != "" && storedOrg != orgID {
+		if storedOrg != orgID {
 			return nil
 		}
 		createdNs, _ := strconv.ParseInt(fields["created_ns"], 10, 64)
@@ -131,7 +134,7 @@ func (b *redisBackend) delete(id, orgID string) (bool, error) {
 
 	var deleted bool
 	err := b.do("delete", func(rdb redis.UniversalClient) error {
-		n, err := respDeleteScript.Run(ctx, rdb, []string{b.respKey(id)}, orgID).Int64()
+		n, err := respDeleteScript.Run(ctx, rdb, []string{b.respKey(orgID, id)}, orgID).Int64()
 		if err != nil {
 			return err
 		}
