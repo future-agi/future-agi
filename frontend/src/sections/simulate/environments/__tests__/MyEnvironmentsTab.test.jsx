@@ -255,7 +255,9 @@ describe("MyEnvironmentsTab", () => {
       screen.queryByRole("listitem", { name: "Build from code" }),
     ).toBeNull();
     expect(
-      screen.queryByPlaceholderText("Search by name, agent or status"),
+      screen.queryByPlaceholderText(
+        "Search by environment name, repository or exact ID",
+      ),
     ).toBeNull();
   });
 

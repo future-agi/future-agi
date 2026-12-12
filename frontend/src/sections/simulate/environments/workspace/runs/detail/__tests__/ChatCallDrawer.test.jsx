@@ -801,3 +801,62 @@ describe("ChatCallDrawer visual replay (Browser / CUA)", () => {
     mocks.callDetail = null;
   });
 });
+
+describe("ChatCallDrawer provider, words, and tool calls", () => {
+  it("shows neutral provider '-' when callDetail.provider is null and configured target when present", () => {
+    mocks.callDetail = {
+      provider: null,
+      turns: [
+        { role: "customer", text: "Check my order", at: 0 },
+        {
+          role: "tool",
+          text: "lookup_order",
+          at: 2,
+          toolCalls: [{ name: "lookup_order", arguments: { id: "A-1" } }],
+        },
+        { role: "agent", text: "It shipped", at: 5 },
+      ],
+      stats: { words: 5, toolCalls: 1 },
+      trial_state: null,
+    };
+
+    const { rerender } = render(
+      <ChatCallDrawer
+        task={{
+          id: "chat-call-neutral-provider",
+          status: "completed",
+          provider: "livekit",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Provider :").parentElement).toHaveTextContent(
+      "Provider :-",
+    );
+    expect(screen.getByText("Words").parentElement).toHaveTextContent("Words5");
+    expect(screen.getByText("Tool calls").parentElement).toHaveTextContent(
+      "Tool calls1",
+    );
+    expect(screen.getAllByTestId("tool-call-row")).toHaveLength(1);
+
+    mocks.callDetail = {
+      ...mocks.callDetail,
+      provider: "retell",
+    };
+    rerender(
+      <ChatCallDrawer
+        task={{
+          id: "chat-call-configured-provider",
+          status: "completed",
+          provider: "retell",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Provider :").parentElement).toHaveTextContent(
+      "Provider :retell",
+    );
+    mocks.callDetail = null;
+  });
+});

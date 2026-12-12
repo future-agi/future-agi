@@ -120,6 +120,10 @@ def call_agent_provider(call: CallExecution) -> str | None:
         if recorded:
             return cast("str | None", recorded)
         return _surface_provider_label(metadata)
+    if isinstance(metadata, dict) and "hosted_harness_receipt" in metadata:
+        return _configured_provider(
+            call.test_execution, getattr(call, "agent_version", None)
+        ) or _surface_provider_label(metadata)
     return (
         _configured_provider(call.test_execution, getattr(call, "agent_version", None))
         or _surface_provider_label(metadata if isinstance(metadata, dict) else None)
@@ -166,6 +170,14 @@ def call_agent_provider_expression() -> Case:
             call_metadata__has_key=HOSTED_TARGET_PROVIDER,
             then=Coalesce(recorded, surface_fallback, output_field=TextField()),
         ),
+        When(
+            call_metadata__has_key="hosted_harness_receipt",
+            then=Coalesce(
+                _configured_provider_expression(empty),
+                surface_fallback,
+                output_field=TextField(),
+            ),
+        ),
         default=Coalesce(
             _resolved_provider(empty), surface_fallback, output_field=TextField()
         ),
@@ -173,7 +185,7 @@ def call_agent_provider_expression() -> Case:
     )
 
 
-def _resolved_provider(empty: Value) -> Coalesce:
+def _configured_provider_expression(empty: Value) -> Coalesce:
     return Coalesce(
         NullIf(
             KeyTextTransform("provider", "agent_version__configuration_snapshot"), empty
@@ -185,6 +197,13 @@ def _resolved_provider(empty: Value) -> Coalesce:
             empty,
         ),
         NullIf(F("test_execution__agent_definition__provider"), empty),
+        output_field=TextField(),
+    )
+
+
+def _resolved_provider(empty: Value) -> Coalesce:
+    return Coalesce(
+        _configured_provider_expression(empty),
         Case(
             *(
                 # PostgreSQL sorts all non-objects below objects, and an empty
