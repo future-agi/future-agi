@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -22,6 +23,13 @@ const defaultRedisOpTimeout = 5 * time.Second
 //	{id}:data        string raw file bytes
 //	index:all        zset   all file IDs scored by created_at (Unix ms)
 //	index:org:{org}  zset   file IDs for org (or "" for unscoped files)
+//
+// An organization's stored bytes are counted under its own {org:<id>} hash
+// tag, so the quota check and the reservation run atomically on one slot:
+//
+//	usage:{org:<id>}:sizes     hash    file ID -> bytes
+//	usage:{org:<id>}:expiries  zset    file IDs scored by expiry (Unix ms)
+//	usage:{org:<id>}:total     string  bytes of the files still counted
 type redisBackend struct {
 	client *redisstate.Client
 	prefix string
@@ -45,6 +53,12 @@ func (b *redisBackend) metaKey(id string) string        { return b.prefix + "{" 
 func (b *redisBackend) dataKey(id string) string        { return b.prefix + "{" + id + "}:data" }
 func (b *redisBackend) allIndexKey() string             { return b.prefix + "index:all" }
 func (b *redisBackend) orgIndexKey(orgID string) string { return b.prefix + "index:org:" + orgID }
+
+// usageKeys are orgID's quota keys: sizes, expiries and total, in that order.
+func (b *redisBackend) usageKeys(orgID string) []string {
+	tag := b.prefix + "usage:{org:" + orgID + "}:"
+	return []string{tag + "sizes", tag + "expiries", tag + "total"}
+}
 
 func (b *redisBackend) do(op string, fn func(rdb redis.UniversalClient) error) error {
 	if b.exec == nil {
@@ -78,9 +92,104 @@ end
 redis.call('DEL', KEYS[1], KEYS[2])
 return {1, stored_org}
 `)
+	// fileReserveScript counts a file against its organization's quota. It
+	// first drops files whose expiry has passed, then reserves ARGV[2] bytes
+	// for file ARGV[1] only if the total stays within ARGV[5]. Returns 1 when
+	// reserved and 0 when the organization's storage is full.
+	// KEYS: sizes, expiries, total. ARGV: id, bytes, expires_at_ms, now_ms,
+	// max_org_bytes, ttl_ms.
+	fileReserveScript = redis.NewScript(`
+local now = tonumber(ARGV[4])
+local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now)
+for _, id in ipairs(expired) do
+  local n = redis.call('HGET', KEYS[1], id)
+  if n then
+    redis.call('HDEL', KEYS[1], id)
+    redis.call('DECRBY', KEYS[3], n)
+  end
+end
+if #expired > 0 then
+  redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
+end
+local used = tonumber(redis.call('GET', KEYS[3]) or '0')
+if used < 0 then used = 0 end
+local size = tonumber(ARGV[2])
+if used + size > tonumber(ARGV[5]) then
+  return 0
+end
+redis.call('HSET', KEYS[1], ARGV[1], size)
+redis.call('ZADD', KEYS[2], ARGV[3], ARGV[1])
+redis.call('SET', KEYS[3], used + size)
+local ttl = tonumber(ARGV[6])
+redis.call('PEXPIRE', KEYS[1], ttl)
+redis.call('PEXPIRE', KEYS[2], ttl)
+redis.call('PEXPIRE', KEYS[3], ttl)
+return 1
+`)
+	// fileReleaseScript stops counting file ARGV[1] against its organization.
+	// KEYS: sizes, expiries, total.
+	fileReleaseScript = redis.NewScript(`
+redis.call('ZREM', KEYS[2], ARGV[1])
+local n = redis.call('HGET', KEYS[1], ARGV[1])
+if not n then return 0 end
+redis.call('HDEL', KEYS[1], ARGV[1])
+if redis.call('DECRBY', KEYS[3], n) <= 0 then
+  redis.call('DEL', KEYS[3])
+end
+return 1
+`)
 )
 
-func (b *redisBackend) upload(f *StoredFile) error {
+// reserve counts size bytes of f (its content and the metadata stored with
+// it) against its organization's quota of maxOrgBytes. It returns
+// ErrOrgStorageFull when they do not fit.
+func (b *redisBackend) reserve(ctx context.Context, f *StoredFile, size, maxOrgBytes, ttlMs int64) error {
+	now := time.Now().UnixMilli()
+	reserved := false
+	if err := b.do("upload_reserve", func(rdb redis.UniversalClient) error {
+		n, err := fileReserveScript.Run(ctx, rdb, b.usageKeys(f.OrgID),
+			f.Meta.ID, size, now+ttlMs, now, maxOrgBytes, ttlMs,
+		).Int()
+		if err != nil {
+			return err
+		}
+		reserved = n == 1
+		return nil
+	}); err != nil {
+		return err
+	}
+	if !reserved {
+		return ErrOrgStorageFull
+	}
+	return nil
+}
+
+// release stops counting file id against orgID's quota. It runs on its own
+// deadline, since the write it follows may have failed by running out of its
+// own, and not through the circuit breaker, which that failure may just have
+// opened. It is best effort: a count it misses is dropped when the file's
+// expiry passes, and the miss is logged (without file, org or backend detail).
+func (b *redisBackend) release(orgID, id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+	run := func(rdb redis.UniversalClient) error {
+		return fileReleaseScript.Run(ctx, rdb, b.usageKeys(orgID), id).Err()
+	}
+	var err error
+	if b.client != nil {
+		err = run(b.client.Redis())
+	} else {
+		err = b.do("upload_release", run)
+	}
+	if err != nil {
+		slog.Warn("file store quota release failed; the file's bytes count against its organization until the file expires")
+	}
+}
+
+// upload stores f. With maxOrgBytes > 0 it first reserves the file's bytes
+// against its organization's quota and returns ErrOrgStorageFull, storing
+// nothing, when they do not fit.
+func (b *redisBackend) upload(f *StoredFile, maxOrgBytes int64) error {
 	metaJSON, err := json.Marshal(f.Meta)
 	if err != nil {
 		return &StoreError{Op: "upload"}
@@ -93,12 +202,28 @@ func (b *redisBackend) upload(f *StoredFile) error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 
+	if maxOrgBytes > 0 {
+		size := int64(len(f.Content) + len(metaJSON))
+		if err := b.reserve(ctx, f, size, maxOrgBytes, ttlMs); err != nil {
+			var se *StoreError
+			if errors.As(err, &se) && !se.CircuitOpen {
+				// The script ran or may have run, its reply lost: give the
+				// reservation back (a no-op if none was made). An open
+				// breaker never reached Redis.
+				b.release(f.OrgID, f.Meta.ID)
+			}
+			return err
+		}
+	}
+
 	if err := b.do("upload", func(rdb redis.UniversalClient) error {
 		return fileUploadScript.Run(ctx, rdb,
 			[]string{b.metaKey(f.Meta.ID), b.dataKey(f.Meta.ID)},
 			f.OrgID, string(metaJSON), f.Content, ttlMs,
 		).Err()
 	}); err != nil {
+		// The script may have run even though its reply was lost.
+		b.rollback(f, maxOrgBytes > 0)
 		return err
 	}
 
@@ -111,12 +236,34 @@ func (b *redisBackend) upload(f *StoredFile) error {
 		return pipeErr
 	}); err != nil {
 		// Best-effort rollback so an unindexed file is not left orphaned.
-		_ = b.do("upload_rollback", func(rdb redis.UniversalClient) error {
-			return rdb.Del(ctx, b.metaKey(f.Meta.ID), b.dataKey(f.Meta.ID)).Err()
-		})
+		b.rollback(f, maxOrgBytes > 0)
 		return err
 	}
 	return nil
+}
+
+// rollback removes a file whose upload failed part-way and, when reserved,
+// gives back its bytes. Like release, it runs on its own deadline and not
+// through the circuit breaker: a write the server applied but whose reply was
+// lost would otherwise stay stored, and uncounted, until it expires.
+func (b *redisBackend) rollback(f *StoredFile, reserved bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+	del := func(rdb redis.UniversalClient) error {
+		return rdb.Del(ctx, b.metaKey(f.Meta.ID), b.dataKey(f.Meta.ID)).Err()
+	}
+	var err error
+	if b.client != nil {
+		err = del(b.client.Redis())
+	} else {
+		err = b.do("upload_rollback", del)
+	}
+	if err != nil {
+		slog.Warn("file store upload rollback failed; the partial file stays until it expires")
+	}
+	if reserved {
+		b.release(f.OrgID, f.Meta.ID)
+	}
 }
 
 func (b *redisBackend) get(id, orgID string) (*StoredFile, error) {
@@ -296,6 +443,8 @@ func (b *redisBackend) delete(id, orgID string) (bool, error) {
 			_, err := pipe.Exec(ctx)
 			return err
 		})
+		// A deleted file's bytes stop counting against its organization.
+		b.release(storedOrg, id)
 	}
 	return deleted, nil
 }
