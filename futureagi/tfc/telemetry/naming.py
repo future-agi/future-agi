@@ -267,10 +267,13 @@ def get_http_client_span_name(method: str, url: str) -> str:
     - "GET api.anthropic.com/v1/messages"
     """
     try:
-        from urllib.parse import urlparse
+        from urllib.parse import urlsplit
 
-        parsed = urlparse(url)
-        host = parsed.netloc or "unknown"
+        from tfc.utils.redaction import redact_http_client_url_for_current_scope
+
+        sanitized = redact_http_client_url_for_current_scope(url)
+        parsed = urlsplit(sanitized)
+        host = parsed.netloc.rpartition("@")[2] or "unknown"
         path = parsed.path or "/"
 
         # Truncate long paths
@@ -278,7 +281,7 @@ def get_http_client_span_name(method: str, url: str) -> str:
             path = path[:37] + "..."
 
         # Remove common prefixes for cleaner names
-        host = host.replace("www.", "")
+        host = host.removeprefix("www.")
 
         return f"{method} {host}{path}"
     except Exception:

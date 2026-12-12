@@ -1664,7 +1664,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 try:
                     import httpx
 
-                    resp = httpx.get(f.storage_url, timeout=10)
+                    from tfc.utils.redaction import http_client_span_url_scope
+
+                    with http_client_span_url_scope(redact_path=True):
+                        resp = httpx.get(f.storage_url, timeout=10)
                     if resp.status_code == 200:
                         img_b64 = base64.b64encode(resp.content).decode("utf-8")
                         images.append(
