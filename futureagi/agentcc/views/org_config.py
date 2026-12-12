@@ -354,10 +354,9 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             validate_org_config(instance)
 
             with transaction.atomic():
+                lock_active_org_config(org)
                 # Deactivate current active config
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
-                ).update(is_active=False)
+                org_config_versions(org).filter(is_active=True).update(is_active=False)
 
                 # Activate the selected version
                 instance.is_active = True

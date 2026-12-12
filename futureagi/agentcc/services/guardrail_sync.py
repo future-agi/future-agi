@@ -3,6 +3,8 @@ Guardrail Sync Service — merges guardrail policies into the org config
 and pushes the result to the gateway.
 """
 
+import hashlib
+
 import structlog
 from django.db import DatabaseError, transaction
 
@@ -36,8 +38,26 @@ def org_config_versions(org):
     ).filter(organization=org, deleted=False)
 
 
+def lock_org_config_writer(org) -> None:
+    """Serialize org-config writes per organization within a transaction."""
+    conn = transaction.get_connection()
+    if conn.vendor != "postgresql":
+        return
+    org_id = getattr(org, "pk", None)
+    if org_id is None:
+        org_id = getattr(org, "id", org)
+    lock_id = int.from_bytes(
+        hashlib.sha256(f"agentcc-org-config:{org_id}".encode()).digest()[:8],
+        "big",
+        signed=True,
+    )
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
+
+
 def lock_active_org_config(org):
     """Lock the organization's active config in the caller's transaction."""
+    lock_org_config_writer(org)
     candidates = org_config_versions(org).filter(is_active=True)
     # At READ COMMITTED a lock wait can skip the now-inactive row
     # without seeing its replacement until the next statement.

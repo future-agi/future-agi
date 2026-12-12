@@ -8,10 +8,12 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
+from agentcc.services.guardrail_sync import lock_org_config_writer
 
 
 def get_or_create_org_config(org):
     with transaction.atomic():
+        lock_org_config_writer(org)
         config = (
             AgentccOrgConfig.no_workspace_objects.select_for_update()
             .filter(organization=org, is_active=True, deleted=False)
