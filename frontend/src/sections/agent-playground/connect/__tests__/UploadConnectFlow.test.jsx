@@ -14,6 +14,7 @@ import UploadConnectFlow from "../UploadConnectFlow";
 const mockConnect = vi.fn();
 const mockUpload = vi.fn();
 const mockUploadSecretFile = vi.fn();
+const mockStopScan = vi.fn();
 const startScanState = vi.hoisted(() => ({
   mutate: () => {},
   isPending: false,
@@ -34,6 +35,8 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useStartScan: () => ({ ...startScanState }),
   useAgentScan: () => ({ ...scanState }),
   useConnectAgent: () => ({ mutate: mockConnect, isPending: false }),
+  useStopReplacedScan: () => mockStopScan,
+  useStopScan: () => mockStopScan,
 }));
 
 vi.mock("src/api/simulate-environments/environments", () => ({
@@ -147,6 +150,7 @@ beforeEach(() => {
   mockConnect.mockReset();
   mockUpload.mockReset();
   mockUploadSecretFile.mockReset();
+  mockStopScan.mockReset();
   startScanState.mutate = vi.fn();
   startScanState.isPending = false;
   scanState.data = null;
@@ -356,6 +360,43 @@ describe("UploadConnectFlow", () => {
     expect(startScanState.mutate).toHaveBeenCalledTimes(1);
   });
 
+  it("stops a scan that comes back after the upload was replaced", async () => {
+    mockUpload
+      .mockResolvedValueOnce({ source_id: "src-1" })
+      .mockRejectedValueOnce(new Error("rejected"));
+    renderUpload();
+
+    pickFolder("first");
+    await waitFor(() => expect(startScanState.mutate).toHaveBeenCalledTimes(1));
+    pickFolder("second");
+    await screen.findByTestId("connect-upload-dropzone-error");
+    scanState.data = {
+      status: "completed",
+      agents: [
+        { name: "support", subfolder: "", entry: "agent.py", envNames: [] },
+      ],
+    };
+    act(() =>
+      startScanState.mutate.mock.calls[0][1].onSuccess({ id: "scan-old" }),
+    );
+
+    expect(mockStopScan).toHaveBeenCalledWith("scan-old");
+    expect(screen.queryByTestId("found-agent-support")).toBeNull();
+  });
+
+  it("keeps the scan of the upload still shown", async () => {
+    mockUpload.mockResolvedValueOnce({ source_id: "src-9" });
+    renderUpload();
+
+    pickFolder("support-agent");
+    await waitFor(() => expect(startScanState.mutate).toHaveBeenCalledTimes(1));
+    act(() =>
+      startScanState.mutate.mock.calls[0][1].onSuccess({ id: "scan-9" }),
+    );
+
+    expect(mockStopScan).not.toHaveBeenCalled();
+  });
+
   it("picks the only agent found and doesn't pick it again after the whole folder is chosen", async () => {
     mockUpload.mockResolvedValueOnce({ source_id: "src-9" });
     renderUpload();
@@ -464,6 +505,75 @@ describe("UploadConnectFlow", () => {
       entry: "billing.py",
       env_values: { BILLING_API_KEY: "sk-billing" },
     });
+    expect(mockConnect.mock.calls[0][0].required_env_names).toEqual([
+      "BILLING_API_KEY",
+    ]);
+  });
+
+  it("sends no required names when the scan lists none", () => {
+    startAt({
+      status: "completed",
+      agents: [
+        { name: "x", subfolder: "", entry: "x.py", envNames: ["X_KEY"] },
+        { name: "y", subfolder: "", entry: "y.py", envNames: [] },
+      ],
+    });
+    pick("x");
+
+    const body = connectBody();
+    expect(body).not.toHaveProperty("required_env_names");
+    expect(body).not.toHaveProperty("required_env_choices");
+  });
+
+  it("marks the scan's one-of group before preflight and sends it on connect", () => {
+    startAt({
+      status: "completed",
+      agents: [
+        {
+          name: "desk",
+          subfolder: "",
+          entry: "desk.py",
+          envNames: ["AGENTCC_API_KEY", "OPENAI_API_KEY", "LOG_LEVEL"],
+          requiredEnvNames: [],
+          requiredEnvChoices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+        },
+        { name: "y", subfolder: "", entry: "y.py", envNames: [] },
+      ],
+    });
+    pick("desk");
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    ["AGENTCC_API_KEY", "OPENAI_API_KEY"].forEach((name) => {
+      expect(
+        within(screen.getByTestId(`env-row-${name}`)).queryByTestId(
+          "required-mark",
+        ),
+      ).toBeNull();
+      expect(screen.getByTestId(`env-choice-${name}`)).toHaveTextContent(
+        "One of AGENTCC_API_KEY or OPENAI_API_KEY is needed.",
+      );
+    });
+    expect(screen.getByTestId("env-required-count")).toHaveTextContent(
+      "0 of 1 required set",
+    );
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeEnabled();
+
+    fireEvent.change(screen.getByTestId("env-value-OPENAI_API_KEY"), {
+      target: { value: "sk-desk" },
+    });
+    expect(screen.getByTestId("env-required-count")).toHaveTextContent(
+      "1 of 1 required set",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
+
+    const body = mockConnect.mock.calls[0][0];
+    expect(body.required_env_choices).toEqual([
+      ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+    ]);
+    expect(body.env_values).toEqual({ OPENAI_API_KEY: "sk-desk" });
+    expect(body).not.toHaveProperty("required_env_names");
   });
 
   it("connects with a warning when only the keys failed preflight", () => {

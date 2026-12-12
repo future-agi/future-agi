@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from integrations.views.github import (
     GitHubInstallCompleteView,
+    GitHubInstallRequestView,
     GitHubInstallView,
     SourceBranchesView,
     SourceRepositoriesView,
@@ -39,6 +40,11 @@ urlpatterns = [
         "github/install/complete/",
         GitHubInstallCompleteView.as_view(),
         name="integrations-github-install-complete",
+    ),
+    path(
+        "github/install/request/",
+        GitHubInstallRequestView.as_view(),
+        name="integrations-github-install-request",
     ),
     path(
         "github/callback/", github_install_callback, name="integrations-github-callback"

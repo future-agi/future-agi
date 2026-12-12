@@ -104,6 +104,7 @@ is only port-forwarded). */ -}}
 {{- if $v.config.extraCsrfOrigins }}{{ $csrf = append $csrf $v.config.extraCsrfOrigins }}{{ end -}}
 {{- $redisHost := include "futureagi.redis.host" $root -}}
 {{- $objectsEndpoint := include "futureagi.objectStorage.endpoint" $root -}}
+{{- $telemetryEnabled := and $v.config.telemetry (ne (toString $v.global.airgap) "true") -}}
 {{- $plain := dict
       "ENV_TYPE" $v.config.envType
       "DEBUG" "false"
@@ -114,7 +115,8 @@ is only port-forwarded). */ -}}
       "FI_CDC_MODE" $v.config.cdcMode
       "FUTURE_AGI_VERSION" ($v.backend.image.tag | default $v.image.tag | default $root.Chart.AppVersion)
       "APP_VERSION" ($v.backend.image.tag | default $v.image.tag | default $root.Chart.AppVersion)
-      "FUTURE_AGI_TELEMETRY_DISABLED" (ternary "false" "true" (and $v.config.telemetry (ne (toString $v.global.airgap) "true")))
+      "FUTURE_AGI_TELEMETRY_DISABLED" (ternary "false" "true" $telemetryEnabled)
+      "FUTURE_AGI_ANALYTICS" (ternary "true" "false" $telemetryEnabled)
       "OTEL_ENABLED" (toString $v.config.otel)
       "RECAPTCHA_ENABLED" (toString $v.config.recaptcha)
       "ALLOWED_HOSTS" $allowedHosts
@@ -357,6 +359,15 @@ fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_USERNAME" "observed_catalog_writer" -}}
 {{- end -}}
 {{- if not $redisTls }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}
+{{- /* Match backend/worker REDIS_URL DB so collector usage:events reach the billing consumer in every mode. */ -}}
+{{- $usageRedisUrl := dig "extraEnv" "REDIS_URL" "" ($v.worker | default dict) -}}
+{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.backend | default dict) -}}{{- end -}}
+{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.config | default dict) -}}{{- end -}}
+{{- if not $usageRedisUrl }}{{- $usageRedisUrl = include "futureagi.redis.url" (dict "root" $root "db" 0) -}}{{- end -}}
+{{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (toString $usageRedisUrl) "" -}}
+{{- $usageRedisDbMatch := regexFind "/[0-9]+$" $usageRedisNoQuery -}}
+{{- $billingDB := ternary (trimPrefix "/" $usageRedisDbMatch) "0" (ne $usageRedisDbMatch "") -}}
+{{- $_ := set $plain "FI_AUTH_REDIS_DB" (toString $billingDB) -}}
 {{- /* With fiCollector.persistence the volume outlives the pod: each pod keeps its
 files in a directory named after itself (POD_NAME, set in the Deployment), which
 the collector creates. */ -}}

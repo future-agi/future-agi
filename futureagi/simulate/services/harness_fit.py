@@ -17,6 +17,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
@@ -38,6 +39,7 @@ from simulate.services.harness_releases import (
     adaptation_of,
     archive_files,
     connects,
+    is_public_benchmark_suite,
     open_adaptation_recovery,
     open_approval,
     organization_agent_version,
@@ -141,21 +143,30 @@ def suggested_pairing(
     return pairing
 
 
+@dataclass(frozen=True)
+class _SolutionRoute:
+    tools: frozenset[str]
+
+    @classmethod
+    def from_steps(cls, steps: list[dict[str, Any]]) -> "_SolutionRoute":
+        return cls(frozenset(str(step["tool"]) for step in steps))
+
+
 @lru_cache(maxsize=32)
 def _solution_tools(
     object_key: str, suite_json: str
-) -> tuple[tuple[str, str, tuple[frozenset, ...]], ...]:
-    """(key, name, the tools each of its routes calls) per scenario: the reference solution
-    first, then every alternative route the scenario allows. The binding proof scores a
-    scenario on any of them, so the fit counts it the same way. A sealed suite never changes
-    under its object key."""
+) -> tuple[tuple[str, str, tuple[_SolutionRoute, ...]], ...]:
+    """Allowed tool routes; optional reference arguments are not capabilities.
+
+    Keep sealed reference values and field names out of the public fit response.
+    """
     files = archive_files(_download(object_key))
     return tuple(
         (
             document["scenario_key"],
             str(document.get("name") or document["scenario_key"]),
             tuple(
-                frozenset(str(step.get("tool")) for step in route or [])
+                _SolutionRoute.from_steps(route)
                 for route in (
                     document.get("solution") or [],
                     *(document.get("alternatives") or []),
@@ -166,14 +177,41 @@ def _solution_tools(
     )
 
 
-def agent_of(agent_version) -> dict[str, Any]:
+def _schema_fixed_value(schema: Any) -> bool:
+    """A binding can supply an explicit schema default or a single allowed value."""
+    return isinstance(schema, dict) and (
+        "default" in schema
+        or isinstance(schema.get("enum"), list)
+        and len(schema["enum"]) == 1
+    )
+
+
+def _field_key(name: str) -> str:
+    # Preserve ordinary identifier renames (order_id -> order, approvalId -> approval_id)
+    # without guessing that unrelated fields such as text can carry an approval.
+    words = _words(name)
+    return "_".join(words[:-1] if words and words[-1] == "id" else words)
+
+
+def _missing_fields(required: set[str], available: list[str]) -> list[str]:
+    return sorted(
+        name
+        for name in required
+        if name not in available
+        and sum(_field_key(name) == _field_key(other) for other in available) != 1
+    )
+
+
+def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any]:
     """The agent as its provider defines it: its own tools (bindable), its platform actions,
     its instructions and the digest of the profile they were read from. A code agent is defined
     by the reading of its code."""
     from simulate.services import harness_code_agents
 
     if harness_code_agents.is_code_agent(agent_version):
-        return harness_code_agents.agent_of(agent_version)
+        return harness_code_agents.agent_of(
+            agent_version, allow_empty_tools=allow_empty_tools
+        )
     definition = agent_version.agent_definition
     connector = str(definition.provider or "").strip().lower()
     provider = CONNECTOR_PROVIDERS.get(connector)
@@ -316,6 +354,8 @@ def model_pairing(
 ) -> dict[str, str | None]:
     """World tool → agent tool, as the model pairs them, or by names when it can't answer. The
     same names always pair."""
+    if not world_tools or not agent["tools"]:
+        return {tool["name"]: None for tool in world_tools}
     # v2: one agent tool may pair with several world tools.
     key = f"harness-fit:pairing:v2:{agent['digest']}:{world_digest}"
     found = cache.get(key)
@@ -422,7 +462,14 @@ def release_conflicts(suite, agent_version) -> dict[str, Any]:
 
 
 def _world_tools(suite) -> list[dict[str, Any]]:
-    return list({t["name"]: t for r in _chain(suite) for t in r.tools}.values())
+    return list(
+        {
+            t["name"]: t
+            for r in _chain(suite)
+            for t in (r.tools or [])
+            if isinstance(t, dict) and t.get("name")
+        }.values()
+    )
 
 
 def resolved_pairing(
@@ -481,9 +528,10 @@ def release_fit(
     """The pairing table, the cases it can measure and the agent's platform actions. `pairing`
     is the person's edits over the suggestion (`resolved_pairing`), or, with `frozen`, the
     complete map an adaptation stored, shown as it was reviewed and never suggested again."""
-    agent = agent_of(agent_version)
-    agent_tools, platform_actions = agent["tools"], agent["platform_actions"]
     world_tools = _world_tools(suite)
+    allow_empty_tools = is_public_benchmark_suite(suite)
+    agent = agent_of(agent_version, allow_empty_tools=allow_empty_tools)
+    agent_tools, platform_actions = agent["tools"], agent["platform_actions"]
     names = {tool["name"] for tool in agent_tools}
     paired = (_frozen_pairing(pairing, world_tools, names) if frozen else None) or (
         resolved_pairing(suite, agent_version, pairing, agent=agent)
@@ -492,16 +540,46 @@ def release_fit(
     scenarios = _solution_tools(
         suite.object_key, json.dumps(suite.manifest, sort_keys=True)
     )
+    tools_by_name = {tool["name"]: tool for tool in agent_tools}
+    available = {
+        name: _parameters(tools_by_name[agent_tool]) if agent_tool else []
+        for name, agent_tool in paired.items()
+    }
+    required = {
+        tool["name"]: {
+            name
+            for name in (tool.get("parameters") or {}).get("required") or []
+            if not _schema_fixed_value(
+                (tool.get("parameters") or {}).get("properties", {}).get(name, {})
+            )
+        }
+        for tool in world_tools
+    }
+    # Coverage is per route, not the union of every case's fields. An ordinary reply
+    # remains measurable even when the approval-dependent reply cannot be measured.
+    measurable = {
+        key
+        for key, _name, routes in scenarios
+        if any(
+            route.tools <= reached
+            and all(
+                not _missing_fields(required[name], available[name])
+                for name in route.tools
+            )
+            for route in routes
+        )
+    }
+    # Missing tools can leave cases unscorable. A paired route with missing inputs
+    # needs a reviewed binding; ALK must not silently discard a failed proof.
+    requires_mapping_review = any(
+        key not in measurable and any(route.tools <= reached for route in routes)
+        for key, _name, routes in scenarios
+    )
     from simulate.models import HarnessReleaseLock
 
     published = HarnessReleaseLock._base_manager.filter(suite=suite).first()
     split_coverage = None
     if published is not None:
-        measurable = {
-            key
-            for key, _name, routes in scenarios
-            if any(route <= reached for route in routes)
-        }
         assignments = published.document["splits"]
         split_coverage = {
             split: {
@@ -516,6 +594,7 @@ def release_fit(
         }
     return {
         "split_coverage": split_coverage,
+        "requires_mapping_review": requires_mapping_review,
         "agent": {
             "name": agent_version.agent_definition.agent_name,
             "version": agent_version.version_name or f"v{agent_version.version_number}",
@@ -525,6 +604,9 @@ def release_fit(
             {
                 "world": tool["name"],
                 "agent": paired[tool["name"]],
+                "missing_fields": _missing_fields(
+                    required[tool["name"]], available[tool["name"]]
+                ),
                 "kind": (
                     "missing"
                     if not paired[tool["name"]]
@@ -543,7 +625,7 @@ def release_fit(
         "unmeasured": [
             {"key": key, "title": name}
             for key, name, routes in scenarios
-            if not any(route <= reached for route in routes)
+            if key not in measurable
         ],
     }
 
@@ -565,13 +647,30 @@ def adaptation_state(job: HostedHarnessJob) -> str:
     return "building" if (adaptation_of(job) or {}).get("approved_at") else "checking"
 
 
-def adaptation_failure(job: HostedHarnessJob) -> dict[str, Any] | None:
+def adaptation_failure(
+    job: HostedHarnessJob, *, audience: str = "customer"
+) -> dict[str, Any] | None:
     """Why a failed adaptation failed: its job's failure, or why its binding wasn't composed."""
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_failure,
+        public_failure_for_dict,
+    )
+
     result = (job.payload.get("metadata") or {}).get("adaptation_result") or {}
-    return job.failure or result.get("compose")
+    raw = job.failure or result.get("compose")
+    if attribution_enabled() and audience != "staff" and raw:
+        return (
+            public_failure(job)
+            if job.failure
+            else public_failure_for_dict(raw, can_retry=False)
+        )
+    return raw
 
 
-def connect_status(environment: HostedHarnessJob) -> dict[str, Any] | None:
+def connect_status(
+    environment: HostedHarnessJob, *, audience: str = "customer"
+) -> dict[str, Any] | None:
     """The newest connect of an agent onto `environment`, so a closed connect drawer can be
     found again. Only a Build from scratch environment takes one (`connect_target`)."""
     if not isinstance(
@@ -601,11 +700,13 @@ def connect_status(environment: HostedHarnessJob) -> dict[str, Any] | None:
         }
         if version is not None
         else None,
-        "failure": adaptation_failure(job) if state == "failed" else None,
+        "failure": (
+            adaptation_failure(job, audience=audience) if state == "failed" else None
+        ),
     }
 
 
-def adaptation_design(job) -> dict[str, Any]:
+def adaptation_design(job, *, audience: str = "customer") -> dict[str, Any]:
     """Review the design: what an adaptation takes from the ready world, the pairing the person
     chose and the cases it measures, and where it stands. Nothing is built until it's approved."""
     adaptation = adaptation_of(job) or {}
@@ -623,7 +724,9 @@ def adaptation_design(job) -> dict[str, Any]:
     recovery = open_adaptation_recovery(job)
     return {
         "state": state,
-        "failure": adaptation_failure(job) if state == "failed" else None,
+        "failure": (
+            adaptation_failure(job, audience=audience) if state == "failed" else None
+        ),
         "composition_id": result.get("composition_id"),
         "recovery": recovery if state == "needs_input" else None,
         "ready_environment_id": str(environment.id),
