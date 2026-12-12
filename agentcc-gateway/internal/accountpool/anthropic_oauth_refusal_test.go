@@ -1,6 +1,7 @@
 package accountpool
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -117,5 +118,39 @@ func TestAnthropicOAuthDisallowedAcrossCatalogFlowAndStorage(t *testing.T) {
 	})
 	if len(candidates) != 0 {
 		t.Fatalf("expected 0 eligible candidates for quarantined legacy Anthropic OAuth account, got %d", len(candidates))
+	}
+
+	// 6. RefreshAccountOAuth refuses and quarantines a legacy Anthropic OAuth account
+	// without contacting any upstream token endpoint.
+	if _, err := mgr.RefreshAccountOAuth(context.Background(), caller, legacy.ID); !errors.Is(err, ErrUnsupportedProvider) {
+		t.Fatalf("RefreshAccountOAuth(legacy anthropic) err = %v, want ErrUnsupportedProvider", err)
+	}
+	storedLegacy, ok := store.Get(legacy.ID)
+	if !ok || !storedLegacy.Paused {
+		t.Fatalf("expected legacy Anthropic OAuth account to be quarantined (paused), got %+v", storedLegacy)
+	}
+
+	// 7. Pre-removal pending OAuth exchange for anthropic returns ErrUnsupportedProvider (400), not 502.
+	verifier, challenge, err := GeneratePKCES256()
+	if err != nil {
+		t.Fatalf("GeneratePKCE: %v", err)
+	}
+	oauthMgr.mu.Lock()
+	oauthMgr.pending["pre-removal-anthropic-state"] = &oauthPendingState{
+		State:         "pre-removal-anthropic-state",
+		Provider:      "anthropic-oauth",
+		WorkspaceID:   "ws-1",
+		OwnerUserID:   "alice",
+		CodeVerifier:  verifier,
+		CodeChallenge: challenge,
+		TokenURL:      "https://console.anthropic.com/v1/oauth/token",
+		ExpiresAt:     time.Now().Add(5 * time.Minute),
+	}
+	oauthMgr.mu.Unlock()
+	if _, _, err := oauthMgr.ExchangeCallback(context.Background(), caller, OAuthExchangeRequest{
+		State: "pre-removal-anthropic-state",
+		Code:  "code-123",
+	}); !errors.Is(err, ErrUnsupportedProvider) {
+		t.Fatalf("ExchangeCallback(pre-removal anthropic) err = %v, want ErrUnsupportedProvider", err)
 	}
 }

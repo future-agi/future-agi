@@ -29,7 +29,7 @@ import { GatewayGridReader, GRID_VIEWPORT } from '../../../lib/gateway-grid';
 // fails the flow; it is never a skip.
 //
 // Pinned off the code it drives:
-// - The seed is GW-E2E-023's save, through the same wire bodies
+// - The seed is GW-E2E-047's save, through the same wire bodies
 //   (AddMCPServerDialog.jsx handleSave; useMCPConfigPatch.js "Turn on MCP").
 // - The read-only call: initialize, notifications/initialized, tools/call on
 //   /mcp with the org key (lib_mcp.sh scn_mcp_post, W3b_isolation_live.sh part
@@ -133,7 +133,7 @@ test(
       userGoal:
         'A platform engineer finds the record of each tool call an agent made through the organization\'s MCP endpoints: one record per call, with the tool, the server, the outcome and the key that made it, a write the gateway refused shown as denied',
       steps: [
-        'seed the organization\'s MCP server with its bearer token and MCP on, as GW-E2E-023 saves them, a virtual server over it whose access rule denies the destructive delete_file tool, as a catalogue add denies write tools, and mint a gateway key',
+        'seed the organization\'s MCP server with its bearer token and MCP on, as GW-E2E-047 saves them, a virtual server over it whose access rule denies the destructive delete_file tool, as a catalogue add denies write tools, and mint a gateway key',
         'as the agent, open an MCP session on /mcp with the key and call the server\'s read-only echo tool with a minted text',
         'as the agent, open an MCP session on the virtual server\'s /mcp/v/<slug> and call delete_file by name',
         'open MCP tools, Tool calls, and read the grid',

@@ -1,4 +1,4 @@
-// AUTH-E2E-018 uses the existing walk browser projects and worker cap, without
+// AUTH-E2E-022 uses the existing walk browser projects and worker cap, without
 // modifying the shared harness. Run only on an isolated cloud-managed stack.
 import { defineConfig } from '@playwright/test';
 import walk from './playwright.walk.config';

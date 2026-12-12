@@ -87,6 +87,7 @@ RUN apt-get update \
         --home-dir /nonexistent --shell /usr/sbin/nologin sandbox \
     && useradd --system --uid 18061 --user-group --no-create-home \
         --home-dir /nonexistent --shell /usr/sbin/nologin objects \
+    && (id -u appuser >/dev/null 2>&1 && usermod -aG objects appuser || true) \
     && install -d -m 0700 -o root -g root /etc/futureagi/secrets
 
 COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector
@@ -95,6 +96,7 @@ COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector
 COPY --from=collector /usr/local/bin/fi-observed-catalog-backfill /usr/local/bin/fi-observed-catalog-backfill
 COPY --from=collector /etc/fi-collector/config.yaml /etc/fi-collector/config.yaml
 COPY --from=gateway /app/agentcc-gateway /usr/local/bin/agentcc-gateway
+COPY --from=gateway /app/catalog.json.gz /app/backend/agentcc/connector_catalog/catalog.json.gz
 COPY --from=temporal /usr/local/bin/temporal /usr/local/bin/temporal
 COPY --from=minio /usr/bin/minio /usr/local/bin/minio
 RUN chmod 0755 /usr/local/bin/minio && chmod u-s,g-s /usr/local/bin/minio

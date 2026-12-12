@@ -45,11 +45,11 @@ interface ViewList { result: { custom_views: SavedView[] } }
 test.use({ viewport: { width: 1440, height: 900 } });
 
 test(
-  'OBS-E2E-065: session turn fields persist per project and follow into the drawer',
+  'OBS-E2E-077: session turn fields persist per project and follow into the drawer',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'OBS-E2E-065',
+      id: 'OBS-E2E-077',
       area: 'observe',
       userGoal: 'Choose ordered per-turn JSON fields and a metric, retain them across reloads, and inspect the same project preferences in session drawers',
       steps: [

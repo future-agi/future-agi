@@ -661,6 +661,28 @@ def collect_static() -> None:
         pass
 
 
+def _handoff_logs_to_appuser(logs_dir: Path | None = None) -> None:
+    """Ensure backend log directory and wsgi.log are writable by appuser after root bootstrap."""
+    try:
+        import pwd
+
+        pw = pwd.getpwnam("appuser")
+    except (ImportError, KeyError):
+        return
+    target = logs_dir or Path("/app/backend/tfc/logs")
+    if not target.exists():
+        return
+    try:
+        os.chown(target, pw.pw_uid, pw.pw_gid)
+    except OSError:
+        pass
+    for entry in target.iterdir():
+        try:
+            os.chown(entry, pw.pw_uid, pw.pw_gid)
+        except OSError:
+            pass
+
+
 def main() -> None:
     READY.unlink(missing_ok=True)
     started = time.monotonic()
@@ -711,10 +733,17 @@ def main() -> None:
     FINGERPRINT.write_text(fingerprint + "\n")
     if adopting:
         ADOPTED.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()))
+    # Bootstrap runs as root and may create tfc/logs/wsgi.log owned by root:
+    # re-own backend log files to appuser so the non-root API and workers can open them.
+    _handoff_logs_to_appuser()
     # The API binds the port the moment READY lets it start.
     stop_placeholder()
     set_phase("api")
     READY.touch()
+    try:
+        os.chmod(READY, 0o644)
+    except OSError:
+        pass
     log(
         f"bootstrap done in {format_duration(time.monotonic() - started)}; starting the API"
     )
