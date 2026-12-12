@@ -676,8 +676,11 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # mirror the voice/trace-call note wouldn't reload on reopen.
             # The SpanNote stays as legacy/cross-queue context.
             from model_hub.models.annotation_queues import QueueItemNote
+            from model_hub.views.annotation_queues import _user_exclusively_in_org
 
-            if span_notes_target is not None:
+            if span_notes_target is not None and _user_exclusively_in_org(
+                request.user, request.organization
+            ):
                 if span_notes:
                     SpanNotes.objects.update_or_create(
                         span_id=span_notes_pk,
@@ -963,14 +966,19 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 )
 
             # Legacy SpanNotes (annotator never wrote a queue-scoped note
-            # for this span) — keep them in the list as backward-compat
-            # context until the SpanNotes backfill runs. Gated on the
-            # org-scoped span check above so cross-org callers can't read
-            # this org's legacy notes. SpanNotes carry no project, so a pinned
-            # read keeps them on every copy.
+            # for this span) — keep only rows whose tenant ownership can be
+            # proven for this organization (and workspace) as backward-compat
+            # context until the SpanNotes schema migration/backfill runs.
+            from model_hub.views.annotation_queues import _proven_org_span_notes
+
             legacy_notes = (
                 (
-                    SpanNotes.objects.filter(span_id=source_id)
+                    _proven_org_span_notes(
+                        source_id,
+                        request.organization,
+                        workspace=getattr(request, "workspace", None),
+                        pinned_project_ids=pinned_project_ids,
+                    )
                     .exclude(created_by_user_id__in=users_with_queue_notes)
                     .select_related("created_by_user")
                     .order_by("-created_at")
