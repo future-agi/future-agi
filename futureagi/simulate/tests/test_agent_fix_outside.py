@@ -401,6 +401,24 @@ class TestSubmit:
         assert engine.archive_files(stored) == FIXED
         assert engine.archive_files(engine.source_archive(fix_run)) == BASE
 
+    def test_a_submitted_tree_cannot_retarget_a_link(
+        self, auth_client, source_run, base_source
+    ):
+        base_source.return_value.acquire.return_value = (
+            _tree(BASE, links={"alias": "agent.py"}),
+            "",
+        )
+        tree = _tree(FIXED, links={"alias": "prompts/system.md"})
+        response = _submit(
+            auth_client, source_run, tree=SimpleUploadedFile("tree.tar.gz", tree)
+        )
+
+        assert (response.status_code, response.json()["error"]) == (
+            400,
+            "fix_tree_invalid",
+        )
+        assert not AgentFixRun.no_workspace_objects.exists()
+
     def test_the_default_budget_is_the_attempt_s_own_hold_with_room(
         self, auth_client, source_run
     ):
@@ -3834,6 +3852,24 @@ class TestSubmitChanges:
         )
         assert request.outside_candidate.reader is None
         assert request.held_back_scenario_keys == []
+
+    def test_changed_files_keep_the_pinned_link_in_the_submitted_tree(
+        self, key_client, both_failing, base_source
+    ):
+        base_source.return_value.acquire.return_value = (
+            _tree(BASE, links={"pkg/alias": "../agent.py"}),
+            "",
+        )
+        response = _send(key_client, both_failing, REFUND_FIRST)
+
+        assert response.status_code == 201, response.content
+        fix_run = AgentFixRun.no_workspace_objects.get(id=response.json()["id"])
+        body = engine.submitted_archive(fix_run)
+        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
+            alias = archive.getmember("source/pkg/alias")
+            assert alias.issym()
+            assert alias.linkname == "../agent.py"
+        assert _add(_running(fix_run)).changed_files == [["agent.py", 1, 1]]
 
     def test_a_deleted_file_is_gone_from_the_change(
         self, key_client, both_failing, storage

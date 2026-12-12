@@ -61,7 +61,12 @@ class AgentKind(Protocol):
         ...
 
     def prepare_candidate(
-        self, fix_run: AgentFixRun, files: dict[str, bytes], attempt: int
+        self,
+        fix_run: AgentFixRun,
+        files: dict[str, bytes],
+        attempt: int,
+        *,
+        links: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Validate and store what the candidate's version needs, before any lock is taken."""
         ...
@@ -133,13 +138,19 @@ class VersionedSourceAgent:
         return HostedSourceAcquirer().acquire(source_run)[0]
 
     def prepare_candidate(
-        self, fix_run: AgentFixRun, files: dict[str, bytes], attempt: int
+        self,
+        fix_run: AgentFixRun,
+        files: dict[str, bytes],
+        attempt: int,
+        *,
+        links: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         stored = store_source_archive(
             fix_run.organization,
             [io.BytesIO(data) for data in files.values()],
             list(files),
             f"fix-{fix_run.id}-{attempt}",
+            links=links,
         )
         return {
             "source": {"kind": "archive", "archive_artifact_id": stored["source_id"]},

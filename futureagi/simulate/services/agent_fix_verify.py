@@ -64,7 +64,8 @@ from simulate.selectors.agent_fix_verify import (
 from simulate.selectors.evidence_import import evidence_origins
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
-    archive_files,
+    ArchiveTree,
+    archive_tree,
     candidate_patch,
     counted_files,
     store_candidate_patch,
@@ -78,6 +79,7 @@ from simulate.services.agent_fix_runs import (
     close_fix_run,
     enforce_org_epoch_admission,
 )
+from simulate.services.agent_reading_sandbox import version_source
 from simulate.services.harness_agent_versions import advisory_xact_lock
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_usage import require_harness_call_usage
@@ -799,13 +801,13 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
         current_archive, current_commit = acquire_source_archive(
             fix_run.organization_id,
             fix_run.workspace_id,
-            target_runtime.source,
+            version_source(target_runtime),
             label=f"recheck-{fix_run.id}",
         )
-        current_files = archive_files(current_archive)
-        # 3) Check & apply patch safely in scratch temp dir (never in HTTP thread).
+        current = archive_tree(current_archive)
+        # Keep links out of the scratch directory; only regular files can change.
         patched_files, conflicting_files = _apply_patch_to_files(
-            current_files, original_patch
+            current.files, original_patch
         )
         if patched_files is None:
             file_list = (
@@ -824,11 +826,14 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
                 },
             )
             return True
-        rebased_patch = candidate_patch(current_files, patched_files, req.locked_paths)
+        rebased = ArchiveTree(patched_files, current.links)
+        rebased_patch = candidate_patch(current.files, rebased.files, req.locked_paths)
         patch_key = store_candidate_patch(fix_run, 1, rebased_patch)
         counted = counted_files(fix_run, rebased_patch)
         kind = agent_kind(fix_run.environment)
-        prepared = kind.prepare_candidate(fix_run, patched_files, attempt=1)
+        prepared = kind.prepare_candidate(
+            fix_run, rebased.files, attempt=1, links=rebased.links
+        )
     except HostedHarnessError as exc:
         if exc.retryable:
             raise
