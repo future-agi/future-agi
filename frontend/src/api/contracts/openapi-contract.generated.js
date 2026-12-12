@@ -54528,6 +54528,57 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/instant-eval/recent/": {
+      get: {
+        operationId: "tracer_instant-eval_recent_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          per_project: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5,
+              default: 2,
+            },
+          },
+          projects: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 20,
+              default: 20,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/InstantEvalRecentResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/instant-eval/rows/": {
       get: {
         operationId: "tracer_instant-eval_rows_list",
@@ -83093,6 +83144,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           readOnly: true,
         },
+        reuse_existing: {
+          title: "Reuse existing",
+          type: "boolean",
+        },
       },
     },
     EvalTaskCreateResponse: {
@@ -98570,6 +98625,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/InstantEvalLimitDetail",
+        },
+      },
+    },
+    InstantEvalRecentResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/InstantEvalRecentResult",
         },
       },
     },
@@ -138674,6 +138743,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
         },
+        matched_status: {
+          title: "Matched status",
+          description:
+            "Set only when reuse_existing handed back a matching live task instead of saving one: that task's status.",
+          type: "string",
+          enum: [
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "paused",
+            "deleted",
+          ],
+          "x-nullable": true,
+        },
       },
     },
     EvalTaskDetailsResult: {
@@ -153281,6 +153365,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/InstantEvalBusyRun",
+          },
+        },
+      },
+    },
+    InstantEvalRecentResult: {
+      required: ["runs"],
+      type: "object",
+      properties: {
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/InstantEvalRecentRun",
           },
         },
       },
@@ -188347,6 +188443,175 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    InstantEvalRecentRun: {
+      required: [
+        "task_id",
+        "name",
+        "created_at",
+        "status",
+        "run_type",
+        "unit",
+        "reads",
+        "rows",
+        "config_ids",
+        "questions",
+        "counts",
+        "answered",
+        "pending",
+        "project_id",
+        "project_name",
+        "answer_type",
+        "labels",
+      ],
+      type: "object",
+      properties: {
+        task_id: {
+          title: "Task id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        run_type: {
+          title: "Run type",
+          type: "string",
+          minLength: 1,
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
+        },
+        reads: {
+          title: "Reads",
+          type: "string",
+          "x-nullable": true,
+        },
+        rows: {
+          title: "Rows",
+          type: "integer",
+        },
+        config_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        questions: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        counts: {
+          title: "Counts",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            additionalProperties: {
+              type: "integer",
+            },
+          },
+        },
+        answered: {
+          title: "Answered",
+          type: "integer",
+        },
+        pending: {
+          title: "Pending",
+          type: "integer",
+        },
+        finished_at: {
+          title: "Finished at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        last_activity_at: {
+          title: "Last activity at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        credits_estimate: {
+          title: "Credits estimate",
+          type: "number",
+          "x-nullable": true,
+        },
+        population: {
+          title: "Population",
+          type: "integer",
+          "x-nullable": true,
+        },
+        is_sample: {
+          title: "Is sample",
+          type: "boolean",
+        },
+        date_preset: {
+          title: "Date preset",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          "x-nullable": true,
+        },
+        window: {
+          title: "Window",
+          type: "object",
+          "x-nullable": true,
+        },
+        sessions: {
+          title: "Sessions",
+          type: "integer",
+          "x-nullable": true,
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          minLength: 1,
+        },
+        project_name: {
+          title: "Project name",
+          type: "string",
+        },
+        answer_type: {
+          title: "Answer type",
+          type: "string",
+          enum: ["yes_no", "category"],
+        },
+        labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },

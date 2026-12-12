@@ -912,6 +912,7 @@ import type {
   InstantEvalEstimateResponseApi,
   InstantEvalExportQueryApi,
   InstantEvalLimitErrorApi,
+  InstantEvalRecentResponseApi,
   InstantEvalRowsQueryApi,
   InstantEvalRowsResponseApi,
   InstantEvalRunsResponseApi,
@@ -1987,6 +1988,7 @@ import type {
   TracerInsightsRunsMediaListParams,
   TracerInsightsRunsUnitsListParams,
   TracerInstantEvalExportListParams,
+  TracerInstantEvalRecentListParams,
   TracerInstantEvalRowsListParams,
   TracerInstantEvalRunsListParams,
   TracerInstantEvalSummaryListParams,
@@ -112157,6 +112159,99 @@ export const tracerInstantEvalExportCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(instantEvalExportQueryApi),
+    },
+  );
+};
+
+export type tracerInstantEvalRecentListResponse200 = {
+  data: InstantEvalRecentResponseApi;
+  status: 200;
+};
+
+export type tracerInstantEvalRecentListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerInstantEvalRecentListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerInstantEvalRecentListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerInstantEvalRecentListResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerInstantEvalRecentListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerInstantEvalRecentListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500 | 503>;
+};
+
+export type tracerInstantEvalRecentListResponseSuccess =
+  tracerInstantEvalRecentListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerInstantEvalRecentListResponseError = (
+  | tracerInstantEvalRecentListResponse400
+  | tracerInstantEvalRecentListResponse403
+  | tracerInstantEvalRecentListResponse404
+  | tracerInstantEvalRecentListResponse500
+  | tracerInstantEvalRecentListResponse503
+  | tracerInstantEvalRecentListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerInstantEvalRecentListResponse =
+  | tracerInstantEvalRecentListResponseSuccess
+  | tracerInstantEvalRecentListResponseError;
+
+export const getTracerInstantEvalRecentListUrl = (
+  params?: TracerInstantEvalRecentListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/instant-eval/recent/?${stringifiedParams}`
+    : `/tracer/instant-eval/recent/`;
+};
+
+/**
+ * The latest Instant eval questions of each Observe project the caller
+can open, one run each, as History lists them, with their project.
+ */
+export const tracerInstantEvalRecentList = async (
+  params?: TracerInstantEvalRecentListParams,
+  options?: RequestInit,
+): Promise<tracerInstantEvalRecentListResponse> => {
+  return apiMutator<tracerInstantEvalRecentListResponse>(
+    getTracerInstantEvalRecentListUrl(params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

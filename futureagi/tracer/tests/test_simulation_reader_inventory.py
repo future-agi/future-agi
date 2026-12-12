@@ -2071,6 +2071,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.prev_next_trace_by_start_time": _DEAD_SPAN_READER,
         "CHSpanReader.recent_root_trace_ids_by_project": _PROJECT_WIDE_READ,
         "CHSpanReader.root_ids_by_project": _PROJECT_WIDE_READ,
+        "CHSpanReader.root_ids_by_session_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.root_ids_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.root_trace_candidates": filed(
             ROW_DRIVEN,
@@ -2085,6 +2086,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.session_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_trace_ids_map": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.sole_live_trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.span_ids_in_several_traces": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
         "CHSpanReader.totals_by_trace_ids": filed(

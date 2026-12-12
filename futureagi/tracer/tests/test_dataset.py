@@ -1,6 +1,7 @@
 import json
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -2028,6 +2029,757 @@ class TestFilteredSelectAllInsertedRows:
 
 
 # ---------------------------------------------------------------------------
+# Sessions picked by id: each trace in them becomes one row (its root span),
+# read inside the request's project only.
+# ---------------------------------------------------------------------------
+
+
+def ch_session_span_row(
+    project, session_id, trace_id, span_id, *, parent_span_id="", seconds_ago=60
+):
+    """A CH-only span in ``session_id``, started ``seconds_ago`` seconds ago."""
+    row = ch_only_span_row(project, trace_id, span_id, parent_span_id=parent_span_id)
+    start = timezone.now() - timedelta(seconds=seconds_ago)
+    row.update(
+        trace_session_id=str(session_id),
+        start_time=start,
+        end_time=start + timedelta(seconds=1),
+    )
+    return row
+
+
+@pytest.fixture
+def sibling_project(db, organization, workspace):
+    """A second project in the request's own workspace."""
+    return Project.no_workspace_objects.create(
+        name=f"Sibling Observe Project {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestAddToNewDatasetBySessionAPI:
+    """POST /tracer/dataset/add_to_new_dataset/ with ``session_ids``."""
+
+    URL = "/tracer/dataset/add_to_new_dataset/"
+    MAPPING = [{"col_name": "input", "span_field": "input", "data_type": "text"}]
+
+    def _post(self, auth_client, name, **payload):
+        return auth_client.post(
+            self.URL,
+            {"new_dataset_name": name, "mapping_config": self.MAPPING, **payload},
+            format="json",
+        )
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_session_ids_resolve_to_root_spans_in_the_project_only(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        mock_task.delay.return_value = None
+        session_a, session_b = (str(uuid.uuid4()) for _ in range(2))
+        trace_a1, trace_a2, trace_b, sibling_trace, child_only_trace = (
+            str(uuid.uuid4()) for _ in range(5)
+        )
+        root_a1 = f"ch_sess_a1_{uuid.uuid4().hex[:12]}"
+        second_root_a1 = f"ch_sess_a1b_{uuid.uuid4().hex[:12]}"
+        root_a2 = f"ch_sess_a2_{uuid.uuid4().hex[:12]}"
+        root_b = f"ch_sess_b_{uuid.uuid4().hex[:12]}"
+        sibling_root = f"ch_sess_sib_{uuid.uuid4().hex[:12]}"
+        ch_seed(
+            [
+                ch_session_span_row(
+                    observe_project, session_a, trace_a1, root_a1, seconds_ago=90
+                ),
+                # A second parentless span in the same trace adds no row.
+                ch_session_span_row(
+                    observe_project,
+                    session_a,
+                    trace_a1,
+                    second_root_a1,
+                    seconds_ago=80,
+                ),
+                # A child span adds no row either.
+                ch_session_span_row(
+                    observe_project,
+                    session_a,
+                    trace_a1,
+                    f"ch_sess_child_{uuid.uuid4().hex[:12]}",
+                    parent_span_id=root_a1,
+                    seconds_ago=85,
+                ),
+                ch_session_span_row(
+                    observe_project, session_a, trace_a2, root_a2, seconds_ago=30
+                ),
+                # A trace whose only recorded span has a parent adds no row.
+                ch_session_span_row(
+                    observe_project,
+                    session_a,
+                    child_only_trace,
+                    f"ch_sess_orphan_{uuid.uuid4().hex[:12]}",
+                    parent_span_id=f"ch_missing_{uuid.uuid4().hex[:12]}",
+                    seconds_ago=20,
+                ),
+                ch_session_span_row(
+                    observe_project, session_b, trace_b, root_b, seconds_ago=60
+                ),
+                # The same session id in another project adds nothing.
+                ch_session_span_row(
+                    sibling_project,
+                    session_a,
+                    sibling_trace,
+                    sibling_root,
+                    seconds_ago=60,
+                ),
+            ]
+        )
+
+        response = self._post(
+            auth_client,
+            "Dataset From Sessions",
+            project=str(observe_project.id),
+            session_ids=[session_b, session_a],
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert _dispatched_span_ids(mock_task) == [root_b, root_a1, root_a2]
+        result = get_result(response)
+        assert Dataset.no_workspace_objects.filter(id=result["dataset_id"]).exists()
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_a_mixed_project_selection_is_refused_whole(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        organization,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        own_session, sibling_session = (str(uuid.uuid4()) for _ in range(2))
+        ch_seed(
+            [
+                ch_session_span_row(
+                    observe_project,
+                    own_session,
+                    str(uuid.uuid4()),
+                    f"ch_sess_own_{uuid.uuid4().hex[:12]}",
+                ),
+                ch_session_span_row(
+                    sibling_project,
+                    sibling_session,
+                    str(uuid.uuid4()),
+                    f"ch_sess_sib_{uuid.uuid4().hex[:12]}",
+                ),
+            ]
+        )
+
+        response = self._post(
+            auth_client,
+            "Mixed Project Sessions",
+            project=str(observe_project.id),
+            session_ids=[own_session, sibling_session],
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Some selected sessions could not be found." in str(response.json())
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(
+            name="Mixed Project Sessions", organization=organization
+        ).exists()
+
+    @pytest.mark.parametrize("by_alias", [False, True], ids=["by_id", "by_alias"])
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_a_deleted_session_is_refused(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        organization,
+        observe_project,
+        ch_seed,
+        monkeypatch,
+        by_alias,
+    ):
+        from tracer.models.trace_session import TraceSessionOverlay
+        from tracer.services import analysis_retention
+
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        asked, canonical = (str(uuid.uuid4()) for _ in range(2))
+        deleted = canonical if by_alias else asked
+        if by_alias:
+            # The asked id is a merged alias of the deleted session.
+            monkeypatch.setattr(
+                analysis_retention,
+                "_session_aliases",
+                lambda ids: {asked: canonical, canonical: canonical},
+            )
+        TraceSessionOverlay._base_manager.create(
+            project_id=observe_project.id, trace_session_id=deleted, deleted=True
+        )
+        # Its root spans are still in ClickHouse.
+        ch_seed(
+            [
+                ch_session_span_row(
+                    observe_project,
+                    asked,
+                    str(uuid.uuid4()),
+                    f"ch_sess_gone_{uuid.uuid4().hex[:12]}",
+                )
+            ]
+        )
+
+        response = self._post(
+            auth_client,
+            "Deleted Session Dataset",
+            project=str(observe_project.id),
+            session_ids=[asked],
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Some selected sessions could not be found." in str(response.json())
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(
+            name="Deleted Session Dataset", organization=organization
+        ).exists()
+
+    @pytest.mark.parametrize(
+        "other_in_selection", [True, False], ids=["both_selected", "one_selected"]
+    )
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_a_root_id_held_by_two_traces_is_refused(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        organization,
+        observe_project,
+        ch_seed,
+        other_in_selection,
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        session_a, session_b = (str(uuid.uuid4()) for _ in range(2))
+        shared_root = f"ch_sess_shared_{uuid.uuid4().hex[:12]}"
+        ch_seed(
+            [
+                ch_session_span_row(
+                    observe_project, session_a, str(uuid.uuid4()), shared_root
+                ),
+                ch_session_span_row(
+                    observe_project, session_b, str(uuid.uuid4()), shared_root
+                ),
+            ]
+        )
+        asked = [session_a, session_b] if other_in_selection else [session_a]
+
+        response = self._post(
+            auth_client,
+            "Ambiguous Root Dataset",
+            project=str(observe_project.id),
+            session_ids=asked,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Some selected sessions could not be added." in str(response.json())
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(
+            name="Ambiguous Root Dataset", organization=organization
+        ).exists()
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_another_projects_session_is_refused(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        organization,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        sibling_session = str(uuid.uuid4())
+        ch_seed(
+            [
+                ch_session_span_row(
+                    sibling_project,
+                    sibling_session,
+                    str(uuid.uuid4()),
+                    f"ch_sess_sib_{uuid.uuid4().hex[:12]}",
+                )
+            ]
+        )
+
+        response = self._post(
+            auth_client,
+            "Other Project Sessions",
+            project=str(observe_project.id),
+            session_ids=[sibling_session],
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Some selected sessions could not be found." in str(response.json())
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(
+            name="Other Project Sessions", organization=organization
+        ).exists()
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_another_workspaces_session_is_refused(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        organization,
+        other_workspace,
+        ch_seed,
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        other_project, _, _ = create_observe_span_for_workspace(
+            organization, other_workspace, suffix="session_guard"
+        )
+        other_session = str(uuid.uuid4())
+        ch_seed(
+            [
+                ch_session_span_row(
+                    other_project,
+                    other_session,
+                    str(uuid.uuid4()),
+                    f"ch_sess_ws_{uuid.uuid4().hex[:12]}",
+                )
+            ]
+        )
+
+        response = self._post(
+            auth_client,
+            "Other Workspace Sessions",
+            project=str(other_project.id),
+            session_ids=[other_session],
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert get_error_message("PROJECT_NOT_FOUND") in str(response.json())
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(
+            name="Other Workspace Sessions", organization=organization
+        ).exists()
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset._root_span_ids_for_session_ids")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_session_ids_over_the_cap_are_refused(
+        self,
+        mock_check_allowed,
+        mock_resolve,
+        mock_task,
+        auth_client,
+        organization,
+        observe_project,
+    ):
+        from tracer.serializers.dataset import MAX_DATASET_SESSION_IDS
+
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        too_many = [str(uuid.uuid4()) for _ in range(MAX_DATASET_SESSION_IDS + 1)]
+
+        response = self._post(
+            auth_client,
+            "Too Many Sessions",
+            project=str(observe_project.id),
+            session_ids=too_many,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        mock_resolve.assert_not_called()
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(
+            name="Too Many Sessions", organization=organization
+        ).exists()
+
+    @patch("tracer.views.dataset._FILTERED_SELECT_ALL_PAGE_SIZE", 2)
+    @patch("tracer.views.dataset._FILTERED_SELECT_ALL_MAX_PAGES", 1)
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_sessions_over_the_row_ceiling_are_refused_before_reading_rows(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        organization,
+        observe_project,
+        ch_seed,
+    ):
+        """A row ceiling of 2: two traces are added, three are refused, and the
+        read asks ClickHouse for at most three trace ids, never span content."""
+        from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        mock_task.delay.return_value = None
+        at_limit, over_limit = (str(uuid.uuid4()) for _ in range(2))
+        ch_seed(
+            [
+                ch_session_span_row(
+                    observe_project,
+                    session_id,
+                    str(uuid.uuid4()),
+                    f"ch_sess_cap_{uuid.uuid4().hex[:12]}",
+                )
+                for session_id, count in ((at_limit, 2), (over_limit, 3))
+                for _ in range(count)
+            ]
+        )
+        real_read = CHSpanReader.root_ids_by_session_ids
+        limits = []
+
+        def spy(reader, *args, **kwargs):
+            limits.append(kwargs["limit"])
+            return real_read(reader, *args, **kwargs)
+
+        with (
+            patch.object(CHSpanReader, "root_ids_by_session_ids", spy),
+            patch.object(
+                CHSpanReader,
+                "roots_by_session_ids",
+                side_effect=AssertionError("read span content"),
+            ),
+        ):
+            fits = self._post(
+                auth_client,
+                "Session Rows At Ceiling",
+                project=str(observe_project.id),
+                session_ids=[at_limit],
+            )
+            too_many = self._post(
+                auth_client,
+                "Too Many Session Rows",
+                project=str(observe_project.id),
+                session_ids=[over_limit],
+            )
+
+        assert fits.status_code == status.HTTP_200_OK, fits.json()
+        assert len(_dispatched_span_ids(mock_task)) == 2
+        assert too_many.status_code == status.HTTP_400_BAD_REQUEST
+        assert "too large to add at once" in str(too_many.json())
+        assert limits == [3, 3]
+        assert mock_task.delay.call_count == 1
+        assert not Dataset.no_workspace_objects.filter(
+            name="Too Many Session Rows", organization=organization
+        ).exists()
+
+    @patch("tracer.views.dataset._FILTERED_SELECT_ALL_WALL_MS", 1)
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_a_session_read_past_the_request_wall_is_refused(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        organization,
+        observe_project,
+        ch_seed,
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        session_id = str(uuid.uuid4())
+        ch_seed(
+            [
+                ch_session_span_row(
+                    observe_project,
+                    session_id,
+                    str(uuid.uuid4()),
+                    f"ch_sess_wall_{uuid.uuid4().hex[:12]}",
+                )
+            ]
+        )
+
+        response = self._post(
+            auth_client,
+            "Slow Session Dataset",
+            project=str(observe_project.id),
+            session_ids=[session_id],
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "took too long" in str(response.json())
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(
+            name="Slow Session Dataset", organization=organization
+        ).exists()
+
+    @pytest.mark.parametrize(
+        "extra,message",
+        [
+            ({"select_all": True}, "Session ids cannot be sent with select all."),
+            (
+                {"select_all": True, "session_ids": []},
+                "Session ids cannot be sent with select all.",
+            ),
+            (
+                {"trace_ids": ["6a3c3b1e-1d36-4d1c-9a49-0b3a3f8a6d10"]},
+                "Send session ids without trace or span ids.",
+            ),
+            (
+                {"span_ids": ["some_span_id"]},
+                "Send session ids without trace or span ids.",
+            ),
+            ({"project": None}, "A project is required with session ids."),
+        ],
+        ids=[
+            "with_select_all",
+            "empty_with_select_all",
+            "with_trace_ids",
+            "with_span_ids",
+            "no_project",
+        ],
+    )
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset._root_span_ids_for_session_ids")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_session_ids_refuse_other_selections_and_need_a_project(
+        self,
+        mock_check_allowed,
+        mock_resolve,
+        mock_task,
+        auth_client,
+        organization,
+        observe_project,
+        extra,
+        message,
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        payload = {
+            "project": str(observe_project.id),
+            "session_ids": [str(uuid.uuid4())],
+            **extra,
+        }
+        payload = {key: value for key, value in payload.items() if value is not None}
+
+        response = self._post(auth_client, "Refused Sessions", **payload)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert message in str(response.json())
+        mock_resolve.assert_not_called()
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(
+            name="Refused Sessions", organization=organization
+        ).exists()
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset._root_span_ids_for_session_ids")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_trace_and_span_paths_do_not_read_sessions(
+        self,
+        mock_check_allowed,
+        mock_resolve,
+        mock_task,
+        auth_client,
+        observe_project,
+        ch_seed,
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        mock_task.delay.return_value = None
+        trace_id = str(uuid.uuid4())
+        root_id = f"ch_root_{uuid.uuid4().hex[:12]}"
+        child_id = f"ch_child_{uuid.uuid4().hex[:12]}"
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, trace_id, root_id),
+                ch_only_span_row(
+                    observe_project, trace_id, child_id, parent_span_id=root_id
+                ),
+            ]
+        )
+
+        by_trace = self._post(
+            auth_client,
+            "Unchanged Trace Path",
+            project=str(observe_project.id),
+            trace_ids=[trace_id],
+        )
+        by_span = self._post(
+            auth_client,
+            "Unchanged Span Path",
+            project=str(observe_project.id),
+            span_ids=[child_id],
+            session_ids=[],
+        )
+
+        assert by_trace.status_code == status.HTTP_200_OK, by_trace.json()
+        assert by_span.status_code == status.HTTP_200_OK, by_span.json()
+        assert [call.args[0] for call in mock_task.delay.call_args_list] == [
+            [root_id],
+            [child_id],
+        ]
+        mock_resolve.assert_not_called()
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.send_dataset_limit_alert")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_dataset_limit_still_answers_429(
+        self,
+        mock_check_allowed,
+        mock_alert,
+        mock_task,
+        auth_client,
+        organization,
+        observe_project,
+        ch_seed,
+    ):
+        mock_check_allowed.return_value = DatasetLimitCheck(
+            DatasetLimitOutcome.LIMIT_REACHED, limit=3
+        )
+        session_id = str(uuid.uuid4())
+        ch_seed(
+            [
+                ch_session_span_row(
+                    observe_project,
+                    session_id,
+                    str(uuid.uuid4()),
+                    f"ch_sess_lim_{uuid.uuid4().hex[:12]}",
+                )
+            ]
+        )
+
+        response = self._post(
+            auth_client,
+            "Limited Session Dataset",
+            project=str(observe_project.id),
+            session_ids=[session_id],
+        )
+
+        assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert response.json()["message"] == get_error_message(
+            "DATASET_CREATE_LIMIT_REACHED"
+        )
+        mock_alert.assert_called_once_with(organization, 3)
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(
+            name="Limited Session Dataset", organization=organization
+        ).exists()
+
+
+class _FakeSessionReader:
+    def __init__(self, roots, shared_span_ids=()):
+        self.roots = roots
+        self.shared_span_ids = set(shared_span_ids)
+        self.calls = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def root_ids_by_session_ids(self, session_ids, *, project_id, limit, deadline):
+        self.calls.append((list(session_ids), project_id, limit))
+        return self.roots
+
+    def span_ids_in_several_traces(self, span_ids, *, project_id, deadline):
+        return self.shared_span_ids & set(span_ids)
+
+
+def _root(span_id, trace_id, session_id):
+    return SimpleNamespace(id=span_id, trace_id=trace_id, trace_session_id=session_id)
+
+
+class TestRootSpanIdsForSessionIds:
+    """The session resolver's ordering, de-duplication and refusals."""
+
+    @pytest.fixture(autouse=True)
+    def _nothing_deleted(self, monkeypatch):
+        monkeypatch.setattr(
+            "tracer.services.analysis_retention.retained_spans",
+            lambda project_id, spans: list(spans),
+        )
+
+    def test_one_row_per_trace_in_the_order_asked(self, monkeypatch):
+        import tracer.views.dataset as dataset_views
+
+        merged_a, merged_b, other = (str(uuid.uuid4()) for _ in range(3))
+        project_id = uuid.uuid4()
+        # A merged session comes back under each asked id of its group, and a
+        # trace may hold more than one parentless span (earliest first).
+        reader = _FakeSessionReader(
+            [
+                _root("r1", "t1", merged_a),
+                _root("r1-late", "t1", merged_a),
+                _root("r2", "t2", merged_a),
+                _root("r1", "t1", merged_b),
+                _root("r1-late", "t1", merged_b),
+                _root("r2", "t2", merged_b),
+                _root("r3", "t3", other),
+            ]
+        )
+        monkeypatch.setattr(dataset_views, "get_reader", lambda: reader)
+
+        span_ids = dataset_views._root_span_ids_for_session_ids(
+            [uuid.UUID(other), uuid.UUID(merged_b), uuid.UUID(merged_a)],
+            project_id=project_id,
+        )
+
+        assert span_ids == ["r3", "r1", "r2"]
+        ceiling = (
+            dataset_views._FILTERED_SELECT_ALL_PAGE_SIZE
+            * dataset_views._FILTERED_SELECT_ALL_MAX_PAGES
+        )
+        assert reader.calls == [
+            ([other, merged_b, merged_a], str(project_id), ceiling + 1),
+        ]
+
+    def test_a_session_with_no_root_is_refused(self, monkeypatch):
+        import tracer.views.dataset as dataset_views
+
+        found, missing = (str(uuid.uuid4()) for _ in range(2))
+        reader = _FakeSessionReader([_root("r1", "t1", found)])
+        monkeypatch.setattr(dataset_views, "get_reader", lambda: reader)
+
+        with pytest.raises(ValueError, match="could not be found"):
+            dataset_views._root_span_ids_for_session_ids(
+                [found, missing], project_id=uuid.uuid4()
+            )
+
+    def test_a_root_id_shared_with_another_trace_is_refused(self, monkeypatch):
+        import tracer.views.dataset as dataset_views
+
+        session = str(uuid.uuid4())
+        reader = _FakeSessionReader(
+            [_root("r1", "t1", session), _root("r2", "t2", session)],
+            shared_span_ids={"r2"},
+        )
+        monkeypatch.setattr(dataset_views, "get_reader", lambda: reader)
+
+        with pytest.raises(ValueError, match="could not be added"):
+            dataset_views._root_span_ids_for_session_ids(
+                [session], project_id=uuid.uuid4()
+            )
+
+    def test_no_sessions_reads_nothing(self, monkeypatch):
+        import tracer.views.dataset as dataset_views
+
+        reader = _FakeSessionReader([])
+        monkeypatch.setattr(dataset_views, "get_reader", lambda: reader)
+
+        assert dataset_views._root_span_ids_for_session_ids([], project_id="p") == []
+        assert reader.calls == []
+
+
+# ---------------------------------------------------------------------------
 # The export worker copies only the records the exported row owns, and writes
 # only while the scope the request authorized still holds.
 # ---------------------------------------------------------------------------
@@ -2961,3 +3713,219 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
             _run_dispatched(dispatched)
         assert refused.value.type == EXPORT_DENIED
         assert _row_count(dataset_id) == 1
+
+
+# ---------------------------------------------------------------------------
+# A session copy run through the worker: the cells hold the source project's
+# content and metrics only.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+class TestSessionDatasetCells:
+    URL = "/tracer/dataset/add_to_new_dataset/"
+
+    def _copy(self, auth_client, project, session_id, name, mapping):
+        """Post the session, run the dispatched chunks as the worker gets
+        them (with the request's scope), and return ``{column name: cell
+        value}`` of the one row."""
+        from model_hub.models.develop_dataset import Cell
+
+        with patch("tracer.views.dataset.process_spans_chunk_task") as mock_task:
+            mock_task.delay.return_value = None
+            response = auth_client.post(
+                self.URL,
+                {
+                    "new_dataset_name": name,
+                    "project": str(project.id),
+                    "session_ids": [session_id],
+                    "mapping_config": mapping,
+                },
+                format="json",
+            )
+            assert response.status_code == status.HTTP_200_OK, response.json()
+            dispatched_calls = [
+                (call.args, call.kwargs) for call in mock_task.delay.call_args_list
+            ]
+        _run_dispatched(dispatched_calls)
+        dataset_id = get_result(response)["dataset_id"]
+        return {
+            cell.column.name: cell.value
+            for cell in Cell.objects.filter(dataset_id=dataset_id).select_related(
+                "column"
+            )
+        }
+
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_metrics_come_from_the_source_project_only(
+        self,
+        mock_check_allowed,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+        sibling_project,
+        eval_template,
+        ch_seed,
+    ):
+        """The sibling project holds a span with the same id, and its eval
+        result and scores under the same names are newer: the copy keeps the
+        source project's values. Both eval results name the row's trace, so
+        only the eval config's project tells them apart. A score with no
+        project stamp is left out, even when its label is the project's."""
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        session_id = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+        shared_span = f"ch_sess_metric_{uuid.uuid4().hex[:12]}"
+        ch_seed(
+            [
+                ch_session_span_row(observe_project, session_id, trace_id, shared_span),
+                ch_session_span_row(
+                    sibling_project, str(uuid.uuid4()), str(uuid.uuid4()), shared_span
+                ),
+            ]
+        )
+        now = timezone.now()
+        for project, passed, rating, offset in (
+            (observe_project, True, 5, 0),
+            (sibling_project, False, 1, 60),
+        ):
+            stamp = now + timedelta(seconds=offset)
+            config = CustomEvalConfig.objects.create(
+                name=f"Groundedness {uuid.uuid4().hex[:6]}",
+                project=project,
+                eval_template=eval_template,
+            )
+            log = EvalLogger.objects.create(
+                trace_id=trace_id,
+                observation_span_id=shared_span,
+                custom_eval_config=config,
+                eval_type_id="groundedness",
+                output_bool=passed,
+            )
+            EvalLogger._base_manager.filter(pk=log.pk).update(created_at=stamp)
+            for label_name, tracer_project_id in (
+                ("quality", project.id),
+                ("clarity", None),
+            ):
+                label = AnnotationsLabels.objects.create(
+                    name=label_name,
+                    type=AnnotationTypeChoices.STAR.value,
+                    settings={"no_of_stars": 5},
+                    organization=organization,
+                    workspace=workspace,
+                    project=project,
+                )
+                score = Score.objects.create(
+                    source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+                    observation_span_id=shared_span,
+                    label=label,
+                    value={"rating": rating},
+                    organization=organization,
+                    workspace=workspace,
+                    tracer_project_id=tracer_project_id,
+                )
+                Score._base_manager.filter(pk=score.pk).update(created_at=stamp)
+
+        cells = self._copy(
+            auth_client,
+            observe_project,
+            session_id,
+            "Session Metrics Dataset",
+            [
+                {"col_name": "input", "span_field": "input", "data_type": "text"},
+                {
+                    "col_name": "evals",
+                    "span_field": "eval_metrics",
+                    "data_type": "text",
+                },
+                {
+                    "col_name": "scores",
+                    "span_field": "annotation_metrics",
+                    "data_type": "text",
+                },
+            ],
+        )
+
+        assert "hello" in cells["input"]
+        assert json.loads(cells["evals"])["groundedness"]["score"] is True
+        assert json.loads(cells["scores"]) == {"quality": {"rating": 5}}
+
+    def test_a_chunk_with_no_source_project_is_refused(
+        self,
+        user,
+        organization,
+        workspace,
+        dataset,
+    ):
+        """A chunk with no source project (formerly an org-wide copy) is
+        refused before it reads: it writes no cell."""
+        from model_hub.models.develop_dataset import Cell
+        from tfc.middleware.workspace_context import clear_workspace_context
+        from tracer.services.dataset_export_scope import export_scope
+        from tracer.tasks.dataset import process_spans_chunk_task
+
+        shared_span = f"ch_org_metric_{uuid.uuid4().hex[:12]}"
+
+        column_map = []
+        for name, span_field in (
+            ("input", "input"),
+            ("evals", "eval_metrics"),
+            ("scores", "annotation_metrics"),
+        ):
+            column = Column.objects.create(
+                id=uuid.uuid4(),
+                name=name,
+                data_type=DataTypeChoices.TEXT.value,
+                source=SourceChoices.OTHERS.value,
+                dataset=dataset,
+            )
+            column_map.append(
+                {
+                    "column_id": str(column.id),
+                    "column_name": name,
+                    "span_field": span_field,
+                }
+            )
+
+        # The worker runs outside any request's workspace, with no project.
+        clear_workspace_context()
+        with pytest.raises(ApplicationError) as refused:
+            process_spans_chunk_task.run_sync(
+                [shared_span],
+                str(dataset.id),
+                column_map,
+                None,
+                str(organization.id),
+                scope=export_scope(organization, workspace, user),
+            )
+
+        assert refused.value.type == EXPORT_DENIED
+        assert refused.value.details[0]["reason"] == "missing_target"
+        assert not Cell.objects.filter(dataset_id=dataset.id).exists()
+
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_a_collector_root_with_no_org_id_is_copied(
+        self, mock_check_allowed, auth_client, observe_project, ch_seed
+    ):
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        session_id = str(uuid.uuid4())
+        row = ch_session_span_row(
+            observe_project,
+            session_id,
+            str(uuid.uuid4()),
+            f"ch_sess_noorg_{uuid.uuid4().hex[:12]}",
+        )
+        row["org_id"] = None
+        ch_seed([row])
+
+        cells = self._copy(
+            auth_client,
+            observe_project,
+            session_id,
+            "Collector Session Dataset",
+            [{"col_name": "input", "span_field": "input", "data_type": "text"}],
+        )
+
+        assert "hello" in cells["input"]

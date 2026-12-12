@@ -13,9 +13,11 @@ import {
 } from "@mui/material";
 import { useNavigate } from "react-router";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { EvidenceQuote } from "./Citation";
 import { useCitedImage, useRunUnit } from "./insightsApi";
+import { citedInCategory, citedLine, refForUnit } from "./insightsCitations";
 import { categoriesFor } from "./insightsDistribution";
 import {
   evidenceRanges,
@@ -328,6 +330,7 @@ CitedImage.propTypes = {
 export default function ExamplePanel({ open, unitId, onClose }) {
   const navigate = useNavigate();
   const report = useReport();
+  const { inHub } = useInsightsHub();
   const query = useRunUnit(report.runId, open ? unitId : null, {
     content: true,
   });
@@ -361,6 +364,26 @@ export default function ExamplePanel({ open, unitId, onClose }) {
   );
   const loose = content ? unplacedEvidence(content, quotes) : quotes;
   const metrics = metricParts(data?.metrics, unit);
+  // In the hub a cited example is named by its number, says why it was
+  // picked, and leads on to others cited from its category.
+  const ref = inHub ? refForUnit(report.refIndex, unitId) : null;
+  const heading = ref !== null ? `Example #${ref}` : `Example ${noun}`;
+  // "Session ID", "Trace ID", "User ID".
+  const idLabel = `${noun.charAt(0).toUpperCase()}${noun.slice(1)} ID`;
+  const reason = inHub ? preview?.reason : "";
+  const topOf = (id) => {
+    const category = report.categoriesById?.get(id);
+    if (!category) return id;
+    return category.level === 2 ? category.parent_id : category.id;
+  };
+  const related =
+    inHub && data
+      ? citedInCategory(report.refIndex, report.previews, {
+          unitId,
+          categoryIds: [data.category_id, data.sub_category_id],
+          topOf,
+        })
+      : [];
 
   return (
     <Drawer
@@ -369,7 +392,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
       onClose={onClose}
       PaperProps={{
         sx: { width: EXAMPLE_PANEL_WIDTH, maxWidth: "100vw" },
-        "aria-label": `Example ${noun}`,
+        "aria-label": heading,
       }}
     >
       <Stack sx={{ height: "100%" }}>
@@ -390,7 +413,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
             fontWeight="fontWeightMedium"
             sx={{ flex: 1 }}
           >
-            Example {noun}
+            {heading}
           </Typography>
           <IconButton aria-label="Close example" onClick={onClose} size="small">
             <Iconify icon="solar:close-linear" width={18} />
@@ -429,6 +452,22 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                     .filter(Boolean)
                     .join(" · ")}
                 </Typography>
+                {inHub && data.unit_id && (
+                  <Box sx={{ mt: 1 }}>
+                    <Label>{idLabel}</Label>
+                    <Typography
+                      variant="caption"
+                      component="div"
+                      data-testid="example-unit-id"
+                      sx={{
+                        fontFamily: "ui-monospace, SFMono-Regular, monospace",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      {data.unit_id}
+                    </Typography>
+                  </Box>
+                )}
                 {path.length > 0 && (
                   <Stack
                     direction="row"
@@ -476,6 +515,15 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                 <Typography variant="body2" sx={{ typography: "s1_2" }}>
                   {data.summary}
                 </Typography>
+              )}
+
+              {reason && (
+                <Box>
+                  <Label>Why it was picked</Label>
+                  <Typography variant="body2" sx={{ typography: "s1_2" }}>
+                    {reason}
+                  </Typography>
+                </Box>
               )}
 
               {data.lens_answer && data.lens_answer !== data.summary && (
@@ -535,6 +583,52 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                           </Typography>
                         )}
                       </Box>
+                    ))}
+                  </Stack>
+                </Box>
+              )}
+
+              {related.length > 0 && (
+                <Box component="nav" aria-label="More from this category">
+                  <Label>More from this category</Label>
+                  <Stack spacing={0.25}>
+                    {related.map((item) => (
+                      <ButtonBase
+                        key={item.n}
+                        onClick={() => report.openExample(item.unitId)}
+                        sx={{
+                          justifyContent: "flex-start",
+                          gap: 1,
+                          py: 0.5,
+                          px: 0.5,
+                          mx: -0.5,
+                          borderRadius: "4px",
+                          textAlign: "left",
+                          "&:hover": { bgcolor: "action.hover" },
+                          "&.Mui-focusVisible": {
+                            outline: "2px solid",
+                            outlineColor: "border.focus",
+                            outlineOffset: -2,
+                          },
+                        }}
+                      >
+                        <Typography
+                          variant="caption"
+                          fontWeight={600}
+                          color="text.secondary"
+                          sx={{ fontVariantNumeric: "tabular-nums" }}
+                        >
+                          #{item.n}
+                        </Typography>
+                        <Typography
+                          variant="body2"
+                          component="span"
+                          noWrap
+                          sx={{ typography: "s1", minWidth: 0 }}
+                        >
+                          {citedLine(report.previews, item.unitId)}
+                        </Typography>
+                      </ButtonBase>
                     ))}
                   </Stack>
                 </Box>
