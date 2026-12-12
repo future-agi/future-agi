@@ -27,6 +27,7 @@ from django.views.static import serve
 from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 
+from accounts.views.audit_logs import AuditLogListView
 from tfc.admin_site import install_default_site
 from tfc.capabilities.views import CapabilitiesView
 from tfc.ee_loader import has_ee
@@ -111,6 +112,7 @@ urlpatterns = [
         else []
     ),
     path("accounts/", include("accounts.urls")),
+    path("api/audit-logs/", AuditLogListView.as_view(), name="audit-log-list"),
     path("model-hub/", include("model_hub.urls")),
     path("simulate/", include("simulate.urls")),
     path("agent-playground/", include("agent_playground.urls")),
