@@ -193,28 +193,52 @@ def test_workspace_plan_limit_denies_over_limit_and_names_upgrade_url(monkeypatc
     from accounts.views import workspace as ws_views
 
     org = SimpleNamespace(id="org-dev-ws")
+    seen_filters: list[dict] = []
+
+    def _ws_filter(**kwargs):
+        seen_filters.append(kwargs)
+        return SimpleNamespace(count=lambda: 1)
+
     monkeypatch.setattr(
         ws_views,
         "Workspace",
-        SimpleNamespace(
-            objects=SimpleNamespace(
-                filter=lambda organization: SimpleNamespace(count=lambda: 1)
-            )
-        ),
+        SimpleNamespace(objects=SimpleNamespace(filter=_ws_filter)),
     )
 
     dep_mod = types.ModuleType("ee.usage.deployment")
     dep_mod.DeploymentMode = SimpleNamespace(is_oss=lambda: False)
     monkeypatch.setitem(sys.modules, "ee.usage.deployment", dep_mod)
 
+    seen_calls: list[dict] = []
+
+    def _strict_check_v2_limit(
+        o,
+        res,
+        current_or_requested=None,
+        *,
+        increment=0,
+        sub=None,
+        cat=None,
+        effective=None,
+    ):
+        seen_calls.append(
+            {
+                "org": o,
+                "resource": res,
+                "current_or_requested": current_or_requested,
+                "increment": increment,
+            }
+        )
+        return {
+            "allowed": False,
+            "error_code": "PLAN_LIMIT_EXCEEDED",
+            "limit": 1,
+            "upgrade_plan": "team",
+            "reason": "Developer plan allows 1 workspace.",
+        }
+
     ev2_mod = types.ModuleType("ee.cloud.billing.entitlements_v2")
-    ev2_mod.check_v2_limit = lambda o, res, current=0, increment=1: {
-        "allowed": False,
-        "error_code": "PLAN_LIMIT_EXCEEDED",
-        "limit": 1,
-        "upgrade_plan": "team",
-        "reason": "Developer plan allows 1 workspace.",
-    }
+    ev2_mod.check_v2_limit = _strict_check_v2_limit
     ee_cloud_billing = types.ModuleType("ee.cloud.billing")
     ee_cloud_billing.entitlements_v2 = ev2_mod
     monkeypatch.setitem(sys.modules, "ee.cloud.billing", ee_cloud_billing)
@@ -222,10 +246,19 @@ def test_workspace_plan_limit_denies_over_limit_and_names_upgrade_url(monkeypatc
 
     denial = ws_views._check_workspace_plan_limit(org)
     assert denial is not None
+    assert seen_filters == [{"organization": org, "is_active": True}]
+    assert seen_calls == [
+        {
+            "org": org,
+            "resource": "workspaces",
+            "current_or_requested": 1,
+            "increment": 1,
+        }
+    ]
     assert denial["error_code"] == "PLAN_LIMIT_EXCEEDED"
     assert denial["limit"] == 1
     assert denial["upgrade_plan"] == "team"
-    assert denial["upgrade_url"] == "/settings/pricing"
+    assert denial["upgrade_url"] == "/dashboard/settings/pricing"
 
 
 def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
