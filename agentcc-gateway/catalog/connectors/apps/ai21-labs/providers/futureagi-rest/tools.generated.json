@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.ai21.com",
+    "sha256": "f86253dea07ab33c1dc2295d7ed43470bdd828e738dd0b55228bb9c80bd01c07"
+  },
+  "tools": [
+    {
+      "name": "list_library_files",
+      "title": "List AI21 Labs library files",
+      "description": "Retrieve a paginated list of library files from AI21 Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/studio/v1/library/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum library files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_library_file",
+      "title": "Get AI21 Labs library file",
+      "description": "Fetch full details for one AI21 Labs library file by library_file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/studio/v1/library/files/{library_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_file_id": {
+            "type": "string",
+            "description": "AI21 Labs library file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "library_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_library_file",
+      "title": "Create AI21 Labs library file",
+      "description": "Create a new library file record in AI21 Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/studio/v1/library/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Logical library folder path"
+          },
+          "labels": {
+            "type": "array",
+            "description": "Document metadata labels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_library_file",
+      "title": "Update AI21 Labs library file",
+      "description": "Update fields on an existing AI21 Labs library file.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/studio/v1/library/files/{library_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_file_id": {
+            "type": "string",
+            "description": "AI21 Labs library file identifier"
+          },
+          "path": {
+            "type": "string",
+            "description": "Logical library folder path"
+          },
+          "labels": {
+            "type": "array",
+            "description": "Document metadata labels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "library_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_library_file",
+      "title": "Delete AI21 Labs library file",
+      "description": "Permanently delete a library file from AI21 Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/studio/v1/library/files/{library_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "library_file_id": {
+            "type": "string",
+            "description": "AI21 Labs library file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "library_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_maestro_runs",
+      "title": "List AI21 Labs maestro runs",
+      "description": "Retrieve a paginated list of maestro runs from AI21 Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/studio/v1/maestro/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum maestro runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_maestro_run",
+      "title": "Get AI21 Labs maestro run",
+      "description": "Fetch full details for one AI21 Labs maestro run by maestro_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/studio/v1/maestro/runs/{maestro_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "maestro_run_id": {
+            "type": "string",
+            "description": "AI21 Labs maestro run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "maestro_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_maestro_run",
+      "title": "Create AI21 Labs maestro run",
+      "description": "Create a new maestro run record in AI21 Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/studio/v1/maestro/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Task prompt or messages"
+          },
+          "requirements": {
+            "type": "array",
+            "description": "Output constraint rules",
+            "items": {
+              "type": "string"
+            }
+          },
+          "budget": {
+            "type": "string",
+            "description": "low, medium, or high"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "input",
+          "requirements"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jamba_batches",
+      "title": "List AI21 Labs jamba batches",
+      "description": "Retrieve a paginated list of jamba batches from AI21 Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/studio/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jamba batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jamba_batch",
+      "title": "Get AI21 Labs jamba batch",
+      "description": "Fetch full details for one AI21 Labs jamba batch by jamba_batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/studio/v1/batches/{jamba_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jamba_batch_id": {
+            "type": "string",
+            "description": "AI21 Labs jamba batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "jamba_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jamba_batch",
+      "title": "Create AI21 Labs jamba batch",
+      "description": "Create a new jamba batch record in AI21 Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/studio/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input_file_id": {
+            "type": "string",
+            "description": "Uploaded JSONL file ID"
+          },
+          "model": {
+            "type": "string",
+            "description": "jamba-large or jamba-mini"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "input_file_id",
+          "model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jamba_batch",
+      "title": "Delete AI21 Labs jamba batch",
+      "description": "Permanently delete a jamba batch from AI21 Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/studio/v1/batches/{jamba_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jamba_batch_id": {
+            "type": "string",
+            "description": "AI21 Labs jamba batch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "jamba_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_connectors",
+      "title": "List AI21 Labs custom connectors",
+      "description": "Retrieve a paginated list of custom connectors from AI21 Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/studio/v1/library/connectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom connectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_connector",
+      "title": "Get AI21 Labs custom connector",
+      "description": "Fetch full details for one AI21 Labs custom connector by custom_connector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/studio/v1/library/connectors/{custom_connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_connector_id": {
+            "type": "string",
+            "description": "AI21 Labs custom connector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "custom_connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_connector",
+      "title": "Create AI21 Labs custom connector",
+      "description": "Create a new custom connector record in AI21 Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/studio/v1/library/connectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Knowledge connector name"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "s3, sharepoint, or confluence"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "name",
+          "source_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_custom_connector",
+      "title": "Update AI21 Labs custom connector",
+      "description": "Update fields on an existing AI21 Labs custom connector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/studio/v1/library/connectors/{custom_connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_connector_id": {
+            "type": "string",
+            "description": "AI21 Labs custom connector identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Knowledge connector name"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "s3, sharepoint, or confluence"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "custom_connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_jamba_chat",
+      "title": "Run AI21 Jamba chat completion",
+      "description": "Execute long-context chat completions on AI21 Jamba models.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/studio/v1/chat/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "jamba-large-1.6 or jamba-mini-1.6"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Conversation turns",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "model",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "answer_from_library",
+      "title": "Answer from AI21 RAG Library",
+      "description": "Generate a grounded, cited answer strictly from uploaded library files.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/studio/v1/library/answer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "User question"
+          },
+          "labels": {
+            "type": "array",
+            "description": "Filter document labels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ai21.com",
+        "required": [
+          "question"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

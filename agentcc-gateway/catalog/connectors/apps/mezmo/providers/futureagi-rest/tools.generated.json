@@ -1,0 +1,721 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.mezmo.com/log-analysis-api/ref",
+    "sha256": "e27eb109158b241626b052c5f0f10a5ce15c43262145c065e19f250857014d54"
+  },
+  "tools": [
+    {
+      "name": "list_mezmo_pipelines",
+      "title": "List Mezmo mezmo pipelines",
+      "description": "Retrieve a paginated list of mezmo pipelines from Mezmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/v3/pipeline"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mezmo pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mezmo_pipeline",
+      "title": "Get Mezmo mezmo pipeline",
+      "description": "Fetch full details for one Mezmo mezmo pipeline by pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/v3/pipeline/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Mezmo mezmo pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mezmo_pipeline",
+      "title": "Create Mezmo mezmo pipeline",
+      "description": "Create a new mezmo pipeline record in Mezmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/v3/pipeline"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Telemetry pipeline name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mezmo_pipeline",
+      "title": "Update Mezmo mezmo pipeline",
+      "description": "Update fields on an existing Mezmo mezmo pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/v3/pipeline/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Mezmo mezmo pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Telemetry pipeline name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mezmo_pipeline",
+      "title": "Delete Mezmo mezmo pipeline",
+      "description": "Permanently delete a mezmo pipeline from Mezmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/v3/pipeline/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Mezmo mezmo pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mezmo_views",
+      "title": "List Mezmo mezmo views",
+      "description": "Retrieve a paginated list of mezmo views from Mezmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/config/view"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mezmo views per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mezmo_view",
+      "title": "Get Mezmo mezmo view",
+      "description": "Fetch full details for one Mezmo mezmo view by view_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/config/view/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_id": {
+            "type": "string",
+            "description": "Mezmo mezmo view identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mezmo_view",
+      "title": "Create Mezmo mezmo view",
+      "description": "Create a new mezmo view record in Mezmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/config/view"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saved log view name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Log filter query"
+          },
+          "apps": {
+            "type": "array",
+            "description": "Application filter list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mezmo_view",
+      "title": "Update Mezmo mezmo view",
+      "description": "Update fields on an existing Mezmo mezmo view.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/config/view/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_id": {
+            "type": "string",
+            "description": "Mezmo mezmo view identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Saved log view name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Log filter query"
+          },
+          "apps": {
+            "type": "array",
+            "description": "Application filter list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mezmo_view",
+      "title": "Delete Mezmo mezmo view",
+      "description": "Permanently delete a mezmo view from Mezmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/config/view/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_id": {
+            "type": "string",
+            "description": "Mezmo mezmo view identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mezmo_exclusions",
+      "title": "List Mezmo mezmo exclusions",
+      "description": "Retrieve a paginated list of mezmo exclusions from Mezmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/config/ingestion/exclusions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mezmo exclusions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mezmo_exclusion",
+      "title": "Get Mezmo mezmo exclusion",
+      "description": "Fetch full details for one Mezmo mezmo exclusion by exclusion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/config/ingestion/exclusions/{exclusion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exclusion_id": {
+            "type": "string",
+            "description": "Mezmo mezmo exclusion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "exclusion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mezmo_exclusion",
+      "title": "Create Mezmo mezmo exclusion",
+      "description": "Create a new mezmo exclusion record in Mezmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/config/ingestion/exclusions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Exclusion rule title"
+          },
+          "query": {
+            "type": "string",
+            "description": "Matched log pattern to drop"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Rule active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "title",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mezmo_exclusion",
+      "title": "Delete Mezmo mezmo exclusion",
+      "description": "Permanently delete a mezmo exclusion from Mezmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/config/ingestion/exclusions/{exclusion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exclusion_id": {
+            "type": "string",
+            "description": "Mezmo mezmo exclusion identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "exclusion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mezmo_presets",
+      "title": "List Mezmo mezmo presets",
+      "description": "Retrieve a paginated list of mezmo presets from Mezmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/config/presetalert"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mezmo presets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mezmo_preset",
+      "title": "Get Mezmo mezmo preset",
+      "description": "Fetch full details for one Mezmo mezmo preset by preset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/config/presetalert/{preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_id": {
+            "type": "string",
+            "description": "Mezmo mezmo preset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mezmo_preset",
+      "title": "Create Mezmo mezmo preset",
+      "description": "Create a new mezmo preset record in Mezmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/config/presetalert"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Alert preset name"
+          },
+          "channels": {
+            "type": "array",
+            "description": "Notification target channels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "name",
+          "channels"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mezmo_preset",
+      "title": "Delete Mezmo mezmo preset",
+      "description": "Permanently delete a mezmo preset from Mezmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/config/presetalert/{preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preset_id": {
+            "type": "string",
+            "description": "Mezmo mezmo preset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_mezmo_logs",
+      "title": "Export Mezmo log window",
+      "description": "Retrieve matching JSON log lines across a specified time range from Mezmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "integer",
+            "description": "Start epoch seconds"
+          },
+          "to": {
+            "type": "integer",
+            "description": "End epoch seconds"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search filter expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "from",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_mezmo_pipeline",
+      "title": "Deploy Mezmo pipeline revision",
+      "description": "Publish the latest draft telemetry routing graph to live Mezmo workers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/v3/pipeline/{pipeline_id}/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mezmo.com",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

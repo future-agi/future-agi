@@ -1,0 +1,719 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.cloudtalk.io/",
+    "sha256": "5b54399c8a51f1c854f86d4edd6d321dba1ffe579621b6ac2fc6da502ef04408"
+  },
+  "tools": [
+    {
+      "name": "list_ctk_calls",
+      "title": "List CloudTalk ctk calls",
+      "description": "Retrieve a paginated list of ctk calls from CloudTalk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/calls/index.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ctk calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ctk_call",
+      "title": "Get CloudTalk ctk call",
+      "description": "Fetch full details for one CloudTalk ctk call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/calls/index.json/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "CloudTalk ctk call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ctk_calls",
+      "title": "Search CloudTalk ctk calls",
+      "description": "Search and filter CloudTalk ctk calls by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/calls/index.json/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ctk calls"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ctk_call",
+      "title": "Delete CloudTalk ctk call",
+      "description": "Permanently delete a ctk call from CloudTalk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/calls/index.json/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "CloudTalk ctk call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ctk_contacts",
+      "title": "List CloudTalk ctk contacts",
+      "description": "Retrieve a paginated list of ctk contacts from CloudTalk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contacts/index.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ctk contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ctk_contact",
+      "title": "Get CloudTalk ctk contact",
+      "description": "Fetch full details for one CloudTalk ctk contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contacts/index.json/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "CloudTalk ctk contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ctk_contact",
+      "title": "Create CloudTalk ctk contact",
+      "description": "Create a new ctk contact record in CloudTalk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/contacts/index.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Contact full name"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company name"
+          },
+          "contact_number": {
+            "type": "array",
+            "description": "Phone number objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "name",
+          "contact_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ctk_contact",
+      "title": "Update CloudTalk ctk contact",
+      "description": "Update fields on an existing CloudTalk ctk contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/contacts/index.json/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "CloudTalk ctk contact identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Contact full name"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company name"
+          },
+          "contact_number": {
+            "type": "array",
+            "description": "Phone number objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ctk_contact",
+      "title": "Delete CloudTalk ctk contact",
+      "description": "Permanently delete a ctk contact from CloudTalk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/contacts/index.json/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "CloudTalk ctk contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ctk_agents",
+      "title": "List CloudTalk ctk agents",
+      "description": "Retrieve a paginated list of ctk agents from CloudTalk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/agents/index.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ctk agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ctk_agent",
+      "title": "Get CloudTalk ctk agent",
+      "description": "Fetch full details for one CloudTalk ctk agent by agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/agents/index.json/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "CloudTalk ctk agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ctk_agent",
+      "title": "Create CloudTalk ctk agent",
+      "description": "Create a new ctk agent record in CloudTalk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/agents/index.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "firstname": {
+            "type": "string",
+            "description": "First name"
+          },
+          "lastname": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Agent email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "firstname",
+          "lastname",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ctk_agent",
+      "title": "Update CloudTalk ctk agent",
+      "description": "Update fields on an existing CloudTalk ctk agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/agents/index.json/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "CloudTalk ctk agent identifier"
+          },
+          "firstname": {
+            "type": "string",
+            "description": "First name"
+          },
+          "lastname": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Agent email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ctk_agent",
+      "title": "Delete CloudTalk ctk agent",
+      "description": "Permanently delete a ctk agent from CloudTalk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/agents/index.json/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "CloudTalk ctk agent identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ctk_tags",
+      "title": "List CloudTalk ctk tags",
+      "description": "Retrieve a paginated list of ctk tags from CloudTalk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tags/index.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ctk tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ctk_tag",
+      "title": "Get CloudTalk ctk tag",
+      "description": "Fetch full details for one CloudTalk ctk tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tags/index.json/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "CloudTalk ctk tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ctk_tag",
+      "title": "Create CloudTalk ctk tag",
+      "description": "Create a new ctk tag record in CloudTalk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/tags/index.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Call tag label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ctk_tag",
+      "title": "Delete CloudTalk ctk tag",
+      "description": "Permanently delete a ctk tag from CloudTalk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/tags/index.json/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "CloudTalk ctk tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "initiate_cloudtalk_call",
+      "title": "Initiate CloudTalk click-to-call",
+      "description": "Trigger an outbound call from a CloudTalk agent softphone to a contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/calls/create.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "integer",
+            "description": "Agent ID"
+          },
+          "callee_number": {
+            "type": "string",
+            "description": "Destination phone E.164"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "agent_id",
+          "callee_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloudtalk_call_recording",
+      "title": "Get CloudTalk call recording",
+      "description": "Retrieve MP3 audio recording URL for a completed CloudTalk voice call.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/calls/recording/{call_id}.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "integer",
+            "description": "Call ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.cloudtalk.io",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

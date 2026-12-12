@@ -1,0 +1,721 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://github.com/Medium/medium-api-docs",
+    "sha256": "642abfcaf9a650a4a6b6c750dde81c7cab1e9c1c073b3ed8a97a60ad385978b7"
+  },
+  "tools": [
+    {
+      "name": "list_medium_posts",
+      "title": "List Medium medium posts",
+      "description": "Retrieve a paginated list of medium posts from Medium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{author_id}/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author_id": {
+            "type": "string",
+            "description": "Medium author id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum medium posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "author_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_medium_post",
+      "title": "Get Medium medium post",
+      "description": "Fetch full details for one Medium medium post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{author_id}/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author_id": {
+            "type": "string",
+            "description": "Medium author id parameter"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Medium medium post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "author_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_medium_post",
+      "title": "Create Medium medium post",
+      "description": "Create a new medium post record in Medium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users/{author_id}/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author_id": {
+            "type": "string",
+            "description": "Medium author id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Article headline"
+          },
+          "content_format": {
+            "type": "string",
+            "description": "markdown or html"
+          },
+          "content": {
+            "type": "string",
+            "description": "Article body"
+          },
+          "publish_status": {
+            "type": "string",
+            "description": "public, draft, or unlisted"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "author_id",
+          "title",
+          "content_format",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_medium_post",
+      "title": "Delete Medium medium post",
+      "description": "Permanently delete a medium post from Medium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/users/{author_id}/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author_id": {
+            "type": "string",
+            "description": "Medium author id parameter"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Medium medium post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "author_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_medium_publications",
+      "title": "List Medium medium publications",
+      "description": "Retrieve a paginated list of medium publications from Medium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}/publications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Medium user id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum medium publications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_medium_publication",
+      "title": "Get Medium medium publication",
+      "description": "Fetch full details for one Medium medium publication by publication_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}/publications/{publication_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Medium user id parameter"
+          },
+          "publication_id": {
+            "type": "string",
+            "description": "Medium medium publication identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "user_id",
+          "publication_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_medium_publications",
+      "title": "Search Medium medium publications",
+      "description": "Search and filter Medium medium publications by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}/publications/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Medium user id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for medium publications"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "user_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_medium_publication",
+      "title": "Update Medium medium publication",
+      "description": "Update fields on an existing Medium medium publication.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/users/{user_id}/publications/{publication_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Medium user id parameter"
+          },
+          "publication_id": {
+            "type": "string",
+            "description": "Medium medium publication identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Publication name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "user_id",
+          "publication_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pub_contributors",
+      "title": "List Medium pub contributors",
+      "description": "Retrieve a paginated list of pub contributors from Medium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/publications/{publication_id}/contributors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Medium publication id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pub contributors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "publication_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pub_contributor",
+      "title": "Get Medium pub contributor",
+      "description": "Fetch full details for one Medium pub contributor by contributor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/publications/{publication_id}/contributors/{contributor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Medium publication id parameter"
+          },
+          "contributor_id": {
+            "type": "string",
+            "description": "Medium pub contributor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "publication_id",
+          "contributor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pub_contributors",
+      "title": "Search Medium pub contributors",
+      "description": "Search and filter Medium pub contributors by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/publications/{publication_id}/contributors/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Medium publication id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pub contributors"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "publication_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pub_contributor",
+      "title": "Delete Medium pub contributor",
+      "description": "Permanently delete a pub contributor from Medium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/publications/{publication_id}/contributors/{contributor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Medium publication id parameter"
+          },
+          "contributor_id": {
+            "type": "string",
+            "description": "Medium pub contributor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "publication_id",
+          "contributor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pub_posts",
+      "title": "List Medium pub posts",
+      "description": "Retrieve a paginated list of pub posts from Medium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/publications/{publication_id}/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Medium publication id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pub posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "publication_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pub_post",
+      "title": "Get Medium pub post",
+      "description": "Fetch full details for one Medium pub post by pub_post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/publications/{publication_id}/posts/{pub_post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Medium publication id parameter"
+          },
+          "pub_post_id": {
+            "type": "string",
+            "description": "Medium pub post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "publication_id",
+          "pub_post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pub_post",
+      "title": "Create Medium pub post",
+      "description": "Create a new pub post record in Medium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/publications/{publication_id}/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Medium publication id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Submission title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Article body"
+          },
+          "canonical_url": {
+            "type": "string",
+            "description": "Original SEO URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "publication_id",
+          "title",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pub_post",
+      "title": "Delete Medium pub post",
+      "description": "Permanently delete a pub post from Medium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/publications/{publication_id}/posts/{pub_post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Medium publication id parameter"
+          },
+          "pub_post_id": {
+            "type": "string",
+            "description": "Medium pub post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "publication_id",
+          "pub_post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_medium_current_user",
+      "title": "Get authenticated Medium author",
+      "description": "Fetch the authenticated Medium writer's ID, username, and profile URL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/me"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "crosspost_medium_article",
+      "title": "Cross-post canonical article to Medium",
+      "description": "Publish an article with canonicalUrl attribution to a Medium publication.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/publications/{publication_id}/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "description": "Publication ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown body"
+          },
+          "canonical_url": {
+            "type": "string",
+            "description": "Canonical URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medium.com",
+        "required": [
+          "publication_id",
+          "title",
+          "content",
+          "canonical_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

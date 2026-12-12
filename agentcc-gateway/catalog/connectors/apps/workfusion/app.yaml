@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "workfusion"
+version: "1.0.0"
+name: "WorkFusion"
+description: "Pre-trained AI digital workers automating enterprise operations and compliance tasks."
+vendor:
+  name: "WorkFusion"
+  domains:
+    - "workfusion.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ai-agents"
+  - "rpa"
+  - "intelligent-automation"
+tags:
+  - "workfusion"
+  - "digital-workers"
+  - "rpa"
+  - "banking-ops"
+docsUrl: "https://docs.workfusion.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.workfusion.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

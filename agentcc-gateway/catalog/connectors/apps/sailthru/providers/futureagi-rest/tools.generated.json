@@ -1,0 +1,718 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://getstarted.sailthru.com/developers/api-basics/introduction/",
+    "sha256": "bcac0a45468f000eb86ee238d4b56192b56aac35baf9e6d43276304b95039b4f"
+  },
+  "tools": [
+    {
+      "name": "list_sailthru_blasts",
+      "title": "List Sailthru sailthru blasts",
+      "description": "Retrieve a paginated list of sailthru blasts from Sailthru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/blast"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sailthru blasts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sailthru_blast",
+      "title": "Get Sailthru sailthru blast",
+      "description": "Fetch full details for one Sailthru sailthru blast by blast_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/blast/{blast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blast_id": {
+            "type": "string",
+            "description": "Sailthru sailthru blast identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "blast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sailthru_blast",
+      "title": "Create Sailthru sailthru blast",
+      "description": "Create a new sailthru blast record in Sailthru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/blast"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Email blast title"
+          },
+          "list": {
+            "type": "string",
+            "description": "Target subscriber list name"
+          },
+          "schedule_time": {
+            "type": "string",
+            "description": "Send schedule timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "name",
+          "list"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sailthru_blast",
+      "title": "Update Sailthru sailthru blast",
+      "description": "Update fields on an existing Sailthru sailthru blast.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/blast/{blast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blast_id": {
+            "type": "string",
+            "description": "Sailthru sailthru blast identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Email blast title"
+          },
+          "list": {
+            "type": "string",
+            "description": "Target subscriber list name"
+          },
+          "schedule_time": {
+            "type": "string",
+            "description": "Send schedule timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "blast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sailthru_blast",
+      "title": "Delete Sailthru sailthru blast",
+      "description": "Permanently delete a sailthru blast from Sailthru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/blast/{blast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blast_id": {
+            "type": "string",
+            "description": "Sailthru sailthru blast identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "blast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sailthru_lists",
+      "title": "List Sailthru sailthru lists",
+      "description": "Retrieve a paginated list of sailthru lists from Sailthru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sailthru lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sailthru_list",
+      "title": "Get Sailthru sailthru list",
+      "description": "Fetch full details for one Sailthru sailthru list by list_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/list/{list_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_name": {
+            "type": "string",
+            "description": "Sailthru sailthru list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "list_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sailthru_list",
+      "title": "Create Sailthru sailthru list",
+      "description": "Create a new sailthru list record in Sailthru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "type": "string",
+            "description": "Subscriber list name"
+          },
+          "type": {
+            "type": "string",
+            "description": "normal or smart"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "list"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sailthru_list",
+      "title": "Delete Sailthru sailthru list",
+      "description": "Permanently delete a sailthru list from Sailthru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/list/{list_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_name": {
+            "type": "string",
+            "description": "Sailthru sailthru list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "list_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_content_items",
+      "title": "List Sailthru content items",
+      "description": "Retrieve a paginated list of content items from Sailthru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum content items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_content_item",
+      "title": "Get Sailthru content item",
+      "description": "Fetch full details for one Sailthru content item by url.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/content/{url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Sailthru content item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_content_item",
+      "title": "Create Sailthru content item",
+      "description": "Create a new content item record in Sailthru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/content"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Canonical article or SKU URL"
+          },
+          "title": {
+            "type": "string",
+            "description": "Content title"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Interest prediction tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "url",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_content_item",
+      "title": "Update Sailthru content item",
+      "description": "Update fields on an existing Sailthru content item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/content/{url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Canonical article or SKU URL"
+          },
+          "title": {
+            "type": "string",
+            "description": "Content title"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Interest prediction tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sailthru_templates",
+      "title": "List Sailthru sailthru templates",
+      "description": "Retrieve a paginated list of sailthru templates from Sailthru.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/template"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sailthru templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sailthru_template",
+      "title": "Get Sailthru sailthru template",
+      "description": "Fetch full details for one Sailthru sailthru template by template_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/template/{template_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_name": {
+            "type": "string",
+            "description": "Sailthru sailthru template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "template_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sailthru_template",
+      "title": "Create Sailthru sailthru template",
+      "description": "Create a new sailthru template record in Sailthru.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/template"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template": {
+            "type": "string",
+            "description": "Zephyr template name"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Subject line"
+          },
+          "content_html": {
+            "type": "string",
+            "description": "HTML template"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "template",
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sailthru_template",
+      "title": "Update Sailthru sailthru template",
+      "description": "Update fields on an existing Sailthru sailthru template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/template/{template_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_name": {
+            "type": "string",
+            "description": "Sailthru sailthru template identifier"
+          },
+          "template": {
+            "type": "string",
+            "description": "Zephyr template name"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Subject line"
+          },
+          "content_html": {
+            "type": "string",
+            "description": "HTML template"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "template_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_sailthru_transactional",
+      "title": "Send Sailthru triggered email",
+      "description": "Dispatch a personalized Zephyr transactional email to a subscriber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template": {
+            "type": "string",
+            "description": "Template name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Recipient email"
+          },
+          "vars": {
+            "type": "object",
+            "description": "Template variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "template",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "record_sailthru_purchase",
+      "title": "Record Sailthru purchase event",
+      "description": "Log a shopper purchase to update Horizon interest profiles and revenue attribution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/purchase"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "items": {
+            "type": "array",
+            "description": "Purchased line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sailthru.com",
+        "required": [
+          "email",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

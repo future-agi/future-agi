@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "riskified"
+version: "1.0.0"
+name: "Riskified"
+description: "AI eCommerce fraud prevention and chargeback guarantee engine scoring real-time payment orders."
+vendor:
+  name: "Riskified"
+  domains:
+    - "riskified.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "fraud-prevention"
+  - "payments"
+  - "ecommerce"
+tags:
+  - "riskified"
+  - "chargeback-guarantee"
+  - "policy-protect"
+docsUrl: "https://apiref.riskified.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apiref.riskified.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

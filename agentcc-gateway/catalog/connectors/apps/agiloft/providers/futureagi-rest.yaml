@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "agiloft"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/agiloft/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Agiloft CLM API key"
+      help: "API credential from your Agiloft CLM developer settings."
+      helpUrl: "https://wiki.agiloft.com/display/HELP/REST+Interface"
+  verify:
+    tool: "list_agiloft_contracts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://wiki.agiloft.com/display/HELP/REST+Interface"
+    format: "openapi-3"
+    sha256: "2366b1d517ec11e50b9cb3ad174544c2ebacc346453e4209abe9b27e2de9b4da"
+    licence: "Vendor API specification at agiloft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://wiki.agiloft.com/display/HELP/REST+Interface"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "ifs-cloud"
+version: "1.0.0"
+name: "IFS Cloud ERP"
+description: "Enterprise ERP and EAM cloud API managing financial vouchers, supplier invoices, and work orders."
+vendor:
+  name: "IFS"
+  domains:
+    - "ifs.com"
+    - "ifs.cloud"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "enterprise"
+  - "asset-finance"
+tags:
+  - "ifs-cloud"
+  - "vouchers"
+  - "procurement"
+  - "odata"
+docsUrl: "https://docs.ifs.com/techdocs/24r1/045_administration_aurena/240_integration/010_restful_apis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ifs.com/techdocs/24r1/045_administration_aurena/240_integration/010_restful_apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dronedeploy"
+version: "1.0.0"
+name: "DroneDeploy"
+description: "Process UAV aerial orthomosaics, 3D point clouds, flight plans, and inspections in DroneDeploy."
+vendor:
+  name: "DroneDeploy"
+  domains:
+    - "dronedeploy.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "drones"
+  - "photogrammetry"
+  - "construction"
+tags:
+  - "dronedeploy"
+  - "orthomosaic"
+  - "uav"
+  - "lidar"
+docsUrl: "https://developer.dronedeploy.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.dronedeploy.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "hyperproof"
+version: "1.0.0"
+name: "Hyperproof"
+description: "Compliance operations and continuous control monitoring across SOC 2, ISO 27001, NIST, and PCI."
+vendor:
+  name: "Hyperproof"
+  domains:
+    - "hyperproof.io"
+    - "hyperproof.app"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "grc"
+  - "compliance"
+  - "audit"
+tags:
+  - "hyperproof"
+  - "controls"
+  - "proof"
+  - "frameworks"
+  - "iso27001"
+docsUrl: "https://developer.hyperproof.app/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.hyperproof.app/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

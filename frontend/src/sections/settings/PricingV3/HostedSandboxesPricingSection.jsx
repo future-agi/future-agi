@@ -408,7 +408,7 @@ export default function HostedSandboxesPricingSection() {
         </Typography>
         <Typography variant="body2" color="text.secondary">
           1 credit = $1. Usage first draws down what your plan includes, then
-          bills at these rates. Model provider costs pass through at cost.
+          bills at these rates. Active sandbox compute + model credits.
         </Typography>
       </Box>
 

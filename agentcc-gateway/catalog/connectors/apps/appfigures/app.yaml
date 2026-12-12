@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "appfigures"
+version: "1.0.0"
+name: "Appfigures"
+description: "App store analytics, ASO keyword tracking, revenue reports, and review intel."
+vendor:
+  name: "Appfigures"
+  domains:
+    - "appfigures.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "app-intelligence"
+  - "aso"
+  - "mobile-analytics"
+tags:
+  - "appfigures"
+  - "aso"
+  - "reviews"
+  - "app-store"
+docsUrl: "https://docs.appfigures.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.appfigures.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

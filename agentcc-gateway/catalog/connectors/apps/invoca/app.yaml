@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "invoca"
+version: "1.0.0"
+name: "Invoca"
+description: "AI call tracking and conversation intelligence attributing high-value inbound calls to campaigns."
+vendor:
+  name: "Invoca"
+  domains:
+    - "invoca.com"
+    - "invoca.net"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "call-tracking"
+  - "marketing-attribution"
+  - "conversation-ai"
+tags:
+  - "voice-attribution"
+  - "signals"
+  - "ppc"
+  - "enterprise"
+docsUrl: "https://developers.invoca.net/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.invoca.net/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

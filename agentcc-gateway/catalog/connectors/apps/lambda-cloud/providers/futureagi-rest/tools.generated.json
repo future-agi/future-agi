@@ -1,0 +1,651 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.lambdalabs.com/api/v1/docs",
+    "sha256": "504af55784fb89cb5201f101e41b4a19aa44f7f1ba50a3f74a63577510bd3cb8"
+  },
+  "tools": [
+    {
+      "name": "list_lambda_gpu_instances",
+      "title": "List Lambda GPU Cloud lambda gpu instances",
+      "description": "Retrieve a paginated list of lambda gpu instances from Lambda GPU Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lambda gpu instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lambda_gpu_instance",
+      "title": "Get Lambda GPU Cloud lambda gpu instance",
+      "description": "Fetch full details for one Lambda GPU Cloud lambda gpu instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Lambda GPU Cloud lambda gpu instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lambda_ssh_keys",
+      "title": "List Lambda GPU Cloud lambda ssh keys",
+      "description": "Retrieve a paginated list of lambda ssh keys from Lambda GPU Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/ssh-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lambda ssh keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lambda_ssh_key",
+      "title": "Create Lambda GPU Cloud lambda ssh key",
+      "description": "Create a new lambda ssh key record in Lambda GPU Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/ssh-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SSH key name"
+          },
+          "public_key": {
+            "type": "string",
+            "description": "OpenSSH public key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lambda_ssh_key",
+      "title": "Delete Lambda GPU Cloud lambda ssh key",
+      "description": "Permanently delete a lambda ssh key from Lambda GPU Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/ssh-keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "Lambda GPU Cloud lambda ssh key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lambda_filesystems",
+      "title": "List Lambda GPU Cloud lambda filesystems",
+      "description": "Retrieve a paginated list of lambda filesystems from Lambda GPU Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/file-systems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lambda filesystems per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lambda_filesystem",
+      "title": "Get Lambda GPU Cloud lambda filesystem",
+      "description": "Fetch full details for one Lambda GPU Cloud lambda filesystem by fs_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/file-systems/{fs_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fs_id": {
+            "type": "string",
+            "description": "Lambda GPU Cloud lambda filesystem identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "fs_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lambda_filesystem",
+      "title": "Create Lambda GPU Cloud lambda filesystem",
+      "description": "Create a new lambda filesystem record in Lambda GPU Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/file-systems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Persistent filesystem name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "name",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lambda_filesystem",
+      "title": "Delete Lambda GPU Cloud lambda filesystem",
+      "description": "Permanently delete a lambda filesystem from Lambda GPU Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/file-systems/{fs_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fs_id": {
+            "type": "string",
+            "description": "Lambda GPU Cloud lambda filesystem identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "fs_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lambda_firewalls",
+      "title": "List Lambda GPU Cloud lambda firewalls",
+      "description": "Retrieve a paginated list of lambda firewalls from Lambda GPU Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/firewall-rulesets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lambda firewalls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lambda_firewall",
+      "title": "Get Lambda GPU Cloud lambda firewall",
+      "description": "Fetch full details for one Lambda GPU Cloud lambda firewall by ruleset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/firewall-rulesets/{ruleset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ruleset_id": {
+            "type": "string",
+            "description": "Lambda GPU Cloud lambda firewall identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "ruleset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lambda_firewall",
+      "title": "Create Lambda GPU Cloud lambda firewall",
+      "description": "Create a new lambda firewall record in Lambda GPU Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/firewall-rulesets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ruleset name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Ingress rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "name",
+          "region",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lambda_firewall",
+      "title": "Update Lambda GPU Cloud lambda firewall",
+      "description": "Update fields on an existing Lambda GPU Cloud lambda firewall.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/firewall-rulesets/{ruleset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ruleset_id": {
+            "type": "string",
+            "description": "Lambda GPU Cloud lambda firewall identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ruleset name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Ingress rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "ruleset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lambda_firewall",
+      "title": "Delete Lambda GPU Cloud lambda firewall",
+      "description": "Permanently delete a lambda firewall from Lambda GPU Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/firewall-rulesets/{ruleset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ruleset_id": {
+            "type": "string",
+            "description": "Lambda GPU Cloud lambda firewall identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "ruleset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "launch_lambda_gpu",
+      "title": "Launch Lambda GPU instances",
+      "description": "Provision one or more on-demand GPU instances in an available region.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/instance-operations/launch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_name": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "instance_type_name": {
+            "type": "string",
+            "description": "GPU instance type"
+          },
+          "ssh_key_names": {
+            "type": "array",
+            "description": "Authorized SSH key names",
+            "items": {
+              "type": "string"
+            }
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Instance count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "region_name",
+          "instance_type_name",
+          "ssh_key_names"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "terminate_lambda_gpu",
+      "title": "Terminate Lambda GPU instances",
+      "description": "Permanently terminate running Lambda Cloud GPU instances.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/instance-operations/terminate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_ids": {
+            "type": "array",
+            "description": "Instance UUIDs to terminate",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "instance_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restart_lambda_gpu",
+      "title": "Restart Lambda GPU instances",
+      "description": "Reboot active Lambda Cloud GPU instances.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/instance-operations/restart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_ids": {
+            "type": "array",
+            "description": "Instance UUIDs to reboot",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com",
+        "required": [
+          "instance_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lambda_gpu_types",
+      "title": "Check Lambda GPU availability",
+      "description": "Query real-time GPU instance SKU availability across Lambda regions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/instance-types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://cloud.lambdalabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

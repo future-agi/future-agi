@@ -1,0 +1,28 @@
+schema: "connector-manifest/v1#app"
+id: qdrant
+version: 1.0.1
+name: Qdrant Cloud
+description: "Qdrant Cloud clusters and their infrastructure."
+vendor:
+  name: Qdrant Cloud
+  domains: [qdrant.io, qdrant.tech]
+eeCategory: data
+group: other
+categories: [data, vector-db]
+tags: [vector, database]
+docsUrl: https://qdrant.tech/documentation/qdrant-mcp/cloud/
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#DC244C" d="m12 16.5 3.897-2.25v-4.5L12 7.5 8.103 9.75v4.5zM1.607 18 12 24l3.897-2.25v-4.5L12 19.5l-6.495-3.75v-7.5L12 4.5l6.495 3.75v15L22.393 21V6L12 0 1.607 6Z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="m12 16.5 3.897-2.25v-4.5L12 7.5 8.103 9.75v4.5zM1.607 18 12 24l3.897-2.25v-4.5L12 19.5l-6.495-3.75v-7.5L12 4.5l6.495 3.75v15L22.393 21V6L12 0 1.607 6Z"/></svg>'
+  color: '#DC244C'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/qdrant.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://qdrant.tech/documentation/qdrant-mcp/cloud/
+    fetchedAt: 2026-11-19

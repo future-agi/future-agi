@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "iyzico"
+version: "1.0.0"
+name: "iyzico"
+description: "Turkish fintech and marketplace payment gateway with local installment plans and buyer protection."
+vendor:
+  name: "PayU"
+  domains:
+    - "iyzico.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "emea"
+  - "marketplace"
+tags:
+  - "iyzico"
+  - "turkey"
+  - "installments"
+  - "marketplace"
+docsUrl: "https://docs.iyzico.com/en/getting-started"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.iyzico.com/en/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

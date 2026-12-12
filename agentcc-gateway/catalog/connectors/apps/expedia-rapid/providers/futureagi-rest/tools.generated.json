@@ -1,0 +1,562 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.expediagroup.com/rapid",
+    "sha256": "56002cdbea9f09a6e7f2d0aeba6605e396aa16af162a64730630c7dadf0e3e93"
+  },
+  "tools": [
+    {
+      "name": "list_lodging_props",
+      "title": "List Expedia Rapid lodging props",
+      "description": "Retrieve a paginated list of lodging props from Expedia Rapid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/properties/content"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lodging props per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lodging_prop",
+      "title": "Get Expedia Rapid lodging prop",
+      "description": "Fetch full details for one Expedia Rapid lodging prop by property_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/properties/content/{property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "Expedia Rapid lodging prop identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lodging_props",
+      "title": "Search Expedia Rapid lodging props",
+      "description": "Search and filter Expedia Rapid lodging props by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/properties/content/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for lodging props"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_room_availabilities",
+      "title": "List Expedia Rapid room availabilities",
+      "description": "Retrieve a paginated list of room availabilities from Expedia Rapid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/properties/availability"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum room availabilities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_room_availability",
+      "title": "Get Expedia Rapid room availability",
+      "description": "Fetch full details for one Expedia Rapid room availability by rate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/properties/availability/{rate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rate_id": {
+            "type": "string",
+            "description": "Expedia Rapid room availability identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "rate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_room_availabilities",
+      "title": "Search Expedia Rapid room availabilities",
+      "description": "Search and filter Expedia Rapid room availabilities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/properties/availability/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for room availabilities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hotel_itineraries",
+      "title": "List Expedia Rapid hotel itineraries",
+      "description": "Retrieve a paginated list of hotel itineraries from Expedia Rapid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/itineraries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hotel itineraries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hotel_itinerary",
+      "title": "Get Expedia Rapid hotel itinerary",
+      "description": "Fetch full details for one Expedia Rapid hotel itinerary by itinerary_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/itineraries/{itinerary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "itinerary_id": {
+            "type": "string",
+            "description": "Expedia Rapid hotel itinerary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "itinerary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hotel_itinerary",
+      "title": "Create Expedia Rapid hotel itinerary",
+      "description": "Create a new hotel itinerary record in Expedia Rapid.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/itineraries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Guest confirmation email"
+          },
+          "rooms": {
+            "type": "array",
+            "description": "Selected guest room bookings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "email",
+          "rooms"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hotel_itinerary",
+      "title": "Update Expedia Rapid hotel itinerary",
+      "description": "Update fields on an existing Expedia Rapid hotel itinerary.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/itineraries/{itinerary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "itinerary_id": {
+            "type": "string",
+            "description": "Expedia Rapid hotel itinerary identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Guest confirmation email"
+          },
+          "rooms": {
+            "type": "array",
+            "description": "Selected guest room bookings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "itinerary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hotel_itinerary",
+      "title": "Delete Expedia Rapid hotel itinerary",
+      "description": "Permanently delete a hotel itinerary from Expedia Rapid.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/itineraries/{itinerary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "itinerary_id": {
+            "type": "string",
+            "description": "Expedia Rapid hotel itinerary identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "itinerary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_travel_regions",
+      "title": "List Expedia Rapid travel regions",
+      "description": "Retrieve a paginated list of travel regions from Expedia Rapid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/regions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum travel regions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_travel_region",
+      "title": "Get Expedia Rapid travel region",
+      "description": "Fetch full details for one Expedia Rapid travel region by region_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/regions/{region_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_id": {
+            "type": "string",
+            "description": "Expedia Rapid travel region identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_travel_regions",
+      "title": "Search Expedia Rapid travel regions",
+      "description": "Search and filter Expedia Rapid travel regions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/regions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for travel regions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "price_check_room",
+      "title": "Verify Expedia room rate price",
+      "description": "Validate real-time hotel room inventory and total tax-inclusive price before booking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/properties/{property_id}/rooms/{room_id}/rates/{rate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "Expedia property ID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Room type ID"
+          },
+          "rate_id": {
+            "type": "string",
+            "description": "Rate plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "property_id",
+          "room_id",
+          "rate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_guest_reviews_exp",
+      "title": "Fetch Expedia verified reviews",
+      "description": "Retrieve guest cleanliness, location, and service scores for a hotel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/properties/{property_id}/guest-reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "Expedia property ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ean.com",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

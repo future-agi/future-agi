@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vellum-ai"
+version: "1.0.0"
+name: "Vellum"
+description: "Enterprise AI development platform for versioned LLM workflows and evaluations."
+vendor:
+  name: "Vellum AI"
+  domains:
+    - "vellum.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-workflows"
+  - "prompt-management"
+  - "llm-evals"
+tags:
+  - "vellum"
+  - "deployments"
+  - "workflows"
+  - "evals"
+docsUrl: "https://docs.vellum.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.vellum.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

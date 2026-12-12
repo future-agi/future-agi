@@ -1,0 +1,85 @@
+schema: "connector-manifest/v1#provider"
+app: "confluence"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/confluence/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Atlassian-Email"
+      secret: true
+      basicRole: "user"
+      label: "Atlassian account email"
+      help: "The email address of your Atlassian Cloud account, paired with your API token."
+      helpUrl: "https://id.atlassian.com/manage-profile/security/api-tokens"
+    - in: "header"
+      name: "X-Atlassian-API-Token"
+      secret: true
+      basicRole: "password"
+      label: "Atlassian API token"
+      help: "API token created at id.atlassian.com/manage-profile/security/api-tokens."
+      helpUrl: "https://id.atlassian.com/manage-profile/security/api-tokens"
+    - in: "header"
+      name: "X-Confluence-Site-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "atlassian.net"
+      hostMatch: "subdomain"
+      placeholder: "https://your-site.atlassian.net"
+      label: "Confluence site URL"
+      help: "Your Confluence Cloud site URL under atlassian.net, e.g. https://your-site.atlassian.net."
+      helpUrl: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+  verify:
+    tool: "list_spaces"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+    format: "openapi-3"
+    sha256: "60988701e9bf65218eb25333fb2e6a87b07ed2d17090cdfe2e4f86858e9d58d7"
+    licence: "Vendor API specification at atlassian.net"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.kind"
+    url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+    fetchedAt: "2026-12-10"
+  - fact: "auth.credentialParts"
+    url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"
+    fetchedAt: "2026-12-10"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "azure-devops"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/azure-devops/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "user"
+auth:
+  kind: "oauth2"
+  help: "Supply a Azure DevOps OAuth2 access token."
+  oauth2:
+    authorizeUrl: "https://app.vssps.visualstudio.com/oauth2/authorize"
+    tokenUrl: "https://app.vssps.visualstudio.com/oauth2/token"
+    scopes:
+      - "vso.code_write"
+      - "vso.work_write"
+      - "vso.build"
+    pkce: true
+    tokenBody: "form"
+    clientAuth: "body"
+  verify:
+    tool: "list_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
+    format: "openapi-3"
+    sha256: "2cb2547292e823a8c3cc57efa7d9bd5c8cb8a94f0378824706e745156da3c47b"
+    licence: "Vendor API specification at dev.azure.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.authorizeUrl"
+    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.tokenUrl"
+    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.scopes"
+    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,661 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.tryfinch.com",
+    "sha256": "54fefbec3c90bf73f49a03490c6d18a3460a980925548ca06c9adfb4f2f270ce"
+  },
+  "tools": [
+    {
+      "name": "list_finch_individuals",
+      "title": "List Finch finch individuals",
+      "description": "Retrieve a paginated list of finch individuals from Finch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/employer/directory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum finch individuals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_finch_individual",
+      "title": "Get Finch finch individual",
+      "description": "Fetch full details for one Finch finch individual by finch_individual_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/employer/directory/{finch_individual_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finch_individual_id": {
+            "type": "string",
+            "description": "Finch finch individual identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "finch_individual_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_finch_individuals",
+      "title": "Search Finch finch individuals",
+      "description": "Search and filter Finch finch individuals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/employer/directory/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for finch individuals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_finch_payments",
+      "title": "List Finch finch payments",
+      "description": "Retrieve a paginated list of finch payments from Finch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/employer/payment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum finch payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_finch_payment",
+      "title": "Get Finch finch payment",
+      "description": "Fetch full details for one Finch finch payment by finch_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/employer/payment/{finch_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          },
+          "finch_payment_id": {
+            "type": "string",
+            "description": "Finch finch payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "start_date",
+          "end_date",
+          "finch_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_finch_payments",
+      "title": "Search Finch finch payments",
+      "description": "Search and filter Finch finch payments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/employer/payment/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for finch payments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "start_date",
+          "end_date",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_finch_benefits",
+      "title": "List Finch finch benefits",
+      "description": "Retrieve a paginated list of finch benefits from Finch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/employer/benefits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum finch benefits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_finch_benefit",
+      "title": "Get Finch finch benefit",
+      "description": "Fetch full details for one Finch finch benefit by finch_benefit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/employer/benefits/{finch_benefit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finch_benefit_id": {
+            "type": "string",
+            "description": "Finch finch benefit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "finch_benefit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_finch_benefit",
+      "title": "Create Finch finch benefit",
+      "description": "Create a new finch benefit record in Finch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/employer/benefits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "401k, hsa, or commuter"
+          },
+          "description": {
+            "type": "string",
+            "description": "Benefit plan description"
+          },
+          "frequency": {
+            "type": "string",
+            "description": "every_paycheck or monthly"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "type",
+          "description",
+          "frequency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_finch_benefit",
+      "title": "Update Finch finch benefit",
+      "description": "Update fields on an existing Finch finch benefit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/employer/benefits/{finch_benefit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finch_benefit_id": {
+            "type": "string",
+            "description": "Finch finch benefit identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "401k, hsa, or commuter"
+          },
+          "description": {
+            "type": "string",
+            "description": "Benefit plan description"
+          },
+          "frequency": {
+            "type": "string",
+            "description": "every_paycheck or monthly"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "finch_benefit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_finch_benefit",
+      "title": "Delete Finch finch benefit",
+      "description": "Permanently delete a finch benefit from Finch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/employer/benefits/{finch_benefit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finch_benefit_id": {
+            "type": "string",
+            "description": "Finch finch benefit identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "finch_benefit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_benefit_enrollments",
+      "title": "List Finch benefit enrollments",
+      "description": "Retrieve a paginated list of benefit enrollments from Finch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/employer/benefits/{benefit_id}/individuals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benefit_id": {
+            "type": "string",
+            "description": "Benefit UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum benefit enrollments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "benefit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_benefit_enrollment",
+      "title": "Get Finch benefit enrollment",
+      "description": "Fetch full details for one Finch benefit enrollment by benefit_enrollment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/employer/benefits/{benefit_id}/individuals/{benefit_enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benefit_id": {
+            "type": "string",
+            "description": "Benefit UUID"
+          },
+          "benefit_enrollment_id": {
+            "type": "string",
+            "description": "Finch benefit enrollment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "benefit_id",
+          "benefit_enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_benefit_enrollment",
+      "title": "Create Finch benefit enrollment",
+      "description": "Create a new benefit enrollment record in Finch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/employer/benefits/{benefit_id}/individuals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benefit_id": {
+            "type": "string",
+            "description": "Benefit UUID"
+          },
+          "individual_id": {
+            "type": "string",
+            "description": "Individual UUID"
+          },
+          "configuration": {
+            "type": "object",
+            "description": "Contribution config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "benefit_id",
+          "individual_id",
+          "configuration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_benefit_enrollment",
+      "title": "Update Finch benefit enrollment",
+      "description": "Update fields on an existing Finch benefit enrollment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/employer/benefits/{benefit_id}/individuals/{benefit_enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benefit_id": {
+            "type": "string",
+            "description": "Benefit UUID"
+          },
+          "benefit_enrollment_id": {
+            "type": "string",
+            "description": "Finch benefit enrollment identifier"
+          },
+          "individual_id": {
+            "type": "string",
+            "description": "Individual UUID"
+          },
+          "configuration": {
+            "type": "object",
+            "description": "Contribution config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "benefit_id",
+          "benefit_enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_finch_employments",
+      "title": "Fetch Finch employment details",
+      "description": "Retrieve titles, managers, start dates, and income for worker IDs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/employer/employment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requests": {
+            "type": "array",
+            "description": "Array of individual_id objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "requests"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_finch_pay_statements",
+      "title": "Fetch Finch pay statements",
+      "description": "Retrieve itemized earnings, taxes, and deductions for a payment ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/employer/pay-statement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requests": {
+            "type": "array",
+            "description": "Array of payment_id objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tryfinch.com",
+        "required": [
+          "requests"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

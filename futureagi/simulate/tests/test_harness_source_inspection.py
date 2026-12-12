@@ -10,6 +10,7 @@ import time
 import pytest
 
 from simulate.services.harness_source_inspection import (
+    entry_finding,
     finding_to_preflight_check,
     inspect_source,
 )
@@ -352,3 +353,108 @@ def test_large_25mb_archive_finishes_under_1_5_seconds():
     assert res.has_blocker is False
     assert elapsed < 1.5, f"inspect_source took {elapsed:.3f}s (>= 1.5s)"
     assert res.elapsed_ms < 1500
+
+
+_SCREENER = {
+    "package.json": '{"name": "screener", "scripts": {"start": "tsx src/server.ts"}}',
+    "src/server.ts": "export const serve = 1;\n",
+    "src/main.ts": "export const run = 1;\n",
+    "src/pipeline.ts": "export const graph = 1;\n",
+    "dist/server.js": "module.exports = 1;\n",
+    "README.md": "# screener\n",
+}
+
+
+def test_a_picked_entry_that_exists_passes_and_drops_the_ambiguity_warning():
+    res = inspect_source(_tarball(_SCREENER), entry="src/pipeline.ts")
+
+    ep = _finding(res, "source.entrypoints")
+    assert ep.status == "pass"
+    assert ep.reason_code is None
+    check = finding_to_preflight_check(ep)
+    assert check["detail"] == "The agent starts from src/pipeline.ts."
+    assert res.has_blocker is False
+
+
+def test_without_a_picked_entry_the_ambiguity_warning_stays():
+    ep = _finding(inspect_source(_tarball(_SCREENER)), "source.entrypoints")
+
+    assert ep.reason_code == "entrypoint_ambiguous"
+
+
+def test_a_picked_entry_in_a_folder_the_walk_skips_still_counts():
+    finding = entry_finding(_tarball(_SCREENER), "dist/server.js")
+
+    assert finding.status == "pass"
+
+
+@pytest.mark.parametrize(
+    ("entry", "code", "detail"),
+    [
+        (
+            "src/does-not-exist.ts",
+            "entry_not_found",
+            "We can't find src/does-not-exist.ts in the source.",
+        ),
+        (
+            "Src/Server.ts",
+            "entry_not_found",
+            "We can't find Src/Server.ts in the source. Did you mean src/server.ts?",
+        ),
+        ("src", "entry_is_folder", "src is a folder, not a file."),
+        ("/src/server.ts", "entry_path_invalid", None),
+        ("../outside.ts", "entry_path_invalid", None),
+        ("./src/server.ts", "entry_path_invalid", None),
+        ("src/my agent.ts", "entry_path_invalid", None),
+    ],
+)
+def test_a_picked_entry_that_cannot_start_the_agent_blocks(entry, code, detail):
+    res = inspect_source(_tarball(_SCREENER), entry=entry)
+
+    ep = _finding(res, "source.entrypoints")
+    assert ep.status == "block"
+    assert ep.reason_code == code
+    assert res.has_blocker is True
+    check = finding_to_preflight_check(ep)
+    assert check["status"] == "block"
+    assert check["fix"]
+    if detail is not None:
+        assert check["detail"] == detail
+
+
+def test_a_picked_entry_outside_the_agents_subfolder_blocks():
+    archive = _tarball(
+        {
+            "agents/support/package.json": '{"name": "support"}',
+            "agents/support/server.ts": "export const s = 1;\n",
+            "agents/billing/server.ts": "export const b = 1;\n",
+        }
+    )
+
+    finding = entry_finding(archive, "agents/billing/server.ts", "agents/support")
+
+    assert finding.status == "block"
+    assert finding.reason_code == "entry_outside_folder"
+    assert (
+        entry_finding(archive, "agents/support/server.ts", "agents/support").status
+        == "pass"
+    )
+
+
+def test_a_picked_entry_that_is_not_code_only_warns():
+    finding = entry_finding(_tarball(_SCREENER), "README.md")
+
+    assert finding.status == "warn"
+    assert finding.reason_code == "entry_not_code"
+
+
+def test_an_unreadable_archive_warns_instead_of_blocking():
+    finding = entry_finding(b"not a tarball", "src/server.ts")
+
+    assert finding.status == "warn"
+    assert finding.reason_code == "entry_unverified"
+
+
+def test_no_picked_entry_means_no_entry_finding():
+    assert entry_finding(_tarball(_SCREENER), "") is None
+    assert entry_finding(_tarball(_SCREENER), None) is None

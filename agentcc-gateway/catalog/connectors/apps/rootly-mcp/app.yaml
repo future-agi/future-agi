@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rootly-mcp"
+version: "1.0.0"
+name: "Rootly Incident MCP"
+description: "Official Rootly remote MCP server for investigating past incidents, workflows, and action items."
+vendor:
+  name: "Rootly"
+  domains:
+    - "rootly.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "incident-management"
+  - "sre"
+  - "mcp"
+tags:
+  - "rootly"
+  - "incidents"
+  - "retrospectives"
+  - "mcp"
+docsUrl: "https://docs.rootly.com/api-reference/overview"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rootly.com/api-reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

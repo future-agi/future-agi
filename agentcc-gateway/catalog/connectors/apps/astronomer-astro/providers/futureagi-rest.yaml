@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "astronomer-astro"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/astronomer-astro/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Astronomer Astro API key"
+      help: "API credential from your Astronomer Astro developer settings."
+      helpUrl: "https://www.astronomer.io/docs"
+  verify:
+    tool: "list_astro_deployments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.astronomer.io/docs"
+    format: "openapi-3"
+    sha256: "1901859cb8b9fe88ad29f37a267478aa11f9c48fb2ac1a4ea076d3b0cb7d7c1a"
+    licence: "Vendor API specification at astronomer.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.astronomer.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

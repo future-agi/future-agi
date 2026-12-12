@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "swym-wishlists"
+version: "1.0.0"
+name: "Swym"
+description: "Ecommerce Wishlist Plus and Back-in-Stock alert engine capturing high-intent shopper demand."
+vendor:
+  name: "Swym"
+  domains:
+    - "swym.it"
+    - "swymrelay.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "wishlists"
+  - "back-in-stock"
+  - "ecommerce"
+tags:
+  - "wishlists"
+  - "back-in-stock"
+  - "save-for-later"
+  - "dtc"
+docsUrl: "https://developers.swym.it/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.swym.it/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
