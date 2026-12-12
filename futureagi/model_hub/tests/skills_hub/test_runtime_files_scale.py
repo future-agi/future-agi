@@ -102,12 +102,14 @@ def assert_too_large(response):
     assert "Choose a version to narrow this read." in str(response.data)
 
 
+# The read must finish inside its 3 s deadline at the limit; run it alone.
+@pytest.mark.exclusive
 def test_file_usage_counts_batches_before_deduplication(
     publish_versions, project, live_service, file_usage
 ):
     [version] = publish_versions(1, MAX_ENTRIES)
     traces = [str(uuid4()) for _ in range(64)]
-    assert 8192 * MAX_ENTRIES == runtime_api.FILE_ENTRY_LIMIT == 262_144
+    assert 4096 * MAX_ENTRIES == runtime_api.FILE_ENTRY_LIMIT == 131_072
 
     def batch(i):
         row = file_load(
@@ -121,14 +123,14 @@ def test_file_usage_counts_batches_before_deduplication(
         row["span_attributes"][DROPPED_COUNT_KEY] = 1
         return row
 
-    insert_rows(live_service, (batch(i) for i in range(8192)))
+    insert_rows(live_service, (batch(i) for i in range(4096)))
     result = page(file_usage())
     assert result["next_cursor"] is None
     assert result["summary"]["loads"] == result["summary"]["traces"] == len(traces)
     assert result["summary"]["files_read"] == {
         "loads_with_evidence": len(traces),
         "unmanaged_reads": 0,
-        "dropped_reads": 8192,
+        "dropped_reads": 4096,
         "unmatched_entries": 0,
         "malformed_loads": 0,
     }
