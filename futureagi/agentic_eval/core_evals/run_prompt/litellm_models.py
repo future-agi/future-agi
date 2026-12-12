@@ -122,9 +122,7 @@ class LiteLLMModelManager:
         self.model_name = model_name
         self.organization_id = organization_id
         self.workspace_id = workspace_id
-        self.models: list[dict[str, Any]] = [
-            m for m in AVAILABLE_MODELS if isinstance(m, dict)
-        ]
+        self.models: list[Any] = [m for m in AVAILABLE_MODELS if isinstance(m, dict)]
         self.exclude_providers = exclude_providers
         # The provider of the credentials get_api_key last returned.
         self.credential_provider: str | None = None
@@ -180,7 +178,7 @@ class LiteLLMModelManager:
         existing_by_name = {
             m.get("model_name"): m for m in self.models if isinstance(m, dict)
         }
-        merged: list[dict[str, Any]] = []
+        merged: list[Any] = []
         seen: set[str] = set()
 
         for model in self.models:
@@ -227,7 +225,10 @@ class LiteLLMModelManager:
         effective_ws = workspace_id or self._resolve_default_workspace_id(
             organization_id
         )
-        if self._find_api_key_entry(organization_id, effective_ws, provider) is not None:
+        if (
+            self._find_api_key_entry(organization_id, effective_ws, provider)
+            is not None
+        ):
             return True
         try:
             from model_hub.services.gateway_provider_keys import (
@@ -258,7 +259,9 @@ class LiteLLMModelManager:
 
         for model in self.models:
             if model_name == model.get("model_name"):
-                return model.get("providers"), model_name
+                provider_name = model.get("providers")
+                if isinstance(provider_name, str) and provider_name:
+                    return provider_name, model_name
 
         if (
             model_name.startswith("openrouter/")
