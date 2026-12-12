@@ -1,6 +1,6 @@
 import { Box, DialogActions, Typography, IconButton } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import ErrorMessage from "./ErrorMessage";
 import { LoadingButton } from "@mui/lab";
 import SvgColor from "src/components/svg-color";
@@ -26,7 +26,7 @@ import { CSS } from "@dnd-kit/utilities";
 import ContentSkeleton from "src/components/content-skeleton";
 
 // Sortable Image Item Component
-const SortableImageItem = ({ url, index, onDelete }) => {
+const SortableImageItem = ({ id, url, index, onDelete }) => {
   const {
     attributes,
     listeners,
@@ -34,7 +34,7 @@ const SortableImageItem = ({ url, index, onDelete }) => {
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: `image-${index}` });
+  } = useSortable({ id });
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -47,9 +47,14 @@ const SortableImageItem = ({ url, index, onDelete }) => {
     <Box
       ref={setNodeRef}
       style={style}
+      {...attributes}
+      {...listeners}
       sx={{
         position: "relative",
         aspectRatio: "1",
+        cursor: isDragging ? "grabbing" : "grab",
+        touchAction: "none",
+        userSelect: "none",
         "&:hover .delete-btn": {
           opacity: 1,
         },
@@ -59,8 +64,6 @@ const SortableImageItem = ({ url, index, onDelete }) => {
       }}
     >
       <Box
-        {...attributes}
-        {...listeners}
         className="drag-handle"
         sx={{
           position: "absolute",
@@ -70,7 +73,7 @@ const SortableImageItem = ({ url, index, onDelete }) => {
           backgroundColor: "rgba(0,0,0,0.6)",
           borderRadius: "4px",
           padding: "2px",
-          cursor: "grab",
+          pointerEvents: "none",
           transition: "opacity 0.2s",
           zIndex: 2,
           display: "flex",
@@ -86,20 +89,24 @@ const SortableImageItem = ({ url, index, onDelete }) => {
       <GridIcon
         src={url}
         alt={`Image ${index + 1}`}
+        draggable={false}
         sx={{
           width: "100%",
           height: "100%",
           objectFit: "cover",
           borderRadius: "8px",
-          cursor: "grab",
+          pointerEvents: "none",
         }}
       />
       <IconButton
         className="delete-btn"
         size="small"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+        }}
         onClick={(e) => {
           e.stopPropagation();
-          onDelete(index);
+          onDelete(id);
         }}
         sx={{
           position: "absolute",
@@ -124,6 +131,7 @@ const SortableImageItem = ({ url, index, onDelete }) => {
 };
 
 SortableImageItem.propTypes = {
+  id: PropTypes.string.isRequired,
   url: PropTypes.string.isRequired,
   index: PropTypes.number.isRequired,
   onDelete: PropTypes.func.isRequired,
@@ -131,11 +139,16 @@ SortableImageItem.propTypes = {
 
 const EditImages = ({ params, onClose, onCellValueChanged }) => {
   const fileInputRef = useRef(null);
-  const [imageUrls, setImageUrls] = useState([]);
+  const nextIdRef = useRef(0);
+  const createImageItem = useCallback(
+    (url) => ({ id: `image-${nextIdRef.current++}`, url }),
+    [],
+  );
+  const [images, setImages] = useState([]);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
-  const [deleteIndex, setDeleteIndex] = useState(null);
+  const [deleteId, setDeleteId] = useState(null);
 
   // DnD sensors
   const sensors = useSensors(
@@ -154,20 +167,26 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
           typeof params.value === "string"
             ? JSON.parse(params.value)
             : params.value;
-        setImageUrls(Array.isArray(parsed) ? parsed : [parsed]);
+        const urls = Array.isArray(parsed) ? parsed : [parsed];
+        setImages(urls.map(createImageItem));
       } catch {
-        setImageUrls([params.value]);
+        setImages([createImageItem(params.value)]);
       }
+    } else {
+      setImages([]);
     }
-  }, [params?.value]);
+  }, [params?.value, createImageItem]);
 
   const handleDragEnd = (event) => {
     const { active, over } = event;
-    if (active.id !== over?.id) {
-      const oldIndex = parseInt(active.id.replace("image-", ""), 10);
-      const newIndex = parseInt(over.id.replace("image-", ""), 10);
-      setImageUrls((items) => arrayMove(items, oldIndex, newIndex));
-    }
+    if (!over || active.id === over.id) return;
+
+    setImages((items) => {
+      const oldIndex = items.findIndex((item) => item.id === active.id);
+      const newIndex = items.findIndex((item) => item.id === over.id);
+      if (oldIndex === -1 || newIndex === -1) return items;
+      return arrayMove(items, oldIndex, newIndex);
+    });
   };
 
   const handleClose = () => {
@@ -181,7 +200,8 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
   const onSubmit = (e) => {
     e.preventDefault();
     try {
-      const newValue = imageUrls.length > 0 ? JSON.stringify(imageUrls) : null;
+      const urls = images.map((item) => item.url);
+      const newValue = urls.length > 0 ? JSON.stringify(urls) : null;
       onCellValueChanged({
         ...params,
         newValue,
@@ -199,17 +219,17 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
   };
 
   const handleConfirmDelete = () => {
-    if (deleteIndex !== null) {
-      setImageUrls((prev) => prev.filter((_, i) => i !== deleteIndex));
+    if (deleteId !== null) {
+      setImages((prev) => prev.filter((item) => item.id !== deleteId));
     }
     setIsDeleteDialogOpen(false);
-    setDeleteIndex(null);
+    setDeleteId(null);
   };
 
   const handleDeleteAll = () => {
-    setImageUrls([]);
+    setImages([]);
     setIsDeleteDialogOpen(false);
-    setDeleteIndex(null);
+    setDeleteId(null);
   };
 
   const processFiles = (files) => {
@@ -237,7 +257,7 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
         newUrls.push(reader.result);
         processed++;
         if (processed === validFiles.length) {
-          setImageUrls((prev) => [...prev, ...newUrls]);
+          setImages((prev) => [...prev, ...newUrls.map(createImageItem)]);
           setIsLoading(false);
         }
       };
@@ -247,7 +267,7 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
         });
         processed++;
         if (processed === validFiles.length) {
-          setImageUrls((prev) => [...prev, ...newUrls]);
+          setImages((prev) => [...prev, ...newUrls.map(createImageItem)]);
           setIsLoading(false);
         }
       };
@@ -288,8 +308,8 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
     }
   };
 
-  const handleDeleteClick = (index) => {
-    setDeleteIndex(index);
+  const handleDeleteClick = (id) => {
+    setDeleteId(id);
     setIsDeleteDialogOpen(true);
   };
 
@@ -308,7 +328,9 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
     transition: "all 0.2s ease",
   };
 
-  const sortableItems = imageUrls.map((_, index) => `image-${index}`);
+  const sortableItems = images.map((item) => item.id);
+  const deletePosition =
+    deleteId !== null ? images.findIndex((item) => item.id === deleteId) : -1;
 
   return (
     <>
@@ -345,7 +367,7 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
             </Box>
           </ShowComponent>
 
-          <ShowComponent condition={!isLoading && imageUrls.length === 0}>
+          <ShowComponent condition={!isLoading && images.length === 0}>
             <Box {...getRootProps()} sx={containerStyles}>
               <input {...getInputProps()} />
               <Box
@@ -385,7 +407,7 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
             </Box>
           </ShowComponent>
 
-          <ShowComponent condition={!isLoading && imageUrls.length > 0}>
+          <ShowComponent condition={!isLoading && images.length > 0}>
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}
@@ -396,10 +418,11 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
                 strategy={rectSortingStrategy}
               >
                 <Box sx={containerStyles}>
-                  {imageUrls.map((url, index) => (
+                  {images.map((item, index) => (
                     <SortableImageItem
-                      key={`image-${index}`}
-                      url={url}
+                      key={item.id}
+                      id={item.id}
+                      url={item.url}
                       index={index}
                       onDelete={handleDeleteClick}
                     />
@@ -424,9 +447,9 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
           >
             <Box>
               <Typography variant="body2" color="text.secondary">
-                {imageUrls.length} image{imageUrls.length !== 1 ? "s" : ""}
+                {images.length} image{images.length !== 1 ? "s" : ""}
               </Typography>
-              {imageUrls.length > 1 && (
+              {images.length > 1 && (
                 <Typography variant="caption" color="text.secondary">
                   Drag to reorder
                 </Typography>
@@ -458,7 +481,7 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
                   onChange={handleImageChange}
                 />
               </LoadingButton>
-              {imageUrls.length > 0 && (
+              {images.length > 0 && (
                 <LoadingButton
                   size="small"
                   startIcon={
@@ -469,7 +492,7 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
                     />
                   }
                   onClick={() => {
-                    setDeleteIndex(null);
+                    setDeleteId(null);
                     setIsDeleteDialogOpen(true);
                   }}
                   sx={{
@@ -512,12 +535,12 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
         open={isDeleteDialogOpen}
         onClose={() => {
           setIsDeleteDialogOpen(false);
-          setDeleteIndex(null);
+          setDeleteId(null);
         }}
-        onDelete={deleteIndex !== null ? handleConfirmDelete : handleDeleteAll}
+        onDelete={deleteId !== null ? handleConfirmDelete : handleDeleteAll}
         isPending={false}
         fileName={
-          deleteIndex !== null ? `Image ${deleteIndex + 1}` : "all images"
+          deletePosition !== -1 ? `Image ${deletePosition + 1}` : "all images"
         }
         fileType="image"
       />

@@ -43115,6 +43115,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
               enum: [
                 "reading",
+                "reading_sources",
+                "applying_sources",
+                "source_failed",
+                "needs_review",
                 "awaiting_approval",
                 "needs_input",
                 "building",
@@ -160473,6 +160477,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "reading",
+            "reading_sources",
+            "applying_sources",
+            "source_failed",
+            "needs_review",
             "building",
             "designing",
             "awaiting_approval",
@@ -160916,6 +160924,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "reading",
+            "reading_sources",
+            "applying_sources",
+            "source_failed",
+            "needs_review",
             "building",
             "designing",
             "awaiting_approval",
@@ -161005,6 +161017,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
     HarnessEnvironmentStatusCounts: {
       required: [
         "reading",
+        "reading_sources",
+        "applying_sources",
+        "source_failed",
+        "needs_review",
         "awaiting_approval",
         "needs_input",
         "building",
@@ -161016,6 +161032,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         reading: {
           title: "Reading",
+          type: "integer",
+        },
+        reading_sources: {
+          title: "Reading sources",
+          type: "integer",
+        },
+        applying_sources: {
+          title: "Applying sources",
+          type: "integer",
+        },
+        source_failed: {
+          title: "Source failed",
+          type: "integer",
+        },
+        needs_review: {
+          title: "Needs review",
           type: "integer",
         },
         awaiting_approval: {

@@ -70767,6 +70767,10 @@ export const SimulateApiHarnessEnvironmentsListQueryParams = zod.object({
   status: zod
     .enum([
       "reading",
+      "reading_sources",
+      "applying_sources",
+      "source_failed",
+      "needs_review",
       "awaiting_approval",
       "needs_input",
       "building",
@@ -70797,6 +70801,10 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
       agent_type: zod.enum(["voice", "chat", "browser", "computer"]),
       status: zod.enum([
         "reading",
+        "reading_sources",
+        "applying_sources",
+        "source_failed",
+        "needs_review",
         "building",
         "designing",
         "awaiting_approval",
@@ -70974,6 +70982,10 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
   ),
   status_counts: zod.object({
     reading: zod.number(),
+    reading_sources: zod.number(),
+    applying_sources: zod.number(),
+    source_failed: zod.number(),
+    needs_review: zod.number(),
     awaiting_approval: zod.number(),
     needs_input: zod.number(),
     building: zod.number(),
@@ -71460,6 +71472,10 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
     agent_type: zod.enum(["voice", "chat", "browser", "computer"]),
     status: zod.enum([
       "reading",
+      "reading_sources",
+      "applying_sources",
+      "source_failed",
+      "needs_review",
       "building",
       "designing",
       "awaiting_approval",
@@ -72533,6 +72549,10 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
     agent_type: zod.enum(["voice", "chat", "browser", "computer"]),
     status: zod.enum([
       "reading",
+      "reading_sources",
+      "applying_sources",
+      "source_failed",
+      "needs_review",
       "building",
       "designing",
       "awaiting_approval",
@@ -84715,6 +84735,10 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
       agent_type: zod.enum(["voice", "chat", "browser", "computer"]),
       status: zod.enum([
         "reading",
+        "reading_sources",
+        "applying_sources",
+        "source_failed",
+        "needs_review",
         "building",
         "designing",
         "awaiting_approval",
@@ -86035,6 +86059,10 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
       agent_type: zod.enum(["voice", "chat", "browser", "computer"]),
       status: zod.enum([
         "reading",
+        "reading_sources",
+        "applying_sources",
+        "source_failed",
+        "needs_review",
         "building",
         "designing",
         "awaiting_approval",

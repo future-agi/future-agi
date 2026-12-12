@@ -32352,6 +32352,10 @@ export type HarnessEnvironmentApiStatus =
 
 export const HarnessEnvironmentApiStatus = {
   reading: "reading",
+  reading_sources: "reading_sources",
+  applying_sources: "applying_sources",
+  source_failed: "source_failed",
+  needs_review: "needs_review",
   building: "building",
   designing: "designing",
   awaiting_approval: "awaiting_approval",
@@ -32412,6 +32416,10 @@ export interface HarnessEnvironmentApi {
 
 export interface HarnessEnvironmentStatusCountsApi {
   reading: number;
+  reading_sources: number;
+  applying_sources: number;
+  source_failed: number;
+  needs_review: number;
   awaiting_approval: number;
   needs_input: number;
   building: number;
@@ -32620,6 +32628,10 @@ export type HarnessEnvironmentOverviewApiStatus =
 
 export const HarnessEnvironmentOverviewApiStatus = {
   reading: "reading",
+  reading_sources: "reading_sources",
+  applying_sources: "applying_sources",
+  source_failed: "source_failed",
+  needs_review: "needs_review",
   building: "building",
   designing: "designing",
   awaiting_approval: "awaiting_approval",
@@ -71075,6 +71087,10 @@ export type SimulateApiHarnessEnvironmentsListStatus =
 
 export const SimulateApiHarnessEnvironmentsListStatus = {
   reading: "reading",
+  reading_sources: "reading_sources",
+  applying_sources: "applying_sources",
+  source_failed: "source_failed",
+  needs_review: "needs_review",
   awaiting_approval: "awaiting_approval",
   needs_input: "needs_input",
   building: "building",
