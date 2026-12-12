@@ -6236,7 +6236,8 @@ export const AgentccGuardrailFeedbackCreateBody = zod.object({
 });
 
 /**
- * Aggregate feedback stats per check_name.
+ * Aggregate feedback stats per check_name: one answer per
+(request log, check, reviewer), the reviewer's latest.
  */
 export const AgentccGuardrailFeedbackSummaryQueryParams = zod.object({
   page: zod
@@ -6306,7 +6307,8 @@ export const AgentccGuardrailFeedbackReadResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Change a saved answer: its feedback and comment only, and only by
+the reviewer who gave it.
  */
 export const AgentccGuardrailFeedbackUpdateParams = zod.object({
   id: zod
@@ -9728,6 +9730,7 @@ export const ApiDeploymentInfoListResponse = zod.object({
       zod.null(),
     ]),
     account_exists: zod.union([zod.boolean(), zod.null()]).optional(),
+    public_signup_open: zod.union([zod.boolean(), zod.null()]).optional(),
   }),
 });
 
@@ -12124,6 +12127,10 @@ export const falconAiMcpConnectorsCreateBodyAuthHeaderNameDefault = `Authorizati
 export const falconAiMcpConnectorsCreateBodyAuthHeaderNameMax = 100;
 
 export const falconAiMcpConnectorsCreateBodyAuthHeaderValueDefault = ``;
+export const falconAiMcpConnectorsCreateBodyOauthClientIdDefault = ``;
+export const falconAiMcpConnectorsCreateBodyOauthClientIdMax = 500;
+
+export const falconAiMcpConnectorsCreateBodyOauthClientSecretDefault = ``;
 
 export const FalconAiMcpConnectorsCreateBody = zod.object({
   name: zod.string().min(1).max(falconAiMcpConnectorsCreateBodyNameMax),
@@ -12141,6 +12148,13 @@ export const FalconAiMcpConnectorsCreateBody = zod.object({
   auth_header_value: zod
     .string()
     .default(falconAiMcpConnectorsCreateBodyAuthHeaderValueDefault),
+  oauth_client_id: zod
+    .string()
+    .max(falconAiMcpConnectorsCreateBodyOauthClientIdMax)
+    .default(falconAiMcpConnectorsCreateBodyOauthClientIdDefault),
+  oauth_client_secret: zod
+    .string()
+    .default(falconAiMcpConnectorsCreateBodyOauthClientSecretDefault),
 });
 
 /**
@@ -12155,6 +12169,8 @@ export const falconAiMcpConnectorsReadResponseResultNameMax = 100;
 export const falconAiMcpConnectorsReadResponseResultServerUrlMax = 200;
 
 export const falconAiMcpConnectorsReadResponseResultAuthHeaderNameMax = 100;
+
+export const falconAiMcpConnectorsReadResponseResultOauthClientIdMax = 500;
 
 export const FalconAiMcpConnectorsReadResponse = zod.object({
   status: zod.boolean(),
@@ -12175,6 +12191,11 @@ export const FalconAiMcpConnectorsReadResponse = zod.object({
       .string()
       .max(falconAiMcpConnectorsReadResponseResultAuthHeaderNameMax)
       .optional(),
+    oauth_client_id: zod
+      .string()
+      .max(falconAiMcpConnectorsReadResponseResultOauthClientIdMax)
+      .optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),
@@ -12197,6 +12218,8 @@ export const falconAiMcpConnectorsPartialUpdateBodyNameMax = 100;
 
 export const falconAiMcpConnectorsPartialUpdateBodyAuthHeaderNameMax = 100;
 
+export const falconAiMcpConnectorsPartialUpdateBodyOauthClientIdMax = 500;
+
 export const FalconAiMcpConnectorsPartialUpdateBody = zod.object({
   name: zod
     .string()
@@ -12210,6 +12233,11 @@ export const FalconAiMcpConnectorsPartialUpdateBody = zod.object({
     .max(falconAiMcpConnectorsPartialUpdateBodyAuthHeaderNameMax)
     .optional(),
   auth_header_value: zod.string().optional(),
+  oauth_client_id: zod
+    .string()
+    .max(falconAiMcpConnectorsPartialUpdateBodyOauthClientIdMax)
+    .optional(),
+  oauth_client_secret: zod.string().optional(),
   is_active: zod.boolean().optional(),
 });
 
@@ -12218,6 +12246,8 @@ export const falconAiMcpConnectorsPartialUpdateResponseResultNameMax = 100;
 export const falconAiMcpConnectorsPartialUpdateResponseResultServerUrlMax = 200;
 
 export const falconAiMcpConnectorsPartialUpdateResponseResultAuthHeaderNameMax = 100;
+
+export const falconAiMcpConnectorsPartialUpdateResponseResultOauthClientIdMax = 500;
 
 export const FalconAiMcpConnectorsPartialUpdateResponse = zod.object({
   status: zod.boolean(),
@@ -12238,6 +12268,11 @@ export const FalconAiMcpConnectorsPartialUpdateResponse = zod.object({
       .string()
       .max(falconAiMcpConnectorsPartialUpdateResponseResultAuthHeaderNameMax)
       .optional(),
+    oauth_client_id: zod
+      .string()
+      .max(falconAiMcpConnectorsPartialUpdateResponseResultOauthClientIdMax)
+      .optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),
@@ -12275,6 +12310,8 @@ export const falconAiMcpConnectorsAuthenticateCreateResponseResultServerUrlMax =
 
 export const falconAiMcpConnectorsAuthenticateCreateResponseResultAuthHeaderNameMax = 100;
 
+export const falconAiMcpConnectorsAuthenticateCreateResponseResultOauthClientIdMax = 500;
+
 export const FalconAiMcpConnectorsAuthenticateCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod
@@ -12297,6 +12334,13 @@ export const FalconAiMcpConnectorsAuthenticateCreateResponse = zod.object({
           falconAiMcpConnectorsAuthenticateCreateResponseResultAuthHeaderNameMax,
         )
         .optional(),
+      oauth_client_id: zod
+        .string()
+        .max(
+          falconAiMcpConnectorsAuthenticateCreateResponseResultOauthClientIdMax,
+        )
+        .optional(),
+      has_oauth_client_secret: zod.boolean().optional(),
       is_active: zod.boolean().optional(),
       is_verified: zod.boolean().optional(),
       discovered_tools: zod.object({}).passthrough().optional(),
@@ -12329,6 +12373,8 @@ export const falconAiMcpConnectorsDiscoverCreateResponseResultServerUrlMax = 200
 
 export const falconAiMcpConnectorsDiscoverCreateResponseResultAuthHeaderNameMax = 100;
 
+export const falconAiMcpConnectorsDiscoverCreateResponseResultOauthClientIdMax = 500;
+
 export const FalconAiMcpConnectorsDiscoverCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -12348,6 +12394,11 @@ export const FalconAiMcpConnectorsDiscoverCreateResponse = zod.object({
       .string()
       .max(falconAiMcpConnectorsDiscoverCreateResponseResultAuthHeaderNameMax)
       .optional(),
+    oauth_client_id: zod
+      .string()
+      .max(falconAiMcpConnectorsDiscoverCreateResponseResultOauthClientIdMax)
+      .optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),
@@ -12420,6 +12471,8 @@ export const falconAiMcpConnectorsToolsPartialUpdateResponseResultServerUrlMax =
 
 export const falconAiMcpConnectorsToolsPartialUpdateResponseResultAuthHeaderNameMax = 100;
 
+export const falconAiMcpConnectorsToolsPartialUpdateResponseResultOauthClientIdMax = 500;
+
 export const FalconAiMcpConnectorsToolsPartialUpdateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -12441,6 +12494,13 @@ export const FalconAiMcpConnectorsToolsPartialUpdateResponse = zod.object({
         falconAiMcpConnectorsToolsPartialUpdateResponseResultAuthHeaderNameMax,
       )
       .optional(),
+    oauth_client_id: zod
+      .string()
+      .max(
+        falconAiMcpConnectorsToolsPartialUpdateResponseResultOauthClientIdMax,
+      )
+      .optional(),
+    has_oauth_client_secret: zod.boolean().optional(),
     is_active: zod.boolean().optional(),
     is_verified: zod.boolean().optional(),
     discovered_tools: zod.object({}).passthrough().optional(),

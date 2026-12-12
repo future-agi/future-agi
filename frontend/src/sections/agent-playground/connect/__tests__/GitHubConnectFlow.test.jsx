@@ -28,6 +28,7 @@ const githubState = vi.hoisted(() => ({
   isError: false,
   refetch: () => {},
 }));
+const installRequest = vi.hoisted(() => ({ data: null }));
 const scanState = vi.hoisted(() => ({
   data: null,
   isError: false,
@@ -42,6 +43,7 @@ vi.mock("react-router-dom", async () => {
 
 vi.mock("src/api/integrations", () => ({
   useGitHubConnection: () => ({ ...githubState }),
+  useGitHubInstallRequest: () => ({ ...installRequest }),
   useSourceRepositories: () => ({ data: [], isFetching: false }),
   useSourceBranches: () => ({ data: [], isFetching: false }),
 }));
@@ -178,6 +180,7 @@ beforeEach(() => {
   githubState.data = null;
   githubState.isError = false;
   githubState.refetch = vi.fn();
+  installRequest.data = null;
 });
 
 describe("GitHubConnectFlow", () => {
@@ -684,6 +687,26 @@ describe("GitHubConnectFlow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Install GitHub App" }));
 
     expect(installWindow.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Install off while the organization's request waits for an owner", () => {
+    installRequest.data = {
+      requested: true,
+      requested_at: new Date().toISOString(),
+    };
+    renderWithRouter(<GitHubConnectFlow />);
+
+    expect(screen.getByText("Connection requested")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Waiting for a GitHub organization owner to approve/),
+    ).toBeInTheDocument();
+    const install = screen.getByRole("button", { name: "Install GitHub App" });
+    expect(install).toBeDisabled();
+    fireEvent.click(install);
+    expect(installWindow.open).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/Paste the repository link instead/),
+    ).toBeInTheDocument();
   });
 
   it("says when the GitHub window is open, blocked or closed early", () => {

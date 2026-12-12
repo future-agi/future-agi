@@ -1214,6 +1214,13 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model string) {
 	if !p.enabled {
 		return
 	}
+	if rc != nil {
+		if rc.Metadata == nil {
+			rc.Metadata = make(map[string]string)
+		}
+		rc.Metadata["budget_unpriced_warning"] = "true"
+		rc.Metadata["org_budget_warning"] = "true"
+	}
 	p.unpricedAlertCount.Add(1)
 	if p.unpricedWarnedCount.Load() >= maxUnpricedWarnings {
 		return
