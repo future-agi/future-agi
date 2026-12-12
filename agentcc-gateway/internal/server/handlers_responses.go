@@ -48,17 +48,17 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Reject exact duplicate or case-variant duplicate JSON keys before
-	// inspection or routing so no field is parsed one way and forwarded another.
-	if err := genaifmt.CheckUniqueKeys(body); err != nil {
-		models.WriteError(w, jsonBodyRefusal(err))
-		return
-	}
-
 	// Minimal parse to extract model and stream flag.
 	var req models.ResponsesRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+err.Error()))
+		return
+	}
+
+	// Reject exact duplicate or case-variant duplicate JSON keys before
+	// inspection or routing so no field is parsed one way and forwarded another.
+	if err := genaifmt.CheckUniqueKeys(body); err != nil {
+		models.WriteError(w, jsonBodyRefusal(err))
 		return
 	}
 
